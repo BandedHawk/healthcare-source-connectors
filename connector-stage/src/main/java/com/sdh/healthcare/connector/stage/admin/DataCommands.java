@@ -1077,10 +1077,11 @@ public final class DataCommands
 
     /**
      * The KEKs the stage's rotations and re-keys moved away from, as its
-     * control log keeps them, that it no longer stores under: a backup or
-     * a noncurrent version made before them is still under them, so the
-     * key custodian must destroy them too (RETENTION.md §4). A KEK changed
-     * by a redeploy of the setting isn't logged; the key register has it.
+     * control log keeps them, and the KEKs it has started with, that it no
+     * longer stores under: a backup or a noncurrent version made before
+     * them is still under them, so the key custodian must destroy them too
+     * (RETENTION.md §4). A KEK changed by a redeploy of the setting is
+     * kept at the next start ({@link ControlLog#keepKek}).
      *
      * @param context the stage's context
      * @param keks    the KEKs it stores under now
@@ -1109,11 +1110,12 @@ public final class DataCommands
         for (ControlLog.Entry entry : entries)
         {
             if (entry.kind() != ControlLog.Kind.ROTATE
-                    && entry.kind() != ControlLog.Kind.REKEY)
+                    && entry.kind() != ControlLog.Kind.REKEY
+                    && entry.kind() != ControlLog.Kind.KEK)
             {
                 continue;
             }
-            for (String end : List.of("from", "to"))
+            for (String end : List.of("from", "to", "kek"))
             {
                 String kek = entry.field(end);
                 if (kek != null && !kek.isBlank() && !keks.contains(kek))

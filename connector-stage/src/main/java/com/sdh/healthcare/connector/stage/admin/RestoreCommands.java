@@ -696,6 +696,11 @@ public final class RestoreCommands
         List<Change> changes = new ArrayList<>();
         for (ControlLog.Entry entry : entries)
         {
+            if (entry.kind() == ControlLog.Kind.KEK)
+            {
+                // A record of a key, not a change to make again.
+                continue;
+            }
             String outcome;
             switch (entry.kind())
             {

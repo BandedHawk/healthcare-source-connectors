@@ -42,6 +42,7 @@ import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
 import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
+import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.DrainGate;
 import com.sdh.healthcare.connector.stage.ItemEndResender;
@@ -49,10 +50,10 @@ import com.sdh.healthcare.connector.stage.KekWatch;
 import com.sdh.healthcare.connector.stage.PauseWatch;
 import com.sdh.healthcare.connector.stage.PurgePass;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
+import com.sdh.healthcare.connector.stage.RegistryPruner;
 import com.sdh.healthcare.connector.stage.RekeyPass;
 import com.sdh.healthcare.connector.stage.ReprocessStore;
 import com.sdh.healthcare.connector.stage.RetentionPolicy;
-import com.sdh.healthcare.connector.stage.RegistryPruner;
 import com.sdh.healthcare.connector.stage.StageDuties;
 import com.sdh.healthcare.connector.stage.StageHealth;
 import com.sdh.healthcare.connector.stage.StageKeys;
@@ -277,6 +278,9 @@ public final class RecordStageRuntime implements AutoCloseable
             RecordTable sink = tables.sink();
             RecordIds ids = new RecordIds(IdKeys.loadOrCreateShared(
                     sink.table(), keys.wrap(), kek.get()));
+            // The KEK it starts with, kept beside its tables, so an erasure
+            // names it once it is changed (RETENTION.md §4).
+            ControlLog.of(sink.table(), control.scope()).keepKek(kek.get());
             QueueReader reader = QueueReader.builder()
                     .catalog(tables.sourceCatalog())
                     .expectedCatalogName(source.catalogName())

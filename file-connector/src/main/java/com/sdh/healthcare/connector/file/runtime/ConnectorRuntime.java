@@ -52,6 +52,7 @@ import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
+import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.DrainGate;
 import com.sdh.healthcare.connector.stage.ItemEndResender;
@@ -382,6 +383,9 @@ public final class ConnectorRuntime implements AutoCloseable
             kek.start();
             RecordIds ids = new RecordIds(IdKeys.loadOrCreateShared(
                     splitRecords, keys.wrap(), kek.get()));
+            // The KEK it starts with, kept beside its tables, so an erasure
+            // names it once it is changed (RETENTION.md §4).
+            ControlLog.of(splitRecords, control.scope()).keepKek(kek.get());
             ItemCheckpoints checkpoints = new ItemCheckpoints(dataSource,
                     stage.registrySchema(), new CheckpointCodec(ids),
                     Duration.ofSeconds(10), gather);

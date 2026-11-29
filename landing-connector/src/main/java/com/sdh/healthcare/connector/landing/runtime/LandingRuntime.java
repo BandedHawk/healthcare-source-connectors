@@ -63,6 +63,7 @@ import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
+import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.KekWatch;
 import com.sdh.healthcare.connector.stage.PausableRoute;
@@ -411,6 +412,9 @@ public final class LandingRuntime implements AutoCloseable
             kekWatch.start();
             RecordIds ids = new RecordIds(IdKeys.loadOrCreate(items,
                     committer, keys.wrap(), kekWatch.get()));
+            // The KEK it starts with, kept beside its tables, so an erasure
+            // names it once it is changed (RETENTION.md §4).
+            ControlLog.of(items, control.scope()).keepKek(kekWatch.get());
 
             RetryPolicy retry = new RetryPolicy(
                     properties.retry().maxAttempts(),

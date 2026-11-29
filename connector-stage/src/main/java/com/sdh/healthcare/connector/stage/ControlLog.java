@@ -12,11 +12,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.text.ParseException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -24,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.FileInfo;
@@ -34,7 +38,9 @@ import org.apache.iceberg.io.SupportsPrefixOperations;
  * A scope's control changes, kept in the object store beside its tables
  * (DESIGN.md §18.6): one small object for each purge, erasure, rotation,
  * re-key and retention change, written once the change is made in the
- * database. A restore takes the database back in time, but
+ * database, and one for each KEK the stage has started with, so that an
+ * erasure names a KEK changed by redeploying its setting too
+ * ({@link #keepKek}). A restore takes the database back in time, but
  * not the store, so these say what was changed since the restore's point,
  * and its check makes the purges and erasures again, so purged records
  * stay purged.
@@ -72,7 +78,9 @@ public final class ControlLog
         /** What it stores re-keyed. */
         REKEY,
         /** Its retention set. */
-        RETENTION;
+        RETENTION,
+        /** A KEK it started with: not a change, a record of the key. */
+        KEK;
 
         /**
          * The kind's name in an entry.
@@ -159,6 +167,20 @@ public final class ControlLog
     }
 
     /**
+     * Opens a scope's log beside one of its tables, as the stage's admin
+     * finds it ({@code DataAdmin.controlLog}).
+     *
+     * @param table the stage's table, its first erasable one
+     * @param scope the scope
+     * @return the log
+     */
+    public static ControlLog of(Table table, String scope)
+    {
+        return new ControlLog(table.io(), namespaceOf(table.location()),
+                scope);
+    }
+
+    /**
      * The directory a table's location is in: its namespace's.
      *
      * @param location the table's location
@@ -226,6 +248,34 @@ public final class ControlLog
                     + " change in the store", failure);
         }
         return entry;
+    }
+
+    /**
+     * Keeps a record of a KEK the stage started with, once: an entry for
+     * each KEK, named by its reference's digest, so a start under a KEK
+     * already kept writes nothing. A KEK changed by a rotation is kept by
+     * the rotation; one changed by redeploying the setting is kept here,
+     * at the next start, so an erasure finds every KEK the stage has
+     * stored under (RETENTION.md §4).
+     *
+     * @param kek the KEK's reference
+     * @return the entry
+     * @throws UncheckedIOException if it can't be written
+     */
+    public Entry keepKek(String kek)
+    {
+        byte[] digest;
+        try
+        {
+            digest = MessageDigest.getInstance("SHA-256").digest(
+                    kek.getBytes(StandardCharsets.UTF_8));
+        }
+        catch (NoSuchAlgorithmException missing)
+        {
+            throw new IllegalStateException(missing);
+        }
+        return keep(Kind.KEK, "kek-" + HexFormat.of().formatHex(digest, 0,
+                16), "stage", Map.of("kek", kek));
     }
 
     /**

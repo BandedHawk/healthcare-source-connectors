@@ -76,6 +76,31 @@ class ControlLogTest
     }
 
     /**
+     * A KEK the stage started with is kept once, however often it starts
+     * under it, named by its reference's digest, with the reference as a
+     * field; another KEK is another entry.
+     */
+    @Test
+    void keepsEachKekOnce()
+    {
+        String namespace = "memory://wh-" + UUID.randomUUID() + "/ns";
+        ControlLog log = new ControlLog(new ListingFileIO(), namespace,
+                "split/test");
+        ControlLog.Entry first = log.keepKek("arn:aws:kms:k/1");
+        log.keepKek("arn:aws:kms:k/1");
+        log.keepKek("arn:aws:kms:k/2");
+        assertThat(first.id()).matches("kek-[0-9a-f]{32}")
+                .doesNotContain("arn");
+        assertThat(log.entries()).hasSize(2).allSatisfy(entry ->
+        {
+            assertThat(entry.kind()).isEqualTo(ControlLog.Kind.KEK);
+            assertThat(entry.by()).isEqualTo("stage");
+        }).extracting(entry -> entry.field("kek"))
+                .containsExactlyInAnyOrder("arn:aws:kms:k/1",
+                        "arn:aws:kms:k/2");
+    }
+
+    /**
      * A field's name is letters; an entry that can't be read, or a store
      * that can't list, is said to be unreadable.
      *

@@ -311,8 +311,12 @@ class RestoreCommandsTest
                 Map.of("retention", "P90D"));
         log.keep(ControlLog.Kind.ERASE, "op-erase", "bob",
                 Map.of("ticket", "CHG-3"));
+        // A record of a KEK the stage started with is no change to make.
+        log.keepKek("records-kek/1");
 
         String checked = run(context, "restore-check");
+        assertThat(checked).doesNotContain("kek kek-")
+                .doesNotContain("records-kek/1");
         assertThat(checked).contains("NOT whole")
                 .contains("purge op-purge").contains("to-replay")
                 .contains("rotate op-rotate").contains("to-redo")

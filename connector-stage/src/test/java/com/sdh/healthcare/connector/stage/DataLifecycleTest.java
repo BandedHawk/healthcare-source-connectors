@@ -427,6 +427,11 @@ class DataLifecycleTest
                 Map.of("from", "records-kek/0", "to", KEK));
         log.keep(ControlLog.Kind.REKEY, "rekey-1", "olga",
                 Map.of("from", "records-kek/0", "to", KEK));
+        // Starts under an earlier setting's KEK, changed by a redeploy,
+        // not a rotation, and under the KEK in use.
+        log.keepKek("settings-kek/1");
+        log.keepKek("settings-kek/1");
+        log.keepKek(KEK);
         String printed = run(context, "erase", "--ticket", "CHG-9");
         assertThat(printed).contains("Erased " + SCOPE + ": 1 table(s)")
                 .contains(KEK);
@@ -455,10 +460,10 @@ class DataLifecycleTest
                 .containsEntry("signingKid", "stage-key");
         assertThat(claims.get("keks")).isEqualTo(List.of(KEK));
         assertThat(claims.get("retiredKeks"))
-                .isEqualTo(List.of("records-kek/0"));
+                .isEqualTo(List.of("records-kek/0", "settings-kek/1"));
         assertThat(claims).containsEntry("controlLogRead", true);
         assertThat(printed).contains("Retired KEKs that older backups still"
-                + " need: [records-kek/0]");
+                + " need: [records-kek/0, settings-kek/1]");
         assertThat((List<?>) claims.get("tables")).singleElement()
                 .satisfies(table -> assertThat(((Map<?, ?>) table)
                         .get("name")).isEqualTo(landing.id.toString()));

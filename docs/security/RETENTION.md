@@ -25,7 +25,7 @@ Out of the box nothing is removed at all: every retention is unset, and so kept 
 | The fail store and corrections (`stage_failure` and its events, `stage_correction`) | failures' codes and positions; operators' reasons and corrected content, encrypted | a purge deletes the item's corrections; erasure deletes both | backups |
 | Control tables (`sdh_control_state`, `_operations`, `_purges`, `_requests`, `sdh_operator_keys`) | who asked what, under which ticket; operators' public keys | idempotency keys after their window; operator keys by revocation; otherwise the schema's deletion | backups |
 | Held results (`sdh_control_results`) | a sealed lookup, or a break-glass plaintext encrypted under the stage's KEK | at fetch, or at expiry (an hour at most) | backups and WAL, until they expire |
-| The control log (`<namespace>/_control/` in the store) | each purge, erasure, rotation, re-key and retention change: IDs, tickets, principals, times; no PHI | the bucket's deletion (§6) | noncurrent object versions |
+| The control log (`<namespace>/_control/` in the store) | each purge, erasure, rotation, re-key and retention change, and each KEK the stage started with: IDs, tickets, principals, times, KEK references; no PHI | the bucket's deletion (§6) | noncurrent object versions |
 | The audit journal | IDs, codes, counts, principals, reasons | `audit-prune` (§2.6) | the exported events, in the customer's audit store |
 | The broker's topics | sealed messages naming what was stored | the topics' own retention (Kafka 7 days by default) | nothing, once the topic's retention ends |
 | The KMS | the KEKs and signing keys | the key custodians (§4) | the KMS's own waiting period |
@@ -226,9 +226,10 @@ KMS key:** the key custodians do, two people, in the KMS.
 What to destroy:
 
 - **Every KEK the pipeline ever used.** A certificate's `keks` are those the stage's data is under at its erasure;
-  its `retiredKeks` are those its rotations and re-keys moved from, which a backup or a noncurrent version made
-  before them is still under. Check both against the key register: a KEK changed by redeploying the setting, not by
-  `rotate`, isn't in the control log, nor is one used before the stage kept a control log, and with
+  its `retiredKeks` are those its rotations and re-keys moved from, and those it started with at an earlier start
+  (a KEK changed by redeploying the setting), that it no longer stores under: a backup or a noncurrent version made
+  before is still under them. Check both against the key register: a KEK used before the stage recorded the KEKs it
+  starts with (2026-11-29) isn't in the control log unless a rotation or re-key moved from it, and with
   `controlLogRead: false` the certificate names no retired KEK at all.
 - **Each stage's signing key**, named by `signingKid`. Keep its public half with the audit archive, so the
   certificates and the journal's seals can still be checked.
@@ -296,8 +297,9 @@ sealed results, and any removable media an export was written to, are the custom
   item's line stays whole, but without the operators' reasons or the ledger's `item_sha256`, which for a small,
   guessable item would confirm what was received (DATA-FLOWS.md §3).
 - **An erasure certificate names the retired KEKs only as far as the control log goes** (fixed 2026-11-28 for
-  rotations and re-keys): a KEK changed by redeploying its setting isn't logged, so the key register stays the full
-  list (§4).
+  rotations and re-keys, and 2026-11-29 for a KEK changed by redeploying its setting, kept at the next start): a
+  KEK a stage used before it kept these isn't named, unless a rotation or re-key moved from it, so for stages that
+  ran before then the key register stays the full list (§4).
 - **Retention deleting old days is tested only below the harness:** `TableMaintenanceTest` deletes whole days and
   their files; the control harness's `erasure` scenario sets retention within its bounds, purges an item at
   three stages and erases every stage, but no scenario waits for a retention run to delete rows.
