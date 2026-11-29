@@ -131,7 +131,7 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | A claim and its payment (837 and 835) can't be joined: one type of content per pipeline | a future project: two pipelines joined after gold, revising the EOB as each part arrives, with a visible held state | PAYER-X12-FUTURE-WORK.md §4 |
 | HL7 v2 isn't read: no MLLP intake, no v2 splitter or converter, no mapping set, and no way to apply v2's updates, merges and cancellations | a future project: a v2 converter, an MLLP intake, WSTL sets per message family to US Core 6.1, and the event design | HL7V2-FUTURE-WORK.md |
 | Part 2 programs' claims can't be told apart | a future project: labels or routing from a customer's provider list, if Q4 says so | PAYER-X12-FUTURE-WORK.md §3.6 |
-| The patient lookup reads a span of at most 31 days, and is too slow at size, while access requests must be acted on in 15 calendar days from 2027-07-19: on AWS, over a day of 32,000 records, about 1.6 s a record once the span was read in one scan (it was about 30 s), so about 14 hours for the day. Records are now read by their position in their data files (DESIGN.md (fx)), untimed | time it on AWS over a day's load, then a multi-year lookup at size; a longer span or an index of patient identifiers if it doesn't fit | HIPAA.md §4.7; HIPAA-OPERATIONS.md §4.1; DESIGN.md (fw), (fx) |
+| The patient lookup reads a span of at most 31 days, and is untested at size, while access requests must be acted on in 15 calendar days from 2027-07-19: on AWS, over a day of 32,000 records, about 1.6 s a record once the span was read in one scan (it was about 30 s), so about 14 hours for the day. Records are now read by their position in their data files (DESIGN.md (fx)): on AWS about 0.08 s a record (17,000 in 23 minutes, (fy)), so about 45 minutes for such a day | a multi-year lookup at size; a longer span or an index of patient identifiers if it doesn't fit | HIPAA.md §4.7; HIPAA-OPERATIONS.md §4.1; DESIGN.md (fw), (fx), (fy) |
 | The product can't tell a C-CDA claims attachment from another C-CDA document, and has no intake for an X12 275 | depends on C5: an intake or a mark for attachments, if their pipeline must be kept apart | D10 §1.1, §4 |
 
 ## 6. Tests owed
@@ -157,8 +157,6 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | Postgres under a feed of many records an item (an X12 batch, a large CSV), and over a soak of a day or more: CPU, WAL, vacuum and retention's deletes | the AWS session, with its cost approved | DEPLOYMENT.md, "Postgres under load"; PERFORMANCE.md §11.1 |
 | A re-key to a KEK in another account or region of the same KMS | the sandbox (Vault) or the AWS session | HIPAA-OPERATIONS.md §7.3 |
 | The transports still untested | as each environment is prepared | HIPAA.md P11 |
-| The harness's restore scenario on AWS: convert's restore repair was refused by S3 (`AccessDeniedException`, 2026-11-29). Likely cause: the stage roles lacked `s3:ListBucketVersions` and `s3:GetObjectVersion`, which `S3FileIO.recoverFile` needs to bring a deleted file back from its versions; both added on the stage's own buckets and applied 2026-11-29 | the scenario again in the next AWS session | DESIGN.md (fw) |
-| The sandbox harness against this release (A1 to A13, the swap check, `enableServiceLinks`) | the sandbox, with about 22 GiB free on the host | DESIGN.md (fw) |
 
 ## 7. The AWS PoC
 
