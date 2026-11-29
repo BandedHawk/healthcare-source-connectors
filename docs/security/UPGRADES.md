@@ -176,12 +176,13 @@ received, held or sent. What the product notices of one:
 | A split, convert or transform setting that changes the output (one in the version's digest) | a new version: held by the drain check, audited `stage.version_changed` | |
 | A WSTL set | a new version, by the set's digest (§3.4) | |
 | A compliance waiver | `compliance.waived` at every start, with its reason | |
-| Any other stage setting: a broker, a database, a key, a limit | `connector.started`, as at any start | what changed: `GET /settings` (the control API's `settings`) shows only what is set now |
-| The landing node's intake: its type (a directory to SFTP, say), host, bucket, path, access mode or credentials | `connector.started`, naming only the intake and its lease epoch: the landing node stamps no version | that anything changed (§7) |
+| Any other stage setting: a broker, a database, a key, a limit | `settings.checked` at every start, with a digest of the settings; `settings.changed` for each that differs from the last start's, by name | its value before or after: `GET /settings` (the control API's `settings`) shows what is set now; a secret's change (a password, a key's content), since secrets are left out of the digest |
+| The landing node's intake: its type (a directory to SFTP, say), host, bucket, path or access mode | the same, and `intake.changed`, for review, when any of `sdh.landing.` differs | its credentials' change, as above |
 
-So the record of a configuration change is the customer's: the change ticket, the manifests in version control,
-and the Kubernetes API server's audit log of who changed a ConfigMap, Secret or Deployment. Keep the output of
-`GET /settings` (secrets removed) from before and after the change with the ticket.
+So the product records *that* a setting changed, and which, never what it was or who changed it. The rest of the
+record is the customer's: the change ticket, the manifests in version control, and the Kubernetes API server's
+audit log of who changed a ConfigMap, Secret or Deployment. Keep the output of `GET /settings` (secrets removed)
+from before and after the change with the ticket, and match each `settings.changed` to one.
 
 **What HIPAA asks.** The Security Rule has no standard named change management, but a change of this kind is an
 "operational change" under two of them: the evaluation is to be done again in response to it (§ 164.308(a)(8)),
@@ -289,11 +290,11 @@ carries the fix. How quickly the vendor releases a fix is D11's.
 - **The documents said to drain a stage before changing its version.** HIPAA-OPERATIONS.md §7.1 told operators to
   drain the stage itself before an upgrade, which at the convert and transform stages leaves its new pods held
   while it is paused (§3). Corrected there.
-- **The landing node doesn't notice an intake change.** It stamps no version, and `connector.started` names only
-  the intake and its lease epoch, so moving an intake from a directory to SFTP leaves no trace in the audit trail
-  (§3.5). Nor is any other setting outside the version's digest recorded. The product needs, at each start, a
-  keyed digest of those settings and of the intake's identity (type, host or bucket, path, access mode, how it
-  authenticates; never the values), and `intake.changed`, for review, when it differs from the last start.
+- **Fixed 2026-11-28** (DESIGN.md revision (fp)): a change outside the version, the landing node's intake among
+  them, left no trace in the audit trail. Each start now records the settings' hashes, secrets left out, in
+  `sdh_settings_seen` in the stage's schema, and audits `settings.checked`, `settings.changed` and
+  `intake.changed` (§3.5). The hashes are plain SHA-256, not keyed: of what `GET /settings` already shows a
+  `pipeline.view` holder, never of a secret. A type change under the same name is recorded, not refused.
 - **Changing an intake's type under the same name is untested:** what the ledger takes for already landed when the
   same relative paths appear on a new source (§3.5, step 4).
 - **There is no way for a customer to build its own WSTL set.** §3.4 assumes a set in hand, but sets are packaged

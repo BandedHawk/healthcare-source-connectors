@@ -212,8 +212,10 @@ left:
    identity (§4.1), and its public half is exported. For an inbox key pair, the platform administrator makes it as
    the first was (an encrypted PKCS#8 EC P-256 key), and records the public half's SHA-256.
 2. **Record what the old key signed.** For a signing key: run `audit-verify` and `audit-export` on the stage, and
-   keep the old public key with the archive, since `audit-verify` checks seals against the current key only (§8),
-   as are the stage's erasure certificates.
+   keep the old public key with the archive, as the stage's erasure certificates need it too. Add it, with its
+   `kid` and SHA-256, to the stage's `sdh.crypto.keys.signing.retired` list in step 4, so `audit-verify` goes on
+   checking the older chains' seals: it picks each seal's key by its `kid`, and a seal whose `kid` names no key
+   it holds is a changed seal.
 3. **Pause the sending stage** (HIPAA-OPERATIONS.md §7.1), and wait until the receiving stage's input is drained
    (`drain-check` on it, or the broker's lag at zero). The sending stage is the one whose signing key is replaced,
    or the one that seals to the inbox key being replaced.
@@ -265,10 +267,9 @@ the table before, as they do for a revoked pod statement (PERFORMANCE.md §3.5).
 
 ## 8. Findings
 
-- **`audit-verify` checks seals against the stage's current signing key only** (`AuditSeal.verify`, one key and
-  `kid`). After a stage's signing key is replaced, its older chains' seals show as failed, and so would an erasure
-  certificate checked by the product against the new key. Until the product accepts earlier keys by `kid`, verify
-  and export the journal before replacing a signing key, and keep the old public key with the archive (§5, step 2).
+- **Fixed 2026-11-28** (DESIGN.md revision (fp)): `audit-verify` checked seals against the current signing key
+  only, so a replaced key's seals showed as changed. It now picks each seal's key by its `kid`, from the current
+  key and those in `sdh.crypto.keys.signing.retired` (§5, step 2).
 - **No overlap when replacing a stage's signing key or inbox key pair:** each stage trusts one of each, so a
   replacement means pausing and draining (§5). Gold readers accept several keys; stages don't. A product change
   would let a stage accept a second inbox key and a second upstream signer for the length of a replacement.

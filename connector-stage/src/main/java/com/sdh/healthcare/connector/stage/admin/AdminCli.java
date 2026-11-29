@@ -12,6 +12,7 @@ import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceRules;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
+import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.StageBuild;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -75,6 +76,16 @@ public final class AdminCli<P, C extends AutoCloseable>
      * environment variable.
      */
     public static final String OPERATOR_OPTION = "operator";
+
+    /**
+     * The option, on every command, that runs one the restricted CLI
+     * otherwise refuses, giving the reason (IDENTITY.md §3.2): for when the
+     * control API can't be reached.
+     */
+    public static final String BREAK_GLASS_OPTION = "break-glass";
+
+    /** A break-glass reason: as the control API's actions take. */
+    private static final Pattern REASON = ControlState.REASON;
 
     /**
      * An account or ticket-style name: enough to identify who ran it,
@@ -307,7 +318,16 @@ public final class AdminCli<P, C extends AutoCloseable>
             Set<String> allowed = new HashSet<>(command.options());
             allowed.addAll(command.flags());
             allowed.add(OPERATOR_OPTION);
+            allowed.add(BREAK_GLASS_OPTION);
             parsed.allowOnly(allowed);
+            Optional<String> breakGlass = parsed.option(BREAK_GLASS_OPTION);
+            if (breakGlass.isPresent()
+                    && !REASON.matcher(breakGlass.get()).matches())
+            {
+                throw new AdminArgs.UsageException("--" + BREAK_GLASS_OPTION
+                        + " must give a reason: letters, digits, spaces and"
+                        + " . , : _ # / -, up to 200");
+            }
             operator = parsed.option(OPERATOR_OPTION)
                     .orElse(env.get(OPERATOR_ENV));
             if (operator == null || !OPERATOR.matcher(operator).matches())
@@ -358,6 +378,32 @@ public final class AdminCli<P, C extends AutoCloseable>
                             + ComplianceRules.WAIVE + "cli-four-eyes with"
                             + " a reason");
                     return 1;
+                }
+                if (ComplianceRules.cliRestricted(
+                        spring.getEnvironment()::getProperty)
+                        && !viewsOnly(command, parsed, context, target))
+                {
+                    Optional<String> reason =
+                            parsed.option(BREAK_GLASS_OPTION);
+                    if (reason.isEmpty())
+                    {
+                        Telemetry.get().auditWarn(event, audit.fields()
+                                .with(Attr.DECISION, "needs-break-glass")
+                                .with(Attr.RESULT, "refused"));
+                        err.println("error: " + command.name() + " needs"
+                                + " a permission the CLI can't check: run"
+                                + " it through the control API, or, if"
+                                + " that can't be reached, give --"
+                                + BREAK_GLASS_OPTION + " <reason>, which is"
+                                + " audited for review");
+                        return 1;
+                    }
+                    audit.add(Attr.DECISION, "break-glass");
+                    audit.add(Attr.ACTION_REASON, reason.get());
+                    // For review at once; the command's own event, with
+                    // the same decision and reason, follows it.
+                    Telemetry.get().auditWarn("admin.break_glass",
+                            audit.fields());
                 }
                 run(command, parsed, context, target, audit, out,
                         ComplianceConfiguration.settings(
@@ -498,6 +544,39 @@ public final class AdminCli<P, C extends AutoCloseable>
     }
 
     /**
+     * Whether a command, as asked, only views the stage's state: it reads
+     * no PHI and changes nothing, and needs no permission but
+     * {@code pipeline.view}. The restricted CLI runs only these without a
+     * break-glass.
+     *
+     * @param command   the command
+     * @param arguments its options
+     * @param context   the stage's context
+     * @param target    the stage's audit journal
+     * @return true if it only views
+     */
+    @SuppressWarnings("unchecked")
+    private boolean viewsOnly(AdminCommand<?> command, AdminArgs arguments,
+            C context, AuditTarget target)
+    {
+        if (!command.readsOnly()
+                || !(command instanceof CliOperation<?, ?, ?> any))
+        {
+            return false;
+        }
+        CliOperation<Object, Object, Object> operation =
+                (CliOperation<Object, Object, Object>) any;
+        if (supportCommands.containsValue(command))
+        {
+            return operation.permission() == Permission.PIPELINE_VIEW;
+        }
+        Object request = operation.bind(arguments,
+                auditCommands.containsValue(command) ? target : context);
+        return operation.permissions(request)
+                .equals(Set.of(Permission.PIPELINE_VIEW));
+    }
+
+    /**
      * The stage's settings, from the configuration.
      *
      * @param spring the configuration
@@ -547,6 +626,10 @@ public final class AdminCli<P, C extends AutoCloseable>
                 + "Requires --" + OPERATOR_OPTION + " <name> or $"
                 + OPERATOR_ENV
                 + " (who is running it; recorded in the audit event).\n"
+                + "Under the hipaa profile only commands that view the"
+                + " stage's state run; any other needs --"
+                + BREAK_GLASS_OPTION + " <reason>,\naudited for review:"
+                + " use the control API instead where it can be reached.\n"
                 + "Uses the stage's configuration; --a.b=c arguments"
                 + " override it.");
         commands.values().forEach(command -> parts.add(command.usage()));

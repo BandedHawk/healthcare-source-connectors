@@ -487,7 +487,9 @@ The outstanding work is restated, with what's decided since, in §11.
    - **Decided 2026-11-20:** closed by the control API, whose callers are authenticated (§11.1 P1,
      [CONTROL-API.md](CONTROL-API.md)).
    - § 164.312(a)(2)(i) and NIST SP 800-66r2 ask that activity be traceable to a person.
-   - **For now:** documentation ties it to the platform's audit of `kubectl exec`.
+   - **For now:** documentation ties it to the platform's audit of `kubectl exec`. Since 2026-11-28 (DESIGN
+     revision (fp)), under the profile the CLI runs only what views a stage's state unless a break-glass is
+     declared, with a reason, and audited (`admin.break_glass`).
    - **Later:** the console, as a client of that API.
 4. **Scoping a breach to individuals: built 2026-11-20** (DESIGN §11.4).
    - `patients` on a record stage (convert, transform) reads the stage's FHIR records, by item IDs or a span of at

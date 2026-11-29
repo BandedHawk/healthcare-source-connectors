@@ -279,6 +279,7 @@ public class ComplianceConfiguration
             ComplianceRules.Outcome outcome = ComplianceRules.evaluate(
                     settings, jvmOption);
             last = outcome;
+            SettingsLedger.remember(settings);
             IngestTables.whenOpened(storeGuard(outcome.profile(), settings));
             if (!outcome.passed())
             {

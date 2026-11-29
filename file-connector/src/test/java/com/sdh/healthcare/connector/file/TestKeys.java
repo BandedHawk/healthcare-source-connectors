@@ -210,7 +210,7 @@ public final class TestKeys
     {
         return new CommonSettings.Keys(RECORDS, LANDED,
                 new CommonSettings.Signing("connector-2026", signingPem,
-                        SIGNING_PASSPHRASE, signingKeyRef, null, null),
+                        SIGNING_PASSPHRASE, signingKeyRef, null, null, null),
                 new CommonSettings.Recipient("downstream-2026", recipientPem,
                         recipientPin),
                 new CommonSettings.InboxKey(INBOX_KID, inboxPem,

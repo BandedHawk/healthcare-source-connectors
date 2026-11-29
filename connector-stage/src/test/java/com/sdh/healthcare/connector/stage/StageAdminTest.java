@@ -332,7 +332,8 @@ class StageAdminTest
                 "--sdh.compliance.profile=hipaa");
         Result prune = admin("audit-prune", "--before",
                 Instant.now().toString(), "--sdh.compliance.profile=hipaa",
-                "--sdh.compliance.waive.cli-four-eyes=Recovery drill");
+                "--sdh.compliance.waive.cli-four-eyes=Recovery drill",
+                "--break-glass", "Recovery drill RD-1");
 
         assertThat(verify.status()).as(verify.out() + verify.err()).isZero();
         assertThat(verify.out())
@@ -350,6 +351,39 @@ class StageAdminTest
         assertThat(prune.status()).as(prune.err()).isEqualTo(2);
         assertThat(audit.attributes("admin.audit_verify"))
                 .containsEntry("sdh.outcome", "intact");
+    }
+
+    /**
+     * Under the hipaa profile the CLI, which checks no permissions, runs
+     * only what views the stage's state; anything else needs a declared
+     * break-glass with a reason, audited for review (IDENTITY.md §3.2).
+     */
+    @Test
+    void theRestrictedCliNeedsABreakGlass()
+    {
+        Result status = admin("status", "--sdh.compliance.profile=hipaa");
+        Result refused = admin("audit-verify",
+                "--sdh.compliance.profile=hipaa");
+        Result unreasoned = admin("audit-verify",
+                "--sdh.compliance.profile=hipaa", "--break-glass", "<x>");
+        Result declared = admin("audit-verify",
+                "--sdh.compliance.profile=hipaa", "--break-glass",
+                "Control API down INC-7");
+
+        assertThat(status.status()).as(status.err()).isZero();
+        assertThat(refused.status()).isEqualTo(1);
+        assertThat(refused.err()).contains("--break-glass");
+        assertThat(unreasoned.status()).isEqualTo(2);
+        assertThat(declared.status()).as(declared.err()).isZero();
+        assertThat(audit.attributes("admin.break_glass"))
+                .containsEntry("sdh.operator", "alice")
+                .containsEntry("sdh.action_reason", "Control API down INC-7");
+        assertThat(audit.all("admin.audit_verify").getFirst())
+                .containsEntry("sdh.decision", "needs-break-glass")
+                .containsEntry("sdh.result", "refused");
+        assertThat(audit.all("admin.audit_verify").getLast())
+                .containsEntry("sdh.decision", "break-glass")
+                .containsEntry("sdh.result", "ok");
     }
 
     /**

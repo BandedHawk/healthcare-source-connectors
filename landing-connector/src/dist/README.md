@@ -452,7 +452,7 @@ sdh:
     tls: { certificate: /run/control/tls.crt, key: /run/control/tls.key }
     auth:
       mode: jwt
-      jwt: { issuer-uri: https://idp.example.org/realms/health, audience: sdh-control }
+      jwt: { issuer-uri: https://idp.example.org/realms/health, audience: sdh-control, mfa: { acr: [mfa] } }
     permissions:                       # nothing is granted unless listed; the brackets keep each name whole
       "[pipeline.view]": [sdh-viewers, sdh-operators]
       "[pipeline.operate]": [sdh-operators]

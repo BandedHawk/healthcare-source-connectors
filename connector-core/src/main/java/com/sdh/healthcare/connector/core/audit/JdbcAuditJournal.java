@@ -319,12 +319,24 @@ public final class JdbcAuditJournal implements AuditJournal, AutoCloseable
     @Override
     public void append(Event event)
     {
+        place(event);
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Numbers and chains the event at once; waits while the queue is
+     * full. After {@link #close} the event is kept only in the console log.
+     */
+    @Override
+    public Position place(Event event)
+    {
         synchronized (this)
         {
             if (closing)
             {
                 LOG.warn("audit.journal_closed event={}", event.name());
-                return;
+                return null;
             }
             AuditEntry entry = AuditEntry.next(chainId, appended + 1,
                     event.at(), event.name(), event.severity(),
@@ -360,6 +372,7 @@ public final class JdbcAuditJournal implements AuditJournal, AutoCloseable
                     Thread.currentThread().interrupt();
                 }
             }
+            return new Position(chainId, entry.seq());
         }
     }
 

@@ -181,6 +181,7 @@ class ComplianceRulesTest
         assertThat(refused(settings)).isEmpty();
 
         settings.put("sdh.control.mode", "true");
+        settings.put("sdh.control.auth.jwt.mfa.amr[0]", "mfa");
         assertThat(refused(settings)).containsExactlyInAnyOrder(
                 new Finding(ComplianceCheck.CONTROL_TLS,
                         "sdh.control.tls.enabled"),
@@ -196,6 +197,33 @@ class ComplianceRulesTest
         assertThat(refused(settings)).containsExactly(new Finding(
                 ComplianceCheck.CONTROL_TOKEN_LIFETIME,
                 "sdh.control.auth.jwt.max-lifetime"));
+    }
+
+    /**
+     * A control API taking tokens must say how a token shows a
+     * multi-factor sign-in, by {@code acr} or {@code amr}, given whole or
+     * by index; one taking client certificates needn't.
+     */
+    @Test
+    void aControlApiTakingTokensNeedsMfa()
+    {
+        Map<String, String> settings = passing();
+        settings.put("sdh.control.mode", "true");
+        Finding noMfa = new Finding(ComplianceCheck.CONTROL_MFA,
+                "sdh.control.auth.jwt.mfa");
+        assertThat(refused(settings)).containsExactly(noMfa);
+
+        settings.put("sdh.control.auth.jwt.mfa.amr", " , ");
+        assertThat(refused(settings)).containsExactly(noMfa);
+        settings.put("sdh.control.auth.jwt.mfa.amr", "mfa,hwk");
+        assertThat(refused(settings)).isEmpty();
+        settings.remove("sdh.control.auth.jwt.mfa.amr");
+        settings.put("sdh.control.auth.jwt.mfa.acr[0]", "gold");
+        assertThat(refused(settings)).isEmpty();
+
+        settings.remove("sdh.control.auth.jwt.mfa.acr[0]");
+        settings.put("sdh.control.auth.mode", "mtls");
+        assertThat(refused(settings)).isEmpty();
     }
 
     /** The durable audit journal is on unless turned off, which is refused. */

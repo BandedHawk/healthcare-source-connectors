@@ -47,6 +47,7 @@ import com.sdh.healthcare.connector.file.split.SplitReconciler;
 import com.sdh.healthcare.connector.file.split.SplitReprocess;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
+import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
@@ -371,6 +372,10 @@ public final class ConnectorRuntime implements AutoCloseable
                             + properties.connectorId());
             // An erased stage's pods never start again (§11).
             control.refuseIfErased();
+            // What changed in its settings since the last start
+            // (UPGRADES.md §3.5).
+            SettingsLedger.record(dataSource, stage.registrySchema(),
+                    control.scope());
             // The KEK each new batch is wrapped with, as rotated
             // (CONTROL-API-DESIGN.md §11), read before the first batch.
             kek = KekWatch.of(control, recordsKek, keys.wrap());

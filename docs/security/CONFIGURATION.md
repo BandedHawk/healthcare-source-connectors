@@ -32,7 +32,8 @@ unless the security official has written down why, and what stands in for the ch
 | `jvm-dumps` | a JVM that may write memory to disk or let a tool read it | the image's options: `-XX:-HeapDumpOnOutOfMemoryError`, `-XX:-CreateCoredumpOnCrash`, `-XX:ErrorFile=/dev/null`, `-XX:+DisableAttachMechanism` | .310(d), .312(a)(1) |
 | `control-tls` | a control API without TLS | `sdh.control.tls.enabled: true` (the default) with a certificate and key | .312(e) |
 | `control-token-lifetime` | a control API that accepts tokens issued for longer than an hour | `sdh.control.auth.jwt.max-lifetime` at most `1h` (the default) | .312(a)(2)(iii), (d) |
-| `cli-four-eyes` | never refuses a start: under the profile the CLI refuses erasure, plaintext break-glass, re-keying and audit prune, which need two people, unless this is waived | don't waive it: use the control API, which takes a second person's approval | .308(a)(3), (a)(4) |
+| `control-mfa` | a control API taking tokens that doesn't check they come from a multi-factor sign-in | `sdh.control.auth.jwt.mfa.acr` or `.amr`, as the provider shows MFA ([IDENTITY-PROVIDER.md](IDENTITY-PROVIDER.md) §4); not needed with client certificates (`mtls`) | .312(d) |
+| `cli-four-eyes` | never refuses a start: under the profile the CLI refuses erasure, plaintext break-glass, re-keying and audit prune, which need two people, unless this is waived; and, waived or not, it runs anything but what views a stage's state only with `--break-glass <reason>` ([IDENTITY.md](IDENTITY.md) §3.2) | don't waive it: use the control API, which takes a second person's approval | .308(a)(3), (a)(4) |
 
 `ReferenceConfigurationTest` (connector-runtime) runs each file in `deploy/reference/` through the profile with
 its image's JVM options and expects nothing refused or waived; `ConfigurationGuideTest` checks that this table
@@ -71,6 +72,7 @@ What each key is and who holds it is [KEYS.md](KEYS.md) (D3). The settings:
 | `sdh.crypto.wrap-provider`, `sign-provider` | a KMS (§1, `keys-local`) | where KEKs wrap data keys and signing keys sign; the KEKs never leave the KMS |
 | `sdh.crypto.keys.landed-items-kek`, `records-kek`, and the transform stage's `sdh.stage.sink.kek` | a KEK of its own for each layer and pipeline (`alias/sdh-<p>-landed-items`, `-records`, `-fhir`) | which KEK protects each table, so each reader is given only its own (DATA-FLOWS.md §4) |
 | `sdh.crypto.keys.signing` (`kid`, `key-ref`) | a KMS signing key of the stage's own | signs the stage's messages (ES256) |
+| `sdh.crypto.keys.signing.retired` (`kid`, `pem`, `sha256` each) | the public halves of the signing keys the current one replaced, pinned | `audit-verify` checks older chains' seals with them, by `kid` ([KEYS.md](KEYS.md) §5) |
 | `sdh.crypto.keys.recipient` (`kid`, `pem`, `sha256`) | the next stage's public key, its SHA-256 pinned | whom the stage seals its messages to; a key whose fingerprint doesn't match stops the stage |
 | `sdh.crypto.keys.inbox` (`kid`, `pem`, `public-pem`, `sha256`, `passphrase`) | the stage's own key pair, the private half encrypted, its passphrase from the secret | opens the messages sent to the stage |
 | `sdh.results.recipient` (`kid`, `pem`, `sha256`) | the producer's public key, pinned | seals results to the producer alone |
@@ -96,6 +98,7 @@ What each key is and who holds it is [KEYS.md](KEYS.md) (D3). The settings:
 | `sdh.control.tls.enabled`, `certificate`, `key` | on, with a certificate from the operator's CA | TLS for tokens and results (§1, `control-tls`) |
 | `sdh.control.auth.jwt.issuer-uri`, `jwk-set-uri`, `audience` | the operator's identity provider, an audience of the API's own | whose tokens are trusted ([IDENTITY.md](IDENTITY.md) §3.1; D13) |
 | `sdh.control.auth.jwt.max-lifetime` | `1h` or less | the longest-lived token accepted (§1) |
+| `sdh.control.auth.jwt.mfa.acr`, `mfa.amr` | the `acr` values or `amr` methods only the provider's multi-factor sign-in gives | a token without one is refused (§1, `control-mfa`) |
 | `sdh.control.permissions` | each permission mapped to the operator's roles, least privilege; `phi.export`, `phi.break-glass`, `keys.admin`, `data.admin` and `audit.admin` to few | who may do what (CONTROL-API-DESIGN.md §3) |
 | `sdh.maintenance.retention-bounds.minimum`, `maximum` | what law and contract allow | the range an operator may set retention to through the API, so a mistake can't remove what must be kept |
 

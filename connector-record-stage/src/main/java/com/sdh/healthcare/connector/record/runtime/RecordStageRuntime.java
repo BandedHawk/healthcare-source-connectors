@@ -36,6 +36,7 @@ import com.sdh.healthcare.connector.record.SourceInputs;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
+import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
@@ -259,6 +260,10 @@ public final class RecordStageRuntime implements AutoCloseable
                     stageName + "/" + settings.connectorId());
             // An erased stage's pods never start again (§11).
             control.refuseIfErased();
+            // What changed in its settings since the last start
+            // (UPGRADES.md §3.5).
+            SettingsLedger.record(dataSource, stage.registrySchema(),
+                    control.scope());
             // The KEK each new batch is wrapped with, as rotated
             // (CONTROL-API-DESIGN.md §11), read before the first batch.
             KekWatch kek = KekWatch.of(control, sinkKek, keys.wrap());

@@ -208,16 +208,16 @@ final class AuditCommands
         public Result run(Request request, AuditTarget context,
                 Invocation invocation) throws Exception
         {
-            Optional<AuditTrail.SealKey> key = context.sealKey();
+            List<AuditTrail.SealKey> keys = context.sealKeys();
             AuditTrail.Verification found = context.trail().verify(
-                    request.from(), request.to(), key.orElse(null),
-                    Instant.now(), request.stale());
+                    request.from(), request.to(), keys, Instant.now(),
+                    request.stale());
             long tampered = found.chains().stream()
                     .filter(AuditTrail.ChainReport::tampered).count();
             invocation.audit().add(Attr.COUNT, found.entries());
             invocation.audit().add(Attr.OUTCOME, tampered == 0 ? "intact"
                     : "changed");
-            return new Result(found, key.isPresent());
+            return new Result(found, !keys.isEmpty());
         }
 
         /**

@@ -111,12 +111,73 @@ public record ControlSettings(@DefaultValue("8443") int port,
      * @param rolesClaim     the claim that holds the caller's roles: a
      *                       list, or names separated by spaces
      * @param maxLifetime    the longest a token may be issued for
+     * @param mfa            how a token shows its caller signed in with more
+     *                       than one factor
      */
     public record Jwt(String issuerUri, String jwkSetUri, String audience,
             @DefaultValue("sub") String principalClaim,
             @DefaultValue("groups") String rolesClaim,
-            @DefaultValue("1h") Duration maxLifetime)
+            @DefaultValue("1h") Duration maxLifetime, @DefaultValue Mfa mfa)
     {
+    }
+
+    /**
+     * How a token shows a multi-factor sign-in (IDENTITY.md §3.1): an
+     * {@code acr} value the provider gives such a sign-in, or an
+     * {@code amr} method it lists. A token passes with either; with
+     * neither configured, nothing is checked, which the {@code hipaa}
+     * profile refuses ({@code control-mfa}).
+     *
+     * @param acr the {@code acr} values accepted, such as a Keycloak
+     *            level's name; null or empty for none
+     * @param amr the {@code amr} methods any one of which is accepted,
+     *            such as {@code mfa}; null or empty for none
+     */
+    public record Mfa(List<String> acr, List<String> amr)
+    {
+
+        /**
+         * The {@code acr} values accepted, blanks left out.
+         *
+         * @return them; empty for none
+         */
+        public List<String> acrValues()
+        {
+            return values(acr);
+        }
+
+        /**
+         * The {@code amr} methods accepted, blanks left out.
+         *
+         * @return them; empty for none
+         */
+        public List<String> amrMethods()
+        {
+            return values(amr);
+        }
+
+        /**
+         * Whether anything is checked.
+         *
+         * @return true if a value or method is configured
+         */
+        public boolean required()
+        {
+            return !acrValues().isEmpty() || !amrMethods().isEmpty();
+        }
+
+        /**
+         * A list's values, stripped, blanks left out.
+         *
+         * @param list the list; null for none
+         * @return the values
+         */
+        private static List<String> values(List<String> list)
+        {
+            return list == null ? List.of() : list.stream()
+                    .filter(each -> each != null && !each.isBlank())
+                    .map(String::strip).toList();
+        }
     }
 
     /**

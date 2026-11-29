@@ -279,6 +279,13 @@ public enum Attr
     SETTING("sdh.setting"),
 
     /**
+     * A digest of a process's settings at its start, the values
+     * {@code GET /settings} hides left out: SHA-256, hex. Two starts with
+     * the same one had the same settings.
+     */
+    SETTINGS_DIGEST("sdh.settings_digest"),
+
+    /**
      * Why an operator waived a compliance check, as configured: text about
      * the deployment, never about documents.
      */
@@ -312,6 +319,12 @@ public enum Attr
 
     /** An audit chain's ID (HIPAA.md §3.1, audit controls). */
     CHAIN_ID("sdh.chain_id"),
+
+    /**
+     * An audit event's number in its chain, from 1, on the event's exported
+     * copy: with {@link #CHAIN_ID}, where the journal holds it.
+     */
+    AUDIT_SEQ("sdh.audit_seq"),
 
     /**
      * How an operator's name was proved (CONTROL-API-DESIGN.md §10):

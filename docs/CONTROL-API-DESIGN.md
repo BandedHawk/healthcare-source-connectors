@@ -71,6 +71,7 @@ sdh:
         principal-claim: sub  # or preferred_username, email, appid
         roles-claim: groups   # or roles, scp
         max-lifetime: 1h      # tokens issued for longer are refused
+        mfa: { acr: [mfa] }   # or amr: [mfa]; tokens without it are refused (control-mfa)
       mtls:
         trusted-ca: /run/secrets/control-clients-ca.crt
         principal: subject-dn # or san-email, san-uri

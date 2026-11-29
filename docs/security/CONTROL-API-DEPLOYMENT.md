@@ -154,7 +154,7 @@ Register the control API with the identity provider as an API, or resource serve
 | Roles | a claim listing the person's groups or app roles, in the access token | `sdh.control.auth.jwt.roles-claim` (default `groups`) |
 | Lifetime | access tokens of an hour or less | `sdh.control.auth.jwt.max-lifetime` (default and, under the profile, longest `1h`: `control-token-lifetime`) |
 | Signing | an asymmetric algorithm: RS256–512, PS256–512 or ES256–512. HMAC-signed and unsigned tokens are refused | — |
-| MFA | required on every sign-in to the clients that get tokens for this audience; the product doesn't check it (IDENTITY.md §3.1, §9) | — |
+| MFA | required on every sign-in to the clients that get tokens for this audience, and shown in the access token by an `acr` value or `amr` method; a token without one is refused (IDENTITY-PROVIDER.md §4, each provider's way) | `sdh.control.auth.jwt.mfa.acr`, `.amr` (under the profile, one is required: `control-mfa`) |
 
 - **The roles claim's values are what `sdh.control.permissions` lists** (§5). Some providers put group IDs in it,
   others names. Entra ID puts group object IDs in `groups`, and app role values in `roles`. App roles are easier to
@@ -209,6 +209,8 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.auth.jwt.principal-claim` | `sub` | §3.1 |
 | `sdh.control.auth.jwt.roles-claim` | `groups` | §3.1 |
 | `sdh.control.auth.jwt.max-lifetime` | `1h` | tokens issued for longer are refused; the profile refuses over `1h` |
+| `sdh.control.auth.jwt.mfa.acr` | — | `acr` values that show a multi-factor sign-in; a token with one of them is accepted |
+| `sdh.control.auth.jwt.mfa.amr` | — | `amr` methods that show one; a token whose `amr` has one is accepted. With neither set, any token is; the profile refuses that (`control-mfa`) |
 | `sdh.control.auth.mtls.trusted-ca` | — | required in `mtls` mode |
 | `sdh.control.auth.mtls.roles` | — | subjects and their roles, §3.2 |
 | `sdh.control.permissions` | none | each permission and the roles granted it, §5 |
@@ -386,8 +388,10 @@ The CLI, the emergency path, takes the public key on standard input and doesn't 
 
 Before real PHI, and after any change to the control API's settings or the ingress:
 
-- [ ] `GET /compliance` on each stage shows no finding and no waiver for `control-tls`, `control-token-lifetime` or
-  `cli-four-eyes`.
+- [ ] `GET /compliance` on each stage shows no finding and no waiver for `control-tls`, `control-token-lifetime`,
+  `control-mfa` or `cli-four-eyes`; a waiver of `control-mfa` only where the provider's tokens can't show MFA, with
+  its policy named (IDENTITY-PROVIDER.md §4).
+- [ ] A token from a sign-in with one factor only is refused with `401`.
 - [ ] A call with no token, an expired token, and a token for another audience are each refused with `401`, and
   audited as `control.unauthenticated`.
 - [ ] A call from outside the operators' networks doesn't reach the ingress, and a pod can't be reached on 8443 from
@@ -435,6 +439,6 @@ issuer (CONTROL-API-DESIGN.md §14). They don't check the customer's ingress or 
 | Paths, idempotency, problems, sealed streams, four eyes | `control/openapi-v1.yaml`; `ControlRoute`; `ControlService`; `Refusal` |
 | Opening a sealed result | `control-harness` `Unsealer` |
 | Sealing keys | `OperatorKeys` (`MAX_LIFETIME`, `MIN_RSA_BITS`), `OperatorKeyCommands`; CONTROL-API-DESIGN.md §7 |
-| Compliance checks | `connector-runtime` `ComplianceCheck` (`CONTROL_TLS`, `CONTROL_TOKEN_LIFETIME`, `CLI_FOUR_EYES`) |
+| Compliance checks | `connector-runtime` `ComplianceCheck` (`CONTROL_TLS`, `CONTROL_TOKEN_LIFETIME`, `CONTROL_MFA`, `CLI_FOUR_EYES`) |
 | Purge and erasure per stage | CONTROL-API-DESIGN.md §15.8 |
 | Transform control mode, and its WSTL set | `healthcare-data-transformer` `TransformStageApplication`, `admin/TransformAdmin`; its kit's README, "Control API" |

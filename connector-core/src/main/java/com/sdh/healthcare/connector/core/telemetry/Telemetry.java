@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.core.telemetry;
 
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.logs.LogRecordBuilder;
 import io.opentelemetry.api.logs.Severity;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
@@ -72,10 +73,20 @@ public final class Telemetry
             25L, 50L, 100L, 250L, 500L, 750L, 1000L);
 
     /**
-     * The most audit events kept for a journal not yet installed: those a
-     * process emits while it starts, before its database is open.
+     * How many audit events held for a journal not yet installed bring a
+     * warning. None is ever dropped: a process opens its journal before any
+     * work starts, so only its startup's events come first, and waiting for
+     * room could hold up the very thread that opens the journal. Past this
+     * many, a process has likely forgotten to install one (or
+     * {@link AuditJournal#NONE}), and the warning says so once.
      */
-    static final int EARLY_EVENTS = 1000;
+    static final int EARLY_WARNING = 10_000;
+
+    /** Warns of a journal not installed; written once at most. */
+    private static final Logger LOG = LoggerFactory.getLogger(Telemetry.class);
+
+    /** Whether {@link #EARLY_WARNING} was passed; guarded by {@link #EARLY}. */
+    private static boolean warned;
 
     /**
      * The durable audit journal (HIPAA.md §3.1, audit controls), or null
@@ -374,7 +385,7 @@ public final class Telemetry
 
     /**
      * Installs the durable audit journal, and hands it the audit events
-     * emitted since the process started, up to {@value #EARLY_EVENTS}.
+     * emitted since the process started, every one of them.
      * Every audit event from then on is appended to it as well as exported.
      * A process that keeps no journal installs {@link AuditJournal#NONE},
      * so early events aren't kept for one.
@@ -511,8 +522,10 @@ public final class Telemetry
     }
 
     /**
-     * Records an audit event as an OpenTelemetry log record, and writes it
-     * to the console log.
+     * Records an audit event in the journal, then as an OpenTelemetry log
+     * record carrying where the journal placed it ({@code sdh.chain_id},
+     * {@code sdh.audit_seq}), and writes it to the console log. An event
+     * held for a journal not yet open is exported without them.
      *
      * @param event    the event's name
      * @param severity how serious it is
@@ -520,31 +533,40 @@ public final class Telemetry
      */
     private void audit(String event, Severity severity, Fields fields)
     {
-        eventLogger.logRecordBuilder()
-                .setEventName("sdh.audit." + event)
-                .setSeverity(severity)
-                .setBody(event)
-                .setAllAttributes(fields.toAttributes())
-                .emit();
         AuditJournal.Event entry = new AuditJournal.Event(Instant.now(),
                 "sdh.audit." + event, severity.name(), fields.toStrings());
         AuditJournal target;
+        boolean warn = false;
         synchronized (EARLY)
         {
             target = journal;
             if (target == null)
             {
-                if (early.size() == EARLY_EVENTS)
-                {
-                    early.removeFirst();
-                }
                 early.addLast(entry);
+                warn = !warned && early.size() > EARLY_WARNING;
+                warned |= warn;
             }
         }
-        if (target != null)
+        if (warn)
         {
-            target.append(entry);
+            LOG.warn("More than {} audit events are held for an audit journal"
+                    + " not yet installed; none is dropped, but a process"
+                    + " must install one, or none", EARLY_WARNING);
         }
+        AuditJournal.Position placed =
+                target == null ? null : target.place(entry);
+        LogRecordBuilder record = eventLogger.logRecordBuilder()
+                .setEventName("sdh.audit." + event)
+                .setSeverity(severity)
+                .setBody(event)
+                .setAllAttributes(fields.toAttributes());
+        if (placed != null)
+        {
+            record.setAttribute(Attr.CHAIN_ID.key(),
+                    placed.chainId().toString());
+            record.setAttribute(Attr.AUDIT_SEQ.key(), placed.seq());
+        }
+        record.emit();
         String line = event + fields.toLogString();
         switch (severity)
         {

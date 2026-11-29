@@ -252,6 +252,33 @@ class JdbcAuditJournalTest
     }
 
     /**
+     * After the stage's signing key is replaced, seals made with the old
+     * one are checked with its public half, chosen by the seal's key ID;
+     * without it they are invalid (KEYS.md §5).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void checksSealsWithARetiredKeyByItsId() throws Exception
+    {
+        journal(5, true);
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        AuditTrail.SealKey current = new AuditTrail.SealKey(KID + "-next",
+                (ECPublicKey) generator.generateKeyPair().getPublic());
+
+        AuditTrail.Verification currentOnly = trail().verify(null, null,
+                List.of(current), Instant.now(), STALE);
+        AuditTrail.Verification withRetired = trail().verify(null, null,
+                List.of(current, key(stageKey)), Instant.now(), STALE);
+
+        assertThat(currentOnly.chains().getFirst().problems()).contains(
+                new AuditTrail.Problem(AuditTrail.Kind.SEAL_INVALID, 5, 1));
+        assertThat(withRetired.intact()).isTrue();
+        assertThat(withRetired.chains().getFirst().problems()).isEmpty();
+    }
+
+    /**
      * A chain whose process stopped without closing it is reported once it
      * has gone unwritten for a while, as an early end, not tampering.
      *

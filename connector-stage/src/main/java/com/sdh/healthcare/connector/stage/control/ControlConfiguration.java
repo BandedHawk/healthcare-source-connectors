@@ -502,6 +502,7 @@ public class ControlConfiguration
                 new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
                         named -> named != null && named.contains(audience)),
                 token -> lifetime(token, longest),
+                token -> mfa(token, jwt.mfa()),
                 token -> principal(token.getClaimAsString(
                         jwt.principalClaim())) != null
                         ? OAuth2TokenValidatorResult.success()
@@ -527,6 +528,35 @@ public class ControlConfiguration
         return Duration.between(issued, expires).compareTo(longest) > 0
                 ? failure("The token was issued for too long")
                 : OAuth2TokenValidatorResult.success();
+    }
+
+    /**
+     * Checks that a token shows a multi-factor sign-in, if that is
+     * required: an accepted {@code acr} value, or an accepted {@code amr}
+     * method among those it lists.
+     *
+     * @param token the token
+     * @param mfa   what is accepted
+     * @return the result; success if nothing is required
+     */
+    static OAuth2TokenValidatorResult mfa(Jwt token, ControlSettings.Mfa mfa)
+    {
+        if (mfa == null || !mfa.required())
+        {
+            return OAuth2TokenValidatorResult.success();
+        }
+        Object acr = token.getClaims().get("acr");
+        if (acr instanceof String value && mfa.acrValues().contains(value))
+        {
+            return OAuth2TokenValidatorResult.success();
+        }
+        Object amr = token.getClaims().get("amr");
+        if (amr instanceof Collection<?> methods && methods.stream()
+                .anyMatch(method -> mfa.amrMethods().contains(method)))
+        {
+            return OAuth2TokenValidatorResult.success();
+        }
+        return failure("The token shows no multi-factor sign-in");
     }
 
     /**

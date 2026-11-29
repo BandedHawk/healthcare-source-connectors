@@ -101,7 +101,12 @@ The roles claim is read at the top level only: a nested claim such as Keycloak's
 named. Map groups or roles into a top-level claim instead.
 
 And the provider must, for every sign-in to the operators' client:
-- **require MFA**, through its own policy. The API doesn't read `amr` or `acr` (IDENTITY.md §9);
+- **require MFA**, through its own policy, **and say so in the access token**: an `acr` value, or an `amr` method,
+  that only a multi-factor sign-in gets. Name it in `sdh.control.auth.jwt.mfa.acr` or `.amr`; a token without it
+  is refused, and under the `hipaa` profile a control API that names neither doesn't start (`control-mfa`). Where
+  the provider's access tokens can't carry it, waive `control-mfa` with a reason naming the provider's policy that
+  enforces MFA, and keep that policy with the security official's record. Each provider's way is below;
+  none has been tried against a real tenant (§8);
 - end the session after the customer's idle and absolute limits (automatic logoff);
 - not let a long-lived refresh token stand in for signing in: refresh tokens no longer than the sign-in session.
 
@@ -129,7 +134,10 @@ And the provider must, for every sign-in to the operators' client:
    `http://localhost` for code with PKCE. Under *API permissions*, add `sdh-control-api`'s `control.access`, and
    grant admin consent.
 6. **MFA.** A Conditional Access policy for the operators' groups, with `sdh-control-api` as the target resource,
-   granting access only with MFA (phishing-resistant strength where you can).
+   granting access only with MFA (phishing-resistant strength where you can). **The claim:** Microsoft's answers
+   say `amr` is in version 1 tokens only, not version 2. Either ask for version 1 tokens (step 2's other choice)
+   and set `mfa: { amr: [mfa] }`, or keep version 2 and waive `control-mfa`, naming the Conditional Access policy.
+   Check a real token (§6) for `amr` before relying on it.
 
 Settings: `issuer-uri: https://login.microsoftonline.com/<tenant-id>/v2.0`, `audience: <api-client-id>`,
 `principal-claim: oid`, `roles-claim: roles`. `oid` is the person's object ID in the tenant: unique and never
@@ -149,7 +157,9 @@ reused. The scope a client asks for is `api://sdh-control/control.access`.
 5. **The operators' client.** Applications → Create App Integration → OIDC → *Native application*, with the device
    authorization grant or authorization code with PKCE, assigned to the operators' groups.
 6. **MFA.** An authentication policy on that application requiring two factors (phishing-resistant where you
-   can).
+   can). **The claim:** Okta puts `amr` in the ID token, not a custom authorization server's access token; a token
+   inline hook can copy it into the access token, after which `mfa: { amr: [mfa] }` works. Without the hook, waive
+   `control-mfa`, naming the authentication policy.
 
 Settings: `issuer-uri: https://<org>.okta.com/oauth2/<server-id>`, `audience: sdh-control`, `principal-claim: uid`,
 `roles-claim: groups`. **Not `sub`:** in an Okta access token `sub` is by default the person's login, often an
@@ -168,10 +178,13 @@ e-mail address; `uid` is their Okta user ID, which isn't reused.
 4. **The lifetime.** Realm settings → Tokens → *Access Token Lifespan*: the default five minutes is fine; never
    over an hour. Set the SSO session idle and maximum to the customer's logoff limits.
 5. **MFA.** Require OTP or WebAuthn in the browser and device flows (a required action, or a conditional step in
-   the authentication flow), for the operators' groups at least.
+   the authentication flow), for the operators' groups at least. **The claim:** give the step with the second
+   factor a level of authentication (a *Condition - Level Of Authentication* in the flow), map a name to that level
+   in the realm's *ACR to LoA mapping* (for example `mfa` to `2`), and make the client ask for it by default. The
+   access token's `acr` is then that name after a two-factor sign-in.
 
 Settings: `issuer-uri: https://<keycloak-host>/realms/<realm>`, `audience: sdh-control`, `principal-claim: sub`
-(the user's ID, a UUID), `roles-claim: groups`.
+(the user's ID, a UUID), `roles-claim: groups`, `mfa: { acr: [mfa] }`.
 
 ### 4.4 Amazon Cognito
 
@@ -181,8 +194,12 @@ resource-bound tokens work: define a resource server with the identifier `sdh-co
 client ask for `resource=sdh-control`. Groups arrive in `cognito:groups`. This path is the least certain of the
 four: check that your client tool can send the parameter.
 
+Cognito lists the factors a user completed in the access token's `amr` (such as `pwd`, `otp`, `mfa`), and a user
+federated from another provider gets `fed` instead: require MFA in the user pool, and for federated users at
+their own provider, whose tokens then can't show it (waive `control-mfa` for such a pool, naming the policy).
+
 Settings: `issuer-uri: https://cognito-idp.<region>.amazonaws.com/<user-pool-id>`, `audience: sdh-control`,
-`principal-claim: sub`, `roles-claim: cognito:groups`.
+`principal-claim: sub`, `roles-claim: cognito:groups`, `mfa: { amr: [mfa] }`.
 
 ### 4.5 Other providers
 
@@ -207,6 +224,7 @@ federate it through one that issues them. Where the pods can't reach the discove
            audience: sdh-control                 # exactly what the tokens' aud holds
            principal-claim: oid                  # §4: oid, uid or sub
            roles-claim: roles                    # §4: roles, groups or cognito:groups
+           mfa: { amr: [mfa] }                   # §4: what shows an MFA sign-in, acr or amr
        permissions:                              # the approved mapping; nothing is granted unless listed
          "[pipeline.view]": [sdh-viewers, sdh-operators]
          "[pipeline.operate]": [sdh-operators]
@@ -294,6 +312,10 @@ so read the token (§6.2) first.
 
 - **No real identity provider has been connected.** The harness uses its own test issuer; §4's steps are from the
   providers' documentation, untested here.
+- **MFA in the access token depends on the provider** (since 2026-11-28, `control-mfa`). Keycloak (`acr`) and
+  Cognito (`amr`) put it there; by Microsoft's and Okta's own forums, Entra ID's version 2 tokens and Okta's
+  custom authorization servers don't, without the steps in §4.1 and §4.2. A check of Entra ID's authentication
+  context (`acrs`, a list) would let version 2 tokens pass; recorded in KNOWN-GAPS.md §5.
 - **Entra ID's default token lifetime is over the API's limit.** Without a token lifetime policy, most Entra ID
   tokens are refused, and tenants using sign-in frequency can't set one. A `max-lifetime` above an hour would need
   a waiver of `control-token-lifetime`; a better fix is to check the time left (`exp`) instead of `exp − iat`, or
@@ -316,4 +338,6 @@ so read the token (§6.2) first.
 | The harness's issuer | `control-harness` `TestIssuer` |
 | Entra ID: 60–90 minute default, token lifetime policies and their limits | [Microsoft: access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens); [Microsoft: configurable token lifetimes](https://learn.microsoft.com/en-us/entra/identity-platform/configurable-token-lifetimes) |
 | Okta: custom authorization servers, `uid` and `sub`, the groups claim | [Okta: authorization servers](https://developer.okta.com/docs/concepts/auth-servers/); [Okta: claims and scopes](https://developer.okta.com/docs/concepts/oauth-claims/); [Okta: groups claim on a custom authorization server](https://developer.okta.com/docs/guides/customize-tokens-groups-claim/add-groups-claim-custom-as/) |
+| MFA claims: Entra ID's `amr` in version 1 tokens only; Okta's `amr` in ID tokens, an inline hook for access tokens; Cognito's `amr` and `fed` | [Microsoft Q&A: amr in v2.0 tokens](https://learn.microsoft.com/en-us/answers/questions/953276/is-there-an-option-to-add-an-optional-oidc-claim-a); [Microsoft: access token claims](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference); [Okta forum: amr in an access token](https://devforum.okta.com/t/how-to-add-session-amr-to-access-token-custom-claim/21972); [AWS: Cognito step-up authentication](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-step-up-authentication.html) |
+| Keycloak: `acr` from a level of authentication | [Keycloak forum: checking the ACR level](https://forum.keycloak.org/t/how-to-check-acr-level-to-decide-when-step-up-authentication-is-needed/23346) |
 | Cognito: `client_id` and no `aud` unless resource-bound | [AWS: the access token](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html); [AWS: verifying JWTs](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html) |

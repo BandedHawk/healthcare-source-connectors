@@ -12,6 +12,7 @@ sdh:
         issuer-uri: "https://sdh-test-issuer.invalid"
         jwk-set-uri: "http://jwks.${K8S_NS}.svc:8080/jwks.json"
         audience: sdh-control
+        mfa: { amr: [mfa] }               # the issuer's tokens list it (TestIssuer.MFA)
     permissions:
       "[pipeline.view]": [pipeline.view]
       "[pipeline.operate]": [pipeline.operate]

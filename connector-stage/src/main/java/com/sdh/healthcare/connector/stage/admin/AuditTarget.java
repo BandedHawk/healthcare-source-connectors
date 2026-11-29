@@ -11,10 +11,13 @@ import com.sdh.healthcare.connector.core.audit.AuditTrail;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.stage.ControlState;
+import java.security.interfaces.ECPublicKey;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -151,23 +154,35 @@ public final class AuditTarget implements AutoCloseable
     }
 
     /**
-     * The stage key that seals the chains, read without the KEKs or the
-     * private key.
+     * The stage keys that seal the chains, read without the KEKs or the
+     * private key: the current one, then those it replaced
+     * ({@code sdh.crypto.keys.signing.retired}, KEYS.md §5), whose seals
+     * older chains carry.
      *
-     * @return it; empty if a local key's public half isn't configured, or
-     *         no key settings were given
-     * @throws Exception if it can't be read
+     * @return them; empty if the current key's public half isn't known (a
+     *         local key's isn't configured), or no key settings were given,
+     *         so the seals go unchecked rather than all seeming changed
+     * @throws Exception if one can't be read, or a retired key isn't the
+     *                   one pinned
      */
-    public Optional<AuditTrail.SealKey> sealKey() throws Exception
+    public List<AuditTrail.SealKey> sealKeys() throws Exception
     {
         if (crypto == null)
         {
-            return Optional.empty();
+            return List.of();
         }
-        return KeyMaterial.signingPublicKey(crypto,
-                KeyMaterial.Providers.DEFAULT)
-                .map(key -> new AuditTrail.SealKey(
-                        crypto.keys().signing().kid(), key));
+        Optional<ECPublicKey> current = KeyMaterial.signingPublicKey(crypto,
+                KeyMaterial.Providers.DEFAULT);
+        if (current.isEmpty())
+        {
+            return List.of();
+        }
+        List<AuditTrail.SealKey> keys = new ArrayList<>();
+        keys.add(new AuditTrail.SealKey(crypto.keys().signing().kid(),
+                current.get()));
+        KeyMaterial.retiredSigningKeys(crypto).forEach((kid, key) ->
+                keys.add(new AuditTrail.SealKey(kid, key)));
+        return keys;
     }
 
     /**

@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.core.telemetry;
 
 import java.time.Instant;
 import java.util.SortedMap;
+import java.util.UUID;
 
 /**
  * Where audit events are kept durably (HIPAA.md §3.1, audit controls), as
@@ -46,6 +47,32 @@ public interface AuditJournal
      * @param event the event
      */
     void append(Event event);
+
+    /**
+     * Where a journal placed an event: its chain and number, which the
+     * event's exported copy carries, so a SIEM can find a gap in what it
+     * received (AUDIT-EVENTS.md §1).
+     *
+     * @param chainId the chain
+     * @param seq     the event's number in it, from 1
+     */
+    record Position(UUID chainId, long seq)
+    {
+    }
+
+    /**
+     * Appends an event, as {@link #append}, and says where it was placed.
+     * By default, for a journal that doesn't number its events, says
+     * nothing.
+     *
+     * @param event the event
+     * @return where it was placed; null if the journal doesn't say
+     */
+    default Position place(Event event)
+    {
+        append(event);
+        return null;
+    }
 
     /**
      * Writes what has been appended, waiting a short while at most: before

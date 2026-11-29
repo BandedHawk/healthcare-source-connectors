@@ -98,14 +98,10 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | Gap | Change owed | Found in |
 |---|---|---|
 | The control Deployments aren't checked for version | refuse a control pod whose release isn't its workers' | UPGRADES.md §7 |
-| No check that a token came from an MFA sign-in | a setting naming the required `acr` values or `amr` methods, enforced under the profile | IDENTITY.md §9 |
+| `control-mfa` needs an `acr` or `amr` claim in the control API's access tokens, which Entra ID's v2.0 tokens and Okta's custom authorization servers don't carry by default (IDENTITY-PROVIDER.md §8) | a provider-specific way to show MFA (Entra ID's authentication context `acrs`, Okta's token inline hook), or the waiver, recorded, where MFA is enforced at the provider | IDENTITY.md §9 |
 | A pipeline's stages share one database role | a role per stage, with rights on its own tables only | IDENTITY.md §9 |
-| The CLI applies no permissions | permissions in the CLI, or the CLI refused under the profile except for break-glass | IDENTITY.md §9 |
 | `kafka-acls.sh` grants nothing to gold readers | a `reads` entry for a reader | IDENTITY.md §9 |
-| `audit-verify` checks seals against the current signing key only | earlier keys accepted by `kid` | KEYS.md §8 |
 | A stage's signing key or inbox key can be replaced only by draining | a second key accepted for the length of a replacement | KEYS.md §8 |
-| The OTLP export carries no chain ID or sequence number | `sdh.chain_id` and the entry's sequence on each exported record | AUDIT-EVENTS.md §9 |
-| Events before the journal opens are capped at 1,000 | wait, as the open journal does | AUDIT-EVENTS.md §9 |
 | `Location` and `resultAt` ignore the ingress's prefix | a public base path setting, or `X-Forwarded-Prefix` | CONTROL-API-DEPLOYMENT.md §9 |
 | Client certificates aren't checked for revocation | CRL or OCSP | CONTROL-API-DEPLOYMENT.md §9 |
 | The kits' Deployments mount a service account token | `automountServiceAccountToken: false`, tried with Pod Identity | HARDENING.md §6 |
@@ -120,7 +116,6 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | Registry retention deletes rows a batch at a time, competing with the load | registry tables partitioned by time, a partition dropped at a time, if a soak shows the deletes cost | DEPLOYMENT.md, "Postgres under load" |
 | A stage doesn't check that its memory can't be swapped to disk | a compliance check under the profile (`memory-swap`): refuse to start where the container may swap (cgroup v2 `memory.swap.max` not 0) or the host has swap on (`/proc/swaps`), with a waiver for encrypted swap | HARDENING.md §3 |
 | The listeners (push, control, probes) bind every interface, with no setting to choose an address | a bind-address setting for each, for hosts with more than one network | NETWORK.md §2, §9 |
-| A configuration change outside the version isn't recorded, and a landing intake's change (a directory to SFTP, say) not at all | at each start, audit a keyed digest of the settings outside the version and of the intake's identity (type, host or bucket, path, access mode, how it authenticates; never the values); `intake.changed`, for review, when it differs from the last start; perhaps refuse a type change under the same name until an operator accepts it | UPGRADES.md §3.5, §7 |
 | A WSTL set isn't signed, and the pin (`sdh.transform.wstl-digest`) isn't required | a signed set (a signed OCI artifact, verified by an init container or at start), and a compliance check requiring the pin under the profile; also the way for a set too large for a ConfigMap (1 MiB) | UPGRADES.md §3.4, §7 |
 | Buyers and implementation teams have no way to build their own WSTL set (for a proprietary CSV, a delimited or XML format, or any custom mapping): sets are packaged only by the vendor's mapping build | an authoring kit shipped with the transform stage: a template set (`main.wstl`, `wstl-set.json`), the packaging and `set-digest` as a tool that runs without the vendor's build, a local runner that maps sample records and checks determinism, and a guide: the JSON each convert mapping makes (`csv-row/1` and the others) as a set's input, writing and testing a mapping, packaging, pinning and deploying it (UPGRADES.md §3.4) | UPGRADES.md §3.4, §7 |
 | The control API refuses a token issued for more than an hour, and Entra ID issues them for 60 to 90 minutes by default | check the time left (`exp`), or allow for the provider's variation, so a provider's default works without a token lifetime policy | IDENTITY-PROVIDER.md §8 |
@@ -143,7 +138,7 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 
 | Test | Where it can run | Found in |
 |---|---|---|
-| No identity provider has been connected to the control API; only the harness's test issuer | the sandbox or a test pipeline, with trial tenants of Entra ID, Okta and Keycloak (IDENTITY-PROVIDER.md §4 to §6) | IDENTITY-PROVIDER.md §8 |
+| No identity provider has been connected to the control API; only the harness's test issuer | the sandbox or a test pipeline, with trial tenants of Entra ID, Okta and Keycloak (IDENTITY-PROVIDER.md §4 to §6), with the `acr` and `amr` each puts in an access token after an MFA sign-in | IDENTITY-PROVIDER.md §8 |
 | Only Prometheus's OTLP receiver and Grafana LGTM have received the telemetry; a collector with a private CA is untried | the sandbox, with each back end's trial (OBSERVABILITY.md §5) and an `https://` collector | OBSERVABILITY.md §9 |
 | Formats beyond C-CDA and CSV at the pipeline level: X12, EDIFACT, delimited, XML, FHIR, Parquet; X12 at a payer's size, with history since 2016 | locally or the sandbox; size on AWS | D10 §4; DEPLOYMENT.md, "Formats" |
 | The release before run against tables a newer release made | locally | UPGRADES.md §7 |

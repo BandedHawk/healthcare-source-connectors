@@ -59,6 +59,7 @@ import com.sdh.healthcare.connector.landing.web.PushController;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.InboundDirectoryClaim;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
+import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
@@ -394,12 +395,16 @@ public final class LandingRuntime implements AutoCloseable
             committer.establish(items);
             committer.establish(ledgerTable);
             String kek = properties.crypto().keys().landedItemsKek();
+            String controlSchema = AuditTables.besideLeaseTable(
+                    properties.lease().jdbc().table()).schema();
             ControlState control = new ControlState(dataSource,
-                    AuditTables.besideLeaseTable(properties.lease().jdbc()
-                            .table()).schema(),
-                    "landing/" + properties.connectorId());
+                    controlSchema, "landing/" + properties.connectorId());
             // An erased intake's node never starts again (§11).
             control.refuseIfErased();
+            // What changed in its settings, its intake's among them, since
+            // the last start (UPGRADES.md §3.5).
+            SettingsLedger.record(dataSource, controlSchema,
+                    control.scope());
             // The KEK each new batch is wrapped with, as rotated
             // (CONTROL-API-DESIGN.md §11), read before the first batch.
             kekWatch = KekWatch.of(control, kek, keys.wrap());

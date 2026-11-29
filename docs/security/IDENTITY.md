@@ -98,7 +98,11 @@ reason class, or the operation's event with `decision=denied`).
 **The identity provider's part,** which the product can't check:
 
 - **MFA.** Require it for every sign-in to the API's client (a conditional access or authentication policy on its
-  audience). The product doesn't read the token's `amr` or `acr` claims (§9).
+  audience), and have the access token show it: an `acr` value or `amr` method that only such a sign-in gets,
+  named in `sdh.control.auth.jwt.mfa.acr` or `.amr`. A token without it is refused, and under the `hipaa` profile
+  a control API taking tokens that names neither doesn't start (`control-mfa`). Some providers' access tokens
+  can't show it without extra steps (IDENTITY-PROVIDER.md §4): there, waive `control-mfa` with a reason naming the
+  provider's policy.
 - **Unique users.** One account per person; no shared accounts. The principal claim must be unique and never
   reused: `sub`, or an immutable ID; not an e-mail address that may be given to someone else later.
 - **Automatic logoff.** The provider's session lifetime, and access tokens of at most an hour, which the API
@@ -115,8 +119,12 @@ API server's audit of `pods/exec` (HIPAA-OPERATIONS.md §2.4).
 - Send the API server's audit log to the SIEM; the analyst checks `admin.*` events against it.
 - Under the `hipaa` profile the CLI refuses the operations that need four eyes (`cli-four-eyes`), since it can't
   prove two people. Recovery needs none of them.
-- The CLI applies no permissions: whoever may `exec` into a stage's pod may run any of its commands. Grant `exec`
-  as you would every permission of that stage.
+- The CLI applies no permissions of its own, so under the `hipaa` profile it runs, as it is, only the commands
+  that view a stage's state: those needing `pipeline.view` alone and reading no PHI (`status`, `version`,
+  `health`, `settings`, `compliance`, and the like). Any other needs `--break-glass "<reason>"` (letters, digits,
+  spaces and `. , : _ # / -`), which is audited as `admin.break_glass` before the command's own event, for
+  review against the incident and the `pods/exec` audit. Whoever may `exec` into a stage's pod can still declare
+  one, so grant `exec` as you would every permission of that stage.
 
 ### 3.3 Outside the product
 
@@ -244,14 +252,14 @@ On the day a person leaves or changes role:
 
 ## 9. Findings
 
-- **The product doesn't check that a token came from an MFA sign-in.** It checks the token's signature, issuer,
-  audience, lifetime and roles, but not `amr` or `acr`. MFA rests on the identity provider's policy (§3.1). A
-  setting naming required `acr` values or `amr` methods would let the profile refuse a stage whose tokens can't
-  prove it.
+- **Fixed 2026-11-28** (DESIGN.md revision (fp)): the API didn't check that a token came from an MFA sign-in. It
+  now checks `sdh.control.auth.jwt.mfa`, and the profile requires it (`control-mfa`, §3.1). Entra ID's version 2
+  tokens and Okta's custom authorization servers need extra steps to carry it (IDENTITY-PROVIDER.md §8).
 - **Within a pipeline, the stages share the database's catalog role** (§2.3), so one stage's identity can change
   another's registry and audit journal. The journal shows the change but doesn't prevent it.
-- **The CLI applies no permissions** (§3.2): anyone who may `exec` into a stage's pod may run every command, four-eyes
-  ones aside under the profile.
+- **The CLI checks no permissions** (§3.2). Since 2026-11-28 (revision (fp)), under the profile, it runs only what
+  views a stage's state unless a break-glass is declared and audited; but anyone who may `exec` can declare one.
+  Permissions in the CLI would need an identity it could check, which `exec` doesn't give.
 - **`kafka-acls.sh` grants nothing to gold readers.** A reader needs `Read` and `Describe` on `<p>.fhir` and `Read`
   on its own consumer group, which the broker team adds as the script's `reads` does for a stage.
 - **HIPAA-OPERATIONS.md §2.4 predates the control API:** it says the product doesn't authenticate operators, which
@@ -264,7 +272,8 @@ On the day a person leaves or changes role:
 | Control API authentication and settings | `connector-stage` `ControlSettings`, `ControlConfiguration`; CONTROL-API-DESIGN.md §2 |
 | Each operation's permissions and four eyes | each command's `permission()`, `permissions(request)` and `approval(request)` (`connector-stage` `admin/`, `control/OperatorKeyCommands`; `file-connector` `RestoreCommand`, `ReleaseCommand`; `landing-connector` `ResubmitCommand`); `Permission` |
 | Approval and sealing rules | `ControlService`; CONTROL-API-DESIGN.md §6, §7 |
-| Token lifetime, CLI four eyes | `ComplianceCheck` (`control-token-lifetime`, `cli-four-eyes`) |
+| Token lifetime, MFA, CLI four eyes | `ComplianceCheck` (`control-token-lifetime`, `control-mfa`, `cli-four-eyes`); `ControlConfiguration.mfa` |
+| The restricted CLI and its break-glass | `connector-stage` `AdminCli` (`viewsOnly`, `--break-glass`); `ComplianceRules.cliRestricted` |
 | Push authentication | DESIGN.md §5.3.15 |
 | Database roles | `deploy/reference/postgres.sql` |
 | Broker rights | `deploy/reference/kafka-acls.sh`; DEPLOYMENT.md, "Broker rights" |

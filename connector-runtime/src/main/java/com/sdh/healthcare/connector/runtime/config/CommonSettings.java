@@ -300,10 +300,25 @@ public final class CommonSettings
      *                   STAGES.md §15.8.4); null if it doesn't. A KMS
      *                   gives its own.
      * @param sha256     the public half's pinned fingerprint, in hex
+     * @param retired    the public halves of the signing keys this one
+     *                   replaced, each pinned, so that {@code audit-verify}
+     *                   still checks the seals they made (KEYS.md §5); null
+     *                   or empty for none
      */
     public record Signing(@DefaultValue("connector") String kid, Path pem,
-            String passphrase, String keyRef, Path publicPem, String sha256)
+            String passphrase, String keyRef, Path publicPem, String sha256,
+            List<Recipient> retired)
     {
+
+        /**
+         * The retired signing keys, none if not set.
+         *
+         * @return them
+         */
+        public List<Recipient> retiredKeys()
+        {
+            return retired == null ? List.of() : List.copyOf(retired);
+        }
     }
 
     /**

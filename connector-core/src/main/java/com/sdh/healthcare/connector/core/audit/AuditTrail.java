@@ -68,7 +68,8 @@ public final class AuditTrail
     }
 
     /**
-     * The stage key that seals the chains.
+     * A stage key that seals the chains: the current one, or one it
+     * replaced.
      *
      * @param kid its ID
      * @param key its public half
@@ -248,6 +249,32 @@ public final class AuditTrail
     public Verification verify(Instant from, Instant to, SealKey key,
             Instant now, Duration staleAfter) throws SQLException
     {
+        return verify(from, to, key == null ? List.of() : List.of(key), now,
+                staleAfter);
+    }
+
+    /**
+     * Checks the chains with events in a span of time, each from its start,
+     * checking each seal with the key its {@code kid} names: the stage's
+     * current key, or one it replaced (KEYS.md §5). A seal naming none of
+     * them is {@link Kind#SEAL_INVALID}.
+     *
+     * @param from       the start of the span; null for the beginning
+     * @param to         its end, exclusive; null for now
+     * @param keys       the stage keys that sealed the chains, current and
+     *                   retired; empty to leave the seals unchecked
+     * @param now        the time now
+     * @param staleAfter how long an unclosed chain may go unwritten before
+     *                   it counts as ended abruptly
+     * @return what was found
+     * @throws SQLException if the journal can't be read
+     */
+    public Verification verify(Instant from, Instant to,
+            List<SealKey> keys, Instant now, Duration staleAfter)
+            throws SQLException
+    {
+        Map<String, SealKey> byKid = new HashMap<>();
+        keys.forEach(each -> byKid.put(each.kid(), each));
         List<ChainReport> reports = new ArrayList<>();
         try (Connection connection = dataSource.getConnection())
         {
@@ -257,7 +284,7 @@ public final class AuditTrail
                 snapshot(connection);
                 for (ChainRow chain : chains(connection, from, to))
                 {
-                    reports.add(verify(connection, chain, key, now,
+                    reports.add(verify(connection, chain, byKid, now,
                             staleAfter));
                 }
             }
@@ -471,14 +498,15 @@ public final class AuditTrail
      *
      * @param connection the connection, in a transaction
      * @param chain      the chain's row
-     * @param key        the stage key; null to leave seals unchecked
+     * @param keys       the stage keys, by ID; empty to leave seals
+     *                   unchecked
      * @param now        the time now
      * @param staleAfter how long an unclosed chain may go unwritten
      * @return what was found
      * @throws SQLException if it can't be read
      */
     private ChainReport verify(Connection connection, ChainRow chain,
-            SealKey key, Instant now, Duration staleAfter)
+            Map<String, SealKey> keys, Instant now, Duration staleAfter)
             throws SQLException
     {
         Map<Long, String> seals = seals(connection, chain.chainId());
@@ -491,7 +519,7 @@ public final class AuditTrail
         long expected = 1;
         long entries = 0;
         long lastSeq = 0;
-        long sealedUpTo = key == null ? -1 : 0;
+        long sealedUpTo = keys.isEmpty() ? -1 : 0;
         try (PreparedStatement statement = connection.prepareStatement(query))
         {
             statement.setQueryTimeout(timeout);
@@ -517,10 +545,14 @@ public final class AuditTrail
                         problems.add(new Problem(Kind.BROKEN, seq, 1));
                     }
                     String seal = seals.remove(seq);
-                    if (seal != null && key != null)
+                    if (seal != null && !keys.isEmpty())
                     {
-                        switch (AuditSeal.verify(seal, key.kid(), key.key(),
-                                chain.chainId(), seq, entry.hash()))
+                        String kid = AuditSeal.kid(seal);
+                        SealKey key = kid == null ? null : keys.get(kid);
+                        switch (key == null ? AuditSeal.Check.INVALID
+                                : AuditSeal.verify(seal, key.kid(),
+                                        key.key(), chain.chainId(), seq,
+                                        entry.hash()))
                         {
                             case VALID -> sealedUpTo = seq;
                             case MISMATCH -> problems.add(

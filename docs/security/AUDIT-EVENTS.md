@@ -43,9 +43,15 @@ setting's value (DESIGN.md §7.5). The two free-text fields an operator types, `
 `sdh.ticket`, are limited to 200 characters from letters, digits, spaces and `. , : _ # / -`; operators must not
 put PHI in them (HIPAA-OPERATIONS.md §1, "Reasons and tickets"; [DATA-FLOWS.md](DATA-FLOWS.md) §3).
 
-**Before the journal opens.** Events from a process's first moments (the compliance check, `connector.started`)
-are held in memory, up to 1,000, and written to the journal once it opens. If more come first, the oldest are
-dropped from the journal only; the export and console log still have them (§9).
+**Before the journal opens.** Events from a process's first moments (the compliance check) are held in memory and
+written to the journal once it opens, every one of them: none is dropped. A process opens its journal before any
+work starts, so only a handful come first; past 10,000 the process warns, once, in its log, that it may have
+forgotten to install one (`Telemetry.EARLY_WARNING`).
+
+**Where the journal placed it.** Each exported copy of an event carries `sdh.chain_id` and `sdh.audit_seq`: the
+chain and number the journal gave it, as `audit-export`'s `chain` and `seq`. A gap in one chain's numbers at the
+SIEM is an event the export lost, to be found in the journal (HIPAA-OPERATIONS.md §3.2). Events held before the
+journal opened are exported without them.
 
 ## 2. Fields
 
@@ -58,9 +64,11 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.approved_by` | the second principal who approved a four-eyes operation | a principal |
 | `sdh.auth` | how the operator's name was proved | `jwt`, `mtls` (control API), `cli` |
 | `sdh.attempts` | how many times workers have claimed a record | a number |
+| `sdh.audit_seq` | an event's number in its journal chain, on its exported copy (§1) | from 1 |
 | `sdh.broker_message_id` | where a received message is on the broker | such as `topic/partition/offset`; never its content |
 | `sdh.bytes` | a size | bytes |
 | `sdh.cause` | why an object was made again | `reprocess`, `correction` |
+| `sdh.chain_id` | the journal chain an event is in, on its exported copy (§1) | a UUID |
 | `sdh.check` | a compliance check | a check ID ([CONFIGURATION.md](CONFIGURATION.md) §1) |
 | `sdh.claims` | records or items a stage's pods hold claims on | a number |
 | `sdh.control_scope` | what a pause, key or removal applies to | a stage's deployment, `<stage>/<connector ID>` |
@@ -68,7 +76,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.correction` | an operator's correction's number for its failure | a number |
 | `sdh.count` | how many of something | a number |
 | `sdh.declined_count` | an item's failures declined by an operator | a number |
-| `sdh.decision` | whether an operator's call was let through | `allowed`, `approved`, `denied`, `unauthenticated`, `needs-approval`, or a refusal code (§6.3) |
+| `sdh.decision` | whether an operator's call was let through | `allowed`, `approved`, `denied`, `unauthenticated`, `needs-approval`, `needs-break-glass`, `break-glass`, or a refusal code (§6.3) |
 | `sdh.epoch` | the lease epoch, which rises each time an instance takes the lease | a number |
 | `sdh.error_code` | what went wrong | an `ErrorCode` name (DESIGN.md §6.4) |
 | `sdh.failed_count` | an item's records that failed, stored as they were | a number |
@@ -90,7 +98,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.open_count` | an item's failures still open | a number |
 | `sdh.operation_id` | a long operation's ID in the control API's record | a UUID |
 | `sdh.operator` | who ran an operator command, or submitted a correction | an account name or principal |
-| `sdh.outcome` | what came of an operation or an object reprocessed | per event: `stored`, `failed`, `plaintext`, `sealed`, `intact`, `list`, `find`, `awaiting-approval` |
+| `sdh.outcome` | what came of an operation or an object reprocessed | per event: `stored`, `failed`, `plaintext`, `sealed`, `intact`, `list`, `find`, `awaiting-approval`; for settings, `first`, `same`, `changed`, `added`, `removed` |
 | `sdh.parts` | sealed parts a control API answer sent | a number |
 | `sdh.paused` | whether a stage is paused | `true`, `false` |
 | `sdh.permission` | the permission a control API call needed | such as `pipeline.view`, `phi.break-glass` |
@@ -114,6 +122,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.selector` | what a reprocess run chose by | `item`, `record`, `made_by` |
 | `sdh.seq` | a record's number in its item | from 0 |
 | `sdh.setting` | a setting or JVM option, by name | such as `sdh.crypto.wrap-provider`; never its value |
+| `sdh.settings_digest` | a process's settings at its start, the values `GET /settings` hides left out | SHA-256, hex; the same at two starts means the same settings |
 | `sdh.sighting` | which sighting of its source an item was, as the ledger keys it | hex: a hash of the reference hash, size and version. Two items from one source with different ones came from different versions |
 | `sdh.snapshot_id` | an Iceberg snapshot of a table an intake reads | a number |
 | `sdh.source_ref` | where an item came from, as its keyed hash, which the landing tables hold too | hex; two items with the same one came from the same path, key or message ID. Never the reference itself |
@@ -129,7 +138,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.waiver_reason` | why a compliance check was waived, as configured | text about the deployment |
 
 `Attr` has keys that only metrics, traces and logs use, never audit events: `sdh.archive`,
-`sdh.causes`, `sdh.chain_id`, `sdh.phase`, `sdh.sql_state`, `sdh.thrown_at`, `sdh.thrown_from`.
+`sdh.causes`, `sdh.phase`, `sdh.sql_state`, `sdh.thrown_at`, `sdh.thrown_from`.
 
 ## 3. Reading this catalogue
 
@@ -149,6 +158,8 @@ HIPAA-OPERATIONS.md §3.1 asks the analyst to look at each day, or one that shou
 | `compliance.waived` | W | all | `profile`, `check`, `setting`, `waiver_reason` | a check was waived, at every start, for each waiver. **Review:** each must match the security official's record |
 | `compliance.off` | W | all | `profile` | the process started with no compliance profile (`none`). **Review:** never for real PHI |
 | `compliance.refused` | E | all | `profile`, `check`, `setting` | a check failed and the process refused to start; also when a table's bucket has no versioning (`StoreVersioningGuard`). **Review** |
+| `settings.checked` | I | landing, split, convert, transform | `settings_digest`, `count`, `outcome` (`first`, `same`, `changed`) | at each start: a digest of the process's settings, the values `GET /settings` hides left out, compared with the last start's ([UPGRADES.md](UPGRADES.md) §3.5) |
+| `settings.changed` | W | landing, split, convert, transform | `setting`, `outcome` (`added`, `changed`, `removed`) | a setting differs from the last start's, by name, never its value. **Review:** each against its change ticket |
 
 ### 4.2 Leases
 
@@ -281,6 +292,7 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 
 | Event | Sev | Fields | Meaning |
 |---|---|---|---|
+| `intake.changed` | W | `count` | at a start, `count` of the intake's settings (`sdh.landing.`) differ from the last start's: its type, host, bucket, path or access, say; each is a `settings.changed` too. **Review:** against the change ticket and the risk assessment of the new source (UPGRADES.md §3.5) |
 | `intake.reachable` | I | `intake` | an intake that was unreachable can be reached again |
 | `intake.unreachable` | E | `intake`, `error_code`, `reason` | an intake's source can't be reached. **Review** if it lasts: items aren't being taken |
 | `intake.not_writable` | E | `intake`, `error_code` | a `read-write` intake can't change its source (delete, move or rename after landing), so it doesn't start |
@@ -362,6 +374,8 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `admin.<command>` | I | `operator`, `result` (`ok`), and the command's fields | the command ran and succeeded |
 | `admin.<command>` | W | `operator`, `result` (`failed`), `reason` (an exception's class), and the fields gathered so far | the command failed |
 | `admin.<command>` | W | `operator`, `decision` (`needs-approval`), `result` (`refused`) | a four-eyes command was refused, as the CLI can't prove two people (HIPAA-OPERATIONS.md §3.3) unless `cli-four-eyes` is waived |
+| `admin.<command>` | W | `operator`, `decision` (`needs-break-glass`), `result` (`refused`) | under the `hipaa` profile, a command that does more than view the stage's state was refused without `--break-glass` ([IDENTITY.md](IDENTITY.md) §3.2) |
+| `admin.break_glass` | W | `operator`, `decision` (`break-glass`), `action_reason` | an operator declared a break-glass to run such a command through the CLI; its `admin.<command>` event follows, with the same decision and reason. **Review:** each one, against its incident and the `pods/exec` audit |
 
 `sdh.operator` is the name given to the CLI, which is self-asserted: match each `admin.*` event to the Kubernetes
 audit of `pods/exec` by time and pod (HIPAA-OPERATIONS.md §2.4, §3.1). **Review:** every `admin.*` event.
@@ -416,16 +430,8 @@ Without the transformer's checkout beside it, the test can't see the transform s
 
 ## 9. Findings
 
-- **The OTLP export carries no chain ID.** HIPAA-OPERATIONS.md §3.2 said to compare the chains `audit-verify`
-  lists with the SIEM's copy by `sdh.chain_id`, "which every exported event carries". The OTLP records carry no
-  chain ID or sequence number; only `audit-export`'s lines do (`chain`, `seq`). Until the OTLP records carry them,
-  compare chains with the SIEM's copy of `audit-export`, which §3.2 now says. Product change owed: add
-  `sdh.chain_id` and the entry's sequence number to each exported record.
-- **Events before the journal opens can be dropped from it.** HIPAA-OPERATIONS.md §2.2 says no event is ever
-  dropped. Once the journal is open that holds: the stage waits rather than lose one. Before it opens, the events
-  held in memory are capped at 1,000 (`Telemetry.EARLY_EVENTS`), the oldest dropped from the journal beyond that,
-  though not from the export or console log. A process emits a handful at startup, so this isn't expected to
-  happen; a fix would be to wait, as the open journal does.
+- **Fixed 2026-11-28** (DESIGN.md revision (fp)): the OTLP export now carries `sdh.chain_id` and `sdh.audit_seq`
+  (§1), and no event held before the journal opens is dropped from it (the cap of 1,000 is gone).
 - **Some operator fields are free text** (`sdh.action_reason`, `sdh.ticket`): see §1 and DATA-FLOWS.md §3.
 
 ## Sources

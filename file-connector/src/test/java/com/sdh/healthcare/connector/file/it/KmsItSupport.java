@@ -72,7 +72,7 @@ final class KmsItSupport
                 new CommonSettings.Keystore(null, null),
                 new CommonSettings.Keys(recordsKek, landedKek,
                         new CommonSettings.Signing("connector-kms", null,
-                                null, signingKeyRef, null, null),
+                                null, signingKeyRef, null, null, null),
                         new CommonSettings.Recipient("downstream-2026",
                                 keys.recipientPem, KeyMaterial.fingerprint(
                                         keys.recipient.getPublic())),

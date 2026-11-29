@@ -111,6 +111,25 @@ public final class AuditSeal implements JdbcAuditJournal.Sealer
     }
 
     /**
+     * The ID of the key a seal names, read without checking it: to choose
+     * which of a stage's keys, current or retired, to check it with.
+     *
+     * @param compact the seal
+     * @return the key's ID; null if the seal can't be read or names none
+     */
+    public static String kid(String compact)
+    {
+        try
+        {
+            return JWSObject.parse(compact).getHeader().getKeyID();
+        }
+        catch (ParseException | RuntimeException malformed)
+        {
+            return null;
+        }
+    }
+
+    /**
      * Checks a seal against the entry it should vouch for.
      *
      * @param compact  the seal

@@ -62,6 +62,15 @@ public final class ComplianceRules
     static final String CONTROL_TOKEN_LIFETIME =
             "sdh.control.auth.jwt.max-lifetime";
 
+    /** How the control API authenticates: {@code jwt} if unset. */
+    static final String CONTROL_AUTH_MODE = "sdh.control.auth.mode";
+
+    /** The {@code acr} values that show a multi-factor sign-in. */
+    static final String CONTROL_MFA_ACR = "sdh.control.auth.jwt.mfa.acr";
+
+    /** The {@code amr} methods that show a multi-factor sign-in. */
+    static final String CONTROL_MFA_AMR = "sdh.control.auth.jwt.mfa.amr";
+
     /** The longest the profile lets a control API's token be issued for. */
     static final Duration CONTROL_TOKEN_LIMIT = Duration.ofHours(1);
 
@@ -80,7 +89,8 @@ public final class ComplianceRules
     {
         List<String> names = new ArrayList<>(List.of(PROFILE, OTLP_ENDPOINT,
                 JOURNAL_ENABLED, KAFKA_COMPONENT_PROTOCOL, RABBIT_SSL,
-                CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME));
+                CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME,
+                CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -256,6 +266,23 @@ public final class ComplianceRules
     }
 
     /**
+     * Whether the CLI is restricted (IDENTITY.md §3.2): under any profile
+     * but {@code none}, it applies no permissions of its own, so it runs
+     * only what views a stage's state unless an operator declares a
+     * break-glass, which is audited for review.
+     *
+     * @param setting a setting's value by its canonical name; null if
+     *                unset
+     * @return true if it is
+     * @throws IllegalArgumentException if the profile is unknown
+     */
+    public static boolean cliRestricted(Function<String, String> setting)
+    {
+        return ComplianceProfile.parse(setting.apply(PROFILE))
+                != ComplianceProfile.NONE;
+    }
+
+    /**
      * Whether the CLI may run an operation that needs a second person's
      * approval (CONTROL-API-DESIGN.md §3): only with the profile off, or
      * with {@link ComplianceCheck#CLI_FOUR_EYES} waived with a reason.
@@ -357,9 +384,11 @@ public final class ComplianceRules
 
     /**
      * The control API's own findings (CONTROL-API-DESIGN.md §12): TLS off,
-     * or tokens accepted for longer than an hour. A lifetime that can't be
-     * read is a finding, since the API wouldn't start with it either.
-     * Authentication isn't a check: the API never starts without it.
+     * tokens accepted for longer than an hour, or tokens accepted without
+     * a multi-factor sign-in. A lifetime that can't be read is a finding,
+     * since the API wouldn't start with it either. Authentication isn't a
+     * check: the API never starts without it. Client certificates need no
+     * MFA setting: the certificate's key is a factor of its own.
      *
      * @param settings the settings
      * @param findings where findings are added
@@ -392,6 +421,31 @@ public final class ComplianceRules
                         CONTROL_TOKEN_LIFETIME));
             }
         }
+        boolean tokens = settings.getOrDefault(CONTROL_AUTH_MODE, "jwt")
+                .strip().equalsIgnoreCase("jwt");
+        if (tokens && !listed(settings, CONTROL_MFA_ACR)
+                && !listed(settings, CONTROL_MFA_AMR))
+        {
+            findings.add(new Finding(ComplianceCheck.CONTROL_MFA,
+                    "sdh.control.auth.jwt.mfa"));
+        }
+    }
+
+    /**
+     * Whether a list setting has a value: given whole ({@code a,b}) or by
+     * index ({@code name[0]}), with something other than blanks.
+     *
+     * @param settings the settings
+     * @param name     the list's name
+     * @return true if it has one
+     */
+    static boolean listed(Map<String, String> settings, String name)
+    {
+        return settings.entrySet().stream()
+                .filter(each -> each.getKey().equals(name)
+                        || each.getKey().startsWith(name + "["))
+                .anyMatch(each -> each.getValue() != null
+                        && !each.getValue().replace(",", "").isBlank());
     }
 
     /**

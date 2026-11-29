@@ -588,6 +588,44 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
     }
 
     /**
+     * The public halves of the signing keys the current one replaced, by
+     * their key IDs, each checked against its pinned fingerprint: for
+     * checking the seals they made on the audit journal (KEYS.md §5).
+     *
+     * @param crypto the crypto settings
+     * @return the keys, by ID, in the order configured; empty for none
+     * @throws IOException              if a PEM can't be read
+     * @throws GeneralSecurityException if a key isn't the one pinned, isn't
+     *                                  EC P-256, or has the current key's
+     *                                  ID or another retired key's
+     * @throws IllegalArgumentException if a key's ID, PEM or fingerprint
+     *                                  isn't given
+     */
+    public static Map<String, ECPublicKey> retiredSigningKeys(
+            CommonSettings.Crypto crypto)
+            throws IOException, GeneralSecurityException
+    {
+        CommonSettings.Signing signing = crypto.keys().signing();
+        Map<String, ECPublicKey> keys = new LinkedHashMap<>();
+        List<CommonSettings.Recipient> retired = signing.retiredKeys();
+        for (int i = 0; i < retired.size(); i++)
+        {
+            String prefix = "sdh.crypto.keys.signing.retired[" + i + "]";
+            CommonSettings.Recipient recipient = retired.get(i);
+            String kid = require(recipient.kid(), prefix + ".kid");
+            if (kid.equals(signing.kid()) || keys.containsKey(kid))
+            {
+                throw new GeneralSecurityException(prefix + ".kid must"
+                        + " differ from the signing key's and every other"
+                        + " retired key's");
+            }
+            keys.put(kid, ecPublic(pinnedKey(recipient, prefix),
+                    "Retired signing"));
+        }
+        return keys;
+    }
+
+    /**
      * Loads a recipient's public key and checks it against its pinned
      * fingerprint.
      *

@@ -97,6 +97,10 @@ name (or `$SDH_OPERATOR`) is self-asserted (HIPAA.md §8.1 item 3). For the CLI:
 - Turn on the Kubernetes API server's audit log for `pods/exec`, and send it to the SIEM. That log, not
   `--operator`, is the proof of who ran a command. The analyst checks the two agree (§3.1).
 - Session timeouts on the console, `kubectl` credentials and SSO are the automatic logoff (§ 164.312(a)(2)(iii)).
+- Under the `hipaa` profile the CLI runs only the commands that view a stage's state. Every other command in this
+  document, run through the CLI, needs `--break-glass "<reason>"` as well (an incident or ticket reference is a
+  good reason), and is audited as `admin.break_glass` for review ([security/IDENTITY.md](security/IDENTITY.md)
+  §3.2). Use the control API wherever it can be reached.
 
 ### 2.5 Applications that read gold
 
@@ -382,9 +386,10 @@ every seal against the stage's signing key.
   each against the platform's record of pod terminations.
 
 What it can't show: a whole chain deleted. Compare the chains `audit-verify` lists with a copy kept outside the
-database: the archived `audit-export` lines (§3.3), which name each event's `chain` and `seq`. The OTLP export
-doesn't carry them yet ([security/AUDIT-EVENTS.md](security/AUDIT-EVENTS.md) §9), so the SIEM's own copy can't be
-compared chain by chain. Admin runs' chains are not sealed (the admin has no stage signing key), so they rest on the
+database: the archived `audit-export` lines (§3.3), which name each event's `chain` and `seq`, or the SIEM's own
+copy of the OTLP export, each of whose events carries `sdh.chain_id` and `sdh.audit_seq`
+([security/AUDIT-EVENTS.md](security/AUDIT-EVENTS.md) §1). A chain the SIEM has that `audit-verify` doesn't list
+was deleted; a gap in a chain's `sdh.audit_seq` at the SIEM is an event the export lost, which the journal holds. Admin runs' chains are not sealed (the admin has no stage signing key), so they rest on the
 hash chain and the copy outside.
 
 ### 3.3 Export and retention

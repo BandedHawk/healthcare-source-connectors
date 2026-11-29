@@ -112,6 +112,17 @@ public enum ComplianceCheck
             "a control API that accepts long-lived tokens"),
 
     /**
+     * A control API that accepts tokens without checking that their
+     * caller signed in with more than one factor: neither
+     * {@code sdh.control.auth.jwt.mfa.acr} nor {@code .amr} is set
+     * (IDENTITY.md §3.1; 45 CFR 164.312(d)). Client certificates don't
+     * need it.
+     */
+    CONTROL_MFA("control-mfa",
+            "a control API that accepts tokens without a multi-factor"
+                    + " sign-in"),
+
+    /**
      * The CLI allowed to run the operations that need a second person's
      * approval (CONTROL-API-DESIGN.md §3, §6): erasure, plaintext
      * break-glass, re-keying and audit prune. The CLI can't prove two

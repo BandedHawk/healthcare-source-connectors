@@ -55,6 +55,13 @@ public final class TestIssuer implements AutoCloseable
     /** The tokens' audience: the control API. */
     public static final String AUDIENCE = "sdh-control";
 
+    /**
+     * The {@code amr} method every token lists, as a provider's would after
+     * a multi-factor sign-in, and the control APIs require
+     * ({@code sdh.control.auth.jwt.mfa.amr}).
+     */
+    public static final String MFA = "mfa";
+
     /** How long a token is good for. */
     static final Duration LIFETIME = Duration.ofMinutes(5);
 
@@ -183,6 +190,7 @@ public final class TestIssuer implements AutoCloseable
                 .keyID(key.getKeyID()).build(),
                 new JWTClaimsSet.Builder().issuer(ISSUER).subject(principal)
                         .audience(AUDIENCE).claim("groups", roles)
+                        .claim("amr", List.of("pwd", MFA))
                         .jwtID(UUID.randomUUID().toString())
                         .issueTime(Date.from(issued))
                         .expirationTime(Date.from(expires)).build());

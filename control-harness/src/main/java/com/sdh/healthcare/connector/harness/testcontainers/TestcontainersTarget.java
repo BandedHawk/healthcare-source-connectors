@@ -380,6 +380,7 @@ public final class TestcontainersTarget implements Target
             each.put("sdh.control.auth.jwt.jwk-set-uri", issuer.jwksUri());
             each.put("sdh.control.auth.jwt.issuer-uri", TestIssuer.ISSUER);
             each.put("sdh.control.auth.jwt.audience", TestIssuer.AUDIENCE);
+            each.put("sdh.control.auth.jwt.mfa.amr", TestIssuer.MFA);
             Target.permissions().forEach((permission, roles) -> each.put(
                     "sdh.control.permissions[" + permission + "]",
                     String.join(",", roles)));
