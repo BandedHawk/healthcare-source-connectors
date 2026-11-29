@@ -300,8 +300,8 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
   Deployments. It now comes from the settings, `sdh.telemetry.pipeline` (§2.2), which the reference, sandbox and
   PoC settings fill in with the pipeline's other names; admin commands' audit events carry it too.
 - **No dashboards or alert rules were shipped** until 2026-11-29; `deploy/reference/` now holds both (§6.3, DESIGN.md
-  (gf)). Neither has been loaded into a Prometheus or Grafana yet: the rules parse as YAML, but `promtool check
-  rules` hasn't been run, and no alert has been seen to fire on the sandbox.
+  (gf)). `promtool check rules` (Prometheus 3.5.0) passes all nine rules; neither has been loaded into a running
+  Prometheus or Grafana, and no alert has been seen to fire on the sandbox.
 - **Traces stop at the split stage, and don't join across stages:** the convert and transform stages create no
   spans, and a record's path from landing to gold is followed by `sdh.item_id`, not one trace.
 - **A collector with a private CA's certificate is untried:** the OTLP exporter uses the JVM's default trust store,
