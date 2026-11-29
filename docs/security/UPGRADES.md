@@ -213,9 +213,13 @@ and whenever the environment or operations change.
 4. **Prefer a new intake name** (`sdh.landing.intake`) for a new kind of source. The name keys the landing lease,
    the checkpoint and the ledger, and an item's source reference is the intake name with the item's path relative
    to the source. Under a new name the ledger starts empty, so a file found on both sources is landed again, as a
-   duplicate (`item.duplicate_content`; nothing is dropped). Under the same name, whether a file at the same
-   relative path is taken for one already landed depends on the size and version each source reports, which is
-   untested (§7).
+   duplicate (`item.duplicate_content`; nothing is dropped). Under the same name, a file at the same relative
+   path is taken for one already landed only if its size and version are the same as each source reports them: a
+   directory and SMB report a file's time in milliseconds, SFTP in whole seconds, and an object store adds the
+   object's ETag or generation. So a file moved from a directory to SFTP with its time kept is taken for the one
+   landed if that time has no fraction of a second, and landed again (a duplicate, nothing dropped) if it has one
+   or its time wasn't kept; a file moved to an object store is always landed again (tested for a directory and
+   SFTP, §7). That is why step 3 empties the old source first.
 5. **Deploy and resume,** then check: `connector.started` from the new pod, no `intake.unreachable`, and an item
    followed through to gold. Record in the ticket the settings before and after, when, and who approved it.
 6. **Retire the old source:** revoke its credentials, remove its firewall rules and network policies, and dispose
@@ -332,8 +336,10 @@ carries the fix. How quickly the vendor releases a fix is D11's.
   `sdh_settings_seen` in the stage's schema, and audits `settings.checked`, `settings.changed` and
   `intake.changed` (§3.5). The hashes are plain SHA-256, not keyed: of what `GET /settings` already shows a
   `pipeline.view` holder, never of a secret. A type change under the same name is recorded, not refused.
-- **Changing an intake's type under the same name is untested:** what the ledger takes for already landed when the
-  same relative paths appear on a new source (§3.5, step 4).
+- **Changing an intake's type under the same name was untested** until 2026-11-29 (DESIGN.md (gh)):
+  `SftpSourceTest` serves a directory's files over SFTP and shows a file with a whole-second time keeps its ledger
+  key, and one with a fraction doesn't (§3.5, step 4). The other pairs (SMB, the object stores) are read from the
+  code, not tested.
 - **There is no way for a customer to build its own WSTL set.** §3.4 assumes a set in hand, but sets are packaged
   only by the vendor's mapping build: there is no template, packaging tool, local runner or guide for a
   proprietary CSV or other custom mapping (KNOWN-GAPS.md §5).

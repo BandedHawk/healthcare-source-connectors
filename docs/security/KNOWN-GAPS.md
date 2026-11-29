@@ -131,7 +131,6 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | Formats beyond C-CDA and CSV at the pipeline level: X12, EDIFACT, delimited, XML, FHIR, Parquet; X12 at a payer's size, with history since 2016 | locally or the sandbox; size on AWS | D10 §4; DEPLOYMENT.md, "Formats" |
 | The release before run against tables a newer release made | locally | UPGRADES.md §7 |
 | No terminology server has been run against the pipeline's gold; only the HL7 validator against tx.fhir.org, on the set's public samples | locally, with a terminology server loaded as the US Core set's README says, and synthetic documents | mapping us-core-6.1 dist README, "Setting up your terminology server" |
-| An intake's type changed under the same name (a directory to SFTP): what the ledger takes for already landed | locally | UPGRADES.md §3.5, §7 |
 | A whole-pipeline upgrade timed at size | the AWS session (HIPAA.md §11.4), with its cost approved | UPGRADES.md §7 |
 | The transform stage's control API deployed, and through an ingress | the sandbox | CONTROL-API-DEPLOYMENT.md §9 |
 | A control Deployment of each kind on one stage, tokens and certificates | the sandbox | CONTROL-API-DEPLOYMENT.md §9 |

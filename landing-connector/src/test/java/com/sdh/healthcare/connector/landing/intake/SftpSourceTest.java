@@ -278,6 +278,55 @@ class SftpSourceTest
      *
      * @throws Exception if the test fails to run
      */
+    /**
+     * An intake changed from a directory to SFTP under the same name
+     * (UPGRADES.md §3.5): the ledger keys an item by its path, size and
+     * version, and the directory intake's version is the file's time in
+     * milliseconds while SFTP's is in whole seconds. A file whose time has
+     * no fraction of a second is the same item on both, so it is taken for
+     * the one already landed; one with a fraction is a new version, so it
+     * is landed again, as a duplicate of its content.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void aDirectoryItemServedBySftpKeepsItsVersionOnlyInWholeSeconds()
+            throws Exception
+    {
+        Path whole = write("whole.csv", "aaaa".getBytes(UTF_8), 1_000);
+        Path fraction = write("fraction.csv", "bbbb".getBytes(UTF_8), 2_000);
+        Files.setLastModifiedTime(fraction,
+                FileTime.fromMillis(2_000_500));
+
+        List<ListedItem> overSftp = readOnly().list();
+        ListedItem wholeByDirectory = asTheDirectoryListsIt("whole.csv",
+                whole);
+        ListedItem fractionByDirectory = asTheDirectoryListsIt(
+                "fraction.csv", fraction);
+
+        assertThat(overSftp.get(0).sameVersion(wholeByDirectory)).isTrue();
+        assertThat(overSftp.get(0).versionText())
+                .isEqualTo(wholeByDirectory.versionText());
+        assertThat(overSftp.get(1).ref()).isEqualTo("fraction.csv");
+        assertThat(overSftp.get(1).sameVersion(fractionByDirectory))
+                .isFalse();
+        assertThat(overSftp.get(1).version()).isEqualTo(2_000_000);
+    }
+
+    /**
+     * An item as the directory intake's route lists it: its size, and its
+     * file's time in milliseconds ({@code IntakeRoute}).
+     *
+     * @param ref  the item's path in the source
+     * @param file the file
+     * @return the item
+     */
+    private static ListedItem asTheDirectoryListsIt(String ref, Path file)
+    {
+        return new ListedItem(ref, file.toFile().length(),
+                file.toFile().lastModified());
+    }
+
     @Test
     void logsInWithAPassword() throws Exception
     {
