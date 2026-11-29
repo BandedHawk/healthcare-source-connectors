@@ -1,0 +1,21 @@
+# The control APIs' own settings (CONTROL-API-DEPLOYMENT.md §2-§4; CONTROL-API-DESIGN.md §2 has every one), read
+# after each stage's, in the ConfigMap sdh-control-<stage> of each (kustomization.yaml). TLS with the certificate
+# from sdh-control-<stage>-tls (secrets.sh), for the name the ingress reaches the Service by; tokens from the
+# customer's identity provider, with MFA (IDENTITY-PROVIDER.md). Each permission is granted to the groups named,
+# and nothing unlisted is granted: replace the example groups with the identity provider's, as the security
+# official decides who holds which (IDENTITY.md). ${...} are filled in by render.sh from values.env.
+sdh:
+  control:
+    tls: { certificate: /run/control/tls.crt, key: /run/control/tls.key }
+    auth:
+      mode: jwt
+      jwt: { issuer-uri: "${IDP_ISSUER_URI}", audience: "${IDP_AUDIENCE}", mfa: { acr: [mfa] } }
+    permissions:                       # the brackets keep each name whole
+      "[pipeline.view]": [sdh-viewers, sdh-operators]
+      "[pipeline.operate]": [sdh-operators]
+      "[phi.export]": [sdh-phi-export]
+      "[phi.break-glass]": [sdh-break-glass]
+      "[audit.read]": [sdh-auditors]
+      "[audit.admin]": [sdh-audit-admins]
+      "[keys.admin]": [sdh-key-admins]
+      "[data.admin]": [sdh-data-admins]

@@ -1,0 +1,12 @@
+# The pipeline's namespace (HIPAA-OPERATIONS.md §2.8: one a pipeline). Its pods meet the restricted Pod Security
+# Standard, which it enforces. The platform's services (Postgres or PgBouncer, the broker, the collector) let in only
+# namespaces labelled sdh.smiledigitalhealth.com/infra-client (network-policies.yaml, to-platform).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sdh-${PIPELINE}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    sdh.smiledigitalhealth.com/infra-client: "true"
+    sdh.smiledigitalhealth.com/pipeline: ${PIPELINE}

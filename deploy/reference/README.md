@@ -45,8 +45,56 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
   the stages' OTLP metrics directly (OBSERVABILITY.md §4, §6.3). The thresholds marked "set to yours" depend on the
   pipeline's settings.
 
-The Deployments are those in each stage's distribution README, as the sandbox and AWS use them. They mount
-the settings at `/config` and the keys at `/run/secrets`; put the CA certificates in the keys' Secret.
+- `k8s/`: the pipeline on Kubernetes, below.
+
+## Deploying
+
+`k8s/` deploys one pipeline into its own namespace, `sdh-${PIPELINE}`, from these settings and the Deployments in
+each stage's README, with what those leave to you:
+
+| File | What it holds |
+|---|---|
+| `namespace.yaml` | the namespace, enforcing the restricted Pod Security Standard, labelled for the platform's services to let in |
+| `service-accounts.yaml` | a service account a stage, each to be associated with that stage's own cloud role (Pod Identity, IRSA), no API token |
+| `landing.yaml` | the landing node: an active pod and a standby, `Recreate`, never on one node, a PodDisruptionBudget |
+| `splitter.yaml`, `convert.yaml`, `transform.yaml` | each scaled stage: rolling updates behind the drain check, spread over nodes and zones, a PodDisruptionBudget, the replicas left to KEDA; the transform stage's WSTL set pinned |
+| `keda.yaml` | KEDA's ScaledObjects on each stage's input lag, never below one pod, and its login (`kafka-acls.sh` gives it `keda-${PIPELINE}`, which may only describe) |
+| `control.yaml` | the four control API Deployments, their Services and PodDisruptionBudgets (CONTROL-API-DEPLOYMENT.md §1) |
+| `control-application.yml` | the control APIs' own settings: TLS, the identity provider, the permissions' groups (replace the example groups) |
+| `kustomization.yaml` | the settings, the control settings and the WSTL set as ConfigMaps named for their content, so a change is a rollout; the network policies a bucket intake doesn't need left out |
+| `values.env` | the values to fill in, with an example pipeline, `claims` |
+| `render.sh` | fills them in, into a new folder to apply; refuses a value left unfilled |
+| `secrets.sh` | makes the Secrets from the key ceremony's folder: each stage's keys and environment, each control API's certificate, KEDA's login |
+
+The pods are as the READMEs give them, with the CPU each stage used under load on the AWS PoC, 90 seconds to hand
+back their work when stopped, and none of the PoC's node pools or Spot tolerations. A scaled stage's duties pod (a
+pod that does only the stage's reconciler and maintenance, on a node that isn't reclaimed: STAGES.md §8) isn't
+here: with Spot or other reclaimed nodes, add one per stage as `deploy/aws/k8s/pipeline/duties-patch.yaml` does.
+
+Before you start, the platform has KEDA and the pipeline's database, topics, users, buckets and keys
+(DEPLOYMENT.md; ENVIRONMENT-SETUP.md §1 to §4), and you have the transform stage's WSTL set and its digest. Then:
+
+1. **Fill in the values:** copy `values.env`, set every value, and keep the copy with the change record. It holds
+   no secret.
+2. **Render:** `k8s/render.sh claims.env out/claims`. It fills in the manifests and the stages' settings, copies the
+   set, and builds the result with `kubectl kustomize`, refusing anything left unfilled. Nothing is applied yet.
+3. **The namespace:** `kubectl apply -f out/claims/namespace.yaml`.
+4. **The Secrets:** `k8s/secrets.sh claims /secure/claims`, from the folder the key ceremony left (KEYS.md §2),
+   each file readable by its owner only. The script names what the folder must hold, and refuses a missing file
+   or an environment file that sets more or less than the stage reads.
+5. **Associate the service accounts** with the stages' cloud roles (`service-accounts.yaml` says how on EKS).
+6. **Apply:** `kubectl apply -k out/claims`. The landing node shows one of its two pods ready, the other a
+   standby; each scaled stage one pod until there is work; each control API two.
+7. **Record the baseline** (ENVIRONMENT-SETUP.md §5 step 5): the values file and the rendered folder go in the
+   deployers' repository.
+
+To change a setting, change it here or in the values, render into a new folder and apply that: the stage's
+ConfigMap gets a new name, and its pods roll. `ReferenceManifestsTest` (connector-runtime) checks the manifests
+against the settings: every value is in `values.env`, each stage's Secrets hold exactly the files and variables its
+settings read, every pod has its stage's service account, a spread and a budget, KEDA reads the topic and group
+each stage reads, and the network policies select the pods. With `kubectl` and `envsubst` it renders the example
+and builds it. The manifests haven't been applied to a cluster as a whole yet: the AWS install guide (KNOWN-GAPS.md
+§8) will be the first to run them.
 
 ## Filling them in
 

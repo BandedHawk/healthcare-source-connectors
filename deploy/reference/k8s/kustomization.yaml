@@ -1,0 +1,43 @@
+# One pipeline, as the reference deploys it: render.sh fills in the ${...} from values.env and copies these files,
+# the stages' settings beside them, and the WSTL set into a folder of their own, which `kubectl apply -k` applies.
+# The settings' ConfigMaps are named for their content, so a change to the settings is a new ConfigMap and a
+# rollout of the stage, never an edit under running pods. No Secret is made here: secrets.sh makes them, from files
+# that never sit in this folder.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sdh-${PIPELINE}
+resources:
+  - namespace.yaml
+  - service-accounts.yaml
+  - landing.yaml
+  - splitter.yaml
+  - convert.yaml
+  - transform.yaml
+  - control.yaml
+  - keda.yaml
+  - network-policies.yaml
+configMapGenerator:
+  - { name: landing-config, files: [application.yml=landing-application.yml] }
+  - { name: splitter-config, files: [application.yml=splitter-application.yml] }
+  - { name: convert-config, files: [application.yml=convert-application.yml] }
+  - { name: transform-config, files: [application.yml=transform-application.yml] }
+  - { name: sdh-control-landing, files: [application.yml=control-application.yml] }
+  - { name: sdh-control-split, files: [application.yml=control-application.yml] }
+  - { name: sdh-control-convert, files: [application.yml=control-application.yml] }
+  - { name: sdh-control-transform, files: [application.yml=control-application.yml] }
+  # The transform stage's WSTL set (its README, "The WSTL set"), as binary data, immutable: a new set is a new
+  # ConfigMap, and the Deployments pin its digest (WSTL_DIGEST). At most 1 MiB.
+  - { name: transform-wstl, files: [set.tar.gz=wstl/set.tar.gz], options: { immutable: true } }
+# A bucket intake: the landing node neither polls a source host nor takes pushes, so the network policies for those
+# go (network-policies.yaml). Keep the one for your intake if it is another kind.
+patches:
+  - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: { name: landing-to-source, namespace: sdh-${PIPELINE} }
+  - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: { name: push-to-landing, namespace: sdh-${PIPELINE} }

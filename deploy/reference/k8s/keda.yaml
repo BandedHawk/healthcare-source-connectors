@@ -1,0 +1,88 @@
+# How KEDA scales the split, convert and transform stages: on their Kafka consumer groups' lag (each README,
+# "Autoscaling"). Never fewer than one pod: the pod holding a stage's duties runs its reconciler, and a lost message
+# adds no lag, so a stage scaled to nothing would never be woken to find it. The landing node is never scaled.
+#
+# Each input topic needs at least maxReplicaCount × sdh.stage.consumers partitions: a pod beyond that has nothing
+# to read. Raise the maxima for the load (PERFORMANCE.md, DEPLOYMENT.md "Scaling"), the partitions first.
+#
+# KEDA reads the lag over SASL_SSL as a Kafka user of its own, which may only describe the topics and groups
+# (kafka-acls.sh: keda-${PIPELINE}), from the Secret keda-kafka (secrets.sh).
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata: { name: keda-kafka }
+spec:
+  secretTargetRef:
+    - { parameter: sasl, name: keda-kafka, key: sasl }
+    - { parameter: username, name: keda-kafka, key: username }
+    - { parameter: password, name: keda-kafka, key: password }
+    - { parameter: tls, name: keda-kafka, key: tls }
+    - { parameter: ca, name: keda-kafka, key: ca }
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: splitter }
+spec:
+  scaleTargetRef: { name: splitter }
+  minReplicaCount: 1
+  maxReplicaCount: 3
+  pollingInterval: 15
+  cooldownPeriod: 120
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown: { stabilizationWindowSeconds: 120 }
+  triggers:
+    - type: kafka
+      authenticationRef: { name: keda-kafka }
+      metadata:
+        bootstrapServers: ${KAFKA_BROKERS}
+        consumerGroup: splitter-${PIPELINE}
+        topic: ${PIPELINE}.landed
+        lagThreshold: "5"
+        offsetResetPolicy: earliest
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: convert }
+spec:
+  scaleTargetRef: { name: convert }
+  minReplicaCount: 1
+  maxReplicaCount: 3
+  pollingInterval: 15
+  cooldownPeriod: 120
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown: { stabilizationWindowSeconds: 120 }
+  triggers:
+    - type: kafka
+      authenticationRef: { name: keda-kafka }
+      metadata:
+        bootstrapServers: ${KAFKA_BROKERS}
+        consumerGroup: convert-${PIPELINE}
+        topic: ${PIPELINE}.split
+        lagThreshold: "5"
+        offsetResetPolicy: earliest
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: transform }
+spec:
+  scaleTargetRef: { name: transform }
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  pollingInterval: 15
+  cooldownPeriod: 120
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown: { stabilizationWindowSeconds: 120 }
+  triggers:
+    - type: kafka
+      authenticationRef: { name: keda-kafka }
+      metadata:
+        bootstrapServers: ${KAFKA_BROKERS}
+        consumerGroup: transform-${PIPELINE}
+        topic: ${PIPELINE}.records
+        lagThreshold: "5"
+        offsetResetPolicy: earliest

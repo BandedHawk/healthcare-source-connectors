@@ -1,0 +1,80 @@
+# The transform stage (its README, "Deploy on Kubernetes" and "Autoscaling"): any number of pods, records are mapped
+# in parallel, scaled by KEDA on its input's lag (keda.yaml), never below one. Spread over nodes and zones; a
+# rollout starts a new pod first, ready once the drain check lets its release in, while the old ones finish.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: transform }
+spec:
+  # No replicas: KEDA sets them (keda.yaml), and each apply would reset what it scaled to.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector: { matchLabels: { app: transform } }
+  template:
+    metadata: { labels: { app: transform, sdh.smiledigitalhealth.com/stage: transform } }
+    spec:
+      serviceAccountName: transform
+      # No SDH_* variables from Services named sdh-* (the control API's), which Spring would read as settings.
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      # Time to finish the batch in hand and hand back its records' claims and any duties lease (STAGES.md §8,
+      # §10), so another pod takes them up at once rather than when they expire.
+      terminationGracePeriodSeconds: 90
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app: transform } } }
+        - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app: transform } } }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001                 # secret files become root:10001, mode 0440
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: transform-stage
+          image: ${TRANSFORM_IMAGE}
+          env:
+            - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/config/" }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: OTEL_RESOURCE_ATTRIBUTES   # each pod its own instance (OBSERVABILITY.md §2.2)
+              value: "service.instance.id=$(POD_NAME)"
+            - { name: SDH_TRANSFORM_WSTL, value: /etc/sdh/wstl/set.tar.gz }
+            - { name: SDH_TRANSFORM_WSTLDIGEST, value: "${WSTL_DIGEST}" }   # set-digest: the set tested
+          envFrom:
+            - secretRef: { name: transform-env }
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: ready, containerPort: 8081 }   # sdh.stage.ready-port: opened once the pod's release is let in
+          readinessProbe:
+            tcpSocket: { port: ready }
+            periodSeconds: 10
+          # The README's memory; the heap is half of it. CPU near what a pod used under load on the AWS PoC
+          # (PERFORMANCE.md): asking for less packs pods onto too few CPUs.
+          resources:
+            requests: { cpu: 1600m, memory: 2Gi }
+            limits: { memory: 2Gi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: keys, mountPath: /run/secrets, readOnly: true }
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: wstl, mountPath: /etc/sdh/wstl, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 1Gi } }
+        - { name: keys, secret: { secretName: transform-keys, defaultMode: 0440 } }
+        - { name: config, configMap: { name: transform-config } }
+        # The set, as set.tar.gz, in an immutable ConfigMap named for its content (kustomization.yaml): a new
+        # set is a new ConfigMap and a rollout, never an edit under running pods.
+        - { name: wstl, configMap: { name: transform-wstl } }
+---
+# A node drain takes one pod at a time: its claims are handed back, and the others carry on.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: transform }
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: { app: transform } }

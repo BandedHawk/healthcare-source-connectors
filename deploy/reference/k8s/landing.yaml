@@ -1,0 +1,70 @@
+# The landing node (the landing README, "Deploy on Kubernetes"): an active pod and a hot standby, on different nodes
+# and zones, never autoscaled. Both start as standbys; the first to take the lease lands, and the other takes over
+# once the lease's TTL passes without a renewal. Never two landing at once: the lease, with its fencing epoch, and
+# the intake bucket's claim each refuse a second. A bucket intake (landing-application.yml), so no intake volume and
+# no Service; a push intake adds both (the README).
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: landing-${INTAKE} }
+spec:
+  replicas: 2
+  # The old pods stop before the new ones start, so a rollout never has an old and a new node contending.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: landing-${INTAKE} } }
+  template:
+    metadata: { labels: { app: landing-${INTAKE}, sdh.smiledigitalhealth.com/stage: landing } }
+    spec:
+      serviceAccountName: landing
+      # No SDH_* variables from Services named sdh-* (the control API's), which Spring would read as settings.
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      # Time to finish the item being landed and release the lease, so the standby takes over at once instead of
+      # waiting out the lease's TTL (AWS-POC.md §5: 84 s to fail over when killed at the default 30 s).
+      terminationGracePeriodSeconds: 90
+      # Never both on one node, and on two zones where there are two: losing either takes one pod, not both.
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule,
+            labelSelector: { matchLabels: { app: landing-${INTAKE} } } }
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app: landing-${INTAKE} } } }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001                 # secret files become root:10001, mode 0440
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: landing-connector
+          image: ${LANDING_IMAGE}
+          env:
+            - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/config/" }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: OTEL_RESOURCE_ATTRIBUTES   # each pod its own instance (OBSERVABILITY.md §2.2)
+              value: "service.instance.id=$(POD_NAME)"
+            - { name: SDH_LANDING_STANDBY, value: "true" }   # both replicas wait; the first to get the lease lands
+          envFrom:
+            - secretRef: { name: landing-env }
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:                   # the heap is half the limit
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: keys, mountPath: /run/secrets, readOnly: true }
+            - { name: config, mountPath: /config, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 1Gi } }
+        - { name: keys, secret: { secretName: landing-keys, defaultMode: 0440 } }
+        - { name: config, configMap: { name: landing-config } }
+---
+# A node drain takes the active node or the standby, not both.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: landing-${INTAKE} }
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: { app: landing-${INTAKE} } }

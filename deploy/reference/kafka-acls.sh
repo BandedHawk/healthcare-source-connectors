@@ -13,6 +13,9 @@
 # reader is the privacy official's to approve (HIPAA-OPERATIONS.md §2.5); name only the approved ones. Running the
 # script again with fewer readers removes none: `kafka-acls.sh --remove` the ones taken off.
 #
+# KEDA (k8s/keda.yaml) reads the scaled stages' lag as keda-<pipeline>, which may only describe their inputs and
+# consumer groups: it reads no message. KafkaSecurityIT doesn't try its rights; the AWS PoC uses the same ones.
+#
 # The broker needs the standard authorizer with allow.everyone.if.no.acl.found=false, and each stage's SCRAM user,
 # made by the broker team with a password from the secret store, for example
 #   kafka-configs.sh --bootstrap-server "$KAFKA_BOOTSTRAP" --command-config "$KAFKA_ADMIN_CONFIG" --alter \
@@ -59,3 +62,6 @@ sends "transform-$p" "$p.fhir" "$p.fhir.dlq" "$p.records"
 for r in "${readers[@]}"; do
   reads "$r-$p" "$p.fhir"
 done
+acl --allow-principal "User:keda-$p" --operation Describe --topic "$p.landed" --topic "$p.split" --topic "$p.records"
+acl --allow-principal "User:keda-$p" --operation Describe \
+  --group "splitter-$p" --group "convert-$p" --group "transform-$p"

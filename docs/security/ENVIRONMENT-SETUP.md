@@ -134,8 +134,9 @@ another pipeline's key, bucket or topic (try it from a debug pod with the restri
 **Steps:**
 1. **The settings,** from `deploy/reference/` with the profile at `hipaa` and nothing waived (CONFIGURATION.md
    (D6)). Every value that differs from the reference is in the change record, with why.
-2. **Deploy** the stages and their control Deployments from the kits' READMEs, by image digest. Fill in
-   `<pipeline>` in each Deployment's `OTEL_RESOURCE_ATTRIBUTES` (OBSERVABILITY.md §2.2).
+2. **Deploy** the stages and their control Deployments from `deploy/reference/k8s/` (its README, "Deploying"),
+   which follows the kits' READMEs, by image digest. Fill in `<pipeline>` in each Deployment's
+   `OTEL_RESOURCE_ATTRIBUTES` (OBSERVABILITY.md §2.2).
 3. **The network policies** of NETWORK.md §4 in every pipeline namespace, with its own values.
 4. **The WSTL set** for the transform stage, in an immutable ConfigMap named for its digest, pinned in
    `sdh.transform.wstl-digest` or signed by a key in `sdh.transform.wstl-signers`, or both (UPGRADES.md (D12)
@@ -252,8 +253,8 @@ official.
   `/version`) but doesn't report a change itself; a settings digest and an event on change are a gap already
   recorded (KNOWN-GAPS.md §5, the configuration digest).
 - **This document orders the work but isn't a runbook:** there are no install commands, reference infrastructure
-  as code, deployable manifests, or runbooks for keys, the database, the topics, the buckets and the perimeter.
-  Recorded in KNOWN-GAPS.md §8.
+  as code, or runbooks for keys, the database, the topics, the buckets and the perimeter. Recorded in
+  KNOWN-GAPS.md §8. The deployable manifests are `deploy/reference/k8s/` (2026-11-29), not yet applied as a whole.
 - **The product has had no penetration test or dynamic scan by the vendor** (HIPAA.md §11.1 P13; KNOWN-GAPS.md §3),
   so the customer's test is, today, the first.
 

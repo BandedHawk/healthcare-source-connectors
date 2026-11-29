@@ -23,7 +23,7 @@ stage's own image, in control mode (`args: [control]`), beside the stage's worke
 | Ports | 8443, TLS, for the API; 8081, plain, serving only `/livez` and `/readyz` for Kubernetes' probes |
 | Replicas | 2, for availability. It keeps no state of its own: any replica answers any call, and a long operation is run by whichever holds its lease |
 | Memory | 768 MiB a pod, half of it heap; 1 GiB for the transform stage, which loads its WSTL set |
-| Manifests | the Deployment, Service and NetworkPolicy in each kit's README, "Control API"; the transform stage's also mounts the workers' WSTL set |
+| Manifests | the Deployment, Service and NetworkPolicy in each kit's README, "Control API"; the transform stage's also mounts the workers' WSTL set. All four, with their PodDisruptionBudgets and spread, are in `deploy/reference/k8s/control.yaml` |
 
 **Deploy all four, the transform stage's included.** Each stage answers only for its own data:
 - A failure is exported, retried or corrected on the stage it failed at.
