@@ -10,6 +10,7 @@ import com.sdh.healthcare.connector.contract.jose.JoseCrypto;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -241,11 +242,14 @@ public final class CommonSettings
      *                       needs them listed, to load them from its
      *                       keystore; a KMS reaches any key its rights
      *                       allow. Null or empty for none
+     * @param overlap        the inbox key and the stage before's signing
+     *                       key being replaced, still accepted until a set
+     *                       time (KEYS.md §5); null for none
      */
     public record Keys(String recordsKek, String landedItemsKek,
             @DefaultValue Signing signing, @DefaultValue Recipient recipient,
             @DefaultValue InboxKey inbox, @DefaultValue Signer landingSigner,
-            List<String> otherKeks)
+            List<String> otherKeks, Overlap overlap)
     {
 
         /**
@@ -273,6 +277,37 @@ public final class CommonSettings
      */
     public record InboxKey(String kid, Path pem, String passphrase,
             Path publicPem, String sha256)
+    {
+    }
+
+    /**
+     * The keys a stage is moving off (KEYS.md §5): its old inbox key, the
+     * stage before's old signing key, or both, which still open messages
+     * until {@code until}. The new keys are {@code inbox} and
+     * {@code landing-signer}, and everything the stage sends is under
+     * them; these only read what was sent before the switch.
+     *
+     * @param until         when the old keys stop opening messages
+     * @param inbox         the old inbox private key; null if the inbox
+     *                      key isn't being replaced
+     * @param landingSigner the stage before's old signing public key; null
+     *                      if that isn't being replaced
+     */
+    public record Overlap(Instant until, PreviousInbox inbox,
+            Signer landingSigner)
+    {
+    }
+
+    /**
+     * An inbox private key being replaced: an encrypted PKCS#8 PEM, EC
+     * P-256, as the current one.
+     *
+     * @param kid        the key ID the sender put in the headers of what
+     *                   it sealed to it
+     * @param pem        the PEM file
+     * @param passphrase its passphrase, from the environment
+     */
+    public record PreviousInbox(String kid, Path pem, String passphrase)
     {
     }
 

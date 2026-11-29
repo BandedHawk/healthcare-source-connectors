@@ -54,8 +54,8 @@ Everything stored is under a KEK: destroying a pipeline's KEKs makes all it stor
 | **FHIR KEK** | symmetric | key custodians | KMS | transform wraps and unwraps; gold readers unwrap | `sdh.stage.sink.kek` (transform) |
 | **A stage's signing key** | EC P-256, sign only | key custodians | KMS | that stage alone signs; the next stage, gold readers and `audit-verify` check with its public half | `sdh.crypto.keys.signing` (`kid`, `key-ref`) |
 | **A pod's signing key** | EC P-256 | each pod, at startup | the pod's memory | the pod signs messages and audit seals, under a statement its stage's key signs | `sdh.crypto.pod-keys` |
-| **A stage's inbox key pair** | EC P-256 | platform administrator | the stage's Kubernetes Secret, the private half encrypted with a passphrase | the stage opens what is sealed to it; the stage before seals to the public half | `sdh.crypto.keys.inbox`; the stage before's `sdh.crypto.keys.recipient` |
-| **The stage before's signing public key** | EC P-256, public | exported from the KMS once | the stage's Secret | the stage checks every message it opens | `sdh.crypto.keys.landing-signer` (named for the first stage it served; every stage after landing has one) |
+| **A stage's inbox key pair** | EC P-256 | platform administrator | the stage's Kubernetes Secret, the private half encrypted with a passphrase | the stage opens what is sealed to it; the stage before seals to the public half | `sdh.crypto.keys.inbox`; the stage before's `sdh.crypto.keys.recipient`; the old one during a replacement, `sdh.crypto.keys.overlap.inbox` |
+| **The stage before's signing public key** | EC P-256, public | exported from the KMS once | the stage's Secret | the stage checks every message it opens | `sdh.crypto.keys.landing-signer` (named for the first stage it served; every stage after landing has one); the old one during a replacement, `sdh.crypto.keys.overlap.landing-signer` |
 | **Gold readers' key pair** | EC P-256 or RSA | the data consumer owner | the readers' own secret store | readers open the transform stage's messages | the transform stage's `recipient`; the reader's `recipientKey` |
 | **An operator's key pair** | EC P-256 or P-384, or RSA ≥ 3072 bits | the operator, on a managed workstation | the private half on the workstation alone | the stage seals PHI results to the public half | registered in `sdh_operator_keys` (`/operator-keys`); the CLI reads it from standard input |
 | **The producer's key pair** | EC P-256 or RSA | the producer | the producer | the landing and convert stages seal results to it | `sdh.results.recipient` |
@@ -203,31 +203,47 @@ The PoC (`deploy/aws/terraform/persistent/`) is for synthetic data and differs f
 | **Batch data keys, agreement keys** | New for every batch, and every 10,000 messages or 60 s | Always |
 | **ID keys** | **Never.** Record IDs, and so downstream deduplication, depend on it. A re-key rewraps it under the new KEK. | — |
 
-**Replacing a stage's signing key or inbox key pair.** Each stage opens messages with exactly one inbox key and
-checks them against exactly one signing key of the stage before (`KeyMaterial.inboxOpener`), so there is no
-overlap: a message sealed or signed under the old key is refused (`stage.message_rejected`). Drain first, so none is
-left:
+**Replacing a stage's signing key or inbox key pair.** The receiving stage can accept the old key and the new one
+for a while (`sdh.crypto.keys.overlap`, DESIGN.md revision (gj)), so nothing needs pausing: what was sealed or
+signed under the old key before the switch still opens, and everything sent after it is under the new key. Without
+an overlap a stage opens messages with one inbox key and checks them against one signing key of the stage before
+(`KeyMaterial.inboxOpener`), so a message under the old key is refused (`stage.message_rejected`), and the sending
+stage must be paused and its messages drained first (step 3's other way).
 
 1. **Make the new key.** For a signing key, the custodians create it in the KMS and grant it to the stage's
    identity (§4.1), and its public half is exported. For an inbox key pair, the platform administrator makes it as
-   the first was (an encrypted PKCS#8 EC P-256 key), and records the public half's SHA-256.
+   the first was (an encrypted PKCS#8 EC P-256 key), and records the public half's SHA-256. Give it a new `kid`.
 2. **Record what the old key signed.** For a signing key: run `audit-verify` and `audit-export` on the stage, and
    keep the old public key with the archive, as the stage's erasure certificates need it too. Add it, with its
    `kid` and SHA-256, to the stage's `sdh.crypto.keys.signing.retired` list in step 4, so `audit-verify` goes on
    checking the older chains' seals: it picks each seal's key by its `kid`, and a seal whose `kid` names no key
    it holds is a changed seal.
-3. **Pause the sending stage** (HIPAA-OPERATIONS.md §7.1), and wait until the receiving stage's input is drained
-   (`drain-check` on it, or the broker's lag at zero). The sending stage is the one whose signing key is replaced,
-   or the one that seals to the inbox key being replaced.
-4. **Change both sides' Secrets and settings:** for a signing key, the stage's `signing` (`kid`, `key-ref`) and the
-   next stage's `landing-signer` (`kid`, public PEM); for the transform stage's, every gold reader's too. For an
-   inbox key, the receiving stage's `inbox` and the sending stage's `recipient` (`kid`, PEM, `sha256`). A stage
-   that sends to itself (a reprocess) has its own `signing.public-pem` or `inbox.public-pem` to change as well.
-5. **Restart the receiving stage, then resume the sending one.** A stage whose inbox key's fingerprint
-   doesn't match its pinned `sha256` refuses to start; a stage logs its signing key's fingerprint at startup
-   (`crypto.signing_key`): check it against step 1's.
+3. **Restart the receiving stage with both keys.** Its `inbox`, its `landing-signer`, or both, become the new keys,
+   and the old ones move to `sdh.crypto.keys.overlap`: `inbox` (`kid`, `pem`, `passphrase`) and `landing-signer`
+   (`kid`, `pem`), with `until`, the time the old keys stop opening messages. Make it long enough for every message
+   sent under the old key to be read: the broker's retention is the most it can need. The stage refuses to start
+   if an old key has the new one's `kid` or is the same key, if the new one is missing, or if `until` is; a landing
+   node, which opens no messages, refuses an overlap. Each old key's overlap is audited as the stage starts
+   (`keys.overlap_started`). A stage that sends to itself (a reprocess) has its own `inbox.public-pem` and
+   `sha256` changed to the new key's here too, so what it seals to itself is under the new key.
+   *Without an overlap,* pause the sending stage first (HIPAA-OPERATIONS.md §7.1), wait until the receiving stage's
+   input is drained (`drain-check` on it, or the broker's lag at zero), then change the receiving stage's keys and
+   restart it.
+4. **Change the sending stage.** For a signing key, its `signing` (`kid`, `key-ref`), and for the transform stage's,
+   every gold reader's key too (they accept several, DESIGN.md §10.2). For an inbox key, the sending stage's
+   `recipient` (`kid`, PEM, `sha256`). Restart it (or resume it, without an overlap): from then on it seals and
+   signs under the new key. A stage that sends to itself has its own `signing.public-pem` to change as well; the
+   overlap covers the stage before's signing key, not a stage's own, so a reprocess message it queued under its old
+   signing key is refused, and redone as below. A stage whose inbox key's fingerprint doesn't match its pinned
+   `sha256` refuses to start; a stage logs its signing key's fingerprint at startup (`crypto.signing_key`): check
+   it against step 1's.
+5. **Watch the old keys' reads end.** Each message opened with an old key is audited (`keys.previous_key_read`: the
+   first at once, then a count at most once a minute for each key, and what is left when the stage stops). Once
+   none come and the receiving stage's input is drained, remove `overlap` from its settings and restart it, or let
+   `until` pass: from then the old keys open nothing (`keys.overlap_ended`). A stage started after `until` with the
+   overlap still configured loads no old key and audits `keys.overlap_expired`, a reminder to remove the settings.
 6. **Retire the old key:** the custodians disable an old signing key in the KMS; the administrator deletes an old
-   inbox private key and its passphrase.
+   inbox private key and its passphrase, the overlap's included.
 
 A message refused anyway, one already queued for a reprocess say, is not lost: the reconcilers redo its item from
 the table before, as they do for a revoked pod statement (PERFORMANCE.md §3.5).
@@ -270,9 +286,11 @@ the table before, as they do for a revoked pod statement (PERFORMANCE.md §3.5).
 - **Fixed 2026-11-28** (DESIGN.md revision (fp)): `audit-verify` checked seals against the current signing key
   only, so a replaced key's seals showed as changed. It now picks each seal's key by its `kid`, from the current
   key and those in `sdh.crypto.keys.signing.retired` (§5, step 2).
-- **No overlap when replacing a stage's signing key or inbox key pair:** each stage trusts one of each, so a
-  replacement means pausing and draining (§5). Gold readers accept several keys; stages don't. A product change
-  would let a stage accept a second inbox key and a second upstream signer for the length of a replacement.
+- **Fixed 2026-11-29** (DESIGN.md revision (gj)): replacing a stage's signing key or inbox key pair meant pausing
+  and draining, as each stage trusted one of each. A stage now accepts its old inbox key and the stage before's old
+  signing key beside the new ones until a set time (`sdh.crypto.keys.overlap`, §5), and audits the overlap and each
+  old key's reads. Not covered: a stage's own old signing key, for the reprocess messages it sent itself (§5, step
+  4).
 - **HIPAA-OPERATIONS.md §6.1 named the records KEK as the transform stage's own;** its scope's KEK is its sink's,
   the FHIR KEK (`StageTables.sinkKek`). Corrected there.
 - **DESIGN.md §7.1's key table is from before the stages were split:** it names source-files and failed-files KEKs
@@ -283,7 +301,8 @@ the table before, as they do for a revoked pod statement (PERFORMANCE.md §3.5).
 | Statement | Source |
 |---|---|
 | The key settings | `connector-runtime` `CommonSettings` (`Crypto`, `Keys`, `PodKeys`, `Jose`); `StageTables.sinkKek` |
-| Keys loaded and checked at startup; one inbox key and one upstream signer | `KeyMaterial` (`load`, `forStage`, `forLanding`, `inboxOpener`, `probeKek`) |
+| Keys loaded and checked at startup; one inbox key and one upstream signer, and the old ones during an overlap | `KeyMaterial` (`load`, `forStage`, `forLanding`, `inboxOpener`, `overlap`, `probeKek`) |
+| The overlap: old keys tried after the new ones, until its end; its audit | `connector-contract` `MessageOpener` (`Overlap`); `KeyOverlapAudit` |
 | KMS calls and encryption context | `connector-kms` `AwsKmsKeyProvider` (and the Google, Azure and Vault providers) |
 | Envelope encryption, ID key | DESIGN.md §7.2, §7.3; `connector-core` `IdKeys` |
 | Pod keys and their revocation | PERFORMANCE.md §3.5; `KeyMaterial.messageSigner`, `PodSigner` |

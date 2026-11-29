@@ -406,6 +406,27 @@ public enum Attr
     /** The KEK a re-key moves stored data to. */
     KEK_TO("sdh.kek_to"),
 
+    /**
+     * A message key's ID, as message headers name it (KEYS.md §5): an inbox
+     * key's or a signing key's. An ID, never key material.
+     */
+    KID("sdh.kid"),
+
+    /** The ID of the message key a replacement moves off (KEYS.md §5). */
+    KID_PREVIOUS("sdh.kid_previous"),
+
+    /**
+     * Which of a stage's message keys an event is about: {@code inbox} or
+     * {@code upstream-signer} (KEYS.md §5).
+     */
+    KEY_ROLE("sdh.key_role"),
+
+    /**
+     * When the overlap of an old and a new message key ends, ISO-8601
+     * (KEYS.md §5).
+     */
+    OVERLAP_UNTIL("sdh.overlap_until"),
+
     /** Data files rewritten, such as by a re-key. */
     FILES("sdh.files"),
 

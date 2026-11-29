@@ -89,6 +89,8 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.item_id` | an item | a UUIDv7 |
 | `sdh.kek`, `sdh.kek_from`, `sdh.kek_to` | a KEK, by reference; the KEKs of a re-key | a reference, never key material |
 | `sdh.key_principal` | the principal a sealing key is registered for | a principal |
+| `sdh.key_role` | which of a stage's message keys is being replaced | `inbox` (its own, which messages are sealed to), `upstream-signer` (the stage before's signing key) |
+| `sdh.kid`, `sdh.kid_previous` | a message key, by the ID message headers name it by; the old key of a replacement | an ID, never key material |
 | `sdh.kind` | what kind of item was landed | `file`, `message`, … |
 | `sdh.let_in_by` | how a stage's release was let in | such as `drained` |
 | `sdh.lineage` | where an object stands in its line of processing | such as `g2 r1.3` (STAGES.md §15.8.2) |
@@ -98,6 +100,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.open_count` | an item's failures still open | a number |
 | `sdh.operation_id` | a long operation's ID in the control API's record | a UUID |
 | `sdh.operator` | who ran an operator command, or submitted a correction | an account name or principal |
+| `sdh.overlap_until` | when an old message key stops being accepted (KEYS.md §5) | an ISO-8601 time |
 | `sdh.outcome` | what came of an operation or an object reprocessed | per event: `stored`, `failed`, `plaintext`, `sealed`, `intact`, `list`, `find`, `awaiting-approval`; for settings, `first`, `same`, `changed`, `added`, `removed` |
 | `sdh.parts` | sealed parts a control API answer sent | a number |
 | `sdh.paused` | whether a stage is paused | `true`, `false` |
@@ -273,6 +276,10 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | `keys.kek_refused` | W | every stage | `control_scope`, `kek`, `reason` | a KEK asked for couldn't be used; the stage keeps the one it had. **Review** |
 | `keys.rekeyed` | I | every stage (`RekeyPass`) | `control_scope`, `operation_id`, `kek_from`, `kek_to`, `files`, `rows` | stored data was re-wrapped from one KEK to another |
 | `keys.rekey_failed` | W | every stage | `control_scope`, `operation_id`, `kek_from`, `kek_to`, `reason` | a re-key failed. **Review** |
+| `keys.overlap_started` | I | split, convert, transform (`KeyMaterial`) | `key_role`, `kid`, `kid_previous`, `overlap_until` | at a start: the stage opens messages with the new key `kid`, and still with the old one, `kid_previous`, until `overlap_until` (KEYS.md §5). **Review:** each against the key replacement's change ticket |
+| `keys.previous_key_read` | I | split, convert, transform (`KeyOverlapAudit`) | `key_role`, `kid`, `count` | messages were opened with an old key during an overlap: the first at once, then a count at most once a minute for each key, and what is left when the stage stops or the overlap ends. None for a while means the old key can go |
+| `keys.overlap_ended` | I | split, convert, transform | `overlap_until`, `reason` (`until_passed`) | the overlap's time has passed: the old keys open nothing more. Audited at the first message after it |
+| `keys.overlap_expired` | W | split, convert, transform | `overlap_until` | the stage started with an overlap already over: the old keys weren't loaded. Its settings are to be removed |
 | `data.purged` | I | every stage (`PurgePass`) | `control_scope`, `operation_id`, `item_id`, `files`, `rows`, `count`, `ticket` | an item's data was removed from the stage's tables, its corrections deleted and its failures' reasons cleared (D9) |
 | `data.purge_adopted` | I | split, convert, transform (`PurgePass`) | `control_scope`, `operation_id`, `item_id`, `ticket`, `requested_by` | the stage took up a purge asked for, and approved, at the landing node: the pipeline's (RETENTION.md §2.4) |
 | `data.purge_failed` | W | every stage | `control_scope`, `operation_id`, `item_id`, `reason` | a purge failed. **Review:** the data is still there |

@@ -62,7 +62,8 @@ class StageTablesTest
                 null);
         CommonSettings.Crypto crypto = new CommonSettings.Crypto("local",
                 "local", null, new CommonSettings.Keys(recordsKek, null, null,
-                        null, null, null, null), null, null, null, null, null);
+                        null, null, null, null, null), null, null, null, null,
+                null);
         return new RecordStageSettings()
         {
             @Override

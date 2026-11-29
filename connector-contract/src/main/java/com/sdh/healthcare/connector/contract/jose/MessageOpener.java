@@ -25,15 +25,24 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.text.ParseException;
+import java.time.Clock;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Decrypts and verifies a sealed message. Only the algorithms the
  * connectors produce are accepted, and keys are chosen by {@code kid} from
  * fixed maps, so headers can't pick a weaker algorithm or key.
+ * <p>
+ * While a key is replaced (KEYS.md §5), an {@link Overlap} adds the old
+ * inbox key and the old signing key of the stage before, until a set time:
+ * each message opened with either is told to its {@link OverlapListener},
+ * and once the time has passed they open nothing more.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -53,6 +62,12 @@ public final class MessageOpener
 
     /** The IDs of pod statements whose messages are refused. */
     private final Set<String> revoked;
+
+    /** The keys being replaced, still trusted for a while; null if none. */
+    private final Overlap overlap;
+
+    /** Whether the overlap's end has been told to its listener. */
+    private final AtomicBoolean overlapEnded = new AtomicBoolean();
 
     /** The most verified pod statements kept. */
     private static final int STATEMENTS_KEPT = 4096;
@@ -98,6 +113,27 @@ public final class MessageOpener
     public MessageOpener(Map<String, PrivateKey> recipientKeys,
             Map<String, ECPublicKey> trustedSigners, Set<String> revoked)
     {
+        this(recipientKeys, trustedSigners, revoked, null);
+    }
+
+    /**
+     * Creates an opener that, until the overlap ends, also opens messages
+     * sealed to or signed with the keys being replaced (KEYS.md §5).
+     *
+     * @param recipientKeys  this reader's private keys by key ID: the
+     *                       current ones
+     * @param trustedSigners the trusted signing public keys by key ID: the
+     *                       current ones
+     * @param revoked        the IDs of revoked pod statements
+     * @param overlap        the keys being replaced; null for none
+     * @throws IllegalArgumentException if either map is empty, or a key ID
+     *                                  being replaced is also a current
+     *                                  one's
+     */
+    public MessageOpener(Map<String, PrivateKey> recipientKeys,
+            Map<String, ECPublicKey> trustedSigners, Set<String> revoked,
+            Overlap overlap)
+    {
         this.revoked = Set.copyOf(revoked);
         if (recipientKeys.isEmpty() || trustedSigners.isEmpty())
         {
@@ -106,6 +142,158 @@ public final class MessageOpener
         }
         this.recipientKeys = Map.copyOf(recipientKeys);
         this.trustedSigners = Map.copyOf(trustedSigners);
+        if (overlap != null)
+        {
+            Set<String> both = new HashSet<>(recipientKeys.keySet());
+            both.retainAll(overlap.recipientKeys().keySet());
+            Set<String> signers = new HashSet<>(trustedSigners.keySet());
+            signers.retainAll(overlap.signers().keySet());
+            if (!both.isEmpty() || !signers.isEmpty())
+            {
+                throw new IllegalArgumentException("A key being replaced"
+                        + " must have its own key ID, not a current key's");
+            }
+        }
+        this.overlap = overlap;
+    }
+
+    /**
+     * Told of each message opened with a key being replaced, and of the
+     * overlap's end (KEYS.md §5). Called on the threads that open
+     * messages, so it must be safe to call from several at once.
+     */
+    public interface OverlapListener
+    {
+
+        /** Tells nothing. */
+        OverlapListener NONE = new OverlapListener()
+        {
+            @Override
+            public void read(KeyRole role, String kid)
+            {
+                // nothing
+            }
+
+            @Override
+            public void ended()
+            {
+                // nothing
+            }
+        };
+
+        /**
+         * A message was opened with a key being replaced.
+         *
+         * @param role which of the reader's keys it was
+         * @param kid  the replaced key's ID
+         */
+        void read(KeyRole role, String kid);
+
+        /**
+         * The overlap has ended: the keys being replaced open nothing
+         * more. Told once, at the first message after the end.
+         */
+        void ended();
+    }
+
+    /** Which of a reader's keys a key being replaced is. */
+    public enum KeyRole
+    {
+
+        /** The reader's own private key, which messages are sealed to. */
+        INBOX("inbox"),
+
+        /** The sender's signing public key, which messages verify with. */
+        SIGNER("upstream-signer");
+
+        /** The role's name in audit events. */
+        private final String wireName;
+
+        /**
+         * Creates a role.
+         *
+         * @param wireName its name in audit events
+         */
+        KeyRole(String wireName)
+        {
+            this.wireName = wireName;
+        }
+
+        /**
+         * The role's name in audit events.
+         *
+         * @return such as {@code inbox}
+         */
+        public String wireName()
+        {
+            return wireName;
+        }
+    }
+
+    /**
+     * The keys being replaced, which still open messages until a set time
+     * (KEYS.md §5): an old inbox key, an old signing key of the sender, or
+     * both.
+     *
+     * @param recipientKeys the old private keys by key ID; empty for none
+     * @param signers       the old signing public keys by key ID; empty
+     *                      for none
+     * @param until         when they stop opening messages
+     * @param clock         tells the time
+     * @param listener      told of each message they open, and of the end
+     */
+    public record Overlap(Map<String, PrivateKey> recipientKeys,
+            Map<String, ECPublicKey> signers, Instant until, Clock clock,
+            OverlapListener listener)
+    {
+
+        /**
+         * Checks and copies the keys.
+         *
+         * @param recipientKeys the old private keys by key ID
+         * @param signers       the old signing public keys by key ID
+         * @param until         when they stop opening messages
+         * @param clock         tells the time
+         * @param listener      told of each message they open
+         * @throws IllegalArgumentException if there is no key, or a
+         *                                  setting is missing
+         */
+        public Overlap
+        {
+            recipientKeys = Map.copyOf(recipientKeys);
+            signers = Map.copyOf(signers);
+            if (recipientKeys.isEmpty() && signers.isEmpty())
+            {
+                throw new IllegalArgumentException("An overlap needs a key"
+                        + " being replaced");
+            }
+            Objects.requireNonNull(until, "until");
+            Objects.requireNonNull(clock, "clock");
+            Objects.requireNonNull(listener, "listener");
+        }
+    }
+
+    /**
+     * Whether the keys being replaced still open messages, telling their
+     * listener once when they no longer do.
+     *
+     * @return true while the overlap lasts
+     */
+    private boolean overlapOn()
+    {
+        if (overlap == null)
+        {
+            return false;
+        }
+        if (overlap.clock().instant().isBefore(overlap.until()))
+        {
+            return true;
+        }
+        if (overlapEnded.compareAndSet(false, true))
+        {
+            overlap.listener().ended();
+        }
+        return false;
     }
 
     /**
@@ -158,7 +346,16 @@ public final class MessageOpener
         {
             throw new MessageRejectedException(Reason.ALGORITHM_NOT_ALLOWED);
         }
-        PrivateKey key = recipientKeys.get(jwe.getHeader().getKeyID());
+        boolean overlapOn = overlapOn();
+        String recipientKid = jwe.getHeader().getKeyID();
+        PrivateKey key = recipientKid == null ? null
+                : recipientKeys.get(recipientKid);
+        boolean oldInbox = false;
+        if (key == null && recipientKid != null && overlapOn)
+        {
+            key = overlap.recipientKeys().get(recipientKid);
+            oldInbox = key != null;
+        }
         if (key == null)
         {
             throw new MessageRejectedException(Reason.UNKNOWN_RECIPIENT_KEY);
@@ -186,6 +383,12 @@ public final class MessageOpener
         String signerKid = jws.getHeader().getKeyID();
         ECPublicKey signerKey = signerKid == null ? null
                 : trustedSigners.get(signerKid);
+        boolean oldSigner = false;
+        if (signerKey == null && signerKid != null && overlapOn)
+        {
+            signerKey = overlap.signers().get(signerKid);
+            oldSigner = signerKey != null;
+        }
         if (signerKey == null)
         {
             throw new MessageRejectedException(Reason.UNKNOWN_SIGNER);
@@ -212,15 +415,25 @@ public final class MessageOpener
             throw new MessageRejectedException(Reason.BAD_SIGNATURE, failure);
         }
 
+        Opened opened;
         try
         {
-            return new Opened(PayloadCodec.fromJson(
+            opened = new Opened(PayloadCodec.fromJson(
                     jws.getPayload().toJSONObject()), signerKid);
         }
         catch (RuntimeException failure)
         {
             throw new MessageRejectedException(Reason.BAD_PAYLOAD, failure);
         }
+        if (oldInbox)
+        {
+            overlap.listener().read(KeyRole.INBOX, recipientKid);
+        }
+        if (oldSigner)
+        {
+            overlap.listener().read(KeyRole.SIGNER, signerKid);
+        }
+        return opened;
     }
 
     /**

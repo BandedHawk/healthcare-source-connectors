@@ -51,6 +51,7 @@ import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HexFormat;
@@ -82,6 +83,13 @@ import org.slf4j.LoggerFactory;
  * with an {@code fsGroup} are always at least 0440. The recipient key must
  * match its pinned fingerprint. Public key files are not checked for
  * permissions.
+ * <p>
+ * While a stage's inbox key or the stage before's signing key is replaced
+ * ({@code sdh.crypto.keys.overlap}, KEYS.md §5), the old key still opens
+ * messages until the overlap ends, and every read with it is audited
+ * ({@link KeyOverlapAudit}); everything the stage seals or signs is under
+ * the new keys. The old key must have its own ID and be another key, and
+ * the new one must be configured.
  * <p>
  * A KMS that is down or not answering at startup ({@link Outage}) is
  * waited for, trying again with a growing pause, rather than startup
@@ -452,6 +460,12 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
     {
         configureJose(crypto);
         CommonSettings.Keys keys = crypto.keys();
+        if (!inbox && keys.overlap() != null)
+        {
+            throw new IllegalArgumentException("sdh.crypto.keys.overlap is"
+                    + " for a stage that opens messages; a landing node"
+                    + " opens none");
+        }
         List<String> all = new ArrayList<>(probed);
         all.addAll(unwrapOnly);
         String[] kekRefs = all.toArray(String[]::new);
@@ -527,7 +541,8 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
                     pinnedKey(keys.recipient(), "sdh.crypto.keys.recipient");
             Self self = inbox ? self(keys, ownSigning) : null;
             MessageOpener opener = inbox
-                    ? inboxOpener(keys, self, podKeys(crypto).revoked())
+                    ? inboxOpener(keys, self, podKeys(crypto).revoked(),
+                            Clock.systemUTC(), resources)
                     : null;
             return new KeyMaterial(wrap, signer,
                     messageSigner(crypto, signer, keys.signing().kid()),
@@ -741,20 +756,28 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
      * Builds the opener of messages from the stage before: the stage's own
      * inbox private key, and the signing public key of the stage before
      * (for the splitter, the landing node's), with the stage's own when it
-     * sends to itself.
+     * sends to itself; and during a replacement, the old ones too
+     * ({@link #overlap}).
      *
-     * @param keys    the key settings
-     * @param self    the stage's own public keys; null if not configured
-     * @param revoked the IDs of pod statements no longer trusted
+     * @param keys      the key settings
+     * @param self      the stage's own public keys; null if not configured
+     * @param revoked   the IDs of pod statements no longer trusted
+     * @param clock     tells the time, for the overlap's end
+     * @param resources where the overlap's audit is noted, to be closed
+     *                  with the keys
      * @return the opener
      * @throws IOException              if a key file can't be read
      * @throws GeneralSecurityException if a key isn't EC P-256, or the
      *                                  inbox key's public half isn't its
+     * @throws IllegalArgumentException if an overlap's setting is missing,
+     *                                  or its old key is the new one
      */
     private static MessageOpener inboxOpener(CommonSettings.Keys keys,
-            Self self, List<String> revoked)
+            Self self, List<String> revoked, Clock clock,
+            List<AutoCloseable> resources)
             throws IOException, GeneralSecurityException
     {
+        requireNewKeys(keys.overlap(), keys);
         Path pem = require(keys.inbox().pem(), "sdh.crypto.keys.inbox.pem");
         checkPrivate(pem);
         PrivateKey key = Pem.encryptedPrivateKey(pem,
@@ -786,10 +809,168 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
             }
             signers.put(self.signerKid(), self.signing());
         }
-        return new MessageOpener(
-                Map.of(require(keys.inbox().kid(),
-                        "sdh.crypto.keys.inbox.kid"), key),
-                signers, Set.copyOf(revoked));
+        String inboxKid = require(keys.inbox().kid(),
+                "sdh.crypto.keys.inbox.kid");
+        return new MessageOpener(Map.of(inboxKid, key), signers,
+                Set.copyOf(revoked), overlap(keys, inboxKid, ecKey,
+                        upstreamKid, ecSigner, self, clock, resources));
+    }
+
+    /**
+     * Checks that a replacement's new keys are configured: an overlap names
+     * the old keys, and the stage's {@code inbox} and
+     * {@code landing-signer} must be the new ones.
+     *
+     * @param overlap the overlap's settings; null if none
+     * @param keys    the key settings
+     * @throws IllegalArgumentException if an old key is given without its
+     *                                  new one
+     */
+    private static void requireNewKeys(CommonSettings.Overlap overlap,
+            CommonSettings.Keys keys)
+    {
+        if (overlap == null)
+        {
+            return;
+        }
+        if (overlap.inbox() != null && (keys.inbox().pem() == null
+                || keys.inbox().kid() == null))
+        {
+            throw new IllegalArgumentException("sdh.crypto.keys.overlap"
+                    + ".inbox is the key being replaced: the new one,"
+                    + " sdh.crypto.keys.inbox (kid, pem), is required");
+        }
+        if (overlap.landingSigner() != null
+                && (keys.landingSigner().pem() == null
+                        || keys.landingSigner().kid() == null))
+        {
+            throw new IllegalArgumentException("sdh.crypto.keys.overlap"
+                    + ".landing-signer is the key being replaced: the new"
+                    + " one, sdh.crypto.keys.landing-signer (kid, pem), is"
+                    + " required");
+        }
+    }
+
+    /**
+     * The keys being replaced, which still open messages until the
+     * overlap's end (KEYS.md §5): the old inbox key, the stage before's old
+     * signing key, or both. Each must have its own key ID and be another
+     * key than the new one. Its start is audited for each key
+     * ({@code keys.overlap_started}); an overlap already over loads
+     * nothing ({@code keys.overlap_expired}).
+     *
+     * @param keys        the key settings
+     * @param inboxKid    the new inbox key's ID
+     * @param inbox       the new inbox key
+     * @param upstreamKid the stage before's new signing key's ID
+     * @param upstream    the stage before's new signing key
+     * @param self        the stage's own public keys; null if not
+     *                    configured
+     * @param clock       tells the time
+     * @param resources   where the overlap's audit is noted
+     * @return the overlap; null if none is configured, or it is over
+     * @throws IOException              if a key file can't be read
+     * @throws GeneralSecurityException if an old key isn't EC P-256
+     * @throws IllegalArgumentException if a setting is missing, or an old
+     *                                  key has a new key's ID or is the new
+     *                                  key
+     */
+    private static MessageOpener.Overlap overlap(CommonSettings.Keys keys,
+            String inboxKid, ECPrivateKey inbox, String upstreamKid,
+            ECPublicKey upstream, Self self, Clock clock,
+            List<AutoCloseable> resources)
+            throws IOException, GeneralSecurityException
+    {
+        CommonSettings.Overlap overlap = keys.overlap();
+        if (overlap == null)
+        {
+            return null;
+        }
+        Instant until = require(overlap.until(),
+                "sdh.crypto.keys.overlap.until");
+        if (overlap.inbox() == null && overlap.landingSigner() == null)
+        {
+            throw new IllegalArgumentException("sdh.crypto.keys.overlap"
+                    + " needs the key being replaced: inbox,"
+                    + " landing-signer or both");
+        }
+        if (!clock.instant().isBefore(until))
+        {
+            KeyOverlapAudit.endedBeforeStart(until);
+            return null;
+        }
+        Map<String, PrivateKey> oldInboxes = new LinkedHashMap<>();
+        if (overlap.inbox() != null)
+        {
+            String kid = require(overlap.inbox().kid(),
+                    "sdh.crypto.keys.overlap.inbox.kid");
+            Path pem = require(overlap.inbox().pem(),
+                    "sdh.crypto.keys.overlap.inbox.pem");
+            checkPrivate(pem);
+            PrivateKey old = Pem.encryptedPrivateKey(pem,
+                    require(overlap.inbox().passphrase(),
+                            "sdh.crypto.keys.overlap.inbox.passphrase")
+                            .toCharArray());
+            if (!(old instanceof ECPrivateKey ecOld)
+                    || !isP256(ecOld.getParams()))
+            {
+                throw new GeneralSecurityException(
+                        "The old inbox key must be EC P-256");
+            }
+            if (kid.equals(inboxKid))
+            {
+                throw new IllegalArgumentException("sdh.crypto.keys.overlap"
+                        + ".inbox.kid must differ from sdh.crypto.keys.inbox"
+                        + ".kid: " + kid);
+            }
+            if (ecOld.getS().equals(inbox.getS()))
+            {
+                throw new IllegalArgumentException("sdh.crypto.keys.overlap"
+                        + ".inbox is the same key as sdh.crypto.keys.inbox:"
+                        + " a replacement needs a new key");
+            }
+            oldInboxes.put(kid, ecOld);
+        }
+        Map<String, ECPublicKey> oldSigners = new LinkedHashMap<>();
+        if (overlap.landingSigner() != null)
+        {
+            String kid = require(overlap.landingSigner().kid(),
+                    "sdh.crypto.keys.overlap.landing-signer.kid");
+            ECPublicKey old = ecPublic(Pem.publicKey(require(
+                    overlap.landingSigner().pem(),
+                    "sdh.crypto.keys.overlap.landing-signer.pem")),
+                    "The old landing signing");
+            if (kid.equals(upstreamKid)
+                    || (self != null && kid.equals(self.signerKid())))
+            {
+                throw new IllegalArgumentException("sdh.crypto.keys.overlap"
+                        + ".landing-signer.kid must differ from"
+                        + " sdh.crypto.keys.landing-signer.kid and the"
+                        + " stage's own: " + kid);
+            }
+            if (fingerprint(old).equals(fingerprint(upstream)))
+            {
+                throw new IllegalArgumentException("sdh.crypto.keys.overlap"
+                        + ".landing-signer is the same key as"
+                        + " sdh.crypto.keys.landing-signer: a replacement"
+                        + " needs a new key");
+            }
+            oldSigners.put(kid, old);
+        }
+        KeyOverlapAudit audit = new KeyOverlapAudit(until, clock);
+        resources.add(audit);
+        for (String old : oldInboxes.keySet())
+        {
+            KeyOverlapAudit.started(MessageOpener.KeyRole.INBOX, inboxKid,
+                    old, until);
+        }
+        for (String old : oldSigners.keySet())
+        {
+            KeyOverlapAudit.started(MessageOpener.KeyRole.SIGNER,
+                    upstreamKid, old, until);
+        }
+        return new MessageOpener.Overlap(oldInboxes, oldSigners, until,
+                clock, audit);
     }
 
     /**
