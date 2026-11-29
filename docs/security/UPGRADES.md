@@ -64,7 +64,8 @@ The whole pipeline, with nothing part way anywhere:
    (`drained`). A pod held back audits `stage.version_blocked` (how many items hold it, never which), and
    `drain-check` in it says what holds it.
 5. **Deploy each stage's control Deployment** with its workers, from the same release. The control pods take no
-   work, and the drain check doesn't hold them.
+   work, and the drain check doesn't hold them; but a control pod of a release its workers haven't let in, or have
+   moved two releases past, isn't ready until they match (§7).
 6. **Resume the landing node.**
 
 How each stage takes a new release:
@@ -319,8 +320,10 @@ carries the fix. How quickly the vendor releases a fix is D11's.
 - **A whole-pipeline upgrade has not been timed at size.** The sandbox shows a held release let in within a
   minute; no run at the AWS PoC's size has timed a pause, empty, deploy and resume (PERFORMANCE.md §8 saw only
   a release held after an outage).
-- **The control Deployments aren't checked for version.** A control pod of one release beside workers of another is
-  not refused; deploy them together (§3, step 5).
+- **The control Deployments are checked for version** since 2026-11-29 (DESIGN.md (ge)): a control pod whose
+  release is neither its workers' current release nor the one before answers `/readyz` with `503`, so it takes no
+  calls, and audits `control.version_held`, looking again each minute. The landing node keeps no releases, so its
+  control pods aren't checked.
 - **The documents said to drain a stage before changing its version.** HIPAA-OPERATIONS.md §7.1 told operators to
   drain the stage itself before an upgrade, which at the convert and transform stages leaves its new pods held
   while it is paused (§3). Corrected there.

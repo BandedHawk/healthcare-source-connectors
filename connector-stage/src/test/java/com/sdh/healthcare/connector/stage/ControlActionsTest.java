@@ -59,6 +59,12 @@ import org.springframework.context.ConfigurableApplicationContext;
 class ControlActionsTest
 {
 
+    /**
+     * The path the API is served under, as an ingress would; the test
+     * calls the pod itself, without it.
+     */
+    static final String BASE = "/pipelines/claims/stages/test";
+
     /** A reason, synthetic, within the reason's characters. */
     static final String REASON = "Ticket OPS-42: not correctable";
 
@@ -124,6 +130,7 @@ class ControlActionsTest
         args.add("--sdh.lease.jdbc.table=" + schema + "_lease");
         args.add("--sdh.registry-schema=" + schema);
         args.add("--sdh.control.port=" + port);
+        args.add("--sdh.control.public-base-path=" + BASE);
         args.add("--sdh.control.probe-port=" + ControlServerTest.freePort());
         args.add("--sdh.control.tls.certificate=" + pki.serverCertificate);
         args.add("--sdh.control.tls.key=" + pki.serverKey);
@@ -321,8 +328,10 @@ class ControlActionsTest
     }
 
     /**
-     * A long operation is answered {@code 202}, with its record's place;
-     * reading the record brings it up to date from the stage, and a
+     * A long operation is answered {@code 202}, with its record's place
+     * under the public base path, as a retry is too; reading the record
+     * (at the pod, without the base path) brings it up to date from the
+     * stage, and a
      * record the stage can't be read for says so, by the failure's class.
      * A retry with the key is answered with the same record.
      *
@@ -341,8 +350,9 @@ class ControlActionsTest
         String location = started.headers().firstValue("Location")
                 .orElseThrow();
         Map<String, Object> record = JSONObjectUtils.parse(started.body());
-        assertThat(location).isEqualTo("/api/v1/operations/"
+        assertThat(location).isEqualTo(BASE + "/api/v1/operations/"
                 + record.get("id"));
+        location = location.substring(BASE.length());
         assertThat(record).containsEntry("kind", "resubmit")
                 .containsEntry("scope", "stage:test-stage")
                 .containsEntry("state", "running")
@@ -358,7 +368,7 @@ class ControlActionsTest
                 + "/resubmit", key, operator, body);
         assertThat(retried.statusCode()).isEqualTo(202);
         assertThat(retried.headers().firstValue("Location"))
-                .hasValue(location);
+                .hasValue(BASE + location);
         assertThat(RESUBMISSIONS).hasSize(1);
 
         String viewer = ControlServerTest.token("vera", "viewers");
@@ -383,7 +393,8 @@ class ControlActionsTest
                 + UUID.randomUUID() + "/resubmit", key(), operator, body);
         RESUBMISSIONS.clear();
         Map<String, Object> unread = JSONObjectUtils.parse(get(
-                lost.headers().firstValue("Location").orElseThrow(), viewer)
+                lost.headers().firstValue("Location").orElseThrow()
+                        .substring(BASE.length()), viewer)
                 .body());
         assertThat(unread).containsEntry("state", "running")
                 .containsEntry("progressUnavailable",

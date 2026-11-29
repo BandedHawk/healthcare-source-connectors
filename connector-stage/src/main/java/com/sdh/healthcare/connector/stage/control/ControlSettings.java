@@ -10,6 +10,7 @@ import com.sdh.healthcare.connector.stage.ClientRevocation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
 import java.nio.file.Path;
 import java.time.Duration;
+import com.sdh.healthcare.connector.stage.ListenAddress;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -17,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import javax.security.auth.x500.X500Principal;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -37,6 +39,15 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                    ({@code "[pipeline.view]"}) keeps its dot
  * @param approval    how long an operation needing four eyes may wait
  *                    for its approval
+ * @param address     the address the API's port binds (NETWORK.md §2);
+ *                    unset for every interface
+ * @param probeAddress the address the probe port binds; unset for every
+ *                    interface
+ * @param publicBasePath the path the ingress serves this stage's API
+ *                    under, such as
+ *                    {@code /pipelines/claims/stages/split}, put before
+ *                    the paths the API answers ({@code Location},
+ *                    {@code resultAt}); unset for none
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -44,8 +55,26 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record ControlSettings(@DefaultValue("8443") int port,
         @DefaultValue("8081") int probePort, @DefaultValue Tls tls,
         @DefaultValue Auth auth, Map<String, List<String>> permissions,
-        @DefaultValue Approval approval)
+        @DefaultValue Approval approval, String address,
+        String probeAddress, String publicBasePath)
 {
+
+    /**
+     * A public base path's form: segments of unreserved characters, each
+     * after a slash, with no slash at the end.
+     */
+    private static final Pattern BASE_PATH = Pattern.compile(
+            "(/[A-Za-z0-9._~-]+)+");
+
+    /**
+     * The path put before the paths the API answers.
+     *
+     * @return it; empty for none
+     */
+    public String basePath()
+    {
+        return blank(publicBasePath) ? "" : publicBasePath.strip();
+    }
 
     /** The setting that turns a stage's process into its control mode. */
     public static final String MODE = "sdh.control.mode";
@@ -268,6 +297,29 @@ public record ControlSettings(@DefaultValue("8443") int port,
     public void check()
     {
         List<String> wrong = new ArrayList<>();
+        if (!basePath().isEmpty() && (!BASE_PATH.matcher(basePath())
+                .matches() || basePath().contains("/../")
+                || basePath().endsWith("/..")
+                || basePath().contains("/./")
+                || basePath().endsWith("/.")))
+        {
+            wrong.add("sdh.control.public-base-path must be a path such as"
+                    + " /pipelines/claims/stages/split: segments after"
+                    + " slashes, none . or .., and no slash at the end");
+        }
+        for (String[] listener : new String[][] {
+                {address, "sdh.control.address"},
+                {probeAddress, "sdh.control.probe-address"}})
+        {
+            try
+            {
+                ListenAddress.of(listener[0], listener[1]);
+            }
+            catch (IllegalArgumentException unknown)
+            {
+                wrong.add(unknown.getMessage());
+            }
+        }
         if (tls.enabled() && (tls.certificate() == null
                 || tls.key() == null))
         {

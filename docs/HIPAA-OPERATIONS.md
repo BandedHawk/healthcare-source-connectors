@@ -902,7 +902,7 @@ last, after everything is re-keyed:
 | **To a new KEK in the same KMS provider** (another key, account or region) | Rotate and re-key, as §6.1, with the new key granted to the stage and its readers; then the checklist above for the old one | A KEK in another account or region has not been tried with the re-key; try it on a throwaway pipeline first |
 | **To another KMS provider** (AWS KMS to Vault, say) | **Not supported:** a stage wraps with one provider (`sdh.crypto.wrap-provider`), so a re-key can't cross providers | Keep the old provider, and its keys, for as long as anything is under them |
 | **The database** (another server, a managed service, a major version) | Pause and drain every stage; a full dump and restore, or the provider's own migration; point the stages at it; then `restore-check` on each (§7, step 4) | The database and the store must be from the same moment: move it with every stage paused, and keep the old one until the check passes |
-| **The object store, to another region on AWS** | Through a Multi-Region Access Point, below: the tables keep their paths | Untried; the `store-versioning` check needs a fix first |
+| **The object store, to another region on AWS** | Through a Multi-Region Access Point, below: the tables keep their paths | Untried; the restore repair can't list versions through the access point |
 | **The object store** (another bucket, store or cloud) | **Not supported yet:** Iceberg's catalog and metadata name each file by its full path, bucket included, so tables copied to another bucket aren't found at the new name. A `relocate` command is planned (below) | Keep the same endpoint name and bucket names at the new store, where it allows that (a self-hosted store behind the same DNS name); otherwise ask the vendor |
 | **To another cloud account** | The three rows above, in order: database, store, then the keys re-keyed into the new account | Close the old account only after the checklist above passes for every key in it |
 
@@ -925,11 +925,19 @@ change where they lead:
 4. To fail over, shift the access point's traffic to the other region, bring up the database there (§7,
    "Other losses"), and start the stages.
 
-**Not yet tried.** Two things are known or likely to fail: the `store-versioning` check asks for the bucket by its
-own name and doesn't follow the mapping, so under the `hipaa` profile the stages would refuse to start with the
-first region down (a product fix, KNOWN-GAPS.md §5); and the restore repair lists object versions through the
-FileIO, which an access point may not allow. Both are to be tried in the AWS session (KNOWN-GAPS.md §6) before
-anyone relies on this.
+**The `store-versioning` check** follows the mapping (DESIGN.md (ge)): a Multi-Region Access Point accepts neither
+`GetBucketVersioning` nor `ListObjectVersions` (AWS's list of the operations it takes), so the check finds the
+buckets behind it through S3 Control and asks each, active and passive, in its own region. Each stage then needs
+`s3:GetMultiRegionAccessPointRoutes` on the access point (`s3:GetAccessPoint` for a single-region one) and
+`s3:GetBucketVersioning` on every bucket behind it. The routes are asked of the five regions that answer for them
+in turn (US West (Oregon), US East (N. Virginia), Europe (Ireland), Asia Pacific (Sydney) and (Tokyo)), so one
+region's loss doesn't stop it.
+
+**Not yet tried.** The check against a real access point, and a failover, are for the AWS session (KNOWN-GAPS.md
+§6). One thing is known to fail: the restore repair lists object versions through the FileIO, and a Multi-Region
+Access Point doesn't accept `ListObjectVersions`, so a restore repair through one fails: the tables' paths name the
+first region's bucket, which only the access point reaches. Until the repair lists versions in the live region's
+bucket itself (KNOWN-GAPS.md §5), a restore that needs repair after a failover is the vendor's to help with.
 
 **Another bucket, store or cloud (planned).** A move to a place with other names needs each table's metadata
 rewritten with the new paths. The plan is a `relocate` command on each stage, in pipeline order, with four eyes:

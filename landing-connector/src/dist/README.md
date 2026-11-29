@@ -253,8 +253,9 @@ must give them.
 
 **The ports.** A push intake listens on `sdh.landing.http.port` (8443, TLS), on the active node only, and is
 probed there; a polled intake listens on none. The control API, run as a process of its own, listens on
-`sdh.control.port` (8443, TLS) and `sdh.control.probe-port` (8081, plain, no data). Each binds every interface.
-Let the push port in from its load balancer only, the control port from its operators' path only and the probe
+`sdh.control.port` (8443, TLS) and `sdh.control.probe-port` (8081, plain, no data). Each binds every interface
+unless given one address: `sdh.landing.http.address`, `sdh.control.address`, `sdh.control.probe-address`. Let the
+push port in from its load balancer only, the control port from its operators' path only and the probe
 port from the host itself, and close the rest (docs/security/NETWORK.md §2).
 
 **Memory must not reach a disk.** While it works, the process holds documents, records and data keys in plaintext.
@@ -334,6 +335,9 @@ spec:
     spec:
       # No SDH_* variables from Services named sdh-* (the control API's), which Spring would read as settings.
       enableServiceLinks: false
+      # No Kubernetes API token: nothing in the pod calls the API (HARDENING.md §3). EKS Pod Identity
+      # and IRSA mount tokens of their own, so AWS credentials still work.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -398,6 +402,9 @@ spec:
     spec:
       # No SDH_CONTROL_* variables from the sdh-control-* Services, which Spring would read as settings.
       enableServiceLinks: false
+      # No Kubernetes API token: nothing in the pod calls the API (HARDENING.md §3). EKS Pod Identity
+      # and IRSA mount tokens of their own, so AWS credentials still work.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

@@ -11,6 +11,8 @@ import static com.sdh.healthcare.connector.landing.config.SmbSettings.checkPosit
 import static com.sdh.healthcare.connector.landing.config.SmbSettings.required;
 
 import com.sdh.healthcare.connector.stage.ClientRevocation;
+import com.sdh.healthcare.connector.stage.ListenAddress;
+import java.net.InetAddress;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -53,6 +55,8 @@ import javax.security.auth.x500.X500Principal;
  * @param maxWait      how long a push waits for another to finish
  * @param retryAfter   the {@code Retry-After} sent with a 503
  * @param readTimeout  how long the body may stall
+ * @param address      the address the port binds; null for every
+ *                     interface
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -62,7 +66,7 @@ public record HttpSettings(int port, Auth auth, Path certificate,
         String tokenSubject, Path trustedCas,
         Set<String> subjects, Path crl, Duration crlReload, boolean ocsp,
         long maxItemBytes, Duration maxWait,
-        Duration retryAfter, Duration readTimeout)
+        Duration retryAfter, Duration readTimeout, InetAddress address)
 {
 
     /** The settings' prefix, for messages. */
@@ -159,7 +163,8 @@ public record HttpSettings(int port, Auth auth, Path certificate,
                 auth == Auth.MTLS ? http.mtls().crlReload()
                         : Duration.ofMinutes(1),
                 ocsp, http.maxItemBytes().toBytes(), http.maxWait(),
-                http.retryAfter(), http.readTimeout());
+                http.retryAfter(), http.readTimeout(),
+                ListenAddress.of(http.address(), PREFIX + "address"));
     }
 
     /**

@@ -45,7 +45,7 @@ class PushWebConfigurationTest
                 ISSUER, null, "sdh-landing", "sdh.push", subject, null,
                 Set.of(), null, Duration.ofMinutes(1), false, 0,
                 Duration.ofSeconds(1), Duration.ofSeconds(1),
-                Duration.ofSeconds(1));
+                Duration.ofSeconds(1), null);
     }
 
     /**
@@ -85,7 +85,7 @@ class PushWebConfigurationTest
                 null, null, null, null, null, null, null, null,
                 Set.of("cn=a", "cn=b"), null, Duration.ofMinutes(1), false,
                 0, Duration.ofSeconds(1),
-                Duration.ofSeconds(1), Duration.ofSeconds(1));
+                Duration.ofSeconds(1), Duration.ofSeconds(1), null);
         assertThat(mtls.oneSender()).isFalse();
     }
 }

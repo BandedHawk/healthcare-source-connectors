@@ -398,6 +398,8 @@ needed. Actions add `action_reason` and, where needed, `ticket`.
 | `control.operation_approve`, `control.operation_reject`, `control.operation_cancel` | I or W | `operation_id`, `decision`, `result` | a second person approved or rejected an operation, or its requester cancelled it. The requester can't approve their own |
 | `control.operation_result` | I or W | `permission` (`phi.break-glass`), `operation_id`, `decision`, `result`, `bytes` | a break-glass result was fetched, once. **Review:** each must match its approved operation and ticket |
 | `control.unauthenticated` | W | `auth`, `request_id`, `decision` (`unauthenticated`), `result`, `reason` (its class: `no-credential`, `signature`, `keys-unavailable`, `issuer`, `audience`, `expired`, `lifetime`, `mfa`, `principal`, `not-listed`, `other`; [IDENTITY-PROVIDER.md](IDENTITY-PROVIDER.md) §7) | a call whose caller couldn't be authenticated. **Review:** repeated ones |
+| `control.version_held` | W | `stage`, `release` | a control pod's release is neither its workers' current release nor the one before, so its `/readyz` answers `503` and it takes no calls (UPGRADES.md §3, step 5). **Review:** each; deploy the control Deployment from the workers' release |
+| `control.version_matched` | I | `stage`, `release` | a held control pod's release became its workers', and it serves again |
 
 ## 7. Not audit events: the journal's own health
 

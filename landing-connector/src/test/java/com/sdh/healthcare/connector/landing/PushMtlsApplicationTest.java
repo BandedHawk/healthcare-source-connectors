@@ -23,9 +23,13 @@ import java.security.interfaces.ECPublicKey;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.catalina.connector.Connector;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.tomcat.TomcatWebServer;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -100,6 +104,7 @@ class PushMtlsApplicationTest extends PushTestSupport
     {
         common(registry, INTAKE);
         registry.add("sdh.landing.http.auth", () -> "mtls");
+        registry.add("sdh.landing.http.address", () -> "127.0.0.1");
         registry.add("sdh.landing.http.mtls.trusted-cas",
                 PKI.caCertificate::toString);
         registry.add("sdh.landing.http.mtls.subjects[0]", () -> LISTED);
@@ -146,6 +151,23 @@ class PushMtlsApplicationTest extends PushTestSupport
     /** The server's port. */
     @LocalServerPort
     int port;
+
+    /** The node's application context, which holds its web server. */
+    @Autowired
+    WebServerApplicationContext context;
+
+    /**
+     * With {@code sdh.landing.http.address} set, the push port binds that
+     * address alone (NETWORK.md §2).
+     */
+    @Test
+    void bindsTheAddressGiven()
+    {
+        Connector connector = ((TomcatWebServer) context.getWebServer())
+                .getTomcat().getConnector();
+        assertThat(connector.getProperty("address"))
+                .hasToString("/127.0.0.1");
+    }
 
     /**
      * A listed client lands a push, whatever case or spacing its subject

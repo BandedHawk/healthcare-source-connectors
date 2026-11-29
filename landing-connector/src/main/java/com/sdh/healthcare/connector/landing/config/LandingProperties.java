@@ -159,6 +159,8 @@ public record LandingProperties(
      * @param retryAfter   the {@code Retry-After} sent with a 503
      * @param readTimeout  how long the body may stall before the push is
      *                     dropped
+     * @param address      the address the port binds (NETWORK.md §2);
+     *                     unset for every interface
      */
     public record Http(@DefaultValue("8443") int port,
             String auth,
@@ -168,7 +170,8 @@ public record LandingProperties(
             @DefaultValue("0") DataSize maxItemBytes,
             @DefaultValue("30s") Duration maxWait,
             @DefaultValue("30s") Duration retryAfter,
-            @DefaultValue("60s") Duration readTimeout)
+            @DefaultValue("60s") Duration readTimeout,
+            String address)
     {
     }
 

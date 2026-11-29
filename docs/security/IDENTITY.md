@@ -274,8 +274,9 @@ On the day a person leaves or changes role:
 - **The CLI checks no permissions** (§3.2). Since 2026-11-28 (revision (fp)), under the profile, it runs only what
   views a stage's state unless a break-glass is declared and audited; but anyone who may `exec` can declare one.
   Permissions in the CLI would need an identity it could check, which `exec` doesn't give.
-- **`kafka-acls.sh` grants nothing to gold readers.** A reader needs `Read` and `Describe` on `<p>.fhir` and `Read`
-  on its own consumer group, which the broker team adds as the script's `reads` does for a stage.
+- **`kafka-acls.sh` grants gold readers their rights** since 2026-11-29 (DESIGN.md (ge)): each reader named in
+  `GOLD_READERS` gets `Read` and `Describe` on `<p>.fhir` and `Read` on its own consumer group, both
+  `<reader>-<p>`. Taking a reader off is the broker team's `kafka-acls.sh --remove`; the script adds only.
 - **HIPAA-OPERATIONS.md §2.4 predates the control API:** it says the product doesn't authenticate operators, which
   is now true of the CLI only. Corrected there.
 

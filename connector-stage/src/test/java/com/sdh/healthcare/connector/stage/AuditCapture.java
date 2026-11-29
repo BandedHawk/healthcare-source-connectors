@@ -22,12 +22,13 @@ import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
 /**
- * Captures the audit events of one test at a time.
+ * Captures the audit events of one test at a time; public for the tests
+ * of the control API's package.
  *
  * @author Jonas Barnett
  * @since 0.1.0
  */
-final class AuditCapture implements BeforeEachCallback, AfterEachCallback
+public final class AuditCapture implements BeforeEachCallback, AfterEachCallback
 {
 
     /** The prefix of every audit event's name. */
@@ -43,7 +44,7 @@ final class AuditCapture implements BeforeEachCallback, AfterEachCallback
     private final AtomicInteger flushes = new AtomicInteger();
 
     /** Creates the extension; nothing is installed until a test starts. */
-    AuditCapture()
+    public AuditCapture()
     {
     }
 
@@ -83,7 +84,7 @@ final class AuditCapture implements BeforeEachCallback, AfterEachCallback
      *
      * @return the names
      */
-    List<String> names()
+    public List<String> names()
     {
         return events.getFinishedLogRecordItems().stream()
                 .map(LogRecordData::getEventName)
@@ -109,7 +110,7 @@ final class AuditCapture implements BeforeEachCallback, AfterEachCallback
      * @return its attributes, by key
      * @throws AssertionError if there was no such event
      */
-    Map<String, Object> attributes(String name)
+    public Map<String, Object> attributes(String name)
     {
         return all(name).stream().findFirst()
                 .orElseThrow(() -> new AssertionError("No " + name));

@@ -104,8 +104,11 @@ final class StoreVersioningGuard implements Consumer<Table>
                 + (verdict == StoreVersioning.Verdict.OFF
                         ? "the store says versioning is off"
                         : "the store couldn't be asked (on S3 the stage"
-                                + " needs s3:GetBucketVersioning; Azure"
-                                + " and other stores can't be asked)")
+                                + " needs s3:GetBucketVersioning, and"
+                                + " behind an access point"
+                                + " s3:GetMultiRegionAccessPointRoutes or"
+                                + " s3:GetAccessPoint; Azure and other"
+                                + " stores can't be asked)")
                 + " (design §18.8). Turn versioning on, or accept it by"
                 + " setting " + ComplianceRules.WAIVE
                 + finding.check().id() + " to the reason.");

@@ -6,6 +6,13 @@
 #
 #   PIPELINE=claims KAFKA_BOOTSTRAP=kafka:9093 KAFKA_ADMIN_CONFIG=admin.properties deploy/reference/kafka-acls.sh
 #
+# Gold readers (IDENTITY.md §1), the applications that read the pipeline's FHIR resources through
+# connector-queue-reader, are named in GOLD_READERS, separated by spaces: GOLD_READERS="analytics member-portal".
+# Each gets Read and Describe on <pipeline>.fhir and Read on its own consumer group, both named
+# <reader>-<pipeline>, as a stage's are; the application must use that name as its broker user and group.id. A
+# reader is the privacy official's to approve (HIPAA-OPERATIONS.md §2.5); name only the approved ones. Running the
+# script again with fewer readers removes none: `kafka-acls.sh --remove` the ones taken off.
+#
 # The broker needs the standard authorizer with allow.everyone.if.no.acl.found=false, and each stage's SCRAM user,
 # made by the broker team with a password from the secret store, for example
 #   kafka-configs.sh --bootstrap-server "$KAFKA_BOOTSTRAP" --command-config "$KAFKA_ADMIN_CONFIG" --alter \
@@ -36,6 +43,12 @@ sends() {
 }
 
 p="$PIPELINE"
+readers=()
+read -r -a readers <<<"${GOLD_READERS:-}"
+for r in "${readers[@]}"; do
+  [[ "$r" =~ ^[a-z][a-z0-9-]{0,62}$ ]] \
+    || { echo "kafka-acls.sh: a gold reader's name is lower-case letters, digits and dashes: $r" >&2; exit 2; }
+done
 sends "landing-$p" "$p.landed"
 reads "splitter-$p" "$p.landed"
 sends "splitter-$p" "$p.split" "$p.landed"
@@ -43,3 +56,6 @@ reads "convert-$p" "$p.split"
 sends "convert-$p" "$p.records" "$p.convert.dlq" "$p.split"
 reads "transform-$p" "$p.records"
 sends "transform-$p" "$p.fhir" "$p.fhir.dlq" "$p.records"
+for r in "${readers[@]}"; do
+  reads "$r-$p" "$p.fhir"
+done

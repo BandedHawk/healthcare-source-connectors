@@ -12,9 +12,11 @@ import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.stage.ClientRevocation;
+import com.sdh.healthcare.connector.stage.ListenAddress;
 import com.sdh.healthcare.connector.stage.admin.AuditTarget;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.DispatcherType;
+import java.net.InetAddress;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -349,9 +351,14 @@ public class ControlConfiguration
                 .GET(LIVE, request -> ServerResponse.ok()
                         .contentType(org.springframework.http.MediaType
                                 .TEXT_PLAIN).body("ok"))
-                .GET(READY, request -> ServerResponse.ok()
-                        .contentType(org.springframework.http.MediaType
-                                .TEXT_PLAIN).body("ready"))
+                .GET(READY, request -> service.serves()
+                        ? ServerResponse.ok().contentType(
+                                org.springframework.http.MediaType
+                                        .TEXT_PLAIN).body("ready")
+                        : ServerResponse.status(503).contentType(
+                                org.springframework.http.MediaType
+                                        .TEXT_PLAIN).body("held: this"
+                                        + " release isn't the workers'"))
                 .GET(OPENAPI, request -> ServerResponse.ok()
                         .contentType(org.springframework.http.MediaType
                                 .parseMediaType("application/yaml"))
@@ -1001,7 +1008,7 @@ public class ControlConfiguration
         }
 
         /**
-         * Applies the ports and TLS.
+         * Applies the ports, their addresses, and TLS.
          *
          * @param factory the Tomcat factory
          */
@@ -1009,6 +1016,8 @@ public class ControlConfiguration
         public void customize(TomcatServletWebServerFactory factory)
         {
             factory.setPort(settings.port());
+            factory.setAddress(ListenAddress.of(settings.address(),
+                    "sdh.control.address"));
             ControlSettings.Tls tls = settings.tls();
             if (tls.enabled())
             {
@@ -1040,6 +1049,13 @@ public class ControlConfiguration
             Connector probes = new Connector(
                     TomcatServletWebServerFactory.DEFAULT_PROTOCOL);
             probes.setPort(settings.probePort());
+            InetAddress probeAddress = ListenAddress.of(
+                    settings.probeAddress(), "sdh.control.probe-address");
+            if (probeAddress != null)
+            {
+                probes.setProperty("address",
+                        probeAddress.getHostAddress());
+            }
             factory.addAdditionalConnectors(probes);
         }
 

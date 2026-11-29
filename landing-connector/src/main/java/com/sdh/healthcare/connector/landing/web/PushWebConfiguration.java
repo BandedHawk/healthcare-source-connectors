@@ -283,7 +283,7 @@ public class PushWebConfiguration
         }
 
         /**
-         * Applies the port, TLS and connector settings.
+         * Applies the port, its address, TLS and connector settings.
          *
          * @param factory the Tomcat factory
          */
@@ -291,6 +291,7 @@ public class PushWebConfiguration
         public void customize(TomcatServletWebServerFactory factory)
         {
             factory.setPort(settings.port());
+            factory.setAddress(settings.address());
             PemSslStoreDetails key = PemSslStoreDetails
                     .forCertificates(location(settings.certificate()
                             .toString()))

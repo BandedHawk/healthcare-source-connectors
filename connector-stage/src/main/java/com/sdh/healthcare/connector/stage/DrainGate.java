@@ -11,6 +11,7 @@ import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -146,6 +147,9 @@ public final class DrainGate implements AutoCloseable
     /** The ready port; 0 for any free one; below 0 for none. */
     private final int readyPort;
 
+    /** The address the ready port binds; null for every interface. */
+    private final InetAddress readyAddress;
+
     /** Counted down when the gate is closed, to stop waiting. */
     private final CountDownLatch closed = new CountDownLatch(1);
 
@@ -167,18 +171,38 @@ public final class DrainGate implements AutoCloseable
             StageReleases releases, PartWay partWay, Duration interval,
             int readyPort)
     {
+        this(stage, release, releases, partWay, interval, readyPort, null);
+    }
+
+    /**
+     * Creates a gate whose ready port binds one address.
+     *
+     * @param stage        the stage
+     * @param release      this pod's release
+     * @param releases     the releases let in and accepted
+     * @param partWay      finds the items part way
+     * @param interval     the time between checks while held
+     * @param readyPort    the port to open once let in; 0 for any free
+     *                     one; below 0 for none
+     * @param readyAddress the address it binds; null for every interface
+     */
+    public DrainGate(String stage, StageReleases.Release release,
+            StageReleases releases, PartWay partWay, Duration interval,
+            int readyPort, InetAddress readyAddress)
+    {
         this.stage = stage;
         this.release = release;
         this.releases = releases;
         this.partWay = partWay;
         this.interval = interval;
         this.readyPort = readyPort;
+        this.readyAddress = readyAddress;
     }
 
     /**
      * Opens a stage's gate, creating the release tables if missing, with
-     * the stage's settings: {@code sdh.stage.ready-port} and
-     * {@code sdh.stage.version-check-interval}.
+     * the stage's settings: {@code sdh.stage.ready-port},
+     * {@code .ready-address} and {@code .version-check-interval}.
      *
      * @param dataSource the lease database
      * @param settings   the stage's settings
@@ -187,7 +211,8 @@ public final class DrainGate implements AutoCloseable
      * @param partWay    finds the stage's items part way
      * @return the gate
      * @throws IllegalStateException    if the tables can't be created
-     * @throws IllegalArgumentException if the interval isn't positive
+     * @throws IllegalArgumentException if the interval isn't positive,
+     *                                  or the ready address names none
      */
     public static DrainGate open(DataSource dataSource,
             StageProperties settings, String stage,
@@ -199,11 +224,14 @@ public final class DrainGate implements AutoCloseable
             throw new IllegalArgumentException(StageProperties.PREFIX
                     + ".version-check-interval must be positive");
         }
+        InetAddress readyAddress = ListenAddress.of(settings.readyAddress(),
+                StageProperties.PREFIX + ".ready-address");
         StageReleases releases = new StageReleases(dataSource,
                 settings.registrySchema(), stage, Duration.ofSeconds(10));
         releases.createTablesIfMissing();
         return new DrainGate(stage, StageReleases.Release.of(versions),
-                releases, partWay, interval, settings.readyPort());
+                releases, partWay, interval, settings.readyPort(),
+                readyAddress);
     }
 
     /**
@@ -367,7 +395,7 @@ public final class DrainGate implements AutoCloseable
         {
             ServerSocket socket = new ServerSocket();
             socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress(readyPort));
+            socket.bind(new InetSocketAddress(readyAddress, readyPort));
             ready = socket;
         }
         catch (IOException failure)
@@ -402,6 +430,18 @@ public final class DrainGate implements AutoCloseable
     {
         ServerSocket socket = ready;
         return socket == null ? -1 : socket.getLocalPort();
+    }
+
+    /**
+     * The address the ready port is bound to, once open.
+     *
+     * @return the address, the wildcard if it binds every interface; null
+     *         if it isn't open
+     */
+    public InetAddress boundAddress()
+    {
+        ServerSocket socket = ready;
+        return socket == null ? null : socket.getInetAddress();
     }
 
     /** Stops waiting, and closes the ready port. */

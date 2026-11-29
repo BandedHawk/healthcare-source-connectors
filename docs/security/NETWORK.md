@@ -69,9 +69,12 @@ it (CONTROL-API-DEPLOYMENT.md §1). No stage serves metrics to be scraped: telem
 
 The landing node of a polled intake has no listener at all: its health is the process (its kit's README).
 
-**Each listens on every interface** of its pod or host: there is no setting to bind one address. In a pod that is
-the pod's own address, and the policies of §4 decide who reaches it. **On a host** (a kit's `bin/`), nothing does
-that for you: a host firewall must (each kit's README, "Securing a host"). The probe ports are plain TCP or HTTP,
+**Each listens on every interface** of its pod or host, unless given one address: `sdh.landing.http.address`,
+`sdh.stage.ready-address`, `sdh.control.address` and `sdh.control.probe-address`, each an IP address or a name the
+host resolves when the listener opens (DESIGN.md (ge)). In a pod, leave them unset: every interface is the pod's
+own address, and the policies of §4 decide who reaches it. **On a host** (a kit's `bin/`) with more than one network,
+bind each to the network it serves (the probe ports to the loopback address or the health checker's network), and
+keep the host firewall too (each kit's README, "Securing a host"). The probe ports are plain TCP or HTTP,
 for the host's own health checks only; the push and control ports for their load balancer or ingress only.
 
 ### 2.1 The platform services' listeners
@@ -243,8 +246,8 @@ or a producer. It records:
   PHI and needs none of it until it does.
 - **The kubelet's probes rely on the CNI** letting a pod's own node through (§2): true of the two CNIs tried, EKS's VPC
   CNI and Calico, not checked on others.
-- **The listeners bind every interface** (§2), with no setting to choose one: a gap on a host with more than one
-  network, where only the firewall keeps them in (KNOWN-GAPS.md §5).
+- **The listeners bound every interface** (§2), with no setting to choose one, until 2026-11-29 (DESIGN.md (ge)):
+  each now takes an address. Tried in the tests on the loopback address only, not on a host with two networks.
 - **No egress proxy has been tried.** The stages' clients (the AWS SDK, the JDBC and Kafka clients, the token key set
   fetch) were never run through one. Where egress must go through a proxy, test it first, with synthetic data.
 - **The push intake has no rate limit or connection limit of its own** beyond `max-item-bytes` and `max-wait`

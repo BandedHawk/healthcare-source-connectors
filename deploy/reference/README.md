@@ -36,7 +36,8 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
   Only the pipeline's stages may connect. It includes `postgres-layout.sql`, so keep the two together.
 - `postgres-stage-roles.sql`: changes a database laid out before 2026-11-28, every stage acting as the catalog
   role, to that (docs/security/UPGRADES.md §3.6).
-- `kafka-acls.sh`: each stage's rights on the broker (DEPLOYMENT.md, "Broker rights"), for the broker team to apply.
+- `kafka-acls.sh`: each stage's rights on the broker (DEPLOYMENT.md, "Broker rights"), and each approved gold
+  reader's (`GOLD_READERS`), for the broker team to apply.
 - `network-policies.yaml`: the pipeline namespace's network policies, default-deny and then only what a stage needs
   (security/NETWORK.md §4).
 

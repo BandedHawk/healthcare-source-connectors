@@ -113,6 +113,12 @@
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>apache-client</artifactId>
     </dependency>
+    <!-- The store-versioning check behind an S3 access point (KNOWN-GAPS §5): the buckets behind a Multi-Region
+         Access Point, or an access point, are found through S3 Control, since neither accepts GetBucketVersioning. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3control</artifactId>
+    </dependency>
     <!-- Needed even without SSE-KMS: Iceberg's AwsProperties references KMS model classes when S3FileIO starts
          (found by FullStackIT). -->
     <dependency>

@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sdh.healthcare.connector.core.failure.FailureReason;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.time.Duration;
@@ -281,6 +282,32 @@ class DrainGateTest
         try (Socket socket = new Socket())
         {
             assertThat(connects(socket, port)).isFalse();
+        }
+    }
+
+    /**
+     * A ready port given an address binds that address alone: the
+     * loopback address, here, and not the wildcard.
+     *
+     * @throws IOException if the probe can't connect
+     */
+    @Test
+    void theReadyPortBindsItsAddress() throws IOException
+    {
+        InetAddress loopback = ListenAddress.of("127.0.0.1",
+                "sdh.stage.ready-address");
+        try (DrainGate gate = new DrainGate(STAGE,
+                StageReleases.Release.of(List.of("v1")), releases,
+                first -> List.of(), Duration.ofMillis(20), 0, loopback))
+        {
+            assertThat(gate.awaitLetIn()).isTrue();
+            try (Socket socket = new Socket())
+            {
+                socket.connect(new InetSocketAddress(loopback,
+                        gate.readyPort()), 1000);
+                assertThat(socket.getInetAddress()).isEqualTo(loopback);
+            }
+            assertThat(gate.boundAddress()).isEqualTo(loopback);
         }
     }
 

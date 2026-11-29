@@ -722,7 +722,8 @@ class ControlServerTest
 
     /**
      * The API doesn't start without the settings to authenticate its
-     * callers, or with a permission it doesn't know.
+     * callers, with a permission it doesn't know, with a public base path
+     * that isn't a plain path, or with an address that names none.
      */
     @Test
     void doesNotStartWithoutAWayToAuthenticate()
@@ -741,6 +742,28 @@ class ControlServerTest
         assertThatThrownBy(() -> ControlServer.start(cli(), unknown)
                 .close())
                 .rootCause().hasMessageContaining("pipeline.everything");
+
+        for (String wrong : List.of("pipelines/claims", "/pipelines/claims/",
+                "/pipelines/../claims", "/a b", "/a?b"))
+        {
+            List<String> path = settings(freePort(), freePort());
+            path.add("--sdh.control.auth.jwt.issuer-uri=" + ISSUER);
+            path.add("--sdh.control.auth.jwt.audience=" + AUDIENCE);
+            path.add("--sdh.control.public-base-path=" + wrong);
+            assertThatThrownBy(() -> ControlServer.start(cli(), path)
+                    .close()).as(wrong)
+                    .rootCause().hasMessageContaining(
+                            "sdh.control.public-base-path must be a path");
+        }
+
+        List<String> nowhere = settings(freePort(), freePort());
+        nowhere.add("--sdh.control.auth.jwt.issuer-uri=" + ISSUER);
+        nowhere.add("--sdh.control.auth.jwt.audience=" + AUDIENCE);
+        nowhere.add("--sdh.control.address=no-such-host.invalid");
+        assertThatThrownBy(() -> ControlServer.start(cli(), nowhere)
+                .close())
+                .rootCause().hasMessageContaining(
+                        "sdh.control.address names no address");
     }
 
     /**

@@ -112,8 +112,11 @@ spec:
 
 Buffering, header logging and rate limits are set in each gateway's own policy resources.
 
-**The `Location` an action answers** (`/api/v1/operations/{id}`), and a finished operation's `resultAt`, are paths on
-the pod, without the ingress's prefix. A client behind the ingress adds the stage's prefix to them (§9).
+**The `Location` an action answers** (`/api/v1/operations/{id}`), and a finished operation's `resultAt`, are paths
+under `sdh.control.public-base-path`: set it to the stage's prefix on the ingress,
+`/pipelines/<pipeline>/stages/<stage>`, so a client can follow them as they are. Unset, they are the pod's own
+paths, and a client behind the ingress adds the prefix itself. The API doesn't read `X-Forwarded-Prefix`: a header any caller could send would decide where
+other callers are sent.
 
 ### 2.3 With client certificates: the pod must see the certificate
 
@@ -218,6 +221,9 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 |---|---|---|
 | `sdh.control.port` | `8443` | the API's port |
 | `sdh.control.probe-port` | `8081` | the probes' port, plain, `/livez` and `/readyz` only; must differ from the port |
+| `sdh.control.address` | every interface | the one address the API's port binds, an IP address or a name the host resolves, on a host with more than one network (NETWORK.md §2) |
+| `sdh.control.probe-address` | every interface | the one address the probe port binds: on a host, the loopback address or the health checker's network |
+| `sdh.control.public-base-path` | none | the path the ingress serves this stage's API under (`/pipelines/<pipeline>/stages/<stage>`, §2.2), put before the paths the API answers: `Location` and `resultAt` |
 | `sdh.control.tls.enabled` | `true` | the profile refuses `false` (`control-tls`) |
 | `sdh.control.tls.certificate` | — | the certificate (chain), PEM; required |
 | `sdh.control.tls.key` | — | its private key, PEM; required |
@@ -441,9 +447,9 @@ issuer (CONTROL-API-DESIGN.md §14). They don't check the customer's ingress or 
   §15.12). Its kit had no "Control API" section; one was added with this document, from the convert stage's, with
   the WSTL set mounted, since its `version` operations load it, and 1 GiB for that. Until it is tried, check it on
   a test pipeline first.
-- **`Location` and `resultAt` ignore the ingress's prefix.** They are paths on the pod (`/api/v1/operations/{id}`),
-  so a client behind an ingress that strips `/pipelines/<p>/stages/<s>` must add it back itself. A setting for the
-  public base path, or honouring `X-Forwarded-Prefix`, would fix it.
+- **`Location` and `resultAt` carry the ingress's prefix** once `sdh.control.public-base-path` is set (§2.2,
+  DESIGN.md (ge)); `X-Forwarded-Prefix` isn't read, since any caller could send it. `resultAt` under a base path
+  isn't covered by a test: only `Location` is (`ControlActionsTest`).
 - **Revocation lists are read from a file,** not fetched from a certificate's distribution point, and OCSP asks
   only the responder a certificate names: there is no setting for a responder of the deployer's choosing, no soft
   fail, and no cache of answers (§3.2). OCSP was tested against a responder in the tests only, not a CA's.

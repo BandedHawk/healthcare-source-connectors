@@ -63,6 +63,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param retention      for a record stage, how long its registry keeps
  *                       the rows of finished items (docs/DEPLOYMENT.md
  *                       "Registry retention"); by default for ever
+ * @param readyAddress   the address the ready port binds (NETWORK.md
+ *                       §2); unset for every interface
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -79,7 +81,7 @@ public record StageProperties(ReceiveProperties input,
         @DefaultValue TableSettings source, @DefaultValue TableSettings sink,
         @DefaultValue("true") boolean autostart,
         @DefaultValue Commit commit, @DefaultValue Duties duties,
-        @DefaultValue Retention retention)
+        @DefaultValue Retention retention, String readyAddress)
 {
 
     /**

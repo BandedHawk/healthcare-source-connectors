@@ -123,8 +123,9 @@ Neither has been tried with the product's images (§6).
 ### 2.5 What a stage's pod may do in the cluster
 
 - **No Kubernetes API token.** No stage calls the Kubernetes API. Set `automountServiceAccountToken: false` on the
-  stages' service accounts, and give them no Role. EKS Pod Identity and the other workload identities inject
-  credentials of their own; this has not been tried with them yet (§6).
+  stages' service accounts, and give them no Role. Each kit's Deployments set it on the pod (DESIGN.md (ge)). EKS
+  Pod Identity and IRSA mount tokens of their own, so AWS credentials still work: the AWS PoC has run every stage
+  so since 2026-11-12. GKE's and AKS's workload identities haven't been tried without it.
 - **No instance metadata.** On AWS, the nodes' IMDSv2 with a hop limit of 1 keeps pods from the node's role. The
   reference network policies already allow no egress to `169.254.169.254` (NETWORK.md §4), and the stages use Pod
   Identity on `169.254.170.23`.
@@ -253,8 +254,8 @@ waiting period, and every use in CloudTrail, to the SIEM.
 
 ## 6. Findings
 
-- **The kits' Deployments don't turn off the service account token.** No stage needs one, but none sets
-  `automountServiceAccountToken: false`, and it hasn't been tried with EKS Pod Identity.
+- **The service account token is off in the kits' Deployments** since 2026-11-29 (DESIGN.md (ge)), and on the
+  AWS PoC's with EKS Pod Identity since 2026-11-12. Untried with GKE's and AKS's workload identities.
 - **No signed-image admission has been tried.** The images and SBOMs are signed and verified by
   `sign-release.sh`, but no cluster has been run with a policy that requires them.
 - **The AWS PoC has the API server's audit log off** (`enabled_cluster_log_types = []`), and PgBouncer's

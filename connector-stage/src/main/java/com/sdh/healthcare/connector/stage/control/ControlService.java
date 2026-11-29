@@ -11,6 +11,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import com.sdh.healthcare.connector.stage.StageReleases;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.Answering;
@@ -18,6 +19,7 @@ import com.sdh.healthcare.connector.stage.admin.Answers;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
 import com.sdh.healthcare.connector.stage.admin.Caller;
 import com.sdh.healthcare.connector.stage.admin.CliOperation;
+import com.sdh.healthcare.connector.stage.admin.DrainAdmin;
 import com.sdh.healthcare.connector.stage.admin.ExportSealer;
 import com.sdh.healthcare.connector.stage.admin.Followed;
 import com.sdh.healthcare.connector.stage.admin.Invocation;
@@ -183,8 +185,20 @@ public final class ControlService implements AutoCloseable
     /** The settings in force in this pod, for the support commands. */
     private final Map<String, String> effective;
 
+    /**
+     * The path the ingress serves the API under, put before the paths it
+     * answers; empty for none.
+     */
+    private final String basePath;
+
     /** Runs approved operations; null until started. */
     private volatile ControlRunner runner;
+
+    /**
+     * Holds the pod out of service while its release isn't its workers';
+     * null until started.
+     */
+    private volatile ControlReleaseCheck releaseCheck;
 
     /**
      * A request, as it came.
@@ -262,15 +276,88 @@ public final class ControlService implements AutoCloseable
                         operation -> operation));
         this.results = results;
         this.approval = control.approval();
+        this.basePath = control.basePath();
     }
 
-    /** Starts running approved operations. */
+    /**
+     * A path the API answers, as its callers reach it: under the
+     * ingress's base path, if one is set.
+     *
+     * @param path the path on the pod; null for none
+     * @return the public path; null for none
+     */
+    private String reached(String path)
+    {
+        return path == null ? null : basePath + path;
+    }
+
+    /**
+     * An answer with its {@code Location} as its callers reach it. The
+     * path is kept, and replayed, as the pod's, so a change of the base
+     * path applies to answers kept before it.
+     *
+     * @param answer the answer; null for none
+     * @return it, located
+     */
+    private Answer located(Answer answer)
+    {
+        return answer == null || answer.location() == null ? answer
+                : new Answer(answer.status(), answer.type(), answer.body(),
+                        reached(answer.location()));
+    }
+
+    /**
+     * Starts checking this pod's release against its workers', and
+     * running approved operations.
+     */
     public void start()
     {
+        ControlReleaseCheck check = new ControlReleaseCheck(
+                cli.stage().service(), this::lookAtRelease);
+        releaseCheck = check;
+        check.start();
         ControlRunner started = new ControlRunner(store, results, scope,
                 this::execute);
         runner = started;
         started.start();
+    }
+
+    /**
+     * Whether this pod serves: not while its release is held out
+     * ({@link ControlReleaseCheck}).
+     *
+     * @return true if it serves
+     */
+    public boolean serves()
+    {
+        ControlReleaseCheck check = releaseCheck;
+        return check == null || check.serves();
+    }
+
+    /**
+     * Looks at this pod's release against the stage's, through the
+     * stage's own commands' context: a stage whose context keeps no
+     * releases isn't checked.
+     *
+     * @return what was found
+     * @throws Exception if the stage's releases can't be read
+     */
+    private ControlReleaseCheck.Look lookAtRelease() throws Exception
+    {
+        try (AutoCloseable context = cli.stage().context().apply(settings))
+        {
+            if (!(context instanceof DrainAdmin drain))
+            {
+                return new ControlReleaseCheck.Look(
+                        ControlReleaseCheck.Verdict.NOT_CHECKED, null);
+            }
+            StageReleases.Release mine = StageReleases.Release.of(
+                    drain.releaseVersions());
+            StageReleases.LetIn[] both =
+                    drain.stageReleases().currentAndPrevious();
+            return new ControlReleaseCheck.Look(ControlReleaseCheck.judge(
+                    mine, both[0], both[1]), mine.digest());
+        }
     }
 
     /**
@@ -305,7 +392,7 @@ public final class ControlService implements AutoCloseable
                 "updatedAt", operation.updatedAt());
     }
 
-    /** Stops running approved operations. */
+    /** Stops running approved operations, and checking the release. */
     @Override
     public void close()
     {
@@ -313,6 +400,11 @@ public final class ControlService implements AutoCloseable
         if (started != null)
         {
             started.close();
+        }
+        ControlReleaseCheck check = releaseCheck;
+        if (check != null)
+        {
+            check.close();
         }
     }
 
@@ -491,9 +583,9 @@ public final class ControlService implements AutoCloseable
                                 .with(Attr.DECISION, "allowed")
                                 .with(Attr.IDEMPOTENT_REPLAY, true)
                                 .with(Attr.RESULT, "replayed"));
-                        send(response, new Answer(replay.status(),
+                        send(response, located(new Answer(replay.status(),
                                 replay.contentType(), replay.body(),
-                                replay.location()), requestId);
+                                replay.location())), requestId);
                         return;
                     }
                     case ControlStore.Fresh fresh -> claimed = true;
@@ -557,7 +649,7 @@ public final class ControlService implements AutoCloseable
                     audit.fields().with(Attr.RESULT, "ok"));
             if (answer != null)
             {
-                send(response, answer, requestId);
+                send(response, located(answer), requestId);
             }
         }
         catch (Refusal | AdminArgs.UsageException refusal)
@@ -1335,7 +1427,7 @@ public final class ControlService implements AutoCloseable
      *                    it was
      * @return its fields
      */
-    static Map<String, Object> answer(ControlStore.Operation operation,
+    Map<String, Object> answer(ControlStore.Operation operation,
             String unavailable)
     {
         Map<String, Object> answer = Answers.object("id", operation.id(),
@@ -1357,7 +1449,13 @@ public final class ControlService implements AutoCloseable
         }
         if (!operation.result().isEmpty())
         {
-            answer.put("result", operation.result());
+            Map<String, Object> result =
+                    new LinkedHashMap<>(operation.result());
+            if (result.get("resultAt") instanceof String at)
+            {
+                result.put("resultAt", reached(at));
+            }
+            answer.put("result", result);
         }
         if (unavailable != null)
         {
