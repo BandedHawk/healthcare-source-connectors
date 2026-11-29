@@ -153,6 +153,30 @@ would remove the waiver. What it would need before real PHI is HIPAA.md §8.5, w
 found: public subnets and the KMS's public endpoint (NETWORK.md §9), the API server's audit log and PgBouncer's
 connection logging off, and node root disk encryption unchecked (HARDENING.md §6).
 
+## 8. Installation runbooks owed
+
+Reviewed 2026-11-29 against what a buyer needs to install a pipeline from an empty account: the database, the KMS,
+the network, the infrastructure, the identity provider and observability, and the perimeter. ENVIRONMENT-SETUP.md
+(D17) puts that work in order, with a gate for each phase, and the reference documents say what must be true at
+each step. They don't yet say how to do it, step by step. A buyer can work out a secure design from them, but has
+no runbook to follow, and none of it has been run from start to finish. Each row is documentation, or reference
+files, to write; nothing here needs a change to the product.
+
+| Gap | What's owed | Found in |
+|---|---|---|
+| No install runbook with commands: D17 is "short on how", pointing to some fifteen documents, and has never been run as a whole | an install guide for one reference cloud (AWS), phase by phase with the commands, written while it is run on a fresh account with synthetic data | D17 §11; this review |
+| No reference infrastructure as code. The only Terraform is the PoC's, which has public subnets, the KMS's public endpoint, looser key policies and the API server's audit log off (§7) | reference modules for AWS: private network with endpoints and an egress firewall, EKS, RDS, MSK, buckets, KMS keys and policies, a role per stage. Or say plainly that the customer writes their own, and mark the PoC's as an example only | `deploy/aws/terraform`; NETWORK.md §9; HARDENING.md §6 |
+| No deployable manifests. The Deployments are in each kit's README, without a ServiceAccount for workload identity, a PodDisruptionBudget or topology spread; the control Deployments are in D13; no chart or overlay holds a whole pipeline | manifests (or a chart) in `deploy/reference/` for one pipeline: Deployments, Services, ServiceAccounts, PDBs, spread, KEDA ScaledObjects, control Deployments, ConfigMaps and Secret templates, checked by a test as the settings are | the kits' READMEs, "Deploy on Kubernetes"; CONTROL-API-DEPLOYMENT.md §1 |
+| Keys: KEYS.md §2 lists each key and §4 the policies, but not how to make them | a key ceremony runbook: the keys a pipeline needs, with alias names and key specs (symmetric KEKs, `ECC_NIST_P256` sign-only); who makes each, in which order; exporting each signing key's public half into the next stage's Secret; making the inbox key pairs and their passphrases | KEYS.md §2, §4 |
+| The database: `postgres.sql` lays out a pipeline's database, but nothing covers making the server | the supported Postgres versions; the server's settings (TLS required, `max_connections`, connection logging, point-in-time recovery on); a reference PgBouncer configuration (only the PoC's exists); running `postgres.sql`: as whom, with the stage passwords from where | `deploy/reference/postgres.sql`; HARDENING.md §4.1; DEPLOYMENT.md, "Sizing" |
+| Kafka: the topics' names can be read only from `kafka-acls.sh`, and topics are left to the broker team | a topics script beside `kafka-acls.sh`: each topic and its DLQ, partitions (at least the stage's most pods), replication factor, `min.insync.replicas`, retention to match `sdh.stage.retention.queue-retention`; making the SCRAM users | `deploy/reference/kafka-acls.sh`; DEPLOYMENT.md, "Scaling", "Broker rights" |
+| The object store: no list of the buckets a pipeline needs | the buckets (data, backups, WAL archive), their names, encryption key, versioning, Object Lock, lifecycle for old versions, and a bucket policy written for the reference rather than the PoC (AWS-POC.md §4) | HARDENING.md §4.3; `deploy/reference/README.md` |
+| No platform prerequisites: the kits name Postgres, Kafka and an Iceberg catalog with no versions, and nothing installs KEDA, cert-manager or the collector | a support matrix (Kubernetes, KEDA, Postgres, Kafka, the catalog, cert-manager, the collector), and where each is installed from | the kits' READMEs, "Requirements" |
+| The perimeter is described only in prose: the push ingress, the control API's ingress, the WAF and the egress allow-list | example manifests for one ingress controller and for an AWS load balancer with WAF rules allowing only the push API; the egress allow-list as a file built from NETWORK.md §3 | D17 §1; NETWORK.md §3, §6; CONTROL-API-DEPLOYMENT.md §2 |
+| No onboarding runbook for a producer or a source: a push producer's client certificate and results key, or an SFTP, SMB or object store source's credentials and host keys | a checklist for adding an intake to a running pipeline, with the gates of D17 §10 it reruns | the landing README, "Configure"; KEYS.md §2 |
+| Other clouds, and on premises: only the lines to change (`deploy/reference/README.md`, "Another cloud, or none") | the same runbooks for each cloud a buyer names (network, keys, identity, managed database and broker) | `deploy/reference/README.md` |
+| The identity provider and the collector are described but untried (§6) | the install runbook's identity and observability phases, run against a trial tenant and a collector with a private CA | §6; IDENTITY-PROVIDER.md §8; OBSERVABILITY.md §9 |
+
 ## Keeping it up
 
 When a document finds a gap, add it here with where it was found; when one is closed, remove it, and say so in the

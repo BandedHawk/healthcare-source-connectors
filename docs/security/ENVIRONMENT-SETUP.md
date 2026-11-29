@@ -251,6 +251,9 @@ official.
 - **Drift detection is the customer's:** the product exposes its settings and version (`GET /settings`,
   `/version`) but doesn't report a change itself; a settings digest and an event on change are a gap already
   recorded (KNOWN-GAPS.md §5, the configuration digest).
+- **This document orders the work but isn't a runbook:** there are no install commands, reference infrastructure
+  as code, deployable manifests, or runbooks for keys, the database, the topics, the buckets and the perimeter.
+  Recorded in KNOWN-GAPS.md §8.
 - **The product has had no penetration test or dynamic scan by the vendor** (HIPAA.md §11.1 P13; KNOWN-GAPS.md §3),
   so the customer's test is, today, the first.
 
