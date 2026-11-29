@@ -55,7 +55,7 @@ class JvmMetricsExportTest
             boolean jvmMetrics)
     {
         return new CommonSettings.Telemetry(new CommonSettings.Otlp(endpoint,
-                Map.of("Authorization", "Bearer test"), Duration.ofSeconds(10)),
+                Map.of("Authorization", "Bearer test"), Duration.ofSeconds(10), null),
                 Duration.ofSeconds(30), jvmMetrics,
                 CommonSettings.Journal.DEFAULT, null);
     }

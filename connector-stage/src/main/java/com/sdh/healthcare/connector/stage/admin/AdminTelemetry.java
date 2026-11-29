@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.stage.admin;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditOnlyLogRecordExporter;
+import com.sdh.healthcare.connector.runtime.telemetry.OtlpTrust;
 import com.sdh.healthcare.connector.runtime.telemetry.TelemetryConfiguration;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
@@ -69,6 +70,11 @@ public final class AdminTelemetry implements AutoCloseable
                                 "/v1/logs"))
                         .setTimeout(otlp.timeout());
         TelemetryConfiguration.headers(otlp).forEach(exporter::addHeader);
+        byte[] trusted = OtlpTrust.pem(otlp);
+        if (trusted != null)
+        {
+            exporter.setTrustedCertificates(trusted);
+        }
         SdkLoggerProvider logs = SdkLoggerProvider.builder()
                 .setResource(TelemetryConfiguration.withPipeline(
                         Resource.getDefault().merge(Resource.create(

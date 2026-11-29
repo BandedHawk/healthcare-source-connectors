@@ -115,6 +115,6 @@ class PipelineResourceTest
     private static CommonSettings.Telemetry telemetry(String pipeline)
     {
         return new CommonSettings.Telemetry(new CommonSettings.Otlp(null,
-                null, null), null, true, null, pipeline);
+                null, null, null), null, true, null, pipeline);
     }
 }

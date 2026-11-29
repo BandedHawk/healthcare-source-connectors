@@ -55,6 +55,7 @@ In each stage's `application.yml` (the workers' ConfigMap; the control pods read
 | `sdh.telemetry.otlp.endpoint` | none | the collector's OTLP/HTTP base URL, such as `http://otel-collector.<monitoring-ns>.svc:4318`. **Required under the `hipaa` profile** (`audit-export`). Unset, nothing is exported |
 | `sdh.telemetry.otlp.headers` | none | request headers, for a collector that needs a token, such as `Authorization`. Take the value from a Secret, through an environment variable, never in the ConfigMap |
 | `sdh.telemetry.otlp.timeout` | `10s` | per export request |
+| `sdh.telemetry.otlp.trusted-cas` | none | a PEM file of the CAs the collector's certificate is checked against, for an `https://` collector with your internal CA's certificate; set, only those are trusted. Mount it with the keys. Unset, the JVM's default trust store |
 | `sdh.telemetry.metric-interval` | `60s` | how often metrics are sent. Shorter gives finer graphs and more series points |
 | `sdh.telemetry.jvm-metrics` | `true` | `false` stops the JVM's metrics |
 
@@ -66,9 +67,10 @@ sdh:
       # headers: { Authorization: "${OTLP_AUTHORIZATION}" }    # only for a collector outside the cluster
 ```
 
-For a collector outside the cluster, use `https://`. The exporter checks the collector's certificate against the
-JVM's default trust store, so a certificate from your internal CA needs that CA added to it; this hasn't been tried
-(§9). A collector inside the cluster, relaying onward with TLS, avoids the question.
+For a collector outside the cluster, use `https://`. The exporters check the collector's certificate against the
+JVM's default trust store, or, with `trusted-cas` set, against those CAs only: every exporter (traces, logs and
+audit events, the stage's metrics, the JVM's metrics, and the admin commands' audit events). A collector inside the
+cluster, relaying onward with TLS, avoids the question.
 
 ### 2.2 Name each pod, and its pipeline
 
@@ -304,8 +306,9 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
   Prometheus or Grafana, and no alert has been seen to fire on the sandbox.
 - **Traces stop at the split stage, and don't join across stages:** the convert and transform stages create no
   spans, and a record's path from landing to gold is followed by `sdh.item_id`, not one trace.
-- **A collector with a private CA's certificate is untried:** the OTLP exporter uses the JVM's default trust store,
-  and no kit says how to add a CA to it for this link.
+- **A collector with a private CA's certificate couldn't be trusted** until 2026-11-29 without changing the JVM's
+  trust store; `sdh.telemetry.otlp.trusted-cas` now names the CAs (§2.1, DESIGN.md (gi)). `OtlpTrustTest` checks
+  the file is read and refused when bad; no export to a real collector with a private CA has been tried.
 - **Only Prometheus's OTLP receiver and Grafana LGTM have been run.** The other back ends of §5 are untested.
 
 ## Sources

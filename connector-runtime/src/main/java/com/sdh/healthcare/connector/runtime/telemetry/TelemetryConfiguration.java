@@ -10,6 +10,7 @@ import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.ConnectorSettings;
 import io.micrometer.registry.otlp.OtlpConfig;
+import io.micrometer.registry.otlp.OtlpHttpMetricsSender;
 import io.micrometer.registry.otlp.OtlpMeterRegistry;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
@@ -30,6 +31,7 @@ import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.micrometer.metrics.autoconfigure.MeterRegistryCustomizer;
 import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryProperties;
@@ -167,6 +169,7 @@ public class TelemetryConfiguration
                 .setEndpoint(url(otlp, "/v1/traces"))
                 .setTimeout(otlp.timeout());
         headers(otlp).forEach(exporter::addHeader);
+        trust(otlp, exporter::setTrustedCertificates);
         return new AllowListSpanExporter(exporter.build());
     }
 
@@ -186,6 +189,7 @@ public class TelemetryConfiguration
                         .setEndpoint(url(otlp, "/v1/logs"))
                         .setTimeout(otlp.timeout());
         headers(otlp).forEach(exporter::addHeader);
+        trust(otlp, exporter::setTrustedCertificates);
         return new AuditOnlyLogRecordExporter(exporter.build());
     }
 
@@ -210,6 +214,7 @@ public class TelemetryConfiguration
                         .setEndpoint(url(otlp, "/v1/metrics"))
                         .setTimeout(otlp.timeout());
         headers(otlp).forEach(exporter::addHeader);
+        trust(otlp, exporter::setTrustedCertificates);
         return SdkMeterProvider.builder()
                 .setResource(resource)
                 .registerMetricReader(
@@ -229,6 +234,38 @@ public class TelemetryConfiguration
      * @param resource describes the service
      * @return the registry's settings
      */
+    /**
+     * Gives an exporter the CAs it trusts, when they are set.
+     *
+     * @param otlp    the export settings
+     * @param trusted the exporter's {@code setTrustedCertificates}
+     */
+    static void trust(CommonSettings.Otlp otlp,
+            Consumer<byte[]> trusted)
+    {
+        byte[] pem = OtlpTrust.pem(otlp);
+        if (pem != null)
+        {
+            trusted.accept(pem);
+        }
+    }
+
+    /**
+     * Sends the JVM's metrics, trusting the collector's CAs when they are
+     * set; Boot's own sender, which backs off for an
+     * {@code OtlpHttpMetricsSender}, isn't made.
+     *
+     * @param settings the application's settings
+     * @return the sender
+     */
+    @Bean
+    @ConditionalOnProperty("sdh.telemetry.otlp.endpoint")
+    OtlpHttpMetricsSender sdhOtlpMetricsSender(ConnectorSettings settings)
+    {
+        return new OtlpHttpMetricsSender(
+                OtlpTrust.sender(settings.telemetry().otlp()));
+    }
+
     @Bean
     OtlpConfig sdhOtlpConfig(ConnectorSettings settings, Resource resource)
     {

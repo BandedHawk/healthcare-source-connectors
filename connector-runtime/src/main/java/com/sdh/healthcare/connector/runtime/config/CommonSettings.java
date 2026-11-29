@@ -464,9 +464,11 @@ public final class CommonSettings
      * @param headers  extra request headers, such as an authorization
      *                 token from the environment
      * @param timeout  how long an export may take
+     * @param trustedCas a PEM file of the CAs the collector's certificate
+     *                 is checked against; null for the JVM's default
      */
     public record Otlp(String endpoint, Map<String, String> headers,
-            @DefaultValue("10s") Duration timeout)
+            @DefaultValue("10s") Duration timeout, Path trustedCas)
     {
     }
 
