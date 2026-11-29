@@ -56,7 +56,7 @@ class HardeningGuideTest
     /** The pod settings §1 names. */
     private static final List<String> SETTINGS = List.of("runAsNonRoot",
             "seccompProfile", "allowPrivilegeEscalation", "capabilities",
-            "readOnlyRootFilesystem", "hostPath");
+            "readOnlyRootFilesystem", "enableServiceLinks", "hostPath");
 
     /** Creates the tests; JUnit runs each test on a new instance. */
     HardeningGuideTest()
@@ -152,6 +152,8 @@ class HardeningGuideTest
         require(name, "seccompProfile RuntimeDefault", "RuntimeDefault"
                 .equals(map(context.get("seccompProfile")).get("type")),
                 problems);
+        require(name, "enableServiceLinks false", Boolean.FALSE.equals(
+                pod.get("enableServiceLinks")), problems);
         for (String host : List.of("hostNetwork", "hostPID", "hostIPC"))
         {
             require(name, "no " + host, !Boolean.TRUE.equals(pod.get(host)),

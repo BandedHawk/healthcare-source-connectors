@@ -48,6 +48,7 @@ restricted Pod Security Standard, and the AWS PoC and the sandbox run them in na
 | `allowPrivilegeEscalation` | `false` |
 | `capabilities` | `drop: [ALL]` |
 | `readOnlyRootFilesystem` | `true` |
+| `enableServiceLinks` | `false`: Kubernetes would otherwise give each pod a `<SERVICE>_PORT=tcp://…` variable for every Service in the namespace, and the control API's Services, `sdh-control-<stage>`, would become `sdh.control.*` settings that the profile refuses as plaintext endpoints, so that a stage restarted after its control API was deployed wouldn't start (found on AWS, 2026-11-29) |
 | memory limit | set, with the heap at half of it (`-XX:MaxRAMPercentage=50`) |
 | volumes | `emptyDir` for `/tmp`, a Secret for the keys (mode 0440), a ConfigMap for the settings, and the landing node's intake claim: no `hostPath`, no host network, PID or IPC |
 
@@ -165,7 +166,12 @@ So, on every node or host that runs a stage, and on Vault's:
 
 Check each with the node image or host: `swapon --show` empty, `/sys/module/zswap/parameters/enabled` `N`,
 hibernation off. On Kubernetes, the kubelet refuses to start on a node with swap unless `failSwapOn` is false:
-leave it true. The stages don't check this themselves yet (KNOWN-GAPS.md §5).
+leave it true. Under the profile a stage checks swap itself and doesn't start where its memory may be swapped to a
+disk (`memory-swap`, CONFIGURATION.md §1): the host has a swap area other than zram (`/proc/swaps`, which shows the
+host's from inside a container) and the container's cgroup doesn't hold it to none (`memory.swap.max` 0, cgroup
+v2), or either can't be read (cgroup v1). zswap writes only to a swap area behind it, so it is covered. Where swap
+is encrypted with a key made at each boot, waive the check with that reason. Hibernation and memory snapshots
+can't be seen from inside the node: check them with the host.
 
 Confidential computing nodes (AMD SEV-SNP, Intel TDX) are an option where the threat model includes the cloud
 provider's staff; HIPAA-OPERATIONS.md §2.9 discusses them. They have not been tried.
@@ -259,8 +265,9 @@ waiting period, and every use in CloudTrail, to the SIEM.
 - **No node has been checked against a CIS benchmark,** and no hardened node image (Bottlerocket) tried. The PoC's
   nodes run Amazon Linux 2023.
 - **Neither an external secret store nor Object Lock has been tried** with the product.
-- **The stages don't check that their memory can't reach a disk** (§3): swap, zswap and hibernation are the
-  platform's to turn off, and nothing refuses a host where they are on (KNOWN-GAPS.md §5).
+- **A stage checks swap only** (§3, `memory-swap`): hibernation and memory snapshots of the VM are the platform's
+  to turn off, and nothing in the node can see them. An encrypted swap area can't be told from a plain one from
+  inside the container, so it is waived, not recognised.
 
 ## Sources
 

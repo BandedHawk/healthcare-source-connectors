@@ -58,14 +58,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.apache.iceberg.Table;
 
@@ -520,31 +518,65 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     @Override
     public void records(List<UUID> itemIds, Visitor visitor) throws Exception
     {
-        visit(itemIds.stream().collect(Collectors.toMap(item -> item,
-                item -> Set.<String>of(), (one, other) -> one,
-                LinkedHashMap::new)), visitor);
+        List<UUID> items = new ArrayList<>(new LinkedHashSet<>(itemIds));
+        visit(visitor, (table, each) ->
+        {
+            for (int from = 0; from < items.size();
+                    from += CommittedRecords.ITEMS_A_SCAN)
+            {
+                List<UUID> some = items.subList(from, Math.min(items.size(),
+                        from + CommittedRecords.ITEMS_A_SCAN));
+                for (Map.Entry<UUID, List<CommittedRecords.Row>> item
+                        : CommittedRecords.withCorrections(table, some)
+                                .entrySet())
+                {
+                    for (CommittedRecords.Row row : item.getValue())
+                    {
+                        each.visit(item.getKey(), row);
+                    }
+                }
+            }
+        });
     }
 
     @Override
     public void records(Instant from, Instant to, Visitor visitor)
             throws Exception
     {
-        RecordTable sink = tables().existingSink();
-        sink.table().refresh();
-        visit(CommittedRecords.committedBetween(sink.table(), from, to),
-                visitor);
+        visit(visitor, (table, each) ->
+                CommittedRecords.eachBetween(table, from, to, each));
     }
 
     /**
-     * Visits the sink's records of items, each read through an audited
-     * reader ({@link AdminCli#ADMIN_READER}).
+     * Finds records in the sink, at one snapshot of it.
+     */
+    @FunctionalInterface
+    private interface RecordSource
+    {
+
+        /**
+         * Gives each record found.
+         *
+         * @param table the sink's table, at the snapshot read
+         * @param each  given each record
+         * @throws Exception if the table can't be read, or {@code each}
+         *                   fails
+         */
+        void find(Table table, CommittedRecords.SpanVisitor each)
+                throws Exception;
+    }
+
+    /**
+     * Visits the sink's records that a source finds, those made from
+     * operators' corrections too, each read through an audited reader
+     * ({@link AdminCli#ADMIN_READER}). A source reads in few scans: each
+     * scan reads every manifest of the table it can't prune.
      *
-     * @param wanted  the record IDs wanted of each item; empty for all of
-     *                its records
      * @param visitor given each record
+     * @param source  finds the records
      * @throws Exception if the sink can't be read
      */
-    private void visit(Map<UUID, Set<String>> wanted, Visitor visitor)
+    private void visit(Visitor visitor, RecordSource source)
             throws Exception
     {
         RecordTable sink = tables().existingSink();
@@ -561,24 +593,15 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
         {
-            for (Map.Entry<UUID, Set<String>> item : wanted.entrySet())
+            source.find(sink.table(), (itemId, row) ->
             {
-                for (CommittedRecords.Row row
-                        : CommittedRecords.all(sink.table(), item.getKey()))
-                {
-                    if (!item.getValue().isEmpty()
-                            && !item.getValue().contains(row.recordId()))
-                    {
-                        continue;
-                    }
-                    RecordLocation location = sink.location(item.getKey(),
-                            row, snapshot);
-                    visitor.visit(new StoredRecord(item.getKey(), row.seq(),
-                            row.recordId(), row.contentType()),
-                            () -> reader.readRecord(location,
-                                    Integer.MAX_VALUE - 8));
-                }
-            }
+                RecordLocation location = sink.location(itemId, row,
+                        snapshot);
+                visitor.visit(new StoredRecord(itemId, row.seq(),
+                        row.recordId(), row.contentType()),
+                        () -> reader.readRecord(location,
+                                Integer.MAX_VALUE - 8));
+            });
         }
     }
 

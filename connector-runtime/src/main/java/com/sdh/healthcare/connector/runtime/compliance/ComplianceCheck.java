@@ -97,6 +97,15 @@ public enum ComplianceCheck
     JVM_DUMPS("jvm-dumps", "a JVM that may dump memory"),
 
     /**
+     * A node whose memory, and so PHI, may be swapped to a disk: the host
+     * has swap that isn't zram and the container's cgroup doesn't forbid
+     * it, or either can't be read (HARDENING.md §3; 45 CFR
+     * 164.310(d)(1), 164.312(a)(2)(iv)). Found from the host, not the
+     * settings. Encrypted swap is a reason to waive it.
+     */
+    MEMORY_SWAP("memory-swap", "memory that may be swapped to a disk"),
+
+    /**
      * A control API served without TLS: callers' tokens, and the results
      * they read, would cross the network in the clear
      * (CONTROL-API-DESIGN.md §12; 45 CFR 164.312(e)).

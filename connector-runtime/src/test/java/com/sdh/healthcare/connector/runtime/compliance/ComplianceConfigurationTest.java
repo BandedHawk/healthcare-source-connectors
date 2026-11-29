@@ -64,6 +64,7 @@ class ComplianceConfigurationTest
                 "sdh.compliance.waive.keys-local=test only",
                 "sdh.compliance.waive.audit-export=test only",
                 "sdh.compliance.waive.retention=test only",
+                "sdh.compliance.waive.memory-swap=test only",
                 // The test JVM isn't started with the image's options.
                 "sdh.compliance.waive.jvm-dumps=test only")
                 .run(context ->

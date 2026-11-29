@@ -219,8 +219,8 @@ provider's, under its BAA, or the customer's. Device and media controls (§ 164.
 writing are in plain text in the stage's memory, with the stage's working keys: no program can parse or map what
 it can't read, and HIPAA asks for encryption at rest and in transit, not in memory. The product keeps memory off
 disk and out of logs (above, and DESIGN §7.5, §14.1) and loses nothing held there when a process dies. The rest is
-the platform's: no swap or kernel crash dumps on the nodes, the restricted Pod Security Standard, `exec` and
-`debug` for named staff only, dedicated nodes, and, where the threat model includes the cloud host, confidential
+the platform's: no swap (which a stage checks under the profile, `memory-swap`) or kernel crash dumps on the
+nodes, the restricted Pod Security Standard, `exec` and `debug` for named staff only, dedicated nodes, and, where the threat model includes the cloud host, confidential
 computing nodes. Whoever can run code in a stage, or holds root on its node, can still read it: that limit is
 reduced by these controls, never removed, and belongs in the customer's risk analysis
 ([HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §2.9).

@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sdh.healthcare.connector.core.checkpoint.TableCommitter;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
+import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -63,15 +64,10 @@ class ItemPurgeClearTest
     @Test
     void theLedgerKeepsItsRowWithoutTheHash() throws IOException
     {
-        InMemoryCatalog catalog = new InMemoryCatalog();
-        catalog.initialize("test", Map.of(
-                CatalogProperties.WAREHOUSE_LOCATION,
-                "memory://wh-" + UUID.randomUUID()));
-        catalog.createNamespace(Namespace.of("bronze"));
-        Table table = catalog.createTable(TableIdentifier.of("bronze",
-                LandingTables.LEDGER), LandingTables.LEDGER_SCHEMA);
-        UUID purged = UUID.randomUUID();
-        UUID other = UUID.randomUUID();
+        Table table = ledger();
+        // Item IDs as the product makes them (findsAnItemAmongFarApartItems).
+        UUID purged = UuidV7.next(System.currentTimeMillis());
+        UUID other = UuidV7.next(System.currentTimeMillis() + 1);
         append(table, List.of(row(table, purged, "aa".repeat(32)),
                 row(table, other, "bb".repeat(32))));
         TableCommitter committer = new TableCommitter()
@@ -109,6 +105,50 @@ class ItemPurgeClearTest
                         LandingTables.ITEM_SHA256));
         assertThat(again.purge(table, Instant.now())).isZero();
         assertThat(again.quiet()).isTrue();
+    }
+
+    /**
+     * An item's rows are found in a file whose other items' IDs are far
+     * from it. Item IDs are UUIDv7, so all of them sort the same whether
+     * compared signed or unsigned: Iceberg 1.12 compares UUID bounds signed
+     * (apache/iceberg#14216) and would skip a file whose IDs spanned the
+     * sign bit, as random (v4) UUIDs may.
+     *
+     * @throws IOException if the table can't be written or read
+     */
+    @Test
+    void findsAnItemAmongFarApartItems() throws IOException
+    {
+        UUID early = UuidV7.next(0L);
+        UUID late = UuidV7.next(0xFFFF_FFFF_FFFFL >>> 1);
+        assertThat(early.getMostSignificantBits()).isNotNegative();
+        assertThat(late.getMostSignificantBits()).isNotNegative();
+        Table table = ledger();
+        append(table, List.of(row(table, early, "aa".repeat(32)),
+                row(table, late, "bb".repeat(32))));
+        for (UUID each : List.of(early, late))
+        {
+            assertThat(ItemPurge.left(table, Set.of(each)))
+                    .containsEntry(each, 1L);
+            assertThat(ItemPurge.left(table, Set.of(each),
+                    LandingTables.ITEM_SHA256)).containsEntry(each, 1L);
+        }
+    }
+
+    /**
+     * A new, empty landing ledger.
+     *
+     * @return it
+     */
+    private static Table ledger()
+    {
+        InMemoryCatalog catalog = new InMemoryCatalog();
+        catalog.initialize("test", Map.of(
+                CatalogProperties.WAREHOUSE_LOCATION,
+                "memory://wh-" + UUID.randomUUID()));
+        catalog.createNamespace(Namespace.of("bronze"));
+        return catalog.createTable(TableIdentifier.of("bronze",
+                LandingTables.LEDGER), LandingTables.LEDGER_SCHEMA);
     }
 
     /**

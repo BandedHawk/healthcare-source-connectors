@@ -6,6 +6,10 @@
  */
 package com.sdh.healthcare.connector.runtime.compliance;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -86,6 +90,12 @@ public final class ComplianceRules
 
     /** The client certificates' revocation list, for mTLS. */
     static final String CONTROL_CRL = "sdh.control.auth.mtls.crl";
+
+    /** The host's swap areas, one a line after a heading. */
+    static final String PROC_SWAPS = "/proc/swaps";
+
+    /** How much of the host's swap the container's cgroup (v2) may use. */
+    static final String CGROUP_SWAP_MAX = "/sys/fs/cgroup/memory.swap.max";
 
     /** The longest the profile lets a control API's token be issued for. */
     static final Duration CONTROL_TOKEN_LIMIT = Duration.ofHours(1);
@@ -208,7 +218,9 @@ public final class ComplianceRules
     }
 
     /**
-     * Applies the profile the settings choose.
+     * Applies the profile the settings choose to the settings and JVM
+     * alone, the host not looked at: for a deployment's settings read
+     * elsewhere than on its host.
      *
      * @param settings  the settings, by canonical name
      * @param jvmOption a JVM option's value by name (as
@@ -222,6 +234,28 @@ public final class ComplianceRules
     public static Outcome evaluate(Map<String, String> settings,
             Function<String, Optional<String>> jvmOption)
     {
+        return evaluate(settings, jvmOption, null);
+    }
+
+    /**
+     * Applies the profile the settings choose, on the host it runs on.
+     *
+     * @param settings  the settings, by canonical name
+     * @param jvmOption a JVM option's value by name (as
+     *                  {@code HotSpotDiagnosticMXBean} gives it); empty if
+     *                  the JVM doesn't say
+     * @param hostFile  a host file's contents by path ({@link #hostFile});
+     *                  empty if it can't be read; null to not look at the
+     *                  host
+     * @return what the profile found
+     * @throws IllegalArgumentException if the profile is unknown, or a
+     *                                  waiver names no check or gives no
+     *                                  reason
+     */
+    public static Outcome evaluate(Map<String, String> settings,
+            Function<String, Optional<String>> jvmOption,
+            Function<String, Optional<String>> hostFile)
+    {
         ComplianceProfile profile = ComplianceProfile.parse(
                 settings.getOrDefault(PROFILE, ""));
         Map<ComplianceCheck, String> waivers = waivers(settings);
@@ -231,7 +265,12 @@ public final class ComplianceRules
         }
         List<Finding> refused = new ArrayList<>();
         Map<Finding, String> waived = new LinkedHashMap<>();
-        for (Finding finding : findings(settings, jvmOption))
+        List<Finding> found = new ArrayList<>(findings(settings, jvmOption));
+        if (hostFile != null)
+        {
+            found.addAll(swap(hostFile));
+        }
+        for (Finding finding : found)
         {
             String reason = waivers.get(finding.check());
             if (reason == null)
@@ -405,6 +444,64 @@ public final class ComplianceRules
             }
         });
         return findings;
+    }
+
+    /**
+     * Whether the node's memory may be swapped to a disk (HARDENING.md §3,
+     * "Memory must not reach a disk"): the host has a swap area that isn't
+     * zram, which stays in memory, and the container's cgroup doesn't hold
+     * it to none ({@code memory.swap.max} 0, cgroup v2). zswap writes only
+     * to a swap area behind it, so it is covered. A host whose swap areas
+     * can't be read, or whose cgroup's limit can't be (cgroup v1), is a
+     * finding: it can't be shown not to swap. Encrypted swap, with a key
+     * made at each boot, is the waiver's reason where swap can't be
+     * avoided.
+     *
+     * @param hostFile a host file's contents by path; empty if unreadable
+     * @return the finding, if any
+     */
+    static List<Finding> swap(Function<String, Optional<String>> hostFile)
+    {
+        Optional<String> swaps = hostFile.apply(PROC_SWAPS);
+        if (swaps.isEmpty())
+        {
+            return List.of(new Finding(ComplianceCheck.MEMORY_SWAP,
+                    PROC_SWAPS));
+        }
+        boolean disk = swaps.get().lines().skip(1).map(String::strip)
+                .filter(line -> !line.isEmpty())
+                .map(line -> line.split("\\s+")[0])
+                .anyMatch(area -> !area.startsWith("/dev/zram"));
+        if (!disk)
+        {
+            return List.of();
+        }
+        Optional<String> max = hostFile.apply(CGROUP_SWAP_MAX);
+        if (max.isPresent() && max.get().strip().equals("0"))
+        {
+            return List.of();
+        }
+        return List.of(new Finding(ComplianceCheck.MEMORY_SWAP,
+                max.isPresent() ? CGROUP_SWAP_MAX : PROC_SWAPS));
+    }
+
+    /**
+     * A host file's contents, for {@link #swap}.
+     *
+     * @param path the file's path
+     * @return its contents; empty if it can't be read
+     */
+    public static Optional<String> hostFile(String path)
+    {
+        try
+        {
+            return Optional.of(Files.readString(Path.of(path)));
+        }
+        catch (IOException | UncheckedIOException | SecurityException
+                unreadable)
+        {
+            return Optional.empty();
+        }
     }
 
     /**

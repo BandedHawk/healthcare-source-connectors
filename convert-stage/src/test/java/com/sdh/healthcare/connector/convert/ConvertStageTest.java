@@ -554,6 +554,22 @@ class ConvertStageTest
         many.add(item);
         assertThat(CommittedRecords.withCorrections(records, many))
                 .hasSize(many.size()).containsEntry(item, both);
+        // Read across a span in one scan, as the patients command reads
+        // it: the same records, corrections too; none outside the span.
+        Instant now = SPLIT_AT.plusSeconds(3600);
+        List<CommittedRecords.Row> spanned = new ArrayList<>();
+        CommittedRecords.eachBetween(records, now.minus(Duration.ofDays(1)),
+                now.plus(Duration.ofDays(1)), (itemId, row) ->
+                {
+                    assertThat(itemId).isEqualTo(item);
+                    spanned.add(row);
+                });
+        assertThat(spanned).containsExactlyInAnyOrderElementsOf(both);
+        CommittedRecords.eachBetween(records, now.minus(Duration.ofDays(3)),
+                now.minus(Duration.ofDays(2)), (itemId, row) ->
+                {
+                    throw new AssertionError("outside the span");
+                });
         assertThat(sentOf("record.stored")).isEqualTo(2);
         assertThat(sentOf("item.converted")).isEqualTo(1);
         assertThat(registry.failureStore().failure(item, 1)).get()

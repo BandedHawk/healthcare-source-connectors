@@ -83,7 +83,8 @@ public class ComplianceConfiguration
     @Bean
     static ComplianceGuard sdhComplianceGuard()
     {
-        return new ComplianceGuard(ComplianceConfiguration::jvmOption);
+        return new ComplianceGuard(ComplianceConfiguration::jvmOption,
+                ComplianceRules::hostFile);
     }
 
     /**
@@ -230,6 +231,9 @@ public class ComplianceConfiguration
         /** Reads JVM options. */
         private final Function<String, Optional<String>> jvmOption;
 
+        /** Reads the host's files. */
+        private final Function<String, Optional<String>> hostFile;
+
         /** The node's environment. */
         private ConfigurableEnvironment environment;
 
@@ -237,10 +241,13 @@ public class ComplianceConfiguration
          * Creates the guard.
          *
          * @param jvmOption reads a JVM option's value
+         * @param hostFile  reads a host file; empty if it can't
          */
-        public ComplianceGuard(Function<String, Optional<String>> jvmOption)
+        public ComplianceGuard(Function<String, Optional<String>> jvmOption,
+                Function<String, Optional<String>> hostFile)
         {
             this.jvmOption = jvmOption;
+            this.hostFile = hostFile;
         }
 
         /**
@@ -277,7 +284,7 @@ public class ComplianceConfiguration
         {
             Map<String, String> settings = settings(environment);
             ComplianceRules.Outcome outcome = ComplianceRules.evaluate(
-                    settings, jvmOption);
+                    settings, jvmOption, hostFile);
             last = outcome;
             SettingsLedger.remember(settings);
             IngestTables.whenOpened(storeGuard(outcome.profile(), settings));

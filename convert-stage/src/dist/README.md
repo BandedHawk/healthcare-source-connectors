@@ -221,6 +221,8 @@ spec:
   template:
     metadata: { labels: { app: convert-stage } }
     spec:
+      # No SDH_* variables from Services named sdh-* (the control API's), which Spring would read as settings.
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -321,6 +323,8 @@ spec:
   template:
     metadata: { labels: { app: sdh-control-convert } }
     spec:
+      # No SDH_CONTROL_* variables from the sdh-control-* Services, which Spring would read as settings.
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

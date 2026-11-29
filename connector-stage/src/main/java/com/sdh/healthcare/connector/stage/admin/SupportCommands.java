@@ -361,7 +361,8 @@ public final class SupportCommands
     static Map<String, Object> complianceAnswer(SupportTarget target)
     {
         ComplianceRules.Outcome outcome = ComplianceRules.evaluate(
-                target.settings(), ComplianceConfiguration::jvmOption);
+                target.settings(), ComplianceConfiguration::jvmOption,
+                ComplianceRules::hostFile);
         List<Object> refused = new ArrayList<>();
         for (ComplianceRules.Finding finding : outcome.refused())
         {

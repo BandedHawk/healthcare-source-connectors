@@ -224,7 +224,13 @@ deploy_harness() {
   envsubst '$K8S_NS' < "$SANDBOX_HARNESS/issuer.yaml" \
     | sed 's#docker.io/library/busybox:#public.ecr.aws/docker/library/busybox:#' > "$work/control/issuer.yaml"
   apply_config "$n" jwks --from-file=jwks.json="$H/issuer-jwks.json"
-  envsubst '$K8S_NS' < "$SANDBOX_HARNESS/control-application.yml" > "$work/control-application.yml"
+  # Under the hipaa profile the control APIs refuse the issuer's key set over plain HTTP (transport-plaintext): the
+  # harness's issuer stands in for the customer's, which serves HTTPS. Waived here alone, with that reason; the
+  # waiver is audited with the setting it covers (compliance.waived). Serving it over TLS would need none.
+  envsubst '$K8S_NS' < "$SANDBOX_HARNESS/control-application.yml" \
+    | awk '{ print } $0 == "sdh:" { print "  compliance:"; print "    waive:"
+        print "      transport-plaintext: \"the harness issuer key set, a stand-in for the customer IdP over HTTPS\"" }' \
+    > "$work/control-application.yml"
   local stage
   for stage in landing split convert; do
     apply_config "$n" "sdh-control-$stage" --from-file=application.yml="$work/control-application.yml"

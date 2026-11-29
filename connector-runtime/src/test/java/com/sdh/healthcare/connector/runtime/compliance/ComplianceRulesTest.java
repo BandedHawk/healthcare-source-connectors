@@ -233,6 +233,60 @@ class ComplianceRulesTest
     }
 
     /**
+     * Memory may reach a disk where the host has swap that isn't zram and
+     * the container's cgroup doesn't forbid it; swap areas or a limit that
+     * can't be read are findings too, and the check can be waived, as for
+     * encrypted swap. Settings evaluated without the host aren't checked.
+     */
+    @Test
+    void memoryMustNotSwapToADisk()
+    {
+        String heading = "Filename\tType\tSize\tUsed\tPriority\n";
+        String disk = heading
+                + "/dev/dm-2   partition\t1998844\t0\t-1\n";
+        Finding hostSwap = new Finding(ComplianceCheck.MEMORY_SWAP,
+                "/proc/swaps");
+        Finding mayUse = new Finding(ComplianceCheck.MEMORY_SWAP,
+                "/sys/fs/cgroup/memory.swap.max");
+
+        assertThat(swap(heading, null)).isEmpty();
+        assertThat(swap(heading + "/dev/zram0  partition\t4096\t0\t100\n",
+                "max")).isEmpty();
+        assertThat(swap(disk, "0\n")).isEmpty();
+        assertThat(swap(disk, "max\n")).containsExactly(mayUse);
+        assertThat(swap(disk, null)).containsExactly(hostSwap);
+        assertThat(ComplianceRules.swap(path -> Optional.empty()))
+                .containsExactly(hostSwap);
+
+        Map<String, String> settings = passing();
+        Function<String, Optional<String>> swapping = path ->
+                path.equals("/proc/swaps") ? Optional.of(disk)
+                        : Optional.of("max");
+        assertThat(ComplianceRules.evaluate(settings, SAFE_JVM, swapping)
+                .refused()).containsExactly(mayUse);
+        assertThat(ComplianceRules.evaluate(settings, SAFE_JVM).refused())
+                .isEmpty();
+        settings.put("sdh.compliance.waive.memory-swap",
+                "swap encrypted with a key made at each boot");
+        assertThat(ComplianceRules.evaluate(settings, SAFE_JVM, swapping)
+                .waived()).containsOnlyKeys(mayUse);
+    }
+
+    /**
+     * The swap findings for a host's files.
+     *
+     * @param swaps the host's {@code /proc/swaps}
+     * @param max   the cgroup's {@code memory.swap.max}; null if it has
+     *              none
+     * @return the findings
+     */
+    private static List<Finding> swap(String swaps, String max)
+    {
+        return ComplianceRules.swap(path -> Optional.ofNullable(
+                path.equals("/proc/swaps") ? swaps : max));
+    }
+
+    /**
      * A stage needs a longest retention, and maintenance on to apply it,
      * or rows would be kept for ever.
      */

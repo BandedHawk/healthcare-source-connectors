@@ -592,6 +592,76 @@ public final class CommittedRecords
     }
 
     /**
+     * Takes, one at a time, the records committed in a span of time.
+     */
+    @FunctionalInterface
+    public interface SpanVisitor
+    {
+
+        /**
+         * Takes a record.
+         *
+         * @param itemId its item
+         * @param row    its row
+         * @throws Exception if it can't be taken
+         */
+        void visit(UUID itemId, Row row) throws Exception;
+    }
+
+    /**
+     * Visits every record committed in a span of time, those made from
+     * operators' corrections too, in one scan: for an operator's look
+     * across a span (the {@code patients} command). The span prunes the
+     * table's day partitions, where a scan an item would read every
+     * manifest of the table for each item: about 30 s an item on AWS
+     * with a day's load behind (2026-11-29). A record committed twice is
+     * visited once; records come in the scan's order, not by item.
+     *
+     * @param table   the table
+     * @param from    the start of the span, inclusive
+     * @param to      its end, exclusive
+     * @param visitor given each record
+     * @throws UncheckedIOException if the table can't be read
+     * @throws Exception            if the visitor fails
+     */
+    public static void eachBetween(Table table, Instant from, Instant to,
+            SpanVisitor visitor) throws Exception
+    {
+        Set<String> seen = new HashSet<>();
+        String[] columns = Stream.concat(Stream.of(ITEM_ID),
+                Arrays.stream(rowColumns(table))).toArray(String[]::new);
+        try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
+                .where(Expressions.and(
+                        Expressions.equal(CHUNK_INDEX, 0),
+                        Expressions.greaterThanOrEqual(INGESTED_AT,
+                                micros(from)),
+                        Expressions.lessThan(INGESTED_AT, micros(to))))
+                .select(columns)
+                .build())
+        {
+            for (Record row : rows)
+            {
+                UUID itemId = (UUID) row.getField(ITEM_ID);
+                Row read = row(row);
+                String place = itemId + "/" + placeKey(
+                        read.lineage().generation(), read.seq());
+                if (read.correctionOf() != null)
+                {
+                    place += "/" + read.recordId();
+                }
+                if (seen.add(place))
+                {
+                    visitor.visit(itemId, read);
+                }
+            }
+        }
+        catch (IOException error)
+        {
+            throw new UncheckedIOException(error);
+        }
+    }
+
+    /**
      * A time as Iceberg's timestamp literal.
      *
      * @param time the time

@@ -192,12 +192,14 @@ kind: ConfigMap
 metadata: { name: postgres-hba, namespace: sdh-infra }
 data:
   # First match wins. psql in the pod (poc.sh) and pg_basebackup log in over the socket, as the image's initdb set.
+  # The harness's database takes its four stage roles by name: since A7 (DESIGN.md (fq)) they are no longer members
+  # of catalog_harness.
   pg_hba.conf: |
     local     all          all                         trust
     local     replication  all                         trust
-    hostssl   sdh_harness  +catalog_harness all        scram-sha-256
-    hostssl   sdh_harness  all              all        reject
-    hostssl   all          all              all        scram-sha-256
+    hostssl   sdh_harness  landing_harness,splitter_harness,convert_harness,fhir_harness  all  scram-sha-256
+    hostssl   sdh_harness  all          all        reject
+    hostssl   all          all          all        scram-sha-256
     hostnossl all          all              all        reject
 ---
 apiVersion: apps/v1
@@ -378,8 +380,6 @@ spec:
   # other keeps serving while one restarts.
   strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }
   selector: { matchLabels: { app: pgbouncer } }
-  # A new pod ready before the old one goes, so a change to the settings or the users drops no client for long.
-  strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }
   template:
     metadata: { labels: { app: pgbouncer } }
     spec:
