@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage;
 
 import com.sdh.healthcare.connector.core.checkpoint.TableCommitter;
+import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.maintenance.TableMaintenance;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
@@ -43,16 +44,21 @@ import org.slf4j.LoggerFactory;
  *       data files holding rows of the items, and the run's snapshot
  *       expiry deletes the files replaced.</li>
  *   <li>Once a run finds nothing left to rewrite, the items' corrections,
- *       whose content is a document's, are deleted from the database.</li>
+ *       whose content is a document's, are deleted from the database, and
+ *       the reasons operators gave on their failures, free text that may
+ *       name what the document held.</li>
  *   <li>Then it is checked that no table holds a row of each item, and
  *       only then is its purge done, and audited.</li>
  * </ol>
  *
- * <p>The items' failures are kept: their reasons never quote a document's
- * values. Progress is kept in the rows, so a pod taking over the duties
- * carries on. A run that fails is tried again at the next tick; after
- * {@link #TRIES} failures in a row, the purges in it are failed, with the
- * failure's class.
+ * <p>The items' failures are kept, with their codes, positions, states
+ * and who changed them when, so the item's line stays whole. A table whose
+ * rows hold no PHI but one column is kept, with that column cleared: the
+ * landing ledger, whose plain SHA-256 would confirm what a small item held
+ * (RETENTION.md §2.4). Progress is kept in the rows, so a pod taking over
+ * the duties carries on. A run that fails is tried again at the next tick;
+ * after {@link #TRIES} failures in a row, the purges in it are failed, with
+ * the failure's class.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -88,8 +94,17 @@ public final class PurgePass implements MaintenanceScheduler.Pass
     /** The most bytes rewritten in a table each run. */
     private final long budget;
 
-    /** The tables, by name, a purge leaves as they are. */
-    private final Set<String> kept;
+    /**
+     * The tables, by name, whose rows of the items are kept with a column
+     * cleared.
+     */
+    private final Map<String, String> cleared;
+
+    /**
+     * The landing node's schema, whose purges, the pipeline's, this stage
+     * takes up; null if it takes up none.
+     */
+    private final String landing;
 
     /** Runs failed in a row. */
     private int failures;
@@ -110,12 +125,33 @@ public final class PurgePass implements MaintenanceScheduler.Pass
             long budget)
     {
         this(requests, committer, database, corrections, stage, budget,
-                Set.of());
+                Map.of());
     }
 
     /**
-     * Creates the pass, leaving some tables as they are: those that hold
-     * no PHI, such as the landing ledger.
+     * Creates the pass, keeping some tables' rows of the items with one
+     * column cleared: those that hold no other PHI, such as the landing
+     * ledger.
+     *
+     * @param requests    the purges asked for
+     * @param committer   commits under the duties' fence
+     * @param database    the database, writing
+     * @param corrections the corrections table, with its schema; null if
+     *                    the stage has none, and so no failures
+     * @param stage       the stage, in the corrections table
+     * @param budget      the most bytes rewritten in a table each run
+     * @param cleared     the column cleared, by table name
+     */
+    public PurgePass(PurgeRequests requests, TableCommitter committer,
+            DataSource database, String corrections, String stage,
+            long budget, Map<String, String> cleared)
+    {
+        this(requests, committer, database, corrections, stage, budget,
+                cleared, null);
+    }
+
+    /**
+     * Creates the pass, with every part given.
      *
      * @param requests    the purges asked for
      * @param committer   commits under the duties' fence
@@ -124,13 +160,16 @@ public final class PurgePass implements MaintenanceScheduler.Pass
      *                    the stage has none
      * @param stage       the stage, in the corrections table
      * @param budget      the most bytes rewritten in a table each run
-     * @param kept        the tables, by name, a purge leaves as they are
+     * @param cleared     the column cleared, by table name
+     * @param landing     the landing node's schema, whose purges this
+     *                    stage takes up; null for none
      */
-    public PurgePass(PurgeRequests requests, TableCommitter committer,
+    private PurgePass(PurgeRequests requests, TableCommitter committer,
             DataSource database, String corrections, String stage,
-            long budget, Set<String> kept)
+            long budget, Map<String, String> cleared, String landing)
     {
-        this.kept = Set.copyOf(kept);
+        this.landing = landing;
+        this.cleared = Map.copyOf(cleared);
         this.requests = Objects.requireNonNull(requests, "requests");
         this.committer = Objects.requireNonNull(committer, "committer");
         this.database = Objects.requireNonNull(database, "database");
@@ -143,9 +182,6 @@ public final class PurgePass implements MaintenanceScheduler.Pass
     private static final class Run implements TableMaintenance.Purge
     {
 
-        /** The tables, by name, left as they are. */
-        private final Set<String> kept;
-
         /** The purges asked for. */
         private final List<PurgeRequests.Purge> asked;
 
@@ -157,12 +193,9 @@ public final class PurgePass implements MaintenanceScheduler.Pass
          *
          * @param asked the purges asked for
          * @param purge rewrites the tables' files
-         * @param kept  the tables, by name, left as they are
          */
-        Run(List<PurgeRequests.Purge> asked, ItemPurge purge,
-                Set<String> kept)
+        Run(List<PurgeRequests.Purge> asked, ItemPurge purge)
         {
-            this.kept = kept;
             this.asked = List.copyOf(asked);
             this.purge = purge;
         }
@@ -170,11 +203,56 @@ public final class PurgePass implements MaintenanceScheduler.Pass
         @Override
         public int purge(Table table, Instant now)
         {
-            if (kept.contains(table.name()))
-            {
-                return 0;
-            }
             return purge.purge(table, now);
+        }
+    }
+
+    /**
+     * The same pass, also taking up the pipeline's purges, those asked for
+     * at the landing node, at each tick (HIPAA.md P4).
+     *
+     * @param schema the landing node's schema; null or blank for none
+     * @return the pass
+     */
+    public PurgePass adopting(String schema)
+    {
+        return new PurgePass(requests, committer, database, corrections,
+                stage, budget, cleared,
+                schema == null || schema.isBlank() ? null : schema.strip());
+    }
+
+    /**
+     * Takes up the pipeline's purges this stage hasn't yet, each audited.
+     * One that can't be read is tried again at the next tick; the stage's
+     * own purges go on meanwhile.
+     */
+    private void adopt()
+    {
+        if (landing == null)
+        {
+            return;
+        }
+        List<PurgeRequests.Purge> adopted;
+        try
+        {
+            adopted = requests.adopt(landing);
+        }
+        catch (RuntimeException unread)
+        {
+            LOG.warn("data.purge_adopt_failed scope={} error={}",
+                    requests.scope(), unread.getClass().getSimpleName());
+            return;
+        }
+        for (PurgeRequests.Purge purge : adopted)
+        {
+            LOG.info("data.purge_adopted scope={} operation={} origin={}",
+                    requests.scope(), purge.id(), purge.origin());
+            Telemetry.get().audit("data.purge_adopted", Fields.of(
+                    Attr.CONTROL_SCOPE, requests.scope())
+                    .with(Attr.OPERATION_ID, purge.id())
+                    .with(Attr.ITEM_ID, purge.itemId().toString())
+                    .with(Attr.TICKET, purge.ticket())
+                    .with(Attr.REQUESTED_BY, purge.requestedBy()));
         }
     }
 
@@ -182,6 +260,7 @@ public final class PurgePass implements MaintenanceScheduler.Pass
     @Override
     public Optional<TableMaintenance.Purge> due()
     {
+        adopt();
         List<PurgeRequests.Purge> asked = requests.active();
         if (asked.isEmpty())
         {
@@ -191,7 +270,7 @@ public final class PurgePass implements MaintenanceScheduler.Pass
         Set<UUID> items = new LinkedHashSet<>();
         asked.forEach(each -> items.add(each.itemId()));
         return Optional.of(new Run(asked, new ItemPurge(committer, items,
-                budget), kept));
+                budget, cleared)));
     }
 
     /**
@@ -224,13 +303,11 @@ public final class PurgePass implements MaintenanceScheduler.Pass
                     requests.scope(), run.asked.size(), files);
             return;
         }
-        Set<UUID> items = new LinkedHashSet<>();
-        run.asked.forEach(each -> items.add(each.itemId()));
         Map<UUID, Long> left = new TreeMap<>();
         for (Table table : run.purge.tables())
         {
             table.refresh();
-            ItemPurge.left(table, items).forEach((item, count) ->
+            run.purge.left(table).forEach((item, count) ->
                     left.merge(item, count, Long::sum));
         }
         for (PurgeRequests.Purge asked : run.asked)
@@ -243,14 +320,16 @@ public final class PurgePass implements MaintenanceScheduler.Pass
                 continue;
             }
             long deleted = deleteCorrections(asked.itemId());
+            long reasons = clearReasons(asked.itemId());
             requests.advanced(asked.id(), 0, 0);
             if (requests.ended(asked.id(), PurgeRequests.State.DONE, null))
             {
                 PurgeRequests.Purge ended = requests.get(asked.id())
                         .orElse(asked);
                 LOG.info("data.purged scope={} operation={} files={} rows={}"
-                        + " corrections={}", requests.scope(), asked.id(),
-                        ended.files(), ended.rows(), deleted);
+                        + " corrections={} reasons={}", requests.scope(),
+                        asked.id(), ended.files(), ended.rows(), deleted,
+                        reasons);
                 Telemetry.get().audit("data.purged", Fields.of(
                         Attr.CONTROL_SCOPE, requests.scope())
                         .with(Attr.OPERATION_ID, asked.id())
@@ -306,6 +385,52 @@ public final class PurgePass implements MaintenanceScheduler.Pass
                 // The next tick finds it still asked for, and tries again.
             }
         }
+    }
+
+    /**
+     * Clears the reasons operators gave on an item's failures and their
+     * changes, with the keys that open them: free text that may name what
+     * the document held. The failures and their line are kept.
+     *
+     * @param item the item
+     * @return how many rows were cleared
+     * @throws IllegalStateException if the database can't be reached
+     */
+    private long clearReasons(UUID item)
+    {
+        if (corrections == null)
+        {
+            return 0;
+        }
+        String schema = corrections.substring(0, corrections.indexOf('.'));
+        long cleared = 0;
+        for (String table : List.of(FailureStore.table(schema),
+                FailureStore.eventsTable(schema)))
+        {
+            String sql = "UPDATE " + table + " SET reason_enc = NULL,"
+                    + " reason_key = NULL, reason_kek = NULL"
+                    + " WHERE stage = ? AND item_id = ?"
+                    + " AND (reason_enc IS NOT NULL OR reason_key IS NOT NULL)";
+            try (Connection connection = database.getConnection();
+                    PreparedStatement update = connection.prepareStatement(
+                            sql))
+            {
+                update.setQueryTimeout(TIMEOUT_SECONDS);
+                update.setString(1, stage);
+                update.setObject(2, item);
+                cleared += update.executeUpdate();
+            }
+            catch (SQLException failure)
+            {
+                if ("42P01".equals(failure.getSQLState()))
+                {
+                    continue;
+                }
+                throw new IllegalStateException("Failures unavailable",
+                        failure);
+            }
+        }
+        return cleared;
     }
 
     /**

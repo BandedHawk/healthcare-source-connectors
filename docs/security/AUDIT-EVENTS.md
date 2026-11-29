@@ -273,7 +273,8 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | `keys.kek_refused` | W | every stage | `control_scope`, `kek`, `reason` | a KEK asked for couldn't be used; the stage keeps the one it had. **Review** |
 | `keys.rekeyed` | I | every stage (`RekeyPass`) | `control_scope`, `operation_id`, `kek_from`, `kek_to`, `files`, `rows` | stored data was re-wrapped from one KEK to another |
 | `keys.rekey_failed` | W | every stage | `control_scope`, `operation_id`, `kek_from`, `kek_to`, `reason` | a re-key failed. **Review** |
-| `data.purged` | I | every stage (`PurgePass`) | `control_scope`, `operation_id`, `item_id`, `files`, `rows`, `count`, `ticket` | an item's data was removed from the stage's tables, and its corrections deleted (D9) |
+| `data.purged` | I | every stage (`PurgePass`) | `control_scope`, `operation_id`, `item_id`, `files`, `rows`, `count`, `ticket` | an item's data was removed from the stage's tables, its corrections deleted and its failures' reasons cleared (D9) |
+| `data.purge_adopted` | I | split, convert, transform (`PurgePass`) | `control_scope`, `operation_id`, `item_id`, `ticket`, `requested_by` | the stage took up a purge asked for, and approved, at the landing node: the pipeline's (RETENTION.md §2.4) |
 | `data.purge_failed` | W | every stage | `control_scope`, `operation_id`, `item_id`, `reason` | a purge failed. **Review:** the data is still there |
 | `item.purged` | I | landing (`GivenUpItems`) | `intake`, `item_id` | the partial rows of an item given up during landing were removed |
 | `item.purge_refused` | W | landing | `intake`, `item_id`, `reason` | an item given up wasn't purged, because it had been landed after all (`LANDED`): a landed item is never removed this way |

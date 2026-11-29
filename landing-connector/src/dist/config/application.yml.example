@@ -176,4 +176,6 @@ sdh:
     min-snapshots: 10
     compaction: { enabled: true, small-file-fraction: 0.75, min-input-files: 5, max-bytes-per-run: 8GB }
     orphans: { enabled: true, interval: 24h, min-age: 3d }
-    retention: { landed-items: 3650d }   # unset = keep forever (default); at least 7d; the ledger is always kept
+    retention: { landed-items: 2190d }   # unset = keep forever, which the hipaa profile refuses; at least 7d;
+                                         # the ledger is always kept
+    retention-bounds: { maximum: 2190d }   # the longest anyone may set; the hipaa profile requires it

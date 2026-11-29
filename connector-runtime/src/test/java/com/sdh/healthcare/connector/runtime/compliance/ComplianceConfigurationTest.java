@@ -63,6 +63,7 @@ class ComplianceConfigurationTest
                 "sdh.compliance.waive.transport-plaintext=test only",
                 "sdh.compliance.waive.keys-local=test only",
                 "sdh.compliance.waive.audit-export=test only",
+                "sdh.compliance.waive.retention=test only",
                 // The test JVM isn't started with the image's options.
                 "sdh.compliance.waive.jvm-dumps=test only")
                 .run(context ->
@@ -90,7 +91,9 @@ class ComplianceConfigurationTest
                         "SDH_STORAGE_CATALOG_S3_ENDPOINT", "http://s3:8333",
                         "SDH_CRYPTO_WRAP_PROVIDER", "aws-kms",
                         "SDH_CRYPTO_SIGNPROVIDER", "aws-kms",
-                        "SDH_COMPLIANCE_WAIVE_AUDIT_EXPORT", "sidecar")));
+                        "SDH_COMPLIANCE_WAIVE_AUDIT_EXPORT", "sidecar",
+                        "SDH_MAINTENANCE_RETENTIONBOUNDS_MAXIMUM", "2190d",
+                        "SDH_TRANSFORM_WSTLDIGEST", "ab")));
 
         Map<String, String> settings =
                 ComplianceConfiguration.settings(environment);
@@ -99,14 +102,16 @@ class ComplianceConfigurationTest
                 "http://s3:8333").containsEntry("sdh.crypto.wrap-provider",
                 "aws-kms").containsEntry("sdh.crypto.sign-provider",
                 "aws-kms").containsEntry("sdh.compliance.waive.audit-export",
-                "sidecar");
+                "sidecar").containsEntry(
+                        "sdh.maintenance.retention-bounds.maximum", "2190d")
+                .containsEntry("sdh.transform.wstl-digest", "ab");
         // Under the profile, the KMS set this way is seen, and the waiver
         // names its check.
         settings.put(ComplianceRules.PROFILE, "hipaa");
         ComplianceRules.Outcome outcome = ComplianceRules.evaluate(settings,
                 option -> Optional.of("/dev/null"));
         assertThat(outcome.refused()).extracting(f -> f.check().id())
-                .doesNotContain("keys-local", "audit-export")
+                .doesNotContain("keys-local", "audit-export", "retention")
                 .contains("transport-plaintext");
     }
 

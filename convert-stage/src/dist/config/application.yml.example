@@ -114,4 +114,6 @@ sdh:
     min-snapshots: 10
     compaction: { enabled: true, small-file-fraction: 0.75, min-input-files: 5, max-bytes-per-run: 8GB }
     orphans: { enabled: true, interval: 24h, min-age: 3d }
-    # retention: 30d              # records; unset = keep forever (default)
+    retention: 2190d              # records; unset = keep forever, which the hipaa profile refuses
+    retention-bounds: { maximum: 2190d }   # the longest anyone may set; the hipaa profile requires it
+    # purges-from: landing_<pipeline>   # the landing node's schema: its purges, the pipeline's, are carried out here too

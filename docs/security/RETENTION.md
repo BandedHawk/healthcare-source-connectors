@@ -48,7 +48,10 @@ item: an item landed across midnight keeps all its chunks until its last day goe
 | `sdh.maintenance.retention-bounds.minimum` | unset | every stage | the shortest period the control API may set; unset, the stage's own floor |
 | `sdh.maintenance.retention-bounds.maximum` | unset | every stage | the longest; unset, the API may set `forever` |
 
-Unset is for ever. The setting is the starting value: a data admin reads the period in force with `retention`
+Unset is for ever, which the `hipaa` profile doesn't allow: it requires `retention-bounds.maximum` on every stage
+(`retention`, CONFIGURATION.md §1), and with a maximum a stage whose own retention is unset doesn't start. The
+reference settings (`deploy/reference/`) leave each period and the maximum as placeholders, filled in from the
+records policy. The setting is the starting value: a data admin reads the period in force with `retention`
 (`GET /retention`) and sets another with `retention-set` (`PUT /retention`, `days` or `forever`), within the
 bounds. A setting outside its bounds refuses startup, and the API refuses a period outside them. The period set
 is kept in `sdh_control_state`, read by maintenance at each run; a run that can't read it keeps every row. Each
@@ -95,18 +98,28 @@ after pruning, a message replayed by hand is processed again (HIPAA-OPERATIONS.m
 ### 2.4 Purging one item
 
 For an individual's request the covered entity has granted, or data sent in error. A data admin asks `purge`
-(`POST /items/{itemId}/purge`, a ticket and a reason) **at each stage the item passed through, landing included**,
-and a second data admin approves each. The stage's duties pod then, at each maintenance tick (`PurgePass`):
+(`POST /items/{itemId}/purge`, a ticket and a reason) **at the landing node**, and a second data admin approves it.
+A purge asked there is the pipeline's: every stage after it whose `sdh.maintenance.purges-from` names the landing
+node's schema (as `deploy/reference/` sets it) takes it up at its next maintenance tick, under the same operation,
+requester and ticket, audited as `data.purge_adopted`, and carries it out with no second approval of its own;
+each stage's `purges` (`GET /purges`) shows it, with `origin` naming the landing node's scope. The stages read the
+landing node's purges and nothing else of its schema (`postgres-layout.sql`). Where a stage doesn't name the
+landing node's schema (the sandbox, whose pipelines share `public`), ask `purge` at that stage too. A purge asked
+at any other stage is that stage's alone. Each stage's duties pod then, at each maintenance tick (`PurgePass`):
 
 1. rewrites each file holding the item's rows without them, a budget at a time, and expires the snapshots that
    referenced the old files, so they leave storage in the same run;
-2. once nothing is left to rewrite, deletes the item's corrections, whose content is a document's;
+2. once nothing is left to rewrite, deletes the item's corrections, whose content is a document's, and clears the
+   reasons operators gave on its failures and their changes, with the keys that open them (free text that may name
+   what the document held); at the landing node, it clears the item's `item_sha256` in the ledger, keeping the row;
 3. checks no table holds a row of the item, and only then marks the purge `done`, audited as `data.purged` with
    the files and rows. `purges` (`GET /purges`) shows where each stands; a purge that fails twelve runs in a row
    is failed (`data.purge_failed`), and the data is still there.
 
-**What it leaves:** the item's failures, with their codes and positions and any reason an operator gave,
-encrypted; the landing ledger's entry, with `item_sha256`; the registries' IDs; the purge's own row and control log
+**What it leaves:** the item's failures and the line of their changes, with codes, positions, states, and who
+changed them when, but no reasons; the landing ledger's entry, with its keyed digest, size and source reference,
+but no `item_sha256`, so a repeated push gets its receipt with `sha256: null`, and the same source is still
+recognised as landed; the registries' IDs; the purge's own row and control log
 entry, with the ticket; the audit journal; the item's sealed messages on the topics until their retention ends;
 noncurrent object versions and backups; and every copy delivered out of the pipeline (§3), which the receiver must
 purge. The answer says so.
@@ -138,6 +151,8 @@ stage:
 | `tables` | each table dropped: `name`, `location`, the number of `objects` under it, and whether its prefix was removed (`prefixRemoved`) |
 | `rows` | the rows deleted, by database table |
 | `keks` | the KEKs the stage's data, wrapped rows and ID key are under now, and both ends of a re-key under way |
+| `retiredKeks` | the KEKs the stage's rotations and re-keys moved from, as its control log keeps them, that it no longer stores under: older backups and noncurrent versions are still under them |
+| `controlLogRead` | whether the control log could be read for `retiredKeks`; if not, take them from the key register |
 | `signingKid` | the signing key's ID |
 | `journalHeads` | each audit chain's last `seq` and `hash`, by `chainId` |
 | `journal` | that the audit journal is kept |
@@ -210,10 +225,11 @@ KMS key:** the key custodians do, two people, in the KMS.
 
 What to destroy:
 
-- **Every KEK the pipeline ever used,** not only those the certificates name. A certificate's `keks` are those the
-  stage's data is under at its erasure; a KEK retired earlier by a re-key is not among them, yet a backup or a
-  noncurrent version made before the re-key is still under it. Take the full list from the key register and the
-  control log's rotations and re-keys (`GET /keys` before the erasure shows the rotations).
+- **Every KEK the pipeline ever used.** A certificate's `keks` are those the stage's data is under at its erasure;
+  its `retiredKeks` are those its rotations and re-keys moved from, which a backup or a noncurrent version made
+  before them is still under. Check both against the key register: a KEK changed by redeploying the setting, not by
+  `rotate`, isn't in the control log, nor is one used before the stage kept a control log, and with
+  `controlLogRead: false` the certificate names no retired KEK at all.
 - **Each stage's signing key**, named by `signingKid`. Keep its public half with the audit archive, so the
   certificates and the journal's seals can still be checked.
 - **The inbox key pairs and their passphrases**, wherever they were kept, which open what is left on the topics;
@@ -271,16 +287,17 @@ sealed results, and any removable media an export was written to, are the custom
 
 ## 8. Findings
 
-- **Nothing is removed unless the customer sets it.** `deploy/reference/` sets no retention and no bounds, and the
-  `hipaa` profile doesn't require either: a pipeline deployed from it keeps every row for ever, and its data admins
-  may set any period. Set the four retentions and their bounds before real PHI (HIPAA-OPERATIONS.md §8).
-- **A purge is asked stage by stage.** One item means up to four requests and four approvals, and nothing checks
-  that every stage the item passed through was asked (HIPAA.md P4).
-- **A purge leaves the item's failures and its ledger entry.** The failures hold codes, positions and any reason an
-  operator gave, encrypted; the ledger holds `item_sha256`, which for a small, guessable item confirms what was
-  received (DATA-FLOWS.md §3). Only an erasure, or destroying the KEKs for the reasons, removes them.
-- **An erasure certificate names the KEKs in use at the erasure,** not those an earlier re-key retired, which
-  older backups and versions still need (§4).
+- **Nothing is removed unless the customer sets it** (fixed 2026-11-28 under the profile): the `hipaa` profile now
+  requires a longest retention on every stage, so each needs a retention of its own, and `deploy/reference/` names
+  both as placeholders. With the profile off, or `retention` waived, rows are still kept for ever unless set.
+- **A purge is asked once, at the landing node** (fixed 2026-11-28, DESIGN.md (ft)), where each stage names the
+  landing node's schema in `sdh.maintenance.purges-from`; a stage that doesn't must still be asked itself.
+- **A purge leaves the item's failures and its ledger entry** (decided 2026-11-28, DESIGN.md (fs)): kept, so the
+  item's line stays whole, but without the operators' reasons or the ledger's `item_sha256`, which for a small,
+  guessable item would confirm what was received (DATA-FLOWS.md §3).
+- **An erasure certificate names the retired KEKs only as far as the control log goes** (fixed 2026-11-28 for
+  rotations and re-keys): a KEK changed by redeploying its setting isn't logged, so the key register stays the full
+  list (§4).
 - **Retention deleting old days is tested only below the harness:** `TableMaintenanceTest` deletes whole days and
   their files; the control harness's `erasure` scenario sets retention within its bounds, purges an item at
   three stages and erases every stage, but no scenario waits for a retention run to delete rows.

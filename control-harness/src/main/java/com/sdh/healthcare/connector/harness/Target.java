@@ -212,6 +212,20 @@ public interface Target extends AutoCloseable
     }
 
     /**
+     * Whether the stages after the landing node take up its purges, the
+     * pipeline's ({@code sdh.maintenance.purges-from}): a database laid
+     * out by deploy/reference/postgres.sql, the landing node's tables in a
+     * schema of its own. Otherwise the retention scenario asks for the
+     * purge at each stage.
+     *
+     * @return true if they do
+     */
+    default boolean pipelinePurges()
+    {
+        return true;
+    }
+
+    /**
      * Backs up the pipeline's database as it is now, in one consistent
      * cut, while the pipeline runs.
      *

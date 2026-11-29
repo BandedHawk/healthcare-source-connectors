@@ -78,6 +78,11 @@ sdh:
         warehouse: s3://${GOLD_BUCKET}/warehouse
         io-impl: org.apache.iceberg.aws.s3.S3FileIO
         client: { region: ${AWS_REGION} }
+  maintenance:
+    # PoC data is disposable: kept 30 days, at most a year (RETENTION.md §2.1; the hipaa profile requires a
+    # longest).
+    retention: 30d
+    retention-bounds: { maximum: 365d }
   lease:
     jdbc: { url: "jdbc:postgresql://pgbouncer.sdh-infra.svc:5432/sdh?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.crt", username: fhir_${ICEBERG_PREFIX} }
   crypto:

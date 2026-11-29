@@ -28,8 +28,9 @@ stage's own image, in control mode (`args: [control]`), beside the stage's worke
 **Deploy all four, the transform stage's included.** Each stage answers only for its own data:
 - A failure is exported, retried or corrected on the stage it failed at.
 - The patient lookup runs on the stages that hold records: convert and transform (HIPAA-OPERATIONS.md §4.1).
-- Retention, a purge or an erasure is asked for and approved on each stage, for that stage's data. An item is
-  purged at every stage it passed through (CONTROL-API-DESIGN.md §15.8).
+- Retention or an erasure is asked for and approved on each stage, for that stage's data. A purge asked at the
+  landing node is the pipeline's: each stage that names the landing node's schema in `sdh.maintenance.purges-from`
+  carries it out too (RETENTION.md §2.4); a stage that doesn't must be asked itself.
 
 Under the profile the CLI refuses the operations that need four eyes (`cli-four-eyes`). Without a stage's control
 API, its data can then be purged or erased only by waiving that check. The transform stage's control API is the

@@ -41,9 +41,13 @@ mkdir -p "$H/pki"; chmod 700 "$H"
 # put in.
 reference_settings() {
   # shellcheck disable=SC2016
+  # The harness's rows are disposable: kept 30 days, at most a year (RETENTION.md §2.1).
   KAFKA_BROKERS="kafka-0.kafka.sdh-infra.svc:9094" POSTGRES_HOST="postgres.sdh-infra.svc" \
+  LANDING_RETENTION=30d SPLIT_RETENTION=30d CONVERT_RETENTION=30d RETENTION_MAXIMUM=365d \
     envsubst '$PIPELINE $KAFKA_BROKERS $POSTGRES_HOST $AWS_REGION $BRONZE_BUCKET $SILVER_BUCKET $GOLD_BUCKET
-              $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256' < "$ROOT/deploy/reference/$1" \
+              $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256
+              $LANDING_RETENTION $SPLIT_RETENTION $CONVERT_RETENTION $RETENTION_MAXIMUM' \
+      < "$ROOT/deploy/reference/$1" \
     | sed "s#alias/sdh-$PIPELINE-#alias/sdh-poc-$PIPELINE-#g"
 }
 

@@ -29,6 +29,7 @@ import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.landing.NewItem;
 import com.sdh.healthcare.connector.core.landing.SourceRef;
 import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
+import com.sdh.healthcare.connector.core.maintenance.ListingFileIO;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.TableMaintenance;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
@@ -269,6 +270,20 @@ class DataLifecycleTest
                 .isZero();
         assertThat(count(database, FailureStore.table(schema), two))
                 .isEqualTo(1);
+        // The failure is kept, but not the key to its operator's reason.
+        try (Connection connection = database.getConnection();
+                PreparedStatement select = connection.prepareStatement(
+                        "SELECT count(*) FROM " + FailureStore.table(schema)
+                                + " WHERE item_id = ? AND (reason_key IS NOT"
+                                + " NULL OR reason_kek IS NOT NULL)"))
+        {
+            select.setObject(1, two);
+            try (ResultSet rows = select.executeQuery())
+            {
+                rows.next();
+                assertThat(rows.getLong(1)).isZero();
+            }
+        }
         assertThat(audit.attributes("data.purged"))
                 .containsEntry("sdh.operation_id", "op-1")
                 .containsEntry("sdh.item_id", two.toString())
@@ -405,6 +420,13 @@ class DataLifecycleTest
         assertThat(state.erased()).isEmpty();
 
         Context context = new Context(landing, false);
+        // A rotation from an earlier KEK, which older backups are still
+        // under, and one to the KEK in use.
+        ControlLog log = context.controlLog().orElseThrow();
+        log.keep(ControlLog.Kind.ROTATE, "rotate-1", "olga",
+                Map.of("from", "records-kek/0", "to", KEK));
+        log.keep(ControlLog.Kind.REKEY, "rekey-1", "olga",
+                Map.of("from", "records-kek/0", "to", KEK));
         String printed = run(context, "erase", "--ticket", "CHG-9");
         assertThat(printed).contains("Erased " + SCOPE + ": 1 table(s)")
                 .contains(KEK);
@@ -432,6 +454,11 @@ class DataLifecycleTest
                 .containsEntry("requestedBy", "alice")
                 .containsEntry("signingKid", "stage-key");
         assertThat(claims.get("keks")).isEqualTo(List.of(KEK));
+        assertThat(claims.get("retiredKeks"))
+                .isEqualTo(List.of("records-kek/0"));
+        assertThat(claims).containsEntry("controlLogRead", true);
+        assertThat(printed).contains("Retired KEKs that older backups still"
+                + " need: [records-kek/0]");
         assertThat((List<?>) claims.get("tables")).singleElement()
                 .satisfies(table -> assertThat(((Map<?, ?>) table)
                         .get("name")).isEqualTo(landing.id.toString()));
@@ -673,6 +700,13 @@ class DataLifecycleTest
         final KeyPair signing;
 
         /**
+         * Its control log, in a store that lists, as object stores do:
+         * the in-memory catalog's can't, so the log couldn't be read back.
+         */
+        final ControlLog log = new ControlLog(new ListingFileIO(),
+                "memory://wh-" + UUID.randomUUID() + "/ns", SCOPE);
+
+        /**
          * Creates the context.
          *
          * @param landing the stage's table
@@ -742,6 +776,12 @@ class DataLifecycleTest
         public PurgeRequests purgeRequests(boolean change)
         {
             return purges;
+        }
+
+        @Override
+        public Optional<ControlLog> controlLog()
+        {
+            return Optional.of(log);
         }
 
         @Override

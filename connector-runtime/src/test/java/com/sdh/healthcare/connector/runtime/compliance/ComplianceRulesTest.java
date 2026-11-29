@@ -65,6 +65,7 @@ class ComplianceRulesTest
         settings.put("sdh.crypto.sign-provider", "aws-kms");
         settings.put("sdh.crypto.vault.address", "https://vault:8200");
         settings.put("sdh.telemetry.otlp.endpoint", "http://collector:4318");
+        settings.put("sdh.maintenance.retention-bounds.maximum", "2190d");
         return settings;
     }
 
@@ -224,6 +225,49 @@ class ComplianceRulesTest
         settings.remove("sdh.control.auth.jwt.mfa.acr[0]");
         settings.put("sdh.control.auth.mode", "mtls");
         assertThat(refused(settings)).isEmpty();
+    }
+
+    /**
+     * A stage needs a longest retention, and maintenance on to apply it,
+     * or rows would be kept for ever.
+     */
+    @Test
+    void retentionMustBeBounded()
+    {
+        Map<String, String> unbounded = passing();
+        unbounded.remove("sdh.maintenance.retention-bounds.maximum");
+        assertThat(refused(unbounded)).containsExactly(new Finding(
+                ComplianceCheck.RETENTION,
+                "sdh.maintenance.retention-bounds.maximum"));
+
+        Map<String, String> blank = passing();
+        blank.put("sdh.maintenance.retention-bounds.maximum", " ");
+        assertThat(refused(blank)).extracting(Finding::check)
+                .containsExactly(ComplianceCheck.RETENTION);
+
+        Map<String, String> off = passing();
+        off.put("sdh.maintenance.enabled", "false");
+        assertThat(refused(off)).containsExactly(new Finding(
+                ComplianceCheck.RETENTION, "sdh.maintenance.enabled"));
+    }
+
+    /**
+     * A transform stage's WSTL set must be pinned by its digest; a node
+     * with no WSTL set isn't a transform stage, and needs none.
+     */
+    @Test
+    void aWstlSetMustBePinned()
+    {
+        Map<String, String> unpinned = passing();
+        unpinned.put("sdh.transform.wstl", "/etc/sdh/wstl/set.tar.gz");
+        assertThat(refused(unpinned)).containsExactly(new Finding(
+                ComplianceCheck.WSTL_UNPINNED, "sdh.transform.wstl-digest"));
+
+        Map<String, String> pinned = new TreeMap<>(unpinned);
+        pinned.put("sdh.transform.wstl-digest", "ab".repeat(32));
+        assertThat(refused(pinned)).isEmpty();
+
+        assertThat(refused(passing())).isEmpty();
     }
 
     /** The durable audit journal is on unless turned off, which is refused. */

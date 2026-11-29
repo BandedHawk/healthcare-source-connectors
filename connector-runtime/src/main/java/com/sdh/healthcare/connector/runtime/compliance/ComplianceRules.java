@@ -58,6 +58,19 @@ public final class ComplianceRules
     /** Whether the control API serves TLS. */
     static final String CONTROL_TLS = "sdh.control.tls.enabled";
 
+    /** Whether table maintenance, which applies retention, runs. */
+    static final String MAINTENANCE_ENABLED = "sdh.maintenance.enabled";
+
+    /** The longest retention a stage or an operator may set. */
+    static final String RETENTION_MAXIMUM =
+            "sdh.maintenance.retention-bounds.maximum";
+
+    /** The transform stage's WSTL set: set on that stage only. */
+    static final String WSTL = "sdh.transform.wstl";
+
+    /** The digest the transform stage's WSTL set must have. */
+    static final String WSTL_DIGEST = "sdh.transform.wstl-digest";
+
     /** The longest a token the control API accepts may be issued for. */
     static final String CONTROL_TOKEN_LIFETIME =
             "sdh.control.auth.jwt.max-lifetime";
@@ -90,7 +103,8 @@ public final class ComplianceRules
         List<String> names = new ArrayList<>(List.of(PROFILE, OTLP_ENDPOINT,
                 JOURNAL_ENABLED, KAFKA_COMPONENT_PROTOCOL, RABBIT_SSL,
                 CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME,
-                CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR));
+                CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR,
+                MAINTENANCE_ENABLED, RETENTION_MAXIMUM, WSTL, WSTL_DIGEST));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -364,6 +378,13 @@ public final class ComplianceRules
         {
             control(settings, findings);
         }
+        retention(settings, findings);
+        if (!settings.getOrDefault(WSTL, "").isBlank()
+                && settings.getOrDefault(WSTL_DIGEST, "").isBlank())
+        {
+            findings.add(new Finding(ComplianceCheck.WSTL_UNPINNED,
+                    WSTL_DIGEST));
+        }
         String cliFourEyes = WAIVE + ComplianceCheck.CLI_FOUR_EYES.id();
         if (settings.containsKey(cliFourEyes))
         {
@@ -380,6 +401,32 @@ public final class ComplianceRules
             }
         });
         return findings;
+    }
+
+    /**
+     * The retention findings (RETENTION.md §2.1): no longest retention, or
+     * maintenance off, so nothing would ever be removed. Only the maximum
+     * is required: with it, the stage refuses to start without a retention
+     * of its own within it, and the control API refuses {@code forever}.
+     * Every node the profile applies to is a stage, which keeps rows.
+     *
+     * @param settings the settings
+     * @param findings where findings are added
+     */
+    private static void retention(Map<String, String> settings,
+            List<Finding> findings)
+    {
+        if (settings.getOrDefault(RETENTION_MAXIMUM, "").isBlank())
+        {
+            findings.add(new Finding(ComplianceCheck.RETENTION,
+                    RETENTION_MAXIMUM));
+        }
+        if (!Boolean.parseBoolean(
+                settings.getOrDefault(MAINTENANCE_ENABLED, "true").trim()))
+        {
+            findings.add(new Finding(ComplianceCheck.RETENTION,
+                    MAINTENANCE_ENABLED));
+        }
     }
 
     /**

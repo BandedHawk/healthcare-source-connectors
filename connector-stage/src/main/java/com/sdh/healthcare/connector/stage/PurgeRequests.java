@@ -55,7 +55,7 @@ public final class PurgeRequests
     /** The columns read, in {@link #read}'s order. */
     private static final String COLUMNS = "operation_id, item_id, state,"
             + " requested_by, requested_at, ticket, files, rows_purged,"
-            + " failure, updated_at";
+            + " failure, updated_at, pipeline, origin";
 
     /** Where a purge stands. */
     public enum State
@@ -119,10 +119,16 @@ public final class PurgeRequests
      * @param failure     why it failed, by the failure's class; null unless
      *                    it did
      * @param updatedAt   when it last moved
+     * @param pipeline    whether it is the pipeline's: asked for at the
+     *                    landing node, and so carried out by every stage
+     *                    that reads the landing node's purges
+     * @param origin      the scope it was asked for in, if another stage's
+     *                    and carried out here too; null if asked here
      */
     public record Purge(String id, String scope, UUID itemId, State state,
             String requestedBy, Instant requestedAt, String ticket,
-            long files, long rows, String failure, Instant updatedAt)
+            long files, long rows, String failure, Instant updatedAt,
+            boolean pipeline, String origin)
     {
     }
 
@@ -138,6 +144,9 @@ public final class PurgeRequests
     /** The scope read and written. */
     private final String scope;
 
+    /** Whether the purges asked for here are the pipeline's. */
+    private final boolean pipeline;
+
     /**
      * Describes a scope's purges, without touching the database.
      *
@@ -149,6 +158,25 @@ public final class PurgeRequests
      */
     public PurgeRequests(DataSource dataSource, String schema, String scope)
     {
+        this(dataSource, schema, scope, false);
+    }
+
+    /**
+     * Describes a scope's purges, without touching the database, marking
+     * those asked for here as the pipeline's, or not.
+     *
+     * @param dataSource connections to the pipeline's database
+     * @param schema     the schema, as the control state's; null for none
+     * @param scope      the scope, as the control state's
+     * @param pipeline   whether the purges asked for here are the
+     *                   pipeline's: true at the landing node
+     * @throws IllegalArgumentException if the schema isn't a plain
+     *                                  identifier, or the scope is blank
+     */
+    public PurgeRequests(DataSource dataSource, String schema, String scope,
+            boolean pipeline)
+    {
+        this.pipeline = pipeline;
         if (schema != null && !IDENTIFIER.matcher(schema).matches())
         {
             throw new IllegalArgumentException("Invalid schema name");
@@ -176,6 +204,22 @@ public final class PurgeRequests
             ControlState state)
     {
         return new PurgeRequests(dataSource, schema, state.scope());
+    }
+
+    /**
+     * The landing node's purges: each it is asked for is the pipeline's,
+     * which every stage reading its purges carries out too
+     * ({@link #adopt}).
+     *
+     * @param dataSource connections to the pipeline's database
+     * @param schema     the landing node's schema; null for none
+     * @param state      the scope's control state
+     * @return them
+     */
+    public static PurgeRequests pipelineOf(DataSource dataSource,
+            String schema, ControlState state)
+    {
+        return new PurgeRequests(dataSource, schema, state.scope(), true);
     }
 
     /**
@@ -221,6 +265,19 @@ public final class PurgeRequests
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                     + " sdh_control_purges_active ON " + table
                     + " (scope, state, requested_at)");
+            // Added 2026-11-28 (DESIGN.md (ft)): the landing node's purges
+            // are the pipeline's, and each stage marks those it took up.
+            SchemaChanges.apply(statement, "ALTER TABLE " + table
+                    + " ADD COLUMN IF NOT EXISTS pipeline boolean NOT NULL"
+                    + " DEFAULT false");
+            SchemaChanges.apply(statement, "ALTER TABLE " + table
+                    + " ADD COLUMN IF NOT EXISTS origin text");
+            if (schema != null)
+            {
+                // The stages after the landing node read its purges.
+                SchemaReaders.grant(connection, statement, schema, table,
+                        TIMEOUT_SECONDS);
+            }
         }
         catch (SQLException failure)
         {
@@ -249,9 +306,9 @@ public final class PurgeRequests
         String sql = """
                 INSERT INTO %s (operation_id, scope, item_id, state,
                        requested_by, requested_at, ticket, files,
-                       rows_purged, failure, updated_at)
+                       rows_purged, failure, updated_at, pipeline)
                 VALUES (?, ?, ?, 'requested', ?, clock_timestamp(), ?, 0, 0,
-                        NULL, clock_timestamp())
+                        NULL, clock_timestamp(), ?)
                 ON CONFLICT (operation_id) DO NOTHING""".formatted(table);
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement insert = connection.prepareStatement(sql))
@@ -262,6 +319,7 @@ public final class PurgeRequests
             insert.setObject(3, item);
             insert.setString(4, by);
             insert.setString(5, ticket);
+            insert.setBoolean(6, pipeline);
             insert.executeUpdate();
         }
         catch (SQLException failure)
@@ -400,6 +458,70 @@ public final class PurgeRequests
     }
 
     /**
+     * Takes up the pipeline's purges asked for at the landing node that
+     * this scope hasn't yet, as purges of its own, under the same
+     * operation, requester and ticket: approved there by a second person,
+     * they need no approval here. Only those asked for as the pipeline's
+     * are taken up, so purges from before there were any aren't.
+     *
+     * @param landing the landing node's schema
+     * @return those taken up
+     * @throws IllegalArgumentException if the schema isn't a plain
+     *                                  identifier
+     * @throws IllegalStateException    if the database can't be reached,
+     *                                  or this stage may not read them
+     */
+    public List<Purge> adopt(String landing)
+    {
+        if (landing == null || !IDENTIFIER.matcher(landing).matches())
+        {
+            throw new IllegalArgumentException("Invalid schema name");
+        }
+        createTableIfMissing();
+        String sql = """
+                INSERT INTO %1$s (operation_id, scope, item_id, state,
+                       requested_by, requested_at, ticket, files,
+                       rows_purged, failure, updated_at, pipeline, origin)
+                SELECT u.operation_id, ?, u.item_id, 'requested',
+                       u.requested_by, clock_timestamp(), u.ticket, 0, 0,
+                       NULL, clock_timestamp(), false, u.scope
+                  FROM %2$s.sdh_control_purges u
+                 WHERE u.pipeline
+                   AND NOT EXISTS (SELECT 1 FROM %1$s o
+                                    WHERE o.operation_id = u.operation_id)
+                 ORDER BY u.requested_at, u.operation_id
+                 LIMIT %3$d
+                ON CONFLICT (operation_id) DO NOTHING
+                RETURNING scope, %4$s""".formatted(table, landing, AT_ONCE,
+                COLUMNS);
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement insert = connection.prepareStatement(sql))
+        {
+            insert.setQueryTimeout(TIMEOUT_SECONDS);
+            insert.setString(1, scope);
+            List<Purge> adopted = new ArrayList<>();
+            try (ResultSet rows = insert.executeQuery())
+            {
+                while (rows.next())
+                {
+                    adopted.add(read(rows));
+                }
+            }
+            return adopted;
+        }
+        catch (SQLException failure)
+        {
+            if (UNDEFINED_TABLE.equals(failure.getSQLState()))
+            {
+                // The landing node hasn't made its table yet.
+                return List.of();
+            }
+            throw new IllegalStateException("The landing node's purges are"
+                    + " unavailable", failure);
+        }
+    }
+
+    /**
      * Reads purges.
      *
      * @param sql       the query, selecting the scope then {@link #COLUMNS}
@@ -449,7 +571,8 @@ public final class PurgeRequests
                 State.of(rows.getString(4)), rows.getString(5),
                 instant(rows.getTimestamp(6)), rows.getString(7),
                 rows.getLong(8), rows.getLong(9), rows.getString(10),
-                instant(rows.getTimestamp(11)));
+                instant(rows.getTimestamp(11)), rows.getBoolean(12),
+                rows.getString(13));
     }
 
     /**

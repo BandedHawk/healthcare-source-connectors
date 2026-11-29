@@ -334,12 +334,15 @@ paths:
         without it (4 GiB a table each maintenance run), each table's in
         one commit, and the files replaced are deleted; then the item's
         corrections, which hold a document's content, are deleted. Its
-        failures are kept: they hold no document values. It is done once
-        no table holds a row of the item; the record follows it until
-        then, and `/purges` shows its progress. The landing node's ledger,
-        which holds no PHI, is kept. Copies delivered out of the pipeline
-        are the receiver's to purge. Ask each stage the item passed
-        through. Needs table maintenance enabled. Permission `data.admin`.
+        failures are kept, but not the reasons operators gave on them. It
+        is done once no table holds a row of the item; the record follows
+        it until then, and `/purges` shows its progress. The landing
+        node's ledger entry is kept, without the item's SHA-256. Copies
+        delivered out of the pipeline are the receiver's to purge. Asked
+        at the landing node, it is the pipeline's: each stage that reads
+        the landing node's purges (`sdh.maintenance.purges-from`) carries
+        it out too; ask any other stage yourself. Needs table maintenance
+        enabled. Permission `data.admin`.
       parameters:
         - {$ref: "#/components/parameters/idempotencyKey"}
         - {$ref: "#/components/parameters/itemIdPath"}

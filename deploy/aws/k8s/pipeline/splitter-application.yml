@@ -81,6 +81,11 @@ sdh:
       warehouse: s3://${SILVER_BUCKET}/warehouse
       io-impl: org.apache.iceberg.aws.s3.S3FileIO
       client: { region: ${AWS_REGION} }
+  maintenance:
+    # PoC data is disposable: kept 30 days, at most a year (RETENTION.md §2.1; the hipaa profile requires a
+    # longest).
+    retention: { records: 30d }
+    retention-bounds: { maximum: 365d }
   lease:
     # pool-size: the pool for the registry, leases and checkpoints (2 unless a load test asks: apply.sh
     # SDH_SPLIT_POOL_SIZE; docs/PERFORMANCE.md §13.3).

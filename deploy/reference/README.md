@@ -46,8 +46,11 @@ the settings at `/config` and the keys at `/run/secrets`; put the CA certificate
 ## Filling them in
 
 `${...}` in capitals are the deployment's own: the pipeline's name, the broker and database hosts, the buckets, the
-region, and the key fingerprints. Fill them in, or leave them and set each as an environment variable: Spring
-resolves them at startup. The secrets come from each stage's Kubernetes Secret, never from these files:
+region, the key fingerprints, and how long each stage keeps its rows (`LANDING_RETENTION`, `SPLIT_RETENTION`,
+`CONVERT_RETENTION`, `TRANSFORM_RETENTION`) with the longest anyone may set (`RETENTION_MAXIMUM`), from the
+customer's records policy, as `2190d` or `30d` (docs/security/RETENTION.md §2.1). Fill them in, or leave them and
+set each as an environment variable: Spring resolves them at startup. The hipaa profile requires the longest, and
+the transform stage's WSTL set pinned (`SDH_TRANSFORM_WSTLDIGEST` on its Deployment). The secrets come from each stage's Kubernetes Secret, never from these files:
 
 - `SDH_LEASE_JDBC_PASSWORD`: the stage's database password.
 - `SDH_KAFKA_JAAS`: the stage's Kafka login, for example

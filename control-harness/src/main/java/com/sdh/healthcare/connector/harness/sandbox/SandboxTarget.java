@@ -457,6 +457,18 @@ public final class SandboxTarget implements Target
         return versioned;
     }
 
+    /**
+     * The sandbox's pipelines share one database, the landing nodes'
+     * tables in {@code public}, so its stages take up no pipeline purges.
+     *
+     * @return false
+     */
+    @Override
+    public boolean pipelinePurges()
+    {
+        return false;
+    }
+
     @Override
     public String backUpDatabase() throws Exception
     {

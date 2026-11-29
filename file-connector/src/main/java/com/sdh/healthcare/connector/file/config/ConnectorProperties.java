@@ -311,6 +311,9 @@ public record ConnectorProperties(
      * @param retention         how long rows are kept
      * @param retentionBounds   the bounds the control API may set the
      *                          retention within
+     * @param purgesFrom        the landing node's schema, whose purges, the
+     *                          pipeline's, this stage carries out too; unset
+     *                          for none (HIPAA.md P4)
      */
     public record Maintenance(@DefaultValue("true") boolean enabled,
             @DefaultValue("1h") Duration interval,
@@ -320,7 +323,8 @@ public record ConnectorProperties(
             @DefaultValue Compaction compaction,
             @DefaultValue Orphans orphans,
             @DefaultValue Retention retention,
-            @DefaultValue RetentionBounds retentionBounds)
+            @DefaultValue RetentionBounds retentionBounds,
+            String purgesFrom)
     {
 
         /**

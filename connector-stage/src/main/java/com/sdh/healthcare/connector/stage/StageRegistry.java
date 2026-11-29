@@ -61,21 +61,6 @@ public final class StageRegistry
             Pattern.compile("[a-z_][a-z0-9_]{0,62}");
 
     /**
-     * The roles given {@code USAGE} on the registry's schema, other than
-     * its owner, that may not yet read its items: the stage before, which
-     * looks for items whose end it should send again
-     * ({@link ItemEndResender}).
-     */
-    private static final String ITEM_READERS = """
-            SELECT r.rolname
-              FROM pg_namespace n
-             CROSS JOIN LATERAL aclexplode(n.nspacl) a
-              JOIN pg_roles r ON r.oid = a.grantee
-             WHERE n.nspname = ? AND a.privilege_type = 'USAGE'
-               AND a.grantee <> n.nspowner
-               AND NOT has_table_privilege(a.grantee, ?, 'SELECT')""";
-
-    /**
      * What a release adds to its update to take a claim's attempt back: the
      * next worker's claim adds it again, so the two cancel.
      */
@@ -397,26 +382,8 @@ public final class StageRegistry
     private void grantItemReaders(Connection connection, Statement statement)
             throws SQLException
     {
-        List<String> readers = new ArrayList<>();
-        try (PreparedStatement query = connection.prepareStatement(
-                ITEM_READERS))
-        {
-            query.setQueryTimeout(queryTimeoutSeconds);
-            query.setString(1, schema());
-            query.setString(2, items);
-            try (ResultSet rows = query.executeQuery())
-            {
-                while (rows.next())
-                {
-                    readers.add(rows.getString(1));
-                }
-            }
-        }
-        for (String reader : readers)
-        {
-            statement.execute("GRANT SELECT ON " + items + " TO \""
-                    + reader.replace("\"", "\"\"") + "\"");
-        }
+        SchemaReaders.grant(connection, statement, schema(), items,
+                queryTimeoutSeconds);
     }
 
     /**

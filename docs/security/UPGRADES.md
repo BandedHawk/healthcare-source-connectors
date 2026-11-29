@@ -144,7 +144,8 @@ test, before production:
    validator your gold readers rely on.
 5. **Pin it, and deploy it in production** as §3.2. `set-digest` prints the set's digest as the stage computes it
    (the transform stage's README, "The WSTL set"); give it to the stage as `sdh.transform.wstl-digest`, and the
-   stage refuses to start with any other set (`transform.set_not_loaded`, naming both digests). Put the set in a
+   stage refuses to start with any other set (`transform.set_not_loaded`, naming both digests). Under the `hipaa`
+   profile the pin is required: without it the stage doesn't start (`wstl-unpinned`, CONFIGURATION.md §1). Put the set in a
    new immutable ConfigMap named for it, and change the Deployment's ConfigMap and pin together: a new set is then
    always a change of the Deployment, which `kubectl rollout undo` takes back with the set. Check that the release
    `stage.version_changed` names, and `version` lists, carries the set's name, version and digest as tested.
@@ -228,9 +229,10 @@ it is a one-off, with the pipeline stopped:
    `transform_<p>.sdh_lease`, as `deploy/reference/*-application.yml` have them), still scaled to 0.
 3. **Run `deploy/reference/postgres-stage-roles.sql`** as a superuser or the managed service's administrator,
    with `-v pipeline=<p>`. It moves the landing node's tables from `public` to `landing_<p>`, gives each stage's
-   tables to its role, and makes the grants. It deletes nothing; a table it can't move (one by the same name
-   already in `landing_<p>`) stays in `public`, reached by no stage, for the customer to keep or remove under their
-   policy.
+   tables to its role, and makes the grants (the next stage's `stage_item`, and the landing node's purges for the
+   stages after it, which `sdh.maintenance.purges-from` reads). It deletes nothing; a table it can't move (one by
+   the same name already in `landing_<p>`) stays in `public`, reached by no stage, for the customer to keep or
+   remove under their policy.
 4. **Start the stages** and check: each reaches `connector.started`, `audit-verify` passes on each stage's chain,
    and an item goes through to gold.
 

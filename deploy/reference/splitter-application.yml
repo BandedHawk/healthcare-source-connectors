@@ -51,6 +51,14 @@ sdh:
       warehouse: s3://${SILVER_BUCKET}/warehouse
       io-impl: org.apache.iceberg.aws.s3.S3FileIO
       client: { region: "${AWS_REGION}" }
+  maintenance:
+    # How long this stage keeps its rows, from the customer's records policy, as 30d or 2190d (at least 1d), and
+    # the longest anyone may set (RETENTION.md §2.1). The profile requires the longest, and with it the stage
+    # doesn't start without a retention of its own.
+    retention: { records: "${SPLIT_RETENTION}" }
+    retention-bounds: { maximum: "${RETENTION_MAXIMUM}" }
+    # A purge asked for at the landing node is the pipeline's: this stage carries it out too (RETENTION.md §2.4).
+    purges-from: landing_${PIPELINE}
   lease:
     jdbc:
       url: "jdbc:postgresql://${POSTGRES_HOST}:5432/sdh_${PIPELINE}?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.crt"

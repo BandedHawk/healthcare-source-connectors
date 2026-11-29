@@ -184,7 +184,8 @@ final class LandingAdminContext implements DataAdmin, AutoCloseable
     @Override
     public PurgeRequests purgeRequests(boolean change)
     {
-        return PurgeRequests.of(database.dataSource(),
+        // A purge asked for here is the pipeline's (HIPAA.md P4).
+        return PurgeRequests.pipelineOf(database.dataSource(),
                 AuditTables.besideLeaseTable(properties.lease().jdbc()
                         .table()).schema(), controlState(change));
     }

@@ -41,7 +41,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
+import java.util.Map;
 import java.util.function.UnaryOperator;
 import org.apache.camel.CamelContext;
 import org.apache.camel.builder.RouteBuilder;
@@ -239,19 +239,22 @@ public class LandingConfiguration
                 runtime.intake().writerLock(), fatal, Clock.systemUTC(),
                 // A re-key or purges asked for (CONTROL-API-DESIGN.md
                 // §11), carried out here: the node holds no database rows
-                // with keys, and no corrections. A purge leaves the ledger,
-                // which holds no PHI.
+                // with keys, and no corrections. A purge keeps the ledger's
+                // rows, which hold no PHI, but clears the plain SHA-256,
+                // which would confirm what a small item held.
                 MaintenanceScheduler.Pass.of(
                         new RekeyPass(tables.control(), tables.committer(),
                                 tables.keys(), tables.database(), "landing",
                                 List.of(), Rekey.BUDGET),
-                        new PurgePass(PurgeRequests.of(tables.database(),
+                        new PurgePass(PurgeRequests.pipelineOf(
+                                tables.database(),
                                 AuditTables.besideLeaseTable(properties
                                         .lease().jdbc().table()).schema(),
                                 tables.control()), tables.committer(),
                                 tables.database(), null, "landing",
                                 ItemPurge.BUDGET,
-                                Set.of(tables.ledger().name()))));
+                                Map.of(tables.ledger().name(),
+                                        LandingTables.ITEM_SHA256))));
     }
 
     /**

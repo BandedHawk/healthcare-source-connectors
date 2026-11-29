@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.stage.ControlState;
+import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.StageRegistry;
 import com.zaxxer.hikari.HikariDataSource;
 import java.nio.file.Files;
@@ -32,6 +33,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.jdbc.JdbcCatalog;
 import org.junit.jupiter.api.AfterAll;
@@ -183,6 +185,49 @@ class StageRolesIT
     }
 
     /**
+     * A purge asked for at the landing node is taken up by every stage
+     * after it, each as its own role, which may read the landing node's
+     * purges and nothing else of its schema, nor change them.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void everyStageTakesUpTheLandingNodesPurges() throws Exception
+    {
+        startStages(PIPELINE);
+        UUID item = UUID.randomUUID();
+        String operation = "pipeline-" + UUID.randomUUID();
+        try (HikariDataSource landing = pool("landing", PIPELINE))
+        {
+            assertThat(purges(landing, "landing", PIPELINE).request(operation,
+                    "olga", item, "PRIV-1").pipeline()).isTrue();
+        }
+        for (String stage : List.of("split", "convert", "transform"))
+        {
+            try (HikariDataSource pool = pool(stage, PIPELINE))
+            {
+                PurgeRequests mine = purges(pool, stage, PIPELINE);
+                assertThat(mine.adopt("landing_alpha"))
+                        .singleElement().satisfies(purge ->
+                        {
+                            assertThat(purge.id()).isEqualTo(operation);
+                            assertThat(purge.itemId()).isEqualTo(item);
+                            assertThat(purge.requestedBy()).isEqualTo("olga");
+                            assertThat(purge.origin())
+                                    .isEqualTo("landing/" + PIPELINE);
+                            assertThat(purge.pipeline()).isFalse();
+                        });
+                assertThat(mine.adopt("landing_alpha")).isEmpty();
+                assertThat(mine.active()).extracting(PurgeRequests.Purge::id)
+                        .containsExactly(operation);
+                assertRefused(pool, "UPDATE landing_alpha.sdh_control_purges"
+                        + " SET state = 'done'");
+                assertRefused(pool, "SELECT 1 FROM landing_alpha.sdh_lease");
+            }
+        }
+    }
+
+    /**
      * A database laid out as before 2026-11-28, every stage acting as the
      * catalog role and the landing node's tables in {@code public}, is
      * changed by postgres-stage-roles.sql to a role per stage, nothing
@@ -250,12 +295,28 @@ class StageRolesIT
                         .createIfMissing(pool, 10);
                 new ControlState(pool, schema, stage + "/" + pipeline)
                         .createTableIfMissing();
+                purges(pool, stage, pipeline).createTableIfMissing();
                 if (!stage.equals("landing"))
                 {
                     registry(pool, stage, pipeline).createTablesIfMissing();
                 }
             }
         }
+    }
+
+    /**
+     * A stage's purges, the landing node's being the pipeline's.
+     *
+     * @param pool     a pool logged in as the stage
+     * @param stage    the stage
+     * @param pipeline the pipeline
+     * @return them
+     */
+    static PurgeRequests purges(HikariDataSource pool, String stage,
+            String pipeline)
+    {
+        return new PurgeRequests(pool, schema(stage, pipeline),
+                stage + "/" + pipeline, stage.equals("landing"));
     }
 
     /**

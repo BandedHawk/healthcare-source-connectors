@@ -543,7 +543,9 @@ public final class ConnectorRuntime implements AutoCloseable
                                             CorrectionStore.table(
                                                     stage.registrySchema()),
                                             ItemProcessor.STAGE,
-                                            ItemPurge.BUDGET))),
+                                            ItemPurge.BUDGET).adopting(
+                                                    maintenance
+                                                            .purgesFrom()))),
                     fatal).placed(stage.duties());
             PauseWatch watch = PauseWatch.of(control,
                     List.of(receiver, correcting));

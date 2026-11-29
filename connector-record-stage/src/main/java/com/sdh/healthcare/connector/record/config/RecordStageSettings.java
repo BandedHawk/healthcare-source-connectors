@@ -178,6 +178,9 @@ public interface RecordStageSettings extends ConnectorSettings
      *                          unset keeps them forever
      * @param retentionBounds   the bounds the control API may set the
      *                          retention within
+     * @param purgesFrom        the landing node's schema, whose purges, the
+     *                          pipeline's, this stage carries out too; unset
+     *                          for none (HIPAA.md P4)
      */
     record Maintenance(@DefaultValue("true") boolean enabled,
             @DefaultValue("1h") Duration interval,
@@ -187,7 +190,8 @@ public interface RecordStageSettings extends ConnectorSettings
             @DefaultValue Compaction compaction,
             @DefaultValue Orphans orphans,
             Duration retention,
-            @DefaultValue RetentionBounds retentionBounds)
+            @DefaultValue RetentionBounds retentionBounds,
+            String purgesFrom)
     {
 
         /**

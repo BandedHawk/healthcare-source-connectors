@@ -123,6 +123,26 @@ public enum ComplianceCheck
                     + " sign-in"),
 
     /**
+     * No longest retention ({@code sdh.maintenance.retention-bounds.maximum}
+     * unset), or maintenance, which applies retention, off: PHI the
+     * customer's records policy says to remove would be kept for ever
+     * (RETENTION.md §2.1; 45 CFR 164.310(d)(2)(i), 164.504(e)(2)(ii)(J)).
+     * With a maximum, a stage whose own retention is unset doesn't start,
+     * and an operator can't set {@code forever}.
+     */
+    RETENTION("retention",
+            "no longest retention, so rows may be kept for ever"),
+
+    /**
+     * A transform stage whose WSTL set isn't pinned
+     * ({@code sdh.transform.wstl-digest} unset): another set, which could
+     * change every resource it makes from PHI, would start without notice
+     * (UPGRADES.md §3.4; 45 CFR 164.312(c)(1)).
+     */
+    WSTL_UNPINNED("wstl-unpinned",
+            "a WSTL set that isn't pinned by its digest"),
+
+    /**
      * The CLI allowed to run the operations that need a second person's
      * approval (CONTROL-API-DESIGN.md §3, §6): erasure, plaintext
      * break-glass, re-keying and audit prune. The CLI can't prove two

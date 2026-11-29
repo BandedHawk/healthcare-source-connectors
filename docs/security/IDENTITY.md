@@ -76,6 +76,7 @@ stage logs in as its own role (`deploy/reference/postgres.sql`, since DESIGN.md 
 | Its own tables: registry, leases, checkpoints, failures, control state, operators' sealing keys, audit journal | it owns its schema (`landing_<p>`, `split_<p>`, `convert_<p>`, `transform_<p>`) and makes them there at startup |
 | The Iceberg JDBC catalog's two tables in `public` | `SELECT`, `INSERT`, `UPDATE`, `DELETE`; they are made by `postgres.sql` and owned by the catalog role, which no one logs in as |
 | The next stage's `stage_item`, read only (split reads convert's, convert reads transform's) | `USAGE` on that schema from `postgres.sql`; the next stage grants `SELECT` on that table alone when it makes it |
+| The landing node's `sdh_control_purges`, read only, for the pipeline's purges (every stage after it) | `USAGE` on its schema from `postgres.sql`; the landing node grants `SELECT` on that table alone (`SchemaReaders`) |
 | Nothing else | no right to create a schema, or anything in `public`; nothing of the other stages' schemas |
 
 So a stage that is taken over can't read or change another stage's registry, failures (which hold PHI) or audit
@@ -286,7 +287,7 @@ On the day a person leaves or changes role:
 | Token lifetime, MFA, CLI four eyes | `ComplianceCheck` (`control-token-lifetime`, `control-mfa`, `cli-four-eyes`); `ControlConfiguration.mfa` |
 | The restricted CLI and its break-glass | `connector-stage` `AdminCli` (`viewsOnly`, `--break-glass`); `ComplianceRules.cliRestricted` |
 | Push authentication | DESIGN.md §5.3.15 |
-| Database roles | `deploy/reference/postgres.sql`, `postgres-layout.sql`; `StageRegistry` (the `stage_item` grant); file-connector `StageRolesIT` |
+| Database roles | `deploy/reference/postgres.sql`, `postgres-layout.sql`; `StageRegistry` (the `stage_item` grant), `PurgeRequests` (the purges' grant), `SchemaReaders`; file-connector `StageRolesIT` |
 | Broker rights | `deploy/reference/kafka-acls.sh`; DEPLOYMENT.md, "Broker rights" |
 | Control pods' rights | each kit's README, "Control API" |
 | Workload identity on the PoC | `deploy/aws/terraform/compute/main.tf` (`aws_eks_pod_identity_association`), `persistent/iam.tf` |

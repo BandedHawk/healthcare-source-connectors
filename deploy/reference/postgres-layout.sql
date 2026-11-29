@@ -49,3 +49,6 @@ ALTER SCHEMA :"transform_schema" OWNER TO :"fhir";
 -- The stage before may look into the next stage's schema; the next stage grants it SELECT on stage_item alone.
 GRANT USAGE ON SCHEMA :"convert_schema" TO :"splitter";
 GRANT USAGE ON SCHEMA :"transform_schema" TO :"convert";
+-- Every stage after the landing node reads its purges, the pipeline's (sdh.maintenance.purges-from); the landing node
+-- grants SELECT on sdh_control_purges alone.
+GRANT USAGE ON SCHEMA :"landing_schema" TO :"splitter", :"convert", :"fhir";

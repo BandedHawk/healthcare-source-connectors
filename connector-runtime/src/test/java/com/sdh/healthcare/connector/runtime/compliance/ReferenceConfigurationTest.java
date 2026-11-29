@@ -72,7 +72,7 @@ class ReferenceConfigurationTest
                 + " beside this one, for its image's JVM options");
         ComplianceRules.Outcome outcome = ComplianceRules.evaluate(
                 settings(ROOT.resolve("deploy/reference/" + stage
-                        + "-application.yml"), Map.of()),
+                        + "-application.yml"), deployment(stage)),
                 jvmOptions(options));
 
         assertThat(outcome.profile()).isEqualTo(ComplianceProfile.HIPAA);
@@ -103,7 +103,7 @@ class ReferenceConfigurationTest
                 + " beside this one, for its image's JVM options");
         ComplianceRules.Outcome outcome = ComplianceRules.evaluate(
                 settings(filled("deploy/aws/k8s/pipeline/" + stage
-                        + "-application.yml"), Map.of()),
+                        + "-application.yml"), deployment(stage)),
                 jvmOptions(options));
 
         assertThat(outcome.profile()).isEqualTo(ComplianceProfile.HIPAA);
@@ -129,6 +129,21 @@ class ReferenceConfigurationTest
         assertThat(outcome.refused()).extracting(ComplianceRules.Finding::check)
                 .contains(ComplianceCheck.TRANSPORT_BROKER,
                         ComplianceCheck.TRANSPORT_DATABASE);
+    }
+
+    /**
+     * What a stage's Deployment sets beside its settings file: the
+     * transform stage's WSTL set is pinned there, since a new set is a new
+     * ConfigMap and Deployment (the transformer's README).
+     *
+     * @param stage the settings' file, before {@code -application.yml}
+     * @return the settings, by canonical name
+     */
+    static Map<String, Object> deployment(String stage)
+    {
+        return "transform".equals(stage)
+                ? Map.of("sdh.transform.wstl-digest", "0".repeat(64))
+                : Map.of();
     }
 
     /**

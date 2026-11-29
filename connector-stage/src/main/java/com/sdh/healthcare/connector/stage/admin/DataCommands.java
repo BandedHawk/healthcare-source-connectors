@@ -22,6 +22,7 @@ import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.RetentionPolicy;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -449,7 +450,8 @@ public final class DataCommands
                 "requestedBy", purge.requestedBy(),
                 "requestedAt", purge.requestedAt(), "ticket", purge.ticket(),
                 "files", purge.files(), "rows", purge.rows(),
-                "failure", purge.failure(), "updatedAt", purge.updatedAt());
+                "failure", purge.failure(), "updatedAt", purge.updatedAt(),
+                "pipeline", purge.pipeline(), "origin", purge.origin());
     }
 
     /**
@@ -465,7 +467,10 @@ public final class DataCommands
                 + " file(s), " + purge.rows() + " row(s)"
                 + (purge.failure() == null ? "" : ", " + purge.failure())
                 + "; asked by " + purge.requestedBy() + " at "
-                + purge.requestedAt() + " under " + purge.ticket());
+                + purge.requestedAt() + " under " + purge.ticket()
+                + (purge.pipeline() ? "; the pipeline's" : "")
+                + (purge.origin() == null ? ""
+                        : "; asked at " + purge.origin()));
     }
 
     /**
@@ -896,6 +901,7 @@ public final class DataCommands
             refuseUnlessDrained(state, context);
             String id = operationId(invocation);
             Set<String> keks = keks(state, context);
+            Optional<Set<String>> retired = retired(context, keks);
             List<Head> heads = heads(context, scope);
 
             ControlState.Erased erased = state.erase(id,
@@ -938,6 +944,9 @@ public final class DataCommands
             claims.put("tables", tables);
             claims.put("rows", new LinkedHashMap<>(rows));
             claims.put("keks", new ArrayList<>(keks));
+            claims.put("retiredKeks", new ArrayList<>(retired.orElse(
+                    Set.of())));
+            claims.put("controlLogRead", retired.isPresent());
             claims.put("signingKid", keys.signerKid());
             List<Object> chains = new ArrayList<>();
             for (Head head : heads)
@@ -980,6 +989,12 @@ public final class DataCommands
                     + " table(s); its pods now refuse to start");
             out.println("KEKs for the key custodian to destroy: "
                     + result.claims().get("keks"));
+            out.println("Retired KEKs that older backups still need: "
+                    + result.claims().get("retiredKeks")
+                    + (Boolean.TRUE.equals(result.claims().get(
+                            "controlLogRead")) ? ""
+                            : " (the control log couldn't be read: take"
+                            + " them from the key register)"));
             out.println("Certificate:");
             out.println(result.certificate());
         }
@@ -1058,6 +1073,56 @@ public final class DataCommands
         found.stream().filter(each -> each != null && !each.isBlank())
                 .forEach(keks::add);
         return keks;
+    }
+
+    /**
+     * The KEKs the stage's rotations and re-keys moved away from, as its
+     * control log keeps them, that it no longer stores under: a backup or
+     * a noncurrent version made before them is still under them, so the
+     * key custodian must destroy them too (RETENTION.md §4). A KEK changed
+     * by a redeploy of the setting isn't logged; the key register has it.
+     *
+     * @param context the stage's context
+     * @param keks    the KEKs it stores under now
+     * @return their references, sorted; empty if the log can't be read
+     * @throws Exception if the tables or the control state can't be read
+     */
+    static Optional<Set<String>> retired(DataAdmin context, Set<String> keks)
+            throws Exception
+    {
+        Optional<ControlLog> log = context.controlLog();
+        if (log.isEmpty())
+        {
+            // No table yet: nothing was stored, so nothing was rotated.
+            return Optional.of(new TreeSet<>());
+        }
+        List<ControlLog.Entry> entries;
+        try
+        {
+            entries = log.get().entries();
+        }
+        catch (IllegalStateException | UncheckedIOException failure)
+        {
+            return Optional.empty();
+        }
+        Set<String> retired = new TreeSet<>();
+        for (ControlLog.Entry entry : entries)
+        {
+            if (entry.kind() != ControlLog.Kind.ROTATE
+                    && entry.kind() != ControlLog.Kind.REKEY)
+            {
+                continue;
+            }
+            for (String end : List.of("from", "to"))
+            {
+                String kek = entry.field(end);
+                if (kek != null && !kek.isBlank() && !keks.contains(kek))
+                {
+                    retired.add(kek);
+                }
+            }
+        }
+        return Optional.of(retired);
     }
 
     /**

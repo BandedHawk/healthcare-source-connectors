@@ -56,6 +56,11 @@ sdh:
     sink:
       catalog-name: sdh
       namespace: ${ICEBERG_PREFIX}
+  maintenance:
+    # PoC data is disposable: kept 30 days, at most a year (RETENTION.md §2.1; the hipaa profile requires a
+    # longest).
+    retention: 30d
+    retention-bounds: { maximum: 365d }
   lease:
     jdbc: { url: "jdbc:postgresql://pgbouncer.sdh-infra.svc:5432/sdh?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.crt", username: convert_${ICEBERG_PREFIX} }
   crypto:

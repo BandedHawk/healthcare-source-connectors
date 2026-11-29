@@ -957,13 +957,15 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
     older rows for good: check `days` against the contract before sending. Audited with `sdh.retention`.
 - **Purging one item** (an individual's request the covered entity has granted, or data sent in error):
   1. Find the item's ID (§4.1) and open a ticket.
-  2. At each stage the item passed through, landing included, a data admin asks
-     `POST /items/{itemId}/purge` with the ticket and a reason; a second data admin approves it (§5's flow).
+  2. At the landing node, a data admin asks `POST /items/{itemId}/purge` with the ticket and a reason; a second
+     data admin approves it (§5's flow). The stages after it that read the landing node's purges
+     (`sdh.maintenance.purges-from`, as `deploy/reference/` sets it) take it up (`data.purge_adopted`); ask any
+     other stage the item passed through yourself.
   3. The stage's maintenance rewrites each file holding the item's rows without them and deletes the old files,
      then deletes its corrections. `GET /purges` shows each purge's state; the operation's record ends `done`
      only once no table holds a row of the item, audited as `data.purged`.
-  4. Kept: the item's failures (no document values), the landing ledger (hashes and sizes), the registry's IDs and
-     the audit journal. Copies already delivered (a FHIR server, a reader's store) are the receiver's to purge.
+  4. Kept: the item's failures (codes and states, without operators' reasons), the landing ledger (sizes and keyed
+     digests, without the item's SHA-256), the registry's IDs and the audit journal. Copies already delivered (a FHIR server, a reader's store) are the receiver's to purge.
 - **Audit journal:** §3.3.
 - **End of contract, or a pipeline retired:**
   1. Export what the covered entity must get back, through its readers.
@@ -977,8 +979,9 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
      It leaves the stage's control log (`_control/` beside its tables: operation IDs, item IDs, tickets,
      principals and times, no PHI), so that a restore of the database to before the erasure erases again (§7);
      step 5 deletes it with the buckets.
-  4. The key custodians schedule deletion of the KEKs and signing keys each certificate names (two people),
-     only once the covered entity has confirmed it can read the export of step 1 (§7.3).
+  4. The key custodians schedule deletion of the KEKs and signing keys each certificate names, its `retiredKeks`
+     too, and any other KEK the key register lists for the pipeline (two people), only once the covered entity has
+     confirmed it can read the export of step 1 (§7.3).
      Everything the pipeline stored, backups included, becomes unreadable: a cryptographic erase.
      The platform administrator destroys the stages' inbox key pairs and their passphrases, and the data
      consumer owner the gold readers' key pair, which open what is left on the broker's topics

@@ -412,7 +412,9 @@ public final class RecordStageRuntime implements AutoCloseable
                                             committer, dataSource,
                                             CorrectionStore.table(
                                                     stage.registrySchema()),
-                                            stageName, ItemPurge.BUDGET))),
+                                            stageName, ItemPurge.BUDGET)
+                                            .adopting(maintenance
+                                                    .purgesFrom()))),
                     fatal).placed(stage.duties());
             opened.add(duties);
             PauseWatch watch = PauseWatch.of(control,

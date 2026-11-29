@@ -52,8 +52,12 @@ SELECT format('ALTER TABLE %I.%I OWNER TO %I', t.schemaname, t.tablename, s.owne
     ON s.schema = t.schemaname
 \gexec
 
--- What each stage would grant the stage before at its next start.
-SELECT format('GRANT SELECT ON %I.stage_item TO %I', s.schema, s.reader)
-  FROM (VALUES (:'convert_schema', :'splitter'), (:'transform_schema', :'convert')) AS s (schema, reader)
- WHERE to_regclass(format('%I.stage_item', s.schema)) IS NOT NULL
+-- What each stage would grant the others at its next start: the stage before, its stage_item; the stages after the
+-- landing node, its purges.
+SELECT format('GRANT SELECT ON %I.%I TO %I', s.schema, s.tablename, s.reader)
+  FROM (VALUES (:'convert_schema', 'stage_item', :'splitter'), (:'transform_schema', 'stage_item', :'convert'),
+               (:'landing_schema', 'sdh_control_purges', :'splitter'),
+               (:'landing_schema', 'sdh_control_purges', :'convert'),
+               (:'landing_schema', 'sdh_control_purges', :'fhir')) AS s (schema, tablename, reader)
+ WHERE to_regclass(format('%I.%I', s.schema, s.tablename)) IS NOT NULL
 \gexec

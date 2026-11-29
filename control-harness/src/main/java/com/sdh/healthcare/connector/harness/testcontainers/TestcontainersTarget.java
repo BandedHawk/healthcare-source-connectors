@@ -413,6 +413,12 @@ public final class TestcontainersTarget implements Target
                 services.databasePasswords.get(stage));
         each.put("sdh.lease.jdbc.table",
                 Services.SCHEMAS.get(stage) + ".sdh_lease");
+        if (!Target.LANDING.equals(stage))
+        {
+            // The landing node's purges are the pipeline's.
+            each.put("sdh.maintenance.purges-from",
+                    Services.SCHEMAS.get(Target.LANDING));
+        }
         each.put("sdh.crypto.wrap-provider", "vault-transit");
         each.put("sdh.crypto.sign-provider", "vault-transit");
         each.put("sdh.crypto.vault.address", services.vaultAddress());
