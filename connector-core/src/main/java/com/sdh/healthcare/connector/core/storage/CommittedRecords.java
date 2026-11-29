@@ -26,12 +26,13 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,11 +40,16 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.MetadataColumns;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.types.Types;
 
 /**
  * Reads back, from committed rows of the {@code records} table, what is
@@ -592,10 +598,24 @@ public final class CommittedRecords
     }
 
     /**
-     * Takes, one at a time, the records committed in a span of time.
+     * Where a record's rows are in the table's data files: so a reader
+     * reads them by position, not by a scan a record (PERFORMANCE.md
+     * §3.2).
+     *
+     * @param file     the data file, as Iceberg's {@code DataFile.location()}
+     * @param fileSize its size in bytes
+     * @param firstRow the position in it of the record's first row, from 0;
+     *                 its other chunks' rows follow
+     */
+    public record Place(String file, long fileSize, long firstRow)
+    {
+    }
+
+    /**
+     * Takes, one at a time, the records a scan finds.
      */
     @FunctionalInterface
-    public interface SpanVisitor
+    public interface PlacedVisitor
     {
 
         /**
@@ -603,19 +623,23 @@ public final class CommittedRecords
          *
          * @param itemId its item
          * @param row    its row
+         * @param place  where its rows are; null if not known, when a
+         *               reader finds them by scan
          * @throws Exception if it can't be taken
          */
-        void visit(UUID itemId, Row row) throws Exception;
+        void visit(UUID itemId, Row row, Place place) throws Exception;
     }
 
     /**
      * Visits every record committed in a span of time, those made from
-     * operators' corrections too, in one scan: for an operator's look
-     * across a span (the {@code patients} command). The span prunes the
-     * table's day partitions, where a scan an item would read every
-     * manifest of the table for each item: about 30 s an item on AWS
-     * with a day's load behind (2026-11-29). A record committed twice is
-     * visited once; records come in the scan's order, not by item.
+     * operators' corrections too, in one scan, with where each one's rows
+     * are: for an operator's look across a span (the {@code patients}
+     * command). The span prunes the table's day partitions, where a scan
+     * an item would read every manifest of the table for each item: about
+     * 30 s an item on AWS with a day's load behind (2026-11-29); and the
+     * places let each record be read by position, not by a scan of its day
+     * (about 1.6 s a record). A record committed twice is visited once;
+     * records come in the scan's order, not by item.
      *
      * @param table   the table
      * @param from    the start of the span, inclusive
@@ -625,18 +649,82 @@ public final class CommittedRecords
      * @throws Exception            if the visitor fails
      */
     public static void eachBetween(Table table, Instant from, Instant to,
-            SpanVisitor visitor) throws Exception
+            PlacedVisitor visitor) throws Exception
     {
+        each(table, Expressions.and(
+                Expressions.equal(CHUNK_INDEX, 0),
+                Expressions.greaterThanOrEqual(INGESTED_AT, micros(from)),
+                Expressions.lessThan(INGESTED_AT, micros(to))),
+                new HashSet<>(), visitor);
+    }
+
+    /**
+     * Visits every record of some items, those made from operators'
+     * corrections too, with where each one's rows are, in a scan for each
+     * {@link #ITEMS_A_SCAN} items, as {@link #eachBetween} does a span.
+     *
+     * @param table   the table
+     * @param itemIds the items
+     * @param visitor given each record
+     * @throws UncheckedIOException if the table can't be read
+     * @throws Exception            if the visitor fails
+     */
+    public static void eachOf(Table table, Collection<UUID> itemIds,
+            PlacedVisitor visitor) throws Exception
+    {
+        List<UUID> ids = new ArrayList<>(new LinkedHashSet<>(itemIds));
         Set<String> seen = new HashSet<>();
-        String[] columns = Stream.concat(Stream.of(ITEM_ID),
-                Arrays.stream(rowColumns(table))).toArray(String[]::new);
+        for (int from = 0; from < ids.size(); from += ITEMS_A_SCAN)
+        {
+            List<UUID> some = ids.subList(from,
+                    Math.min(ids.size(), from + ITEMS_A_SCAN));
+            each(table, Expressions.and(Expressions.in(ITEM_ID, some),
+                    Expressions.equal(CHUNK_INDEX, 0)), seen, visitor);
+        }
+    }
+
+    /**
+     * Visits the records whose first rows a filter finds, each once, with
+     * where its rows are: the data file and the row's position in it, from
+     * Iceberg's {@code _file} and {@code _pos} columns, and the file's size
+     * from the scan's plan.
+     *
+     * @param table   the table
+     * @param filter  finds the records' first rows
+     * @param seen    the records visited already, by item and place
+     * @param visitor given each record
+     * @throws UncheckedIOException if the table can't be read
+     * @throws Exception            if the visitor fails
+     */
+    private static void each(Table table, Expression filter,
+            Set<String> seen, PlacedVisitor visitor) throws Exception
+    {
+        Map<String, Long> sizes = new HashMap<>();
+        try (CloseableIterable<FileScanTask> tasks = table.newScan()
+                .filter(filter).planFiles())
+        {
+            for (FileScanTask task : tasks)
+            {
+                sizes.put(task.file().location(),
+                        task.file().fileSizeInBytes());
+            }
+        }
+        catch (IOException error)
+        {
+            throw new UncheckedIOException(error);
+        }
+        // A projection, unlike select, doesn't add the filter's columns,
+        // which the reader needs to apply it to each row.
+        Set<String> names = new LinkedHashSet<>(List.of(ITEM_ID, CHUNK_INDEX,
+                INGESTED_AT));
+        names.addAll(Arrays.asList(rowColumns(table)));
+        List<Types.NestedField> fields = new ArrayList<>(table.schema()
+                .select(names).columns());
+        fields.add(MetadataColumns.FILE_PATH);
+        fields.add(MetadataColumns.ROW_POSITION);
         try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
-                .where(Expressions.and(
-                        Expressions.equal(CHUNK_INDEX, 0),
-                        Expressions.greaterThanOrEqual(INGESTED_AT,
-                                micros(from)),
-                        Expressions.lessThan(INGESTED_AT, micros(to))))
-                .select(columns)
+                .where(filter)
+                .project(new Schema(fields))
                 .build())
         {
             for (Record row : rows)
@@ -651,7 +739,7 @@ public final class CommittedRecords
                 }
                 if (seen.add(place))
                 {
-                    visitor.visit(itemId, read);
+                    visitor.visit(itemId, read, place(row, sizes));
                 }
             }
         }
@@ -659,6 +747,27 @@ public final class CommittedRecords
         {
             throw new UncheckedIOException(error);
         }
+    }
+
+    /**
+     * Where a first row read with {@code _file} and {@code _pos} is.
+     *
+     * @param row   the row
+     * @param sizes the scan's data files' sizes, by location
+     * @return its place; null if its file or position wasn't read, or the
+     *         file isn't among those planned
+     */
+    private static Place place(Record row, Map<String, Long> sizes)
+    {
+        Object file = row.getField(MetadataColumns.FILE_PATH.name());
+        Object position = row.getField(MetadataColumns.ROW_POSITION.name());
+        Long size = file == null ? null : sizes.get(file.toString());
+        if (size == null || size <= 0 || !(position instanceof Long first)
+                || first < 0)
+        {
+            return null;
+        }
+        return new Place(file.toString(), size, first);
     }
 
     /**

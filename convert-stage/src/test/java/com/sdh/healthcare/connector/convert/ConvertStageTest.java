@@ -15,15 +15,17 @@ import com.sdh.healthcare.connector.broker.receive.BrokerMessage;
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
 import com.sdh.healthcare.connector.contract.jose.MessageOpener;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
-import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemConverted;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemSplit;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInStorage;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordSplit;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
+import com.sdh.healthcare.connector.contract.table.DataFileRows;
+import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.convert.ConverterRegistry;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.FailureReason;
@@ -32,16 +34,17 @@ import com.sdh.healthcare.connector.core.publish.MessagePublisher;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
-import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.RecordInput;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.WrittenRecord;
+import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.reader.QueueReader;
 import com.sdh.healthcare.connector.record.RecordReconciler;
 import com.sdh.healthcare.connector.record.RecordStageProcessor;
+import com.sdh.healthcare.connector.record.RecordTable;
 import com.sdh.healthcare.connector.record.SourceInputs;
-import com.sdh.healthcare.connector.stage.ReprocessStore;
 import com.sdh.healthcare.connector.stage.ItemEndResender;
+import com.sdh.healthcare.connector.stage.ReprocessStore;
 import com.sdh.healthcare.connector.stage.StageRegistry;
 import com.sdh.healthcare.connector.stage.StageWorker;
 import io.opentelemetry.api.OpenTelemetry;
@@ -51,6 +54,7 @@ import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
 import io.opentelemetry.sdk.testing.exporter.InMemoryLogRecordExporter;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -492,6 +496,58 @@ class ConvertStageTest
     }
 
     /**
+     * Checks that a record's rows are where a scan placed them: read by
+     * position, they are its chunks, in order.
+     *
+     * @param place where the scan says its rows are
+     * @param row   its first row, as the scan read it
+     * @throws IOException if the data file can't be read
+     */
+    private void assertRowsAt(CommittedRecords.Place place,
+            CommittedRecords.Row row) throws IOException
+    {
+        assertThat(place).isNotNull();
+        List<Record> rows = DataFileRows.read(records.io(), records.schema(),
+                place.file(), place.fileSize(), place.firstRow(),
+                row.chunkCount(), List.of(RecordsTable.RECORD_ID,
+                        RecordsTable.CHUNK_INDEX));
+        assertThat(rows).hasSize(row.chunkCount());
+        for (int k = 0; k < rows.size(); k++)
+        {
+            assertThat(rows.get(k).getField(RecordsTable.RECORD_ID))
+                    .isEqualTo(row.recordId());
+            assertThat(rows.get(k).getField(RecordsTable.CHUNK_INDEX))
+                    .isEqualTo(k);
+        }
+    }
+
+    /**
+     * Checks that a record read by its place, as the patients command reads
+     * it, is the record read by scan.
+     *
+     * @param itemId its item
+     * @param row    its first row
+     * @param place  where a scan placed its rows
+     */
+    private void assertReadsAlike(UUID itemId, CommittedRecords.Row row,
+            CommittedRecords.Place place)
+    {
+        RecordTable table = new RecordTable("prod", NS,
+                records.name().substring(records.name().lastIndexOf('.') + 1),
+                records);
+        long snapshot = records.currentSnapshot().snapshotId();
+        ConnectorMessage.RecordLocation placed = table.location(itemId, row,
+                place, snapshot);
+        ConnectorMessage.RecordLocation scanned = table.location(itemId, row,
+                snapshot);
+        assertThat(placed.storage().hasFile()).isTrue();
+        assertThat(scanned.storage().hasFile()).isFalse();
+        byte[] byPlace = reader.readRecord(placed, Integer.MAX_VALUE - 8);
+        byte[] byScan = reader.readRecord(scanned, Integer.MAX_VALUE - 8);
+        assertThat(byPlace).isEqualTo(byScan);
+    }
+
+    /**
      * An operator's correction of a record that failed conversion is
      * converted by the worker as the record was (STAGES.md §15.6c): stored
      * as a new row of records, marked correction_of the failed one, which
@@ -556,20 +612,31 @@ class ConvertStageTest
                 .hasSize(many.size()).containsEntry(item, both);
         // Read across a span in one scan, as the patients command reads
         // it: the same records, corrections too; none outside the span.
+        // Each comes with where its rows are, and they are its own.
         Instant now = SPLIT_AT.plusSeconds(3600);
         List<CommittedRecords.Row> spanned = new ArrayList<>();
         CommittedRecords.eachBetween(records, now.minus(Duration.ofDays(1)),
-                now.plus(Duration.ofDays(1)), (itemId, row) ->
+                now.plus(Duration.ofDays(1)), (itemId, row, place) ->
                 {
                     assertThat(itemId).isEqualTo(item);
+                    assertRowsAt(place, row);
+                    assertReadsAlike(itemId, row, place);
                     spanned.add(row);
                 });
         assertThat(spanned).containsExactlyInAnyOrderElementsOf(both);
         CommittedRecords.eachBetween(records, now.minus(Duration.ofDays(3)),
-                now.minus(Duration.ofDays(2)), (itemId, row) ->
+                now.minus(Duration.ofDays(2)), (itemId, row, place) ->
                 {
                     throw new AssertionError("outside the span");
                 });
+        List<CommittedRecords.Row> ofItems = new ArrayList<>();
+        CommittedRecords.eachOf(records, many, (itemId, row, place) ->
+        {
+            assertThat(itemId).isEqualTo(item);
+            assertRowsAt(place, row);
+            ofItems.add(row);
+        });
+        assertThat(ofItems).containsExactlyInAnyOrderElementsOf(both);
         assertThat(sentOf("record.stored")).isEqualTo(2);
         assertThat(sentOf("item.converted")).isEqualTo(1);
         assertThat(registry.failureStore().failure(item, 1)).get()

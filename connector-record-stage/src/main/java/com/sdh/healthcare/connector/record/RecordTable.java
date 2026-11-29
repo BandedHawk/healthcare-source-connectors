@@ -59,6 +59,31 @@ public record RecordTable(String catalogName, String namespace, String name,
     }
 
     /**
+     * Where a record in this table is, from its row and where its rows
+     * are, so a reader reads them by position (PERFORMANCE.md §3.2).
+     *
+     * @param itemId     its item
+     * @param row        its row
+     * @param place      where its rows are; null if not known, when the
+     *                   reader finds them by scan
+     * @param snapshotId a snapshot that holds it
+     * @return its location
+     */
+    public RecordLocation location(UUID itemId, CommittedRecords.Row row,
+            CommittedRecords.Place place, long snapshotId)
+    {
+        if (place == null)
+        {
+            return location(itemId, row, snapshotId);
+        }
+        return new RecordLocation(row.recordId(), itemId, row.seq(),
+                row.plaintextLength(), row.chunkCount(),
+                new StorageRef(catalogName, namespace, name,
+                        row.ingestedDate(), snapshotId, row.kekRef(),
+                        place.file(), place.fileSize(), place.firstRow()));
+    }
+
+    /**
      * Where a record in this table is, from its row, for reading it with
      * the reader's own code: such as a failed record, which no message
      * announced.

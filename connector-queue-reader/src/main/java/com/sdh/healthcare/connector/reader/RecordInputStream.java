@@ -167,7 +167,7 @@ final class RecordInputStream extends InputStream
     }
 
     /**
-     * Scans for a record's rows, pruned to its day.
+     * Scans for a record's rows, pruned to its day, by its ID.
      *
      * @param table    the records table
      * @param location where the record is
@@ -178,9 +178,12 @@ final class RecordInputStream extends InputStream
     {
         long dayStart = TimeUnit.SECONDS.toMicros(location.storage()
                 .ingestedDate().atStartOfDay(ZoneOffset.UTC).toEpochSecond());
+        // The record ID too: an operator's correction has its record's item
+        // and number (STAGES.md §15.6c), and its rows aren't this record's.
         Expression filter = Expressions.and(
                 Expressions.equal(ITEM_ID, location.itemId()),
                 Expressions.equal(SEQ, location.seq()),
+                Expressions.equal(RECORD_ID, location.recordId()),
                 Expressions.greaterThanOrEqual(INGESTED_AT, dayStart),
                 Expressions.lessThan(INGESTED_AT,
                         dayStart + TimeUnit.DAYS.toMicros(1)));

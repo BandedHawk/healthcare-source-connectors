@@ -58,7 +58,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -518,25 +517,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     @Override
     public void records(List<UUID> itemIds, Visitor visitor) throws Exception
     {
-        List<UUID> items = new ArrayList<>(new LinkedHashSet<>(itemIds));
         visit(visitor, (table, each) ->
-        {
-            for (int from = 0; from < items.size();
-                    from += CommittedRecords.ITEMS_A_SCAN)
-            {
-                List<UUID> some = items.subList(from, Math.min(items.size(),
-                        from + CommittedRecords.ITEMS_A_SCAN));
-                for (Map.Entry<UUID, List<CommittedRecords.Row>> item
-                        : CommittedRecords.withCorrections(table, some)
-                                .entrySet())
-                {
-                    for (CommittedRecords.Row row : item.getValue())
-                    {
-                        each.visit(item.getKey(), row);
-                    }
-                }
-            }
-        });
+                CommittedRecords.eachOf(table, itemIds, each));
     }
 
     @Override
@@ -562,15 +544,16 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
          * @throws Exception if the table can't be read, or {@code each}
          *                   fails
          */
-        void find(Table table, CommittedRecords.SpanVisitor each)
+        void find(Table table, CommittedRecords.PlacedVisitor each)
                 throws Exception;
     }
 
     /**
      * Visits the sink's records that a source finds, those made from
      * operators' corrections too, each read through an audited reader
-     * ({@link AdminCli#ADMIN_READER}). A source reads in few scans: each
-     * scan reads every manifest of the table it can't prune.
+     * ({@link AdminCli#ADMIN_READER}) by its position in its data file. A
+     * source reads in few scans: each scan reads every manifest of the
+     * table it can't prune.
      *
      * @param visitor given each record
      * @param source  finds the records
@@ -593,9 +576,9 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
         {
-            source.find(sink.table(), (itemId, row) ->
+            source.find(sink.table(), (itemId, row, place) ->
             {
-                RecordLocation location = sink.location(itemId, row,
+                RecordLocation location = sink.location(itemId, row, place,
                         snapshot);
                 visitor.visit(new StoredRecord(itemId, row.seq(),
                         row.recordId(), row.contentType()),
