@@ -174,8 +174,8 @@ public class ControlConfiguration
     }
 
     /**
-     * The client certificates' revocation list, for mTLS; nothing when
-     * none is set.
+     * The client certificates' revocation checks, for mTLS: lists, OCSP,
+     * or both; nothing when neither is set.
      *
      * @param settings the control API's settings
      * @return the list, stopped with the server
@@ -187,7 +187,7 @@ public class ControlConfiguration
         boolean checked = settings.auth().mode()
                 == ControlSettings.Mode.MTLS && settings.tls().enabled();
         return new ControlCrl(checked ? mtls.crl() : null,
-                mtls.crlReload());
+                mtls.crlReload(), checked && mtls.ocsp());
     }
 
     /**

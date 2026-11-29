@@ -132,8 +132,9 @@ public enum ComplianceCheck
                     + " sign-in"),
 
     /**
-     * A control API that accepts client certificates without a revocation
-     * list ({@code sdh.control.auth.mtls.crl} unset): a revoked
+     * A control API that accepts client certificates with neither a
+     * revocation list ({@code sdh.control.auth.mtls.crl}) nor OCSP
+     * ({@code sdh.control.auth.mtls.ocsp}): a revoked
      * certificate is let in until it expires or its subject is removed
      * from the roles (CONTROL-API-DEPLOYMENT.md §3.2; 45 CFR
      * 164.308(a)(3)(ii)(C), 164.312(d)).

@@ -186,13 +186,20 @@ public record ControlSettings(@DefaultValue("8443") int port,
      * @param trustedCa the CA certificates a client's must be from, PEM
      * @param roles     each certificate subject's roles, by its subject's
      *                  name; in YAML, a name in brackets
-     * @param crl       the CA's certificate revocation list, PEM or DER;
-     *                  null for none, when revocation isn't checked
+     * @param crl       the certificate revocation lists, PEM or DER: one
+     *                  for each CA in a client's chain, root and
+     *                  intermediate alike, in one file; null for none
      * @param crlReload how often the list's file is looked at for a new
      *                  list
+     * @param ocsp      whether each certificate in a client's chain is
+     *                  checked with its CA's OCSP responder, named in the
+     *                  certificate; a certificate whose status can't be
+     *                  had is refused unless the lists say it isn't
+     *                  revoked
      */
     public record Mtls(Path trustedCa, Map<String, List<String>> roles,
-            Path crl, @DefaultValue("1m") Duration crlReload)
+            Path crl, @DefaultValue("1m") Duration crlReload,
+            @DefaultValue("false") boolean ocsp)
     {
     }
 

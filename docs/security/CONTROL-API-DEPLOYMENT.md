@@ -188,13 +188,24 @@ Register the control API with the identity provider as an API, or resource serve
 
 - The principal is the certificate's subject in canonical form, lower-cased: `cn=noc-automation,o=example`. That is
   how the audit names it, and how a sealing key is registered for it.
-- `sdh.control.auth.mtls.crl`: the CA's certificate revocation list, PEM or DER, kept current by the CA (a Secret
-  or a mounted file the CA's publisher rewrites). In the TLS handshake a revoked certificate is refused, even with
-  its subject listed, and so is every client certificate once the list is past its next update: publish a new list
-  before then. The file is looked at every `crl-reload` (1 minute) and a changed list taken up without a restart;
-  one that can't be read is logged (`control.crl_unreadable`) and the list in force kept. A list that can't be read
-  at startup keeps the API from starting. Under the profile it is required with client certificates
-  (`control-revocation`). OCSP isn't checked (§9).
+- `sdh.control.auth.mtls.crl`: the certificate revocation lists, PEM or DER, kept current by the CAs (a Secret
+  or a mounted file the CAs' publisher rewrites). Every certificate of a client's chain but the trusted CA's is
+  checked, so where an intermediate CA issues the client certificates, the file holds a list for each CA: the
+  intermediate's, for the client certificates, and the root's, for the intermediate (PEM lists concatenated).
+  Without the root's, the intermediate's status can't be had and every client certificate it issued is refused;
+  with the intermediate itself in `trusted-ca`, its list alone will do. In the TLS handshake a revoked certificate
+  is refused, even with its subject listed, and so is every client certificate once a list it needs is past its
+  next update: publish a new list before then. The file is looked at every `crl-reload` (1 minute) and a changed
+  list taken up without a restart; one that can't be read is logged (`control.crl_unreadable`) and the lists in
+  force kept. A file that can't be read at startup keeps the API from starting.
+- `sdh.control.auth.mtls.ocsp: true`: each certificate of the chain is checked with the OCSP responder its
+  certificate names (its authority information access), on each new connection, with no cache. With lists too,
+  OCSP is asked first and the lists used when the responder can't answer; without lists, a certificate whose
+  status can't be had is refused (hard fail), so every client is refused while the responder is unreachable. Let
+  the control pods reach the responder (NETWORK.md §3), usually plain HTTP on port 80; a slow responder holds the
+  handshake up to the JDK's `com.sun.security.ocsp.timeout` (15 s by default; set it in `JAVA_TOOL_OPTIONS`, in
+  seconds). A certificate without a responder can't be checked this way. Under the profile, the lists or OCSP, or
+  both, are required with client certificates (`control-revocation`).
 - To take a certificate's access away, revoke it at the CA. Removing its subject from `roles` and restarting the
   Deployment refuses every certificate of that subject. Issue client certificates for short periods.
 
@@ -222,7 +233,8 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.auth.jwt.mfa.amr` | — | `amr` methods that show one; a token whose `amr` has one is accepted. With neither set, any token is; the profile refuses that (`control-mfa`) |
 | `sdh.control.auth.mtls.trusted-ca` | — | required in `mtls` mode |
 | `sdh.control.auth.mtls.roles` | — | subjects and their roles, §3.2 |
-| `sdh.control.auth.mtls.crl` | — | the CA's revocation list, PEM or DER; a revoked certificate is refused. Required by the profile in `mtls` mode (`control-revocation`), §3.2 |
+| `sdh.control.auth.mtls.crl` | — | the revocation lists, PEM or DER, one for each CA in a client's chain; a revoked certificate is refused. This or `ocsp` required by the profile in `mtls` mode (`control-revocation`), §3.2 |
+| `sdh.control.auth.mtls.ocsp` | `false` | check each certificate of a client's chain with its CA's OCSP responder; hard fail, falling back to the lists, §3.2 |
 | `sdh.control.auth.mtls.crl-reload` | `1m` | how often the list's file is looked at for a new list |
 | `sdh.control.permissions` | none | each permission and the roles granted it, §5 |
 | `sdh.control.approval.ttl` | `24h` | a four-eyes request not decided within this expires |
@@ -429,9 +441,9 @@ issuer (CONTROL-API-DESIGN.md §14). They don't check the customer's ingress or 
 - **`Location` and `resultAt` ignore the ingress's prefix.** They are paths on the pod (`/api/v1/operations/{id}`),
   so a client behind an ingress that strips `/pipelines/<p>/stages/<s>` must add it back itself. A setting for the
   public base path, or honouring `X-Forwarded-Prefix`, would fix it.
-- **Client certificates are checked against a CRL only, not OCSP,** and only the client certificate's own entry:
-  the trusted CA is the list's issuer, with no intermediate CA between (§3.2). The list is read from a file; it
-  isn't fetched from the certificate's distribution point.
+- **Revocation lists are read from a file,** not fetched from a certificate's distribution point, and OCSP asks
+  only the responder a certificate names: there is no setting for a responder of the deployer's choosing, no soft
+  fail, and no cache of answers (§3.2). OCSP was tested against a responder in the tests only, not a CA's.
 - **A control Deployment takes tokens or certificates, not both,** so people and automation on one stage need two
   Deployments (§1). The product hasn't been run that way.
 - **No ingress has been tried.** The harness reaches the control pods by port-forward. The prefix stripping,

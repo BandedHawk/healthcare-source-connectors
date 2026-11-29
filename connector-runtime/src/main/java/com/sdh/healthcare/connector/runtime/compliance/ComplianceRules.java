@@ -94,6 +94,9 @@ public final class ComplianceRules
     /** The client certificates' revocation list, for mTLS. */
     static final String CONTROL_CRL = "sdh.control.auth.mtls.crl";
 
+    /** Whether client certificates are checked by OCSP, for mTLS. */
+    static final String CONTROL_OCSP = "sdh.control.auth.mtls.ocsp";
+
     /** The host's swap areas, one a line after a heading. */
     static final String PROC_SWAPS = "/proc/swaps";
 
@@ -120,8 +123,8 @@ public final class ComplianceRules
                 JOURNAL_ENABLED, KAFKA_COMPONENT_PROTOCOL, RABBIT_SSL,
                 CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME,
                 CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR,
-                CONTROL_CRL, MAINTENANCE_ENABLED, RETENTION_MAXIMUM, WSTL,
-                WSTL_DIGEST, WSTL_SIGNERS));
+                CONTROL_CRL, CONTROL_OCSP, MAINTENANCE_ENABLED,
+                RETENTION_MAXIMUM, WSTL, WSTL_DIGEST, WSTL_SIGNERS));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -582,7 +585,9 @@ public final class ComplianceRules
             findings.add(new Finding(ComplianceCheck.CONTROL_MFA,
                     "sdh.control.auth.jwt.mfa"));
         }
-        if (!tokens && settings.getOrDefault(CONTROL_CRL, "").isBlank())
+        if (!tokens && settings.getOrDefault(CONTROL_CRL, "").isBlank()
+                && !Boolean.parseBoolean(
+                        settings.getOrDefault(CONTROL_OCSP, "false").strip()))
         {
             findings.add(new Finding(ComplianceCheck.CONTROL_REVOCATION,
                     CONTROL_CRL));

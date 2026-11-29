@@ -228,6 +228,11 @@ class ComplianceRulesTest
         assertThat(refused(settings)).containsExactly(new Finding(
                 ComplianceCheck.CONTROL_REVOCATION,
                 "sdh.control.auth.mtls.crl"));
+        settings.put("sdh.control.auth.mtls.ocsp", "false");
+        assertThat(refused(settings)).hasSize(1);
+        settings.put("sdh.control.auth.mtls.ocsp", "true");
+        assertThat(refused(settings)).isEmpty();
+        settings.remove("sdh.control.auth.mtls.ocsp");
         settings.put("sdh.control.auth.mtls.crl", "/run/control/ca.crl");
         assertThat(refused(settings)).isEmpty();
     }

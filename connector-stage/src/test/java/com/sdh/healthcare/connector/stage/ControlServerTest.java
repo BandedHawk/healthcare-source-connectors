@@ -30,6 +30,7 @@ import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -51,12 +52,17 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.AccessDescription;
+import org.bouncycastle.asn1.x509.AuthorityInformationAccess;
 import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.CRLReason;
 import org.bouncycastle.asn1.x509.Extension;
@@ -67,6 +73,15 @@ import org.bouncycastle.cert.X509CRLHolder;
 import org.bouncycastle.cert.X509v2CRLBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.cert.ocsp.BasicOCSPResp;
+import org.bouncycastle.cert.ocsp.BasicOCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.CertificateID;
+import org.bouncycastle.cert.ocsp.CertificateStatus;
+import org.bouncycastle.cert.ocsp.OCSPReq;
+import org.bouncycastle.cert.ocsp.OCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.Req;
+import org.bouncycastle.cert.ocsp.RespID;
+import org.bouncycastle.cert.ocsp.RevokedStatus;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -564,6 +579,109 @@ class ControlServerTest
     }
 
     /**
+     * With OCSP, a client certificate its CA's responder says is revoked
+     * is refused in the handshake, one it says is good is let in, and
+     * once the responder can't be reached, with no list to fall back on,
+     * the good one is refused too.
+     *
+     * @param directory where the client's certificates go
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void asksTheResponderAboutAClientCertificate(@TempDir Path directory)
+            throws Exception
+    {
+        try (OcspResponder responder = new OcspResponder(pki.root()))
+        {
+            Pki.Issued revoked = pki.issue(pki.root(),
+                    "CN=ops-tool,O=SDH Test", responder.uri());
+            Pki.Issued current = pki.issue(pki.root(),
+                    "CN=ops-tool,O=SDH Test", responder.uri());
+            responder.revoke(revoked.certificate());
+            int mtlsPort = freePort();
+            List<String> args = settings(mtlsPort, freePort());
+            args.add("--sdh.control.auth.mode=mtls");
+            args.add("--sdh.control.auth.mtls.trusted-ca="
+                    + pki.caCertificate);
+            args.add("--sdh.control.auth.mtls.ocsp=true");
+            Path roles = Files.writeString(directory.resolve("roles.yml"),
+                    """
+                    sdh.control.auth.mtls.roles:
+                      "[CN=ops-tool,O=SDH Test]": [viewers]
+                    """);
+            args.add("--spring.config.additional-location=file:" + roles);
+            URI stuck = URI.create("https://localhost:" + mtlsPort
+                    + "/api/v1/stuck");
+            try (ConfigurableApplicationContext mtls =
+                    ControlServer.start(cli(), args))
+            {
+                assertThat(status(current, stuck)).isEqualTo(200);
+                assertThat(responder.asked()).isPositive();
+                assertThatThrownBy(() -> status(revoked, stuck))
+                        .isInstanceOf(IOException.class);
+
+                responder.close();
+                assertThatThrownBy(() -> status(current, stuck))
+                        .as("no status, no list: refused")
+                        .isInstanceOf(IOException.class);
+            }
+        }
+    }
+
+    /**
+     * A client certificate from an intermediate CA is checked against
+     * that CA's list, and the intermediate against the root's: with both
+     * lists in the file, one the intermediate revoked is refused and
+     * another let in; without the root's list, the intermediate's status
+     * can't be had, and every such certificate is refused.
+     *
+     * @param directory where the client's certificates and lists go
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void checksEachCaOfAChain(@TempDir Path directory) throws Exception
+    {
+        Pki.Ca intermediate = pki.intermediate("CN=Control Test Issuing CA,"
+                + "O=SDH Test");
+        Pki.Issued revoked = pki.issue(intermediate,
+                "CN=ops-tool,O=SDH Test", null);
+        Pki.Issued current = pki.issue(intermediate,
+                "CN=ops-tool,O=SDH Test", null);
+        Path crl = directory.resolve("cas.crl");
+        pki.write(crl, pki.crl(pki.root()),
+                pki.crl(intermediate, revoked.certificate()));
+        int mtlsPort = freePort();
+        List<String> args = settings(mtlsPort, freePort());
+        args.add("--sdh.control.auth.mode=mtls");
+        args.add("--sdh.control.auth.mtls.trusted-ca=" + pki.caCertificate);
+        args.add("--sdh.control.auth.mtls.crl=" + crl);
+        Path roles = Files.writeString(directory.resolve("roles.yml"), """
+                sdh.control.auth.mtls.roles:
+                  "[CN=ops-tool,O=SDH Test]": [viewers]
+                """);
+        args.add("--spring.config.additional-location=file:" + roles);
+        URI stuck = URI.create("https://localhost:" + mtlsPort
+                + "/api/v1/stuck");
+        X509Certificate chain = intermediate.certificate();
+        try (ConfigurableApplicationContext mtls =
+                ControlServer.start(cli(), args))
+        {
+            assertThat(status(current, stuck, chain)).isEqualTo(200);
+            assertThatThrownBy(() -> status(revoked, stuck, chain))
+                    .isInstanceOf(IOException.class);
+        }
+
+        pki.write(crl, pki.crl(intermediate, revoked.certificate()));
+        try (ConfigurableApplicationContext mtls =
+                ControlServer.start(cli(), args))
+        {
+            assertThatThrownBy(() -> status(current, stuck, chain))
+                    .as("no list for the intermediate itself")
+                    .isInstanceOf(IOException.class);
+        }
+    }
+
+    /**
      * The status of a {@code GET} sent with a client certificate, on a
      * new connection.
      *
@@ -575,7 +693,24 @@ class ControlServerTest
      */
     private static int status(Pki.Issued client, URI uri) throws Exception
     {
-        try (HttpClient http = client(pki.clientContext(client)))
+        return status(client, uri, pki.ca);
+    }
+
+    /**
+     * The status of a {@code GET} sent with a client certificate and the
+     * chain it presents, on a new connection.
+     *
+     * @param client the client certificate
+     * @param uri    where to
+     * @param chain  the CA certificates the client presents with it
+     * @return the status
+     * @throws Exception if it can't be sent, as when the handshake is
+     *                   refused
+     */
+    private static int status(Pki.Issued client, URI uri,
+            X509Certificate... chain) throws Exception
+    {
+        try (HttpClient http = client(pki.clientContext(client, chain)))
         {
             return http.send(HttpRequest.newBuilder(uri).build(),
                     HttpResponse.BodyHandlers.discarding()).statusCode();
@@ -731,7 +866,7 @@ class ControlServerTest
         private final X500Name caName;
 
         /** The CA's certificate. */
-        private final X509Certificate ca;
+        final X509Certificate ca;
 
         /** The CA's key. */
         private final PrivateKey caKey;
@@ -784,6 +919,116 @@ class ControlServerTest
         }
 
         /**
+         * A CA: its name, certificate and key.
+         *
+         * @param name        its name
+         * @param certificate its certificate
+         * @param key         its key
+         */
+        record Ca(X500Name name, X509Certificate certificate, PrivateKey key)
+        {
+        }
+
+        /**
+         * The root CA, the one the server trusts.
+         *
+         * @return it
+         */
+        Ca root()
+        {
+            return new Ca(caName, ca, caKey);
+        }
+
+        /**
+         * An intermediate CA, issued by the root.
+         *
+         * @param subject its name
+         * @return it
+         * @throws Exception if it can't be made
+         */
+        Ca intermediate(String subject) throws Exception
+        {
+            KeyPair keys = ec();
+            X500Name name = name(subject);
+            JcaX509v3CertificateBuilder builder = builder(caName, name,
+                    keys);
+            builder.addExtension(Extension.basicConstraints, true,
+                    new BasicConstraints(0));
+            builder.addExtension(Extension.keyUsage, true, new KeyUsage(
+                    KeyUsage.keyCertSign | KeyUsage.cRLSign));
+            return new Ca(name, sign(builder, caKey), keys.getPrivate());
+        }
+
+        /**
+         * Issues a client certificate from a CA, naming an OCSP
+         * responder if given.
+         *
+         * @param issuer  the CA
+         * @param subject its subject
+         * @param ocsp    the responder, in its authority information
+         *                access; null for none
+         * @return the certificate and its key
+         * @throws Exception if it can't be made
+         */
+        Issued issue(Ca issuer, String subject, URI ocsp) throws Exception
+        {
+            KeyPair keys = ec();
+            JcaX509v3CertificateBuilder builder = builder(issuer.name(),
+                    name(subject), keys);
+            if (ocsp != null)
+            {
+                builder.addExtension(Extension.authorityInfoAccess, false,
+                        new AuthorityInformationAccess(
+                                AccessDescription.id_ad_ocsp,
+                                new GeneralName(
+                                        GeneralName.uniformResourceIdentifier,
+                                        ocsp.toString())));
+            }
+            return new Issued(sign(builder, issuer.key()),
+                    keys.getPrivate());
+        }
+
+        /**
+         * A CA's revocation list, PEM, current for a day.
+         *
+         * @param issuer  the CA
+         * @param revoked the certificates it revokes
+         * @return the list
+         * @throws Exception if it can't be made
+         */
+        String crl(Ca issuer, X509Certificate... revoked) throws Exception
+        {
+            Instant now = Instant.now();
+            X509v2CRLBuilder builder = new X509v2CRLBuilder(issuer.name(),
+                    Date.from(now.minusSeconds(60)));
+            builder.setNextUpdate(Date.from(now.plus(Duration.ofDays(1))));
+            for (X509Certificate each : revoked)
+            {
+                builder.addCRLEntry(each.getSerialNumber(),
+                        Date.from(now.minusSeconds(60)),
+                        CRLReason.keyCompromise);
+            }
+            X509CRLHolder signed = builder.build(new JcaContentSignerBuilder(
+                    "SHA256withECDSA").build(issuer.key()));
+            return pem("X509 CRL", signed.getEncoded());
+        }
+
+        /**
+         * Writes lists to one file, replacing it at once.
+         *
+         * @param file  where they go
+         * @param lists the lists, PEM
+         * @throws Exception if they can't be written
+         */
+        void write(Path file, String... lists) throws Exception
+        {
+            Path written = Files.writeString(file.resolveSibling(
+                    file.getFileName() + ".new"), String.join("", lists));
+            Files.move(written, file, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
+        }
+
+        /**
          * Issues a certificate from the CA.
          *
          * @param subject its subject
@@ -817,34 +1062,33 @@ class ControlServerTest
          */
         void crl(Path file, X509Certificate... revoked) throws Exception
         {
-            Instant now = Instant.now();
-            X509v2CRLBuilder builder = new X509v2CRLBuilder(caName,
-                    Date.from(now.minusSeconds(60)));
-            builder.setNextUpdate(Date.from(now.plus(Duration.ofDays(1))));
-            for (X509Certificate each : revoked)
-            {
-                builder.addCRLEntry(each.getSerialNumber(),
-                        Date.from(now.minusSeconds(60)),
-                        CRLReason.keyCompromise);
-            }
-            X509CRLHolder signed = builder.build(new JcaContentSignerBuilder(
-                    "SHA256withECDSA").build(caKey));
-            Path written = Files.writeString(file.resolveSibling(
-                    file.getFileName() + ".new"),
-                    pem("X509 CRL", signed.getEncoded()));
-            Files.move(written, file, StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE);
+            write(file, crl(root(), revoked));
         }
 
         /**
          * A client's TLS context that trusts the CA's servers and, if
-         * given, presents a client certificate.
+         * given, presents a client certificate with the root's.
          *
          * @param client the client certificate; null for none
          * @return the context
          * @throws Exception if it can't be made
          */
         SSLContext clientContext(Issued client) throws Exception
+        {
+            return clientContext(client, ca);
+        }
+
+        /**
+         * A client's TLS context that trusts the CA's servers and, if
+         * given, presents a client certificate with a chain.
+         *
+         * @param client the client certificate; null for none
+         * @param chain  the CA certificates presented with it
+         * @return the context
+         * @throws Exception if it can't be made
+         */
+        SSLContext clientContext(Issued client, X509Certificate... chain)
+                throws Exception
         {
             KeyStore trust = KeyStore.getInstance("PKCS12");
             trust.load(null, null);
@@ -857,8 +1101,11 @@ class ControlServerTest
             {
                 KeyStore store = KeyStore.getInstance("PKCS12");
                 store.load(null, null);
+                Certificate[] presented = new Certificate[chain.length + 1];
+                presented[0] = client.certificate();
+                System.arraycopy(chain, 0, presented, 1, chain.length);
                 store.setKeyEntry("client", client.key(), new char[0],
-                        new Certificate[] {client.certificate(), ca});
+                        presented);
                 keys = KeyManagerFactory.getInstance(
                         KeyManagerFactory.getDefaultAlgorithm());
                 keys.init(store, new char[0]);
@@ -880,8 +1127,23 @@ class ControlServerTest
         private JcaX509v3CertificateBuilder builder(X500Name subject,
                 KeyPair keys)
         {
+            return builder(caName, subject, keys);
+        }
+
+        /**
+         * A certificate builder from an issuer, valid from a minute ago
+         * for a day.
+         *
+         * @param issuer  its issuer's name
+         * @param subject its subject
+         * @param keys    its keys
+         * @return the builder
+         */
+        private static JcaX509v3CertificateBuilder builder(X500Name issuer,
+                X500Name subject, KeyPair keys)
+        {
             Instant now = Instant.now();
-            return new JcaX509v3CertificateBuilder(caName,
+            return new JcaX509v3CertificateBuilder(issuer,
                     new BigInteger(64, new SecureRandom()),
                     Date.from(now.minusSeconds(60)),
                     Date.from(now.plus(Duration.ofDays(1))), subject,
@@ -898,9 +1160,24 @@ class ControlServerTest
         private X509Certificate sign(JcaX509v3CertificateBuilder builder)
                 throws Exception
         {
+            return sign(builder, caKey);
+        }
+
+        /**
+         * Signs a certificate with an issuer's key.
+         *
+         * @param builder the certificate
+         * @param key     the issuer's key
+         * @return it, signed
+         * @throws Exception if it can't be signed
+         */
+        private static X509Certificate sign(
+                JcaX509v3CertificateBuilder builder, PrivateKey key)
+                throws Exception
+        {
             return new JcaX509CertificateConverter().getCertificate(
                     builder.build(new JcaContentSignerBuilder(
-                            "SHA256withECDSA").build(caKey)));
+                            "SHA256withECDSA").build(key)));
         }
 
         /**
@@ -941,6 +1218,142 @@ class ControlServerTest
                     + Base64.getMimeEncoder(64, "\n".getBytes(UTF_8))
                             .encodeToString(der)
                     + "\n-----END " + type + "-----\n";
+        }
+    }
+
+    /**
+     * An OCSP responder for a CA, signing with the CA's own key: good for
+     * every certificate but those revoked. It answers GET and POST, as
+     * the JDK sends either.
+     */
+    static final class OcspResponder implements AutoCloseable
+    {
+
+        /** The CA it answers for. */
+        private final Pki.Ca ca;
+
+        /** The serial numbers revoked. */
+        private final Set<BigInteger> revoked =
+                ConcurrentHashMap.newKeySet();
+
+        /** How many requests it answered. */
+        private final AtomicInteger asked = new AtomicInteger();
+
+        /** Its server. */
+        private final HttpServer server;
+
+        /**
+         * Starts it on a free port.
+         *
+         * @param ca the CA it answers for
+         * @throws IOException if it can't listen
+         */
+        OcspResponder(Pki.Ca ca) throws IOException
+        {
+            this.ca = ca;
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0),
+                    0);
+            server.createContext("/", exchange ->
+            {
+                try (exchange)
+                {
+                    byte[] request;
+                    if ("POST".equals(exchange.getRequestMethod()))
+                    {
+                        request = exchange.getRequestBody().readAllBytes();
+                    }
+                    else
+                    {
+                        String path = exchange.getRequestURI().getRawPath();
+                        request = Base64.getDecoder().decode(
+                                URLDecoder.decode(path.substring(
+                                        path.lastIndexOf('/') + 1), UTF_8));
+                    }
+                    byte[] response = answer(request);
+                    exchange.getResponseHeaders().add("Content-Type",
+                            "application/ocsp-response");
+                    exchange.sendResponseHeaders(200, response.length);
+                    exchange.getResponseBody().write(response);
+                    asked.incrementAndGet();
+                }
+                catch (Exception failure)
+                {
+                    exchange.sendResponseHeaders(500, -1);
+                }
+            });
+            server.start();
+        }
+
+        /**
+         * Where it answers.
+         *
+         * @return its URI
+         */
+        URI uri()
+        {
+            return URI.create("http://127.0.0.1:"
+                    + server.getAddress().getPort() + "/");
+        }
+
+        /**
+         * Revokes a certificate.
+         *
+         * @param certificate the certificate
+         */
+        void revoke(X509Certificate certificate)
+        {
+            revoked.add(certificate.getSerialNumber());
+        }
+
+        /**
+         * How many requests it answered.
+         *
+         * @return the count
+         */
+        int asked()
+        {
+            return asked.get();
+        }
+
+        /**
+         * Answers a request.
+         *
+         * @param encoded the request, DER
+         * @return the response, DER
+         * @throws Exception if it can't be answered
+         */
+        private byte[] answer(byte[] encoded) throws Exception
+        {
+            OCSPReq request = new OCSPReq(encoded);
+            BasicOCSPRespBuilder builder = new BasicOCSPRespBuilder(
+                    new RespID(ca.name()));
+            Instant now = Instant.now();
+            for (Req each : request.getRequestList())
+            {
+                CertificateID id = each.getCertID();
+                CertificateStatus status = revoked.contains(
+                        id.getSerialNumber())
+                                ? new RevokedStatus(Date.from(
+                                        now.minusSeconds(60)),
+                                        CRLReason.keyCompromise)
+                                : CertificateStatus.GOOD;
+                builder.addResponse(id, status,
+                        Date.from(now.minusSeconds(60)),
+                        Date.from(now.plus(Duration.ofHours(1))), null);
+            }
+            BasicOCSPResp signed = builder.build(
+                    new JcaContentSignerBuilder("SHA256withECDSA")
+                            .build(ca.key()),
+                    null, Date.from(now));
+            return new OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL,
+                    signed).getEncoded();
+        }
+
+        /** Stops it. */
+        @Override
+        public void close()
+        {
+            server.stop(0);
         }
     }
 }

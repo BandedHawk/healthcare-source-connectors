@@ -28,13 +28,18 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.tomcat.TomcatConnectorCustomizer;
 
 /**
- * The control API's certificate revocation list, for mTLS
- * ({@code sdh.control.auth.mtls.crl}; CONTROL-API-DEPLOYMENT.md §3.2): Tomcat
- * refuses, in the TLS handshake, a client certificate the list revokes, or
- * any client certificate once the list is past its next update. The file
- * is read again when its contents change, looked at every
- * {@code crl-reload}; a file that can't be read or parsed then is logged and
- * the list in force is kept.
+ * The control API's revocation checks of client certificates, for mTLS
+ * (CONTROL-API-DEPLOYMENT.md §3.2), in the TLS handshake. With
+ * certificate revocation lists ({@code sdh.control.auth.mtls.crl}), one
+ * for each CA in a client's chain in one file, Tomcat refuses a client
+ * certificate a list revokes, and any client certificate once a list it
+ * needs is past its next update. The file is read again when its contents
+ * change, looked at every {@code crl-reload}; a file that can't be read or
+ * parsed then is logged and the lists in force are kept. With OCSP
+ * ({@code sdh.control.auth.mtls.ocsp}), Tomcat's revocation checker asks
+ * the responder each certificate names (its authority information access)
+ * about each certificate of the chain, falling back to the lists; a
+ * certificate whose status can't be had either way is refused.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -47,8 +52,11 @@ public final class ControlCrl implements TomcatConnectorCustomizer,
     private static final Logger LOG = LoggerFactory.getLogger(
             ControlCrl.class);
 
-    /** The list's file; null when revocation isn't checked. */
+    /** The lists' file; null when lists aren't checked. */
     private final Path file;
+
+    /** Whether certificates are checked with OCSP. */
+    private final boolean ocsp;
 
     /** How often the file is looked at. */
     private final Duration reload;
@@ -62,13 +70,15 @@ public final class ControlCrl implements TomcatConnectorCustomizer,
     /**
      * Creates it.
      *
-     * @param file   the list's file; null when revocation isn't checked
+     * @param file   the lists' file; null when lists aren't checked
      * @param reload how often the file is looked at
+     * @param ocsp   whether certificates are checked with OCSP
      */
-    public ControlCrl(Path file, Duration reload)
+    public ControlCrl(Path file, Duration reload, boolean ocsp)
     {
         this.file = file;
         this.reload = reload;
+        this.ocsp = ocsp;
     }
 
     /**
@@ -109,21 +119,36 @@ public final class ControlCrl implements TomcatConnectorCustomizer,
     }
 
     /**
-     * Sets the list on the connector's TLS hosts, and starts looking at
-     * the file.
+     * Sets the lists and OCSP on the connector's TLS hosts, and starts
+     * looking at the lists' file.
      *
      * @param connector the API's connector
      */
     @Override
     public synchronized void customize(Connector connector)
     {
-        if (file == null || connector.findSslHostConfigs().length == 0)
+        if (file == null && !ocsp
+                || connector.findSslHostConfigs().length == 0)
         {
             return;
         }
         for (SSLHostConfig host : connector.findSslHostConfigs())
         {
-            host.setCertificateRevocationListFile(file.toString());
+            if (ocsp)
+            {
+                // Hard fail: a status that can't be had refuses the
+                // certificate, unless a list says it isn't revoked.
+                host.setOcspEnabled(true);
+                host.setOcspSoftFail(false);
+            }
+            if (file != null)
+            {
+                host.setCertificateRevocationListFile(file.toString());
+            }
+        }
+        if (file == null)
+        {
+            return;
         }
         digest = sha256(file);
         if (looks == null
