@@ -43,7 +43,8 @@ class PushWebConfigurationTest
     {
         return new HttpSettings(0, HttpSettings.Auth.OAUTH2, null, null, null,
                 ISSUER, null, "sdh-landing", "sdh.push", subject, null,
-                Set.of(), 0, Duration.ofSeconds(1), Duration.ofSeconds(1),
+                Set.of(), null, Duration.ofMinutes(1), false, 0,
+                Duration.ofSeconds(1), Duration.ofSeconds(1),
                 Duration.ofSeconds(1));
     }
 
@@ -82,7 +83,8 @@ class PushWebConfigurationTest
 
         HttpSettings mtls = new HttpSettings(0, HttpSettings.Auth.MTLS, null,
                 null, null, null, null, null, null, null, null,
-                Set.of("cn=a", "cn=b"), 0, Duration.ofSeconds(1),
+                Set.of("cn=a", "cn=b"), null, Duration.ofMinutes(1), false,
+                0, Duration.ofSeconds(1),
                 Duration.ofSeconds(1), Duration.ofSeconds(1));
         assertThat(mtls.oneSender()).isFalse();
     }

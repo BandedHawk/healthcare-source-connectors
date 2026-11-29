@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage.control;
 
+import com.sdh.healthcare.connector.stage.ClientRevocation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -261,7 +262,7 @@ public record ControlSettings(@DefaultValue("8443") int port,
                 wrong.add("sdh.control.auth.mtls.trusted-ca is required");
             }
             if (auth.mtls().crl() != null
-                    && !ControlCrl.readable(auth.mtls().crl()))
+                    && !ClientRevocation.readable(auth.mtls().crl()))
             {
                 wrong.add("sdh.control.auth.mtls.crl holds no certificate"
                         + " revocation list that can be read");

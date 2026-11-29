@@ -144,6 +144,17 @@ public enum ComplianceCheck
                     + " checking their revocation"),
 
     /**
+     * An HTTP push intake that accepts producers' client certificates with
+     * neither revocation lists ({@code sdh.landing.http.mtls.crl}) nor
+     * OCSP ({@code sdh.landing.http.mtls.ocsp}): a revoked producer
+     * certificate lands PHI until it expires or its subject is taken off
+     * the list (NETWORK.md §5; 45 CFR 164.312(d), 164.312(e)(1)).
+     */
+    PUSH_REVOCATION("push-revocation",
+            "a push intake that accepts producer certificates without"
+                    + " checking their revocation"),
+
+    /**
      * No longest retention ({@code sdh.maintenance.retention-bounds.maximum}
      * unset), or maintenance, which applies retention, off: PHI the
      * customer's records policy says to remove would be kept for ever

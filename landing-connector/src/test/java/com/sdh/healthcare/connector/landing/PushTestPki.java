@@ -27,10 +27,13 @@ import javax.net.ssl.TrustManagerFactory;
 import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.CRLReason;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.cert.X509CRLHolder;
+import org.bouncycastle.cert.X509v2CRLBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
@@ -97,6 +100,30 @@ final class PushTestPki
                 pem("PRIVATE KEY", server.key().getEncoded()));
         caCertificate = Files.writeString(directory.resolve(name + "-ca.crt"),
                 pem("CERTIFICATE", ca.certificate().getEncoded()));
+    }
+
+    /**
+     * Writes this CA's revocation list, PEM, current for a day.
+     *
+     * @param file    where it goes
+     * @param revoked the certificates it revokes
+     * @return the file
+     * @throws Exception if it can't be made or written
+     */
+    Path crl(Path file, X509Certificate... revoked) throws Exception
+    {
+        Instant now = Instant.now();
+        X509v2CRLBuilder builder = new X509v2CRLBuilder(caName,
+                Date.from(now.minusSeconds(60)));
+        builder.setNextUpdate(Date.from(now.plus(Duration.ofDays(1))));
+        for (X509Certificate each : revoked)
+        {
+            builder.addCRLEntry(each.getSerialNumber(),
+                    Date.from(now.minusSeconds(60)), CRLReason.keyCompromise);
+        }
+        X509CRLHolder signed = builder.build(new JcaContentSignerBuilder(
+                "SHA256withECDSA").build(ca.key()));
+        return Files.writeString(file, pem("X509 CRL", signed.getEncoded()));
     }
 
     /**

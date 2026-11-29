@@ -31,7 +31,8 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * The whole landing node as an HTTP push intake with mTLS: only a client
- * certificate from the trusted CA, with a listed subject, may push.
+ * certificate from the trusted CA, with a listed subject, not revoked by
+ * the CA's list, may push.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -57,6 +58,12 @@ class PushMtlsApplicationTest extends PushTestSupport
     /** The producer's public key file. */
     static final Path PRODUCER_PEM;
 
+    /** A listed producer's certificate, revoked by the CA's list. */
+    static final PushTestPki.Issued REVOKED;
+
+    /** The CA's revocation list. */
+    static final Path CRL;
+
     static
     {
         try
@@ -67,6 +74,9 @@ class PushMtlsApplicationTest extends PushTestSupport
             PRODUCER_PEM = Files.writeString(ROOT.resolve("producer.pem"),
                     LandingTestKeys.pem("PUBLIC KEY",
                             PRODUCER.getPublic().getEncoded()));
+            REVOKED = PKI.issue(LISTED, false);
+            CRL = PKI.crl(ROOT.resolve("producer-ca.crl"),
+                    REVOKED.certificate());
         }
         catch (Exception failure)
         {
@@ -93,6 +103,7 @@ class PushMtlsApplicationTest extends PushTestSupport
         registry.add("sdh.landing.http.mtls.trusted-cas",
                 PKI.caCertificate::toString);
         registry.add("sdh.landing.http.mtls.subjects[0]", () -> LISTED);
+        registry.add("sdh.landing.http.mtls.crl", CRL::toString);
         registry.add("sdh.results.enabled", () -> "true");
         registry.add("sdh.results.queue.type", () -> "camel");
         registry.add("sdh.results.queue.uri",
@@ -214,7 +225,8 @@ class PushMtlsApplicationTest extends PushTestSupport
 
     /**
      * A certificate from the trusted CA with an unlisted subject is
-     * refused; one from another CA, or none, fails the handshake.
+     * refused; a listed one the CA revoked, one from another CA, or none,
+     * fails the handshake.
      *
      * @throws Exception if the test fails
      */
@@ -228,6 +240,11 @@ class PushMtlsApplicationTest extends PushTestSupport
         assertThat(client(PKI.clientContext(unlisted)).send(request,
                 HttpResponse.BodyHandlers.ofString()).statusCode())
                 .isEqualTo(403);
+
+        assertThatThrownBy(() -> client(PKI.clientContext(REVOKED))
+                .send(request, HttpResponse.BodyHandlers.ofString()))
+                .as("a revoked certificate, though listed")
+                .isInstanceOf(IOException.class);
 
         PushTestPki.Issued foreign = STRANGER_CA.issue(LISTED, false);
         assertThatThrownBy(() -> client(clientTrustingServer(foreign))

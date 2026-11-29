@@ -150,8 +150,8 @@ The source is a local or mounted directory (`type: directory`), an SFTP server (
   `intake.unreachable`, and `intake.reachable` when it is back. No names or paths are logged.
 - **HTTP push:** producers send each item as the body of `POST https://<host>:8443/intakes/<intake>/items`, over
   TLS (`sdh.landing.http.tls`). They authenticate with an OAuth2 bearer token (checked for the issuer, audience and
-  scope) or with a client certificate (from `trusted-cas`, with a subject in `subjects`). The body is streamed into
-  landing, never held whole or written to disk unencrypted. The answer is `202` with a receipt: the item ID, size,
+  scope) or with a client certificate (from `trusted-cas`, with a subject in `subjects`, not revoked: see below).
+  The body is streamed into landing, never held whole or written to disk unencrypted. The answer is `202` with a receipt: the item ID, size,
   SHA-256 and landing time, and `sameAs` for an exact copy (see below). A producer that isn't sure a push arrived sends it again with the same
   `Idempotency-Key` header and gets the same receipt. Pushes are landed one at a time; one that waits longer than
   `max-wait` gets `503` with `Retry-After`, as does any push while storage or the broker is down. A body larger
@@ -185,6 +185,16 @@ landing time, the producer's reference (the file's path, or the push's `X-Correl
 batch each message's broker ID, and for an exact copy the earlier item as `sameAs`. The file connector of the same intake sends the final result there too (see its
 README). If the results queue is down, landing waits; nothing is lost. An HTTP push intake with results must admit
 just one sender: set `sdh.landing.http.oauth2.subject`, or list one `mtls.subjects` entry.
+
+**Revoked producer certificates.** With `mtls`, a producer certificate is checked for revocation in the TLS
+handshake, as the control API's are: `sdh.landing.http.mtls.crl` names a file of revocation lists, one for each CA
+in the producer's chain (the issuing CA's, and the root's for an intermediate), PEM lists concatenated, looked at
+every `crl-reload` (1 minute) and taken up without a restart; `sdh.landing.http.mtls.ocsp: true` asks the OCSP
+responder each certificate names, on each new connection, falling back to the lists. A certificate a list or the
+responder says is revoked is refused, and so is every one once a list is past its next update, or, with OCSP and
+no lists, while the responder can't be reached: the producer's pushes fail until it is back. Under the `hipaa`
+profile one or the other is required with `mtls` (`push-revocation`). The node reaches the responder, usually
+plain HTTP on port 80 (NETWORK.md §3). Events: `landing.push.crl_reloaded`, `landing.push.crl_unreadable`.
 
 **Resubmissions.** A producer that sends a corrected file can say which item it replaces: a `Replaces` header on a
 push, or, on a directory, SFTP, SMB or bucket intake, a file `<name>.sdh-replaces` beside `<name>` holding the

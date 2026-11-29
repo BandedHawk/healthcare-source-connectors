@@ -112,7 +112,7 @@ the customer's own.
 | The KMS | every stage and its control pods | 443 | HTTPS | `sdh.crypto.*` (`wrap-provider`, `sign-provider`) |
 | The object store | every stage and its control pods | 443 | HTTPS; a bucket policy refusing plaintext | the catalogs' `warehouse` and client settings |
 | The workload identity service | every pod with a cloud identity | the provider's (EKS Pod Identity: its agent on the node, `169.254.170.23` port 80; STS on 443 for IRSA) | the provider's | the service account (IDENTITY.md §2) |
-| The client CA's OCSP responder | the control pods in `mtls` mode with `ocsp` | 80, as the certificates name it | HTTP: OCSP (RFC 6960) | the URL in each client certificate's authority information access; `sdh.control.auth.mtls.ocsp` |
+| The client CA's OCSP responder | the control pods in `mtls` mode with `ocsp`; the landing node of an mTLS push intake with `ocsp` | 80, as the certificates name it | HTTP: OCSP (RFC 6960) | the URL in each client certificate's authority information access; `sdh.control.auth.mtls.ocsp`, `sdh.landing.http.mtls.ocsp` |
 | The identity provider | the control pods in `jwt` mode; the landing node of an OAuth2 push intake | 443 | HTTPS: the issuer's discovery document and key set | `sdh.control.auth.jwt.issuer-uri` or `jwk-set-uri`; `sdh.landing.http.oauth2.issuer` or `jwk-set-uri` |
 | The audit store | the collector only | 443 | HTTPS, through the store's private endpoint | the collector's exporter (HIPAA-OPERATIONS.md §2.7) |
 

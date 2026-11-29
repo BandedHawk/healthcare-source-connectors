@@ -103,9 +103,8 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | `kafka-acls.sh` grants nothing to gold readers | a `reads` entry for a reader | IDENTITY.md §9 |
 | A stage's signing key or inbox key can be replaced only by draining | a second key accepted for the length of a replacement | KEYS.md §8 |
 | `Location` and `resultAt` ignore the ingress's prefix | a public base path setting, or `X-Forwarded-Prefix` | CONTROL-API-DEPLOYMENT.md §9 |
-| The control API's revocation lists are read from a file, not fetched from a distribution point; OCSP asks only the responder a certificate names, with no cache and no soft fail, and has met only the tests' responder (DESIGN.md (ga)) | a responder setting and a cache if a CA's responder needs them; a trial against the customer's CA | CONTROL-API-DEPLOYMENT.md §3.2, §9 |
+| The control API's and the push intake's revocation lists are read from a file, not fetched from a distribution point; OCSP asks only the responder a certificate names, with no cache and no soft fail, and has met only the tests' responder (DESIGN.md (ga), (gb)) | a responder setting and a cache if a CA's responder needs them; a trial against the customer's CA | CONTROL-API-DEPLOYMENT.md §3.2, §9 |
 | The kits' Deployments mount a service account token | `automountServiceAccountToken: false`, tried with Pod Identity | HARDENING.md §6 |
-| The push intake's producer certificates aren't checked for revocation; only the subject allow-list refuses one | a CRL, as the control API's (`ControlCrl`) | DESIGN.md (fu) |
 | The push intake has no rate or connection limit of its own | a limit in the product, or the load balancer's stays required | NETWORK.md §9 |
 | An erasure certificate's `retiredKeks` come from the control log, so a KEK changed by redeploying its setting, rather than by `rotate`, isn't named | the settings ledger keeping each KEK reference the stage started with, read by the erase | RETENTION.md §4, §8 |
 | A re-key can't move a stage's data to another KMS provider: one `wrap-provider` a stage | a second, unwrap-only provider during a re-key, so a pipeline can leave a KMS | HIPAA-OPERATIONS.md §7.3 |

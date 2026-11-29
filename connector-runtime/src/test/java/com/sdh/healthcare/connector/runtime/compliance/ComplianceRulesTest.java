@@ -316,6 +316,27 @@ class ComplianceRulesTest
     }
 
     /**
+     * A push intake taking producer certificates must check their
+     * revocation, by lists or OCSP; one taking tokens needs neither.
+     */
+    @Test
+    void producerCertificatesMustBeCheckedForRevocation()
+    {
+        Map<String, String> settings = passing();
+        settings.put("sdh.landing.http.auth", "oauth2");
+        assertThat(refused(settings)).isEmpty();
+        settings.put("sdh.landing.http.auth", "MTLS");
+        assertThat(refused(settings)).containsExactly(new Finding(
+                ComplianceCheck.PUSH_REVOCATION,
+                "sdh.landing.http.mtls.crl"));
+        settings.put("sdh.landing.http.mtls.ocsp", "true");
+        assertThat(refused(settings)).isEmpty();
+        settings.remove("sdh.landing.http.mtls.ocsp");
+        settings.put("sdh.landing.http.mtls.crl", "/run/push/cas.crl");
+        assertThat(refused(settings)).isEmpty();
+    }
+
+    /**
      * A transform stage's WSTL set must be pinned by its digest, or
      * signed by a key it names, or both; a node with no WSTL set isn't a
      * transform stage, and needs neither.

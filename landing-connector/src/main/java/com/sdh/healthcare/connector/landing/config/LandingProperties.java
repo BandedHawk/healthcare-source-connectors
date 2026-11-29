@@ -210,8 +210,18 @@ public record LandingProperties(
      *
      * @param trustedCas the CA certificates, in a PEM file
      * @param subjects   the accepted subjects, as distinguished names
+     * @param crl        the certificate revocation lists, PEM or DER: one
+     *                   for each CA in a producer's chain, in one file;
+     *                   null for none
+     * @param crlReload  how often the lists' file is looked at for new
+     *                   lists
+     * @param ocsp       whether each certificate of a producer's chain is
+     *                   checked with its CA's OCSP responder, named in the
+     *                   certificate; hard fail, falling back to the lists
      */
-    public record Mtls(Path trustedCas, List<String> subjects)
+    public record Mtls(Path trustedCas, List<String> subjects, Path crl,
+            @DefaultValue("1m") Duration crlReload,
+            @DefaultValue("false") boolean ocsp)
     {
     }
 

@@ -87,6 +87,8 @@ sdh:
       # mtls:                     # a client certificate from a trusted CA, with a listed subject
       #   trusted-cas: /run/secrets/producer-ca.pem
       #   subjects: ["CN=claims-producer,O=Example"]   # just one with sdh.results
+      #   crl: /run/secrets/producer-cas.crl   # a revocation list for each CA in the chain, kept current
+      #   ocsp: false             # true: ask each certificate's OCSP responder; hard fail; the profile needs this or crl
       max-item-bytes: 0           # 0 = no limit; larger pushes get 413
       max-wait: 30s               # a push waits this long for the one before it, then gets 503
       retry-after: 30s            # the Retry-After sent with a 503

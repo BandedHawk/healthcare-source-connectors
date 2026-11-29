@@ -10,6 +10,7 @@ import static com.sdh.healthcare.connector.landing.config.SmbSettings.checkPort;
 import static com.sdh.healthcare.connector.landing.config.SmbSettings.checkPositive;
 import static com.sdh.healthcare.connector.landing.config.SmbSettings.required;
 
+import com.sdh.healthcare.connector.stage.ClientRevocation;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,6 +44,11 @@ import javax.security.auth.x500.X500Principal;
  * @param trustedCas   the client CAs, a PEM file, for {@link Auth#MTLS}
  * @param subjects     the accepted client subjects, in canonical form, for
  *                     {@link Auth#MTLS}
+ * @param crl          the client CAs' revocation lists, for
+ *                     {@link Auth#MTLS}; null for none
+ * @param crlReload    how often the lists' file is looked at
+ * @param ocsp         whether client certificates are checked with OCSP,
+ *                     for {@link Auth#MTLS}
  * @param maxItemBytes the largest body accepted; 0 for no limit
  * @param maxWait      how long a push waits for another to finish
  * @param retryAfter   the {@code Retry-After} sent with a 503
@@ -54,7 +60,8 @@ public record HttpSettings(int port, Auth auth, Path certificate,
         Path privateKey, String privateKeyPassword, String issuer,
         String jwkSetUri, String audience, String scope,
         String tokenSubject, Path trustedCas,
-        Set<String> subjects, long maxItemBytes, Duration maxWait,
+        Set<String> subjects, Path crl, Duration crlReload, boolean ocsp,
+        long maxItemBytes, Duration maxWait,
         Duration retryAfter, Duration readTimeout)
 {
 
@@ -106,6 +113,8 @@ public record HttpSettings(int port, Auth auth, Path certificate,
         String tokenSubject = null;
         Path trustedCas = null;
         Set<String> subjects = Set.of();
+        Path crl = null;
+        boolean ocsp = false;
         if (auth == Auth.OAUTH2)
         {
             LandingProperties.OAuth2 oauth2 = http.oauth2();
@@ -126,6 +135,14 @@ public record HttpSettings(int port, Auth auth, Path certificate,
             trustedCas = readable(http.mtls().trustedCas(),
                     PREFIX + "mtls.trusted-cas");
             subjects = subjects(http.mtls().subjects());
+            crl = http.mtls().crl();
+            if (crl != null && !ClientRevocation.readable(crl))
+            {
+                throw new IllegalArgumentException(PREFIX + "mtls.crl holds"
+                        + " no certificate revocation list that can be read");
+            }
+            checkPositive(http.mtls().crlReload(), PREFIX + "mtls.crl-reload");
+            ocsp = http.mtls().ocsp();
         }
         if (http.maxItemBytes() == null
                 || http.maxItemBytes().toBytes() < 0)
@@ -138,8 +155,10 @@ public record HttpSettings(int port, Auth auth, Path certificate,
         checkPositive(http.readTimeout(), PREFIX + "read-timeout");
         return new HttpSettings(http.port(), auth, certificate, privateKey,
                 blankToNull(tls.privateKeyPassword()), issuer, jwkSetUri,
-                audience, scope, tokenSubject, trustedCas, subjects,
-                http.maxItemBytes().toBytes(), http.maxWait(),
+                audience, scope, tokenSubject, trustedCas, subjects, crl,
+                auth == Auth.MTLS ? http.mtls().crlReload()
+                        : Duration.ofMinutes(1),
+                ocsp, http.maxItemBytes().toBytes(), http.maxWait(),
                 http.retryAfter(), http.readTimeout());
     }
 

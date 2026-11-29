@@ -97,6 +97,15 @@ public final class ComplianceRules
     /** Whether client certificates are checked by OCSP, for mTLS. */
     static final String CONTROL_OCSP = "sdh.control.auth.mtls.ocsp";
 
+    /** How an HTTP push intake's producers are authenticated. */
+    static final String PUSH_AUTH = "sdh.landing.http.auth";
+
+    /** The push intake's producer certificates' revocation lists. */
+    static final String PUSH_CRL = "sdh.landing.http.mtls.crl";
+
+    /** Whether producer certificates are checked by OCSP. */
+    static final String PUSH_OCSP = "sdh.landing.http.mtls.ocsp";
+
     /** The host's swap areas, one a line after a heading. */
     static final String PROC_SWAPS = "/proc/swaps";
 
@@ -124,7 +133,8 @@ public final class ComplianceRules
                 CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME,
                 CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR,
                 CONTROL_CRL, CONTROL_OCSP, MAINTENANCE_ENABLED,
-                RETENTION_MAXIMUM, WSTL, WSTL_DIGEST, WSTL_SIGNERS));
+                RETENTION_MAXIMUM, WSTL, WSTL_DIGEST, WSTL_SIGNERS,
+                PUSH_AUTH, PUSH_CRL, PUSH_OCSP));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -428,6 +438,15 @@ public final class ComplianceRules
             control(settings, findings);
         }
         retention(settings, findings);
+        if (settings.getOrDefault(PUSH_AUTH, "").strip()
+                .equalsIgnoreCase("mtls")
+                && settings.getOrDefault(PUSH_CRL, "").isBlank()
+                && !Boolean.parseBoolean(
+                        settings.getOrDefault(PUSH_OCSP, "false").strip()))
+        {
+            findings.add(new Finding(ComplianceCheck.PUSH_REVOCATION,
+                    PUSH_CRL));
+        }
         if (!settings.getOrDefault(WSTL, "").isBlank()
                 && settings.getOrDefault(WSTL_DIGEST, "").isBlank()
                 && settings.getOrDefault(WSTL_SIGNERS, "").isBlank())

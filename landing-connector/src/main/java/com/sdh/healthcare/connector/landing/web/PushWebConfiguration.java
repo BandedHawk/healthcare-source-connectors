@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.landing.web;
 
 import com.sdh.healthcare.connector.landing.config.HttpSettings;
 import com.sdh.healthcare.connector.landing.config.LandingProperties;
+import com.sdh.healthcare.connector.stage.ClientRevocation;
 import jakarta.servlet.DispatcherType;
 import java.util.List;
 import java.util.Set;
@@ -46,7 +47,8 @@ import org.springframework.security.web.SecurityFilterChain;
  * the node runs a web server (see {@link WebServerSwitch}):
  * <ul>
  *   <li>Tomcat serves only HTTPS, with the configured certificate, and for
- *       mTLS requires a client certificate from a trusted CA;</li>
+ *       mTLS requires a client certificate from a trusted CA, not revoked
+ *       by the lists or OCSP if set ({@link ClientRevocation});</li>
  *   <li>Spring Security lets through only an authenticated {@code POST} to
  *       the intake's endpoint: a JWT from the issuer, for the audience,
  *       with the scope; or a client certificate whose subject is listed;
@@ -103,14 +105,31 @@ public class PushWebConfiguration
      * client certificate for mTLS, the read timeout, and no form parsing,
      * so no request body is read before the route sees it.
      *
-     * @param settings the endpoint's settings
+     * @param settings   the endpoint's settings
+     * @param revocation the client certificates' revocation checks
      * @return the customizer
      */
     @Bean
     WebServerFactoryCustomizer<TomcatServletWebServerFactory> pushServer(
-            HttpSettings settings)
+            HttpSettings settings, ClientRevocation revocation)
     {
-        return new PushServerCustomizer(settings);
+        return new PushServerCustomizer(settings, revocation);
+    }
+
+    /**
+     * The client certificates' revocation checks, for mTLS: lists, OCSP,
+     * or both; nothing when neither is set, or with tokens.
+     *
+     * @param settings the endpoint's settings
+     * @return the checks, stopped with the server
+     */
+    @Bean(destroyMethod = "close")
+    ClientRevocation pushRevocation(HttpSettings settings)
+    {
+        boolean mtls = settings.auth() == HttpSettings.Auth.MTLS;
+        return new ClientRevocation("landing.push",
+                mtls ? settings.crl() : null, settings.crlReload(),
+                mtls && settings.ocsp());
     }
 
     /**
@@ -236,14 +255,20 @@ public class PushWebConfiguration
         /** The endpoint's settings. */
         private final HttpSettings settings;
 
+        /** The client certificates' revocation checks. */
+        private final ClientRevocation revocation;
+
         /**
          * Creates the customizer.
          *
-         * @param settings the endpoint's settings
+         * @param settings   the endpoint's settings
+         * @param revocation the client certificates' revocation checks
          */
-        PushServerCustomizer(HttpSettings settings)
+        PushServerCustomizer(HttpSettings settings,
+                ClientRevocation revocation)
         {
             this.settings = settings;
+            this.revocation = revocation;
         }
 
         /**
@@ -293,6 +318,8 @@ public class PushWebConfiguration
                 connector.setMaxPostSize(0);
                 connector.setMaxSavePostSize(0);
             });
+            // After Spring Boot's TLS set-up, on the hosts it made.
+            factory.addConnectorCustomizers(revocation);
         }
 
         /**

@@ -11,6 +11,7 @@ import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
+import com.sdh.healthcare.connector.stage.ClientRevocation;
 import com.sdh.healthcare.connector.stage.admin.AuditTarget;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.DispatcherType;
@@ -167,7 +168,7 @@ public class ControlConfiguration
      */
     @Bean
     WebServerFactoryCustomizer<TomcatServletWebServerFactory> controlServer(
-            ControlSettings settings, ControlCrl crl)
+            ControlSettings settings, ClientRevocation crl)
     {
         settings.check();
         return new ServerCustomizer(settings, crl);
@@ -181,13 +182,14 @@ public class ControlConfiguration
      * @return the list, stopped with the server
      */
     @Bean(destroyMethod = "close")
-    ControlCrl controlCrl(ControlSettings settings)
+    ClientRevocation controlCrl(ControlSettings settings)
     {
         ControlSettings.Mtls mtls = settings.auth().mtls();
         boolean checked = settings.auth().mode()
                 == ControlSettings.Mode.MTLS && settings.tls().enabled();
-        return new ControlCrl(checked ? mtls.crl() : null,
-                mtls.crlReload(), checked && mtls.ocsp());
+        return new ClientRevocation("control",
+                checked ? mtls.crl() : null, mtls.crlReload(),
+                checked && mtls.ocsp());
     }
 
     /**
@@ -777,7 +779,7 @@ public class ControlConfiguration
         private final ControlSettings settings;
 
         /** The client certificates' revocation list. */
-        private final ControlCrl crl;
+        private final ClientRevocation crl;
 
         /**
          * Creates the customizer.
@@ -785,7 +787,7 @@ public class ControlConfiguration
          * @param settings the control API's settings
          * @param crl      the client certificates' revocation list
          */
-        ServerCustomizer(ControlSettings settings, ControlCrl crl)
+        ServerCustomizer(ControlSettings settings, ClientRevocation crl)
         {
             this.settings = settings;
             this.crl = crl;
