@@ -157,7 +157,7 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | Postgres under a feed of many records an item (an X12 batch, a large CSV), and over a soak of a day or more: CPU, WAL, vacuum and retention's deletes | the AWS session, with its cost approved | DEPLOYMENT.md, "Postgres under load"; PERFORMANCE.md §11.1 |
 | A re-key to a KEK in another account or region of the same KMS | the sandbox (Vault) or the AWS session | HIPAA-OPERATIONS.md §7.3 |
 | The transports still untested | as each environment is prepared | HIPAA.md P11 |
-| The harness's restore scenario on AWS: convert's restore repair was refused by S3 (`AccessDeniedException`, 2026-11-29). Likely cause: the stage roles lack `s3:ListBucketVersions` and `s3:GetObjectVersion`, which `S3FileIO.recoverFile` needs to bring a deleted file back from its versions | the AWS session, after the owner approves adding those two actions to the stage roles (`deploy/aws/terraform/persistent/iam.tf`), then the scenario again | DESIGN.md (fw) |
+| The harness's restore scenario on AWS: convert's restore repair was refused by S3 (`AccessDeniedException`, 2026-11-29). Likely cause: the stage roles lacked `s3:ListBucketVersions` and `s3:GetObjectVersion`, which `S3FileIO.recoverFile` needs to bring a deleted file back from its versions; both added on the stage's own buckets and applied 2026-11-29 | the scenario again in the next AWS session | DESIGN.md (fw) |
 | The sandbox harness against this release (A1 to A13, the swap check, `enableServiceLinks`) | the sandbox, with about 22 GiB free on the host | DESIGN.md (fw) |
 
 ## 7. The AWS PoC

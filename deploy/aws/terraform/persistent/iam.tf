@@ -215,6 +215,20 @@ resource "aws_iam_policy" "stage" {
         Resource = [for b in each.value.rw_buckets : "${local.bucket_arn[b]}/*"]
       }],
       [{
+        # The restore repair (HIPAA-OPERATIONS.md §7) brings a deleted table file back from its versions, through
+        # Iceberg's S3FileIO.recoverFile: it lists the key's versions, then copies the newest back over the delete
+        # marker. Only on the stage's own buckets, the ones it writes.
+        Sid      = "ListVersions"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucketVersions"]
+        Resource = [for b in each.value.rw_buckets : local.bucket_arn[b]]
+        }, {
+        Sid      = "ReadVersions"
+        Effect   = "Allow"
+        Action   = ["s3:GetObjectVersion"]
+        Resource = [for b in each.value.rw_buckets : "${local.bucket_arn[b]}/*"]
+      }],
+      [{
         Sid      = "Keks"
         Effect   = "Allow"
         Action   = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
