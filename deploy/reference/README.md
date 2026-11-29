@@ -40,6 +40,10 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
   reader's (`GOLD_READERS`), for the broker team to apply.
 - `network-policies.yaml`: the pipeline namespace's network policies, default-deny and then only what a stage needs
   (security/NETWORK.md §4).
+- `prometheus-rules.yaml`: the alerts of security/OBSERVABILITY.md §6.1 as Prometheus rules, and
+  `grafana-dashboard.json`, a dashboard of the same metrics with a pipeline picker, both for a Prometheus that takes
+  the stages' OTLP metrics directly (OBSERVABILITY.md §4, §6.3). The thresholds marked "set to yours" depend on the
+  pipeline's settings.
 
 The Deployments are those in each stage's distribution README, as the sandbox and AWS use them. They mount
 the settings at `/config` and the keys at `/run/secrets`; put the CA certificates in the keys' Secret.

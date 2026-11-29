@@ -255,6 +255,17 @@ and `sdh.result`; a failed item's root span has status `ERROR` with `sdh.error_c
 trace store for `sdh.item_id`, which its audit events also carry. The convert and transform stages send no traces:
 their timings are in `sdh.stage.phase_duration`. Traces don't join across stages.
 
+### 6.3 The rules and dashboard shipped
+
+`deploy/reference/prometheus-rules.yaml` holds §6.1's alerts as Prometheus rules (load it with `rule_files`, or wrap
+its groups in a `PrometheusRule` for the Prometheus Operator), and `deploy/reference/grafana-dashboard.json` a
+dashboard of the same metrics: flow, backlog and latency, failures and resources, with a picker for the pipeline
+(`service_namespace`). Both use the names Prometheus 3's OTLP receiver makes (§4), with `service.namespace` promoted;
+check them against your Prometheus, and translate them for another back end (§5). Three thresholds are the
+pipeline's to set: the landing poll's (5 × the poll interval), the backlog's (the latency target), and how long a
+job may stop on purpose before "telemetry missing" fires. "No progress" fires for a stage that stores nothing while
+another stage of its pipeline stores; "failures rising" compares the last half hour with the past week.
+
 ## 7. Checking it works
 
 Once after setup, and after any change to the collector or a back end:
@@ -288,8 +299,9 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
 - **The pipeline's name was filled in by hand** until 2026-11-28, as `service.namespace=<pipeline>` in the kits'
   Deployments. It now comes from the settings, `sdh.telemetry.pipeline` (§2.2), which the reference, sandbox and
   PoC settings fill in with the pipeline's other names; admin commands' audit events carry it too.
-- **No dashboards or alert rules are shipped.** §6.1's alerts are a starting point written here, not tested rules.
-  A Grafana dashboard and Prometheus rule file in the kits would save each customer writing them.
+- **No dashboards or alert rules were shipped** until 2026-11-29; `deploy/reference/` now holds both (§6.3, DESIGN.md
+  (gf)). Neither has been loaded into a Prometheus or Grafana yet: the rules parse as YAML, but `promtool check
+  rules` hasn't been run, and no alert has been seen to fire on the sandbox.
 - **Traces stop at the split stage, and don't join across stages:** the convert and transform stages create no
   spans, and a record's path from landing to gold is followed by `sdh.item_id`, not one trace.
 - **A collector with a private CA's certificate is untried:** the OTLP exporter uses the JVM's default trust store,

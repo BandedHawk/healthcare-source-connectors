@@ -1,0 +1,178 @@
+# Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+#
+# Proprietary and confidential. Use is subject to the terms in the LICENSE
+# file in the root of this project.
+#
+# Alert rules to start with, from OBSERVABILITY.md §6.1, for a Prometheus
+# that takes the stages' OTLP metrics directly (OBSERVABILITY.md §4):
+# service.name is the job label, and service.namespace, promoted, the
+# service_namespace label, one value a pipeline.
+#
+# Load it with rule_files in prometheus.yml, or wrap its groups in a
+# PrometheusRule for the Prometheus Operator. Check the series' names in
+# your Prometheus before relying on them: a collector or another back end
+# may translate names and units differently (OBSERVABILITY.md §4, §5).
+#
+# The thresholds are starting points: tune them to your feeds after a few
+# weeks. Those marked "set to yours" depend on the pipeline's settings.
+#
+# Security alerts aren't here: they come from the audit events, in the
+# SIEM (HIPAA-OPERATIONS.md §3.1).
+
+groups:
+  - name: sdh-intake
+    rules:
+      - alert: SdhSourceUnreachable
+        expr: >
+          max_over_time(sdh_intake_up_ratio[5m]) == 0
+          or sdh_intake_outage_seconds > 600
+        labels:
+          severity: page
+        annotations:
+          summary: "An intake's source isn't answering"
+          description: >
+            Intake {{ $labels.sdh_intake }} of {{ $labels.service_namespace }}
+            has had no answer from its source for over 5 minutes: data isn't
+            arriving.
+
+      - alert: SdhLandingStalled
+        # Set to yours: 5 times the intake's poll interval, in seconds
+        # (300 for a poll each minute).
+        expr: sdh_intake_last_poll_age_seconds > 300
+        labels:
+          severity: page
+        annotations:
+          summary: "The landing node has stopped polling"
+          description: >
+            Intake {{ $labels.sdh_intake }} of {{ $labels.service_namespace }}
+            last polled {{ $value | humanizeDuration }} ago.
+
+  - name: sdh-progress
+    rules:
+      - alert: SdhBacklogGrowing
+        # Set to yours: the pipeline's latency target, in seconds.
+        expr: >
+          sdh_landing_oldest_waiting_age_seconds > 900
+          or sdh_inbound_oldest_file_age_seconds > 900
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: "The pipeline is falling behind"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }} has an item
+            waiting {{ $value | humanizeDuration }}.
+
+      - alert: SdhNoProgress
+        # A stage stores nothing for 15 minutes while another stage of the
+        # same pipeline does.
+        expr: >
+          sum by (service_namespace, job)
+            (rate(sdh_records_stored_total[15m])) == 0
+          and on (service_namespace)
+          sum by (service_namespace)
+            (rate(sdh_records_stored_total[15m])) > 0
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "A stage is stuck"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }} has stored
+            no records for 15 minutes while the pipeline's other stages
+            store.
+
+      - alert: SdhTelemetryMissing
+        # A stage's job that sent metrics in the past hour and none in the
+        # past 10 minutes. A job stopped on purpose also fires, until an
+        # hour has passed.
+        expr: >
+          group by (service_namespace, job)
+            (last_over_time(target_info[1h]))
+          unless
+          group by (service_namespace, job)
+            (last_over_time(target_info[10m]))
+        labels:
+          severity: warn
+        annotations:
+          summary: "No metrics are arriving from a stage"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: the export
+            or the collector is down; audit events are waiting in the
+            journal.
+
+  - name: sdh-failures
+    rules:
+      - alert: SdhFailuresOpen
+        expr: >
+          min_over_time(sdh_stage_failures_open[1h]) > 0
+          or sdh_stage_failures_oldest_age_seconds > 86400
+        labels:
+          severity: warn
+        annotations:
+          summary: "Records are waiting for someone to correct them"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }} has failures
+            open (HIPAA-OPERATIONS.md, failures).
+
+      - alert: SdhFailuresRising
+        # Above three times the past week's rate, and more than one a
+        # minute.
+        expr: >
+          (
+            sum by (service_namespace, job)
+              (rate(sdh_stage_failures_total[30m]))
+            + sum by (service_namespace, job)
+              (rate(sdh_items_failed_total[30m]))
+          ) > 3 * (
+            sum by (service_namespace, job)
+              (rate(sdh_stage_failures_total[7d]))
+            + sum by (service_namespace, job)
+              (rate(sdh_items_failed_total[7d]))
+          )
+          and
+          (
+            sum by (service_namespace, job)
+              (rate(sdh_stage_failures_total[30m]))
+            + sum by (service_namespace, job)
+              (rate(sdh_items_failed_total[30m]))
+          ) > 1 / 60
+        labels:
+          severity: warn
+        annotations:
+          summary: "Failures are above their usual rate"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: a source or
+            mapping problem is likely.
+
+  - name: sdh-resources
+    rules:
+      - alert: SdhCpuThrottled
+        expr: >
+          rate(sdh_process_cpu_wait_seconds_total[10m])
+          / rate(sdh_process_cpu_time_seconds_total[10m]) > 0.25
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "A stage's pod waits for CPU"
+          description: >
+            {{ $labels.instance }} ({{ $labels.job }}) waits for a CPU
+            {{ $value | humanizePercentage }} of the time it runs: raise its
+            CPU limit.
+
+      - alert: SdhHeapNearFull
+        expr: >
+          max by (service_namespace, job, instance)
+            (jvm_gc_live_data_size_bytes)
+          / sum by (service_namespace, job, instance)
+            (jvm_memory_max_bytes{area="heap"}) > 0.8
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "A stage's heap is nearly full after collection"
+          description: >
+            {{ $labels.instance }} ({{ $labels.job }}) keeps
+            {{ $value | humanizePercentage }} of its heap live: raise its
+            memory before it fails.
