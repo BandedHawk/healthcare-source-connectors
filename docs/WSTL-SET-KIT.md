@@ -1,0 +1,250 @@
+# The WSTL set kit: making, checking and handing over a mapping
+
+Status: **Design, for review, 2026-11-29.** Nothing in it is built. What §1 says was decided with the user on
+2026-11-29; the rest is proposed. It closes the transform stage README's "no kit for writing, packaging and testing
+one is provided yet" (its "Your own sets"), and adds to STAGES.md §17.10.2, the WSTL set at run time.
+
+## 1. What is decided
+
+1. **Who uses it.** Buyers' staff and our delivery teams. Delivery teams aren't developers and can't reach the
+   engineering repositories, so everything they need ships in the product: the tool in the transform stage's
+   image and distribution, and its guide with it, with no links into the repositories.
+2. **What they make.** Mostly sets for proprietary or customer-specific inputs, such as a customer's CSV extract.
+   The input isn't fixed, and neither is the output: a buyer in Australia makes AU Core, one in the EU an EU
+   profile, one in the US US Core. Standards-based sets (C-CDA to US Core 6.1, one standard to another) stay with
+   the engineering and standards teams; changing them in the field invites quality problems.
+3. **Whistle is the language.** A declarative spec would grow into a worse Whistle as inputs and profiles vary, so
+   sets are written in WSTL, with a shared helper library and templates to start from (§6). One convention stays
+   declarative: code tables are data files, not code (§5).
+4. **Guardrails, not limits.** The likely failure of a set written in the field isn't a crash but a field silently
+   left out, which breaks the rule that no data is lost or replaced without notice. The kit's check holds the
+   line (§4.3): coverage, validation against the buyer's chosen profile, determinism, enough cases, and a report
+   the reviewer signs.
+5. **Handed over, not pushed.** The kit makes one bundle (§7); the deployer verifies it and deploys it as today
+   (`render.sh`, an immutable ConfigMap and the pin, or GitOps). There is no operation that puts a set into a
+   running pipeline: a new set stays a reviewed change of the Deployment, which `kubectl rollout undo` takes back
+   with the set, and whoever makes or approves a set isn't whoever deploys it.
+
+## 2. The pieces
+
+| Piece | Where it is built | What it is |
+|---|---|---|
+| The set sandbox | transform stage, and the Whistle runtime's file loader | a set reads only its own files and loads only the plugins allowed (§3); the first thing built, before any set is written in the field |
+| `wstl-set` | transform stage (its image and distribution) | the tool: `new`, `add-case`, `check`, `accept`, `sign`, `bundle`, `verify` (§4) |
+| Helper library and templates | mapping, as an artifact the transform stage bundles | dates, identifiers, references, code-table lookup, failures that quote no values; a small working set per input kind (§6) |
+| Generic input shapes | the convert stage (`connector-core`) | delimited, schemaless XML and pass-through JSON as record JSON a set can read (§8) |
+| Vendor-signed standards sets | the release (`sign-release.sh`) | each standards set signed with the vendor's set key (§9) |
+| `render.sh` takes a bundle | `deploy/reference/k8s/` | `WSTL_BUNDLE=` instead of `WSTL_SET` and `WSTL_DIGEST` (§7) |
+| The guide | the transform stage's distribution, printed by `wstl-set guide` | for delivery teams: a Whistle primer around the helpers, the process from change ticket to handover, the codes `check` gives |
+| Editor support | healthcare-data-harmonization's Whistle language server | later: an editor plugin that shows errors as they are typed (§11) |
+
+The repositories' direction holds (healthcare-data-harmonization depends on neither; mapping on both; the
+transformer on mapping): the helpers and templates are WSTL in mapping, packed as an artifact as the US Core set
+is, and the transform stage bundles them, as it bundles the US Core set for its tests today. `wstl-set` is in the
+transform stage so that it loads, digests and signs a set with the stage's own code (`WstlSet`, `SetDigest`,
+`SetSignature`): what the kit passes, the stage loads, and the two can't drift.
+
+## 3. The set sandbox
+
+A set is code that runs with the transform stage's privileges. Today nothing limits what it reaches, which is
+acceptable while engineering writes every set and isn't once sets are written in the field:
+
+- **Files.** Whistle's file built-ins (`loadJson`, `loadText`, `listFiles`, `fileExists`, in the runtime's
+  `FileFns`) resolve any path through the `file` loader, whose root is `/` (`PackageContext`). A set could read the
+  stage's keys under `/etc/sdh/keys`, its settings, or its Secrets' environment as files, and write what it read
+  into gold.
+- **Plugins.** `import "class://…"` loads any plugin class on the stage's class path.
+- **Time and chance.** `currentTime`, and the runtime's other nondeterministic built-ins, make a set's output
+  differ run to run, which the stage finds only afterwards (`record.conflict`, reprocess `different`).
+
+The stage is changed so that, for every set:
+
+1. **Files resolve inside the set's folder only.** The stage gives the runtime a file system rooted at the set's
+   folder (or the folder the `.tar.gz` was unpacked to), read only; a path that leaves it (`..`, an absolute path,
+   a link) fails the load or the record, by code, naming no path outside the set. The runtime's file loader needs a
+   root it can be given, not `/`; that change is healthcare-data-harmonization's.
+2. **Plugins from an allow-list.** The set may import only the plugins the stage names: the runtime's checks
+   (`CheckPlugin`, which the US Core set uses) and the kit's helper plugins (§6). Any other `class://` import stops
+   the load (`transform.set_not_loaded`, naming the plugin, which is the set's own text, not a record's).
+3. **No clock or chance.** The nondeterministic built-ins aren't registered for a set; a call to one fails the
+   load. A set that needs a timestamp takes the record's own.
+4. **Under every profile.** The sandbox isn't a setting: the US Core set already meets it, and a set that doesn't
+   is a set to fix.
+
+`wstl-set check` runs the same load, so a set that breaks the sandbox fails in the workspace, never at start.
+
+## 4. The tool
+
+### 4.1 How it is run
+
+From the transform stage's signed image, with no network and the workspace the only thing mounted:
+
+```sh
+docker run --rm --network none -v "$PWD:/work" -w /work <transform-stage image@digest> wstl-set check
+```
+
+or from the distribution (`bin/wstl-set`, Java 25 on the PATH). The image needs no Java on the laptop and is
+already verified with the release (the transform stage's README, "Verify what you received"); the guide gives a
+launcher script for each, so that a delivery team types `wstl-set check`.
+
+### 4.2 The workspace
+
+```
+my-set/
+  wstl-set.json        name, version, reads, makes (as STAGES.md §17.10.2)
+  main.wstl            the entry point, and any files it imports
+  tables/              code tables, CSV (§5)
+  cases/<name>/        one per case: input.json (record JSON, as add-case makes it), expected.json, source name
+  kit.json             what check needs that isn't the set's: the profile packages, the least number of cases
+  out/                 what check writes: outputs, report.txt, the packed set; never packed into the set
+```
+
+Only `wstl-set.json`, the `.wstl` files and `tables/` go into the set; `cases/`, `kit.json` and `out/` stay in the
+workspace.
+
+### 4.3 The commands
+
+| Command | What it does |
+|---|---|
+| `new <folder> --input <kind> --makes <name>` | a workspace from a template for that input kind (`csv-row/1`, `parquet-row/1`, and the shapes of §8), with a starting manifest and one case |
+| `add-case <source file> [--name n]` | converts a synthetic source file with the pipeline's own converter (`RecordConverter`, in the image through `connector-runtime`), with the intake's options (header, separator), into the record JSON the set reads, one case per record, and saves today's output as the expected result |
+| `check` | everything, in one go, in the order below; ends PASSED or FAILED and writes `out/report.txt` |
+| `accept [case …]` | takes the current outputs as the expected ones, after someone has looked at the differences `check` listed |
+| `sign --key <pem>` | signs the digest line `check` printed (what the stage checks, `SetSignature`); a key in a KMS uses cosign, as the transform README says |
+| `bundle` | `out/<name>-<version>.wstlset` (§7), once `check` has passed on the files as they are now |
+| `verify <bundle> --signers <pem>` | for the deployer: the archive matches its digest, the signature is by one of the signers, the report says PASSED for this digest |
+| `guide` | prints the guide |
+
+`check`, in order, stopping at the first step that fails:
+
+1. **The manifest:** strict JSON, the four fields, as the stage reads it (`WstlSet.readManifest`).
+2. **The load:** the set loads as the stage loads it, inside the sandbox (§3). A WSTL error gives its file, line and
+   column, in plain words, and a code the guide explains.
+3. **The code tables** (§5): each well formed; each code in its target system, where the profile package has the
+   value set.
+4. **The cases:** every case maps; its output matches `expected.json`, or the difference is listed, by JSON path,
+   with no values. At least the number of cases `kit.json` asks for (the template's default: ten).
+5. **Determinism:** every case is mapped twice, by two engines; any difference fails it.
+6. **Coverage:** every input field that no case's mapping read, by path (a CSV column by its header or position).
+   Each must be read, or named in `kit.json`'s `unmapped`, with why: a dropped column is then a decision on the
+   record, not an accident.
+7. **Validation:** every output validated against the profile the buyer chose, from the implementation guide
+   packages `kit.json` names (`.tgz` files in the workspace, so no network: AU Core, an EU profile, US Core), with
+   the HL7 validator. Errors fail the check, as US Core errors do in mapping's own build; warnings are listed.
+8. **The pack:** the set packed reproducibly (entries sorted, times, owners and modes fixed, gzip with no time or
+   name), so the same files always give the same bytes and the same digest; the digest line printed. Over 1 MiB is
+   a warning: a ConfigMap holds no more (§10).
+
+**Messages.** One line each: the file and line, what is wrong in plain words, what to do, and a code the guide's
+table explains (`set.import_not_allowed`, `case.output_differs`, `coverage.field_unread` and so on). No message or
+report quotes an input's or output's value, the same rule as the stage's issues: cases are synthetic, but the habit
+is what is taught.
+
+## 5. Code tables
+
+Most changes in the field are local codes to standard ones, and they change more often than the mapping does. They
+are CSV files in `tables/`, one per table, with a header naming its columns: the local code, and the system, code
+and display it maps to. A set reads them through the helpers' lookup (§6), which loads each table once, at the
+set's load, not per record. A code that isn't in its table is a failure the set raises, by code, quoting nothing;
+never a guess or a pass-through, as no data may be replaced without notice.
+
+A table edit is then a reviewed data change, which `check` tests row by row, and the mapping's logic doesn't
+change.
+
+## 6. The helper library and templates
+
+Engineering owns and versions both, in mapping; the transform stage bundles a version of each, and `new` copies the
+templates' files into a workspace. A set imports the helpers by name; they are on the sandbox's allow-list.
+
+- **Dates and times:** parsing a local format into FHIR's, with the format named once in the set, and a failure
+  for a value that doesn't parse.
+- **Identifiers and references:** resource IDs as hashes of content (so a set is deterministic, as the US Core set
+  is), and references between the resources a record makes (a row's Observation to its Patient, by the MRN).
+- **Code-table lookup** (§5).
+- **Failures:** raising a data check's failure with a code and the input's position, quoting no value (the
+  runtime's `CheckPlugin`, which the stage already reads).
+
+The templates are FHIR R4 sets, one per input kind, not tied to one country's profile: a working set with cases
+that `check` passes, which a delivery team changes rather than starts from nothing.
+
+## 7. The handover bundle
+
+`bundle` writes one file, `<name>-<version>.wstlset`, a tar holding:
+
+| File | What it is |
+|---|---|
+| `set.tar.gz` | the set, as `check` packed it |
+| `set.digest` | the line `set-digest` prints for it, which the stage pins or checks the signature against |
+| `set.sig` | the reviewer's signature over `set.digest`, when signed |
+| `report.txt` | the cases, coverage and its `unmapped` reasons, validation, the kit's and the stage's versions, who checked |
+
+It goes into the change ticket and to the deployer. The deployer runs `verify`, then `render.sh` with
+`WSTL_BUNDLE=<file>`, which fills in what `WSTL_SET` and `WSTL_DIGEST` give today, and the signature and signers
+when the pipeline checks signatures. Nobody copies a digest by hand.
+
+## 8. Inputs a set can read
+
+A set reads what the convert stage stores: today `csv-row/1`, `parquet-row/1`, `ccda/2`, `x12/1`, `edifact/1`.
+Delimited, XML and FHIR are stored as split with no mapping (DESIGN.md §6.4), so a set can't read
+a proprietary XML or JSON feed. Three shapes, built in `connector-core`, close that:
+
+- **Delimited:** `csv-row/1` with the intake's separator, quote and escape, for pipe- or tab-delimited files.
+- **Schemaless XML:** each element, attribute and text as JSON, with each element's line and column, as `ccda/2`
+  has them, but bound to no schema.
+- **JSON as it came:** a proprietary JSON record passed on as record JSON, checked as JSON only.
+
+Each is a converter change, versioned (a new mapping name), with its own tests, before a template for it is
+offered.
+
+## 9. Standards sets
+
+The release signs each standards set it ships with the vendor's set key, and gives the public key with the release.
+Each pipeline accepts the signer that fits it (`sdh.transform.wstl-signers`): a C-CDA pipeline only the vendor's
+key; a pipeline of a customer's CSV only the buyer's reviewer's key. A set changed in the field then can't take a
+standards set's place: its signature isn't the vendor's. `new` offers templates for custom inputs only.
+
+## 10. Data safety
+
+- **Synthetic or de-identified cases only.** The kit can't tell PHI from synthetic data; the guide says cases are
+  made from synthetic files, and which machines the kit may be run on when a customer's de-identified data is used.
+- **No network, one folder.** Run as §4.1, the container has no network and sees only the workspace; it writes
+  only to `out/`.
+- **The reviewer signs.** Whoever made the change doesn't sign it (the guide, and UPGRADES.md §3.4).
+
+## 11. Open questions
+
+1. **Coverage needs the runtime to tell which input fields a mapping read.** Whether Whistle can report that
+   without a change, or needs a hook in the runtime, isn't known yet; it is the riskiest piece, so it is tried
+   first.
+2. **The HL7 validator in the image** (Apache-2.0, about 150 MB, and it fetches packages unless given them): bundle
+   it in the image, or as a separate kit image the tool runs alongside. The second keeps the stage's image small.
+3. **Sets over 1 MiB**, which a ConfigMap can't hold: published as an OCI artifact by digest and pulled by an init
+   container, later; a row in KNOWN-GAPS until then.
+4. **Laptops without a container runtime** (some delivery teams' Windows machines): the distribution needs Java 25;
+   whether to ship one with a Java runtime inside.
+5. **Editor support:** shipping the Whistle language server as an editor plugin, after the CSV path works.
+
+## 12. Order of building
+
+1. The sandbox (§3), in the stage and the runtime's file loader, with its tests; the US Core set still loads and
+   maps as before.
+2. Coverage, tried in the runtime (§11, question 1).
+3. The CSV path end to end: the helpers and the CSV template, `new`, `add-case`, `check` (with coverage and
+   validation against a supplied package), `accept`, `sign`, `bundle`, `verify`, and `render.sh` taking a bundle.
+4. The guide, and the changes to the transform README's "Your own sets", UPGRADES.md §3.4 and INSTALL-AWS.md.
+5. Vendor-signed standards sets in the release.
+6. The other input shapes (§8), each with its template.
+7. Editor support.
+
+## 13. Tests
+
+- The sandbox: a set reading outside its folder, through a link, or importing a plugin not allowed, or calling
+  `currentTime`, fails to load; the US Core set loads and maps as before.
+- Packing: the same files give the same bytes, whatever their times, owners or order on disk; the digest `check`
+  prints is what `set-digest` prints for the packed set.
+- `check`: each step's refusal, with its code; a set using a UUID fails determinism; a column no case reads fails
+  coverage unless it is in `unmapped`; a case's difference is listed by path with no values.
+- `verify`: a bundle whose archive, digest, signature or report doesn't match is refused.
+- `render.sh` with a bundle renders what it renders today with `WSTL_SET` and `WSTL_DIGEST`
+  (`ReferenceManifestsTest`).
+- The CSV template passes `check` as shipped, in the build.

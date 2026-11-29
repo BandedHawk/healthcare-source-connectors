@@ -1,0 +1,33 @@
+# What ../network-policies.yaml needs beside it on the reference AWS platform (terraform/platform;
+# docs/security/INSTALL-AWS.md §5.3), applied after the rendered manifests. That file lets the stages reach Postgres
+# and the broker as pods of the platform namespace, on 9094, and AWS's services through interface endpoints. Here:
+#
+#   - RDS and MSK are outside the cluster, in the private subnets, MSK's SASL/SCRAM listener on 9096;
+#   - S3 is reached by the gateway endpoint, at S3's own addresses in the region (its prefix list), not the
+#     endpoints' subnets: to-s3 is made by the command in INSTALL-AWS.md §5.3 from that list, not kept here;
+#   - the control APIs fetch the identity provider's keys (Cognito's issuer) through the egress firewall, which
+#     lets out only the names it allows: so 443 to any address but the VPC's, for the control pods alone.
+#
+# Fill in ${PIPELINE}, ${PRIVATE_CIDR} (the three private subnets: 10.0.0.0/18 holds them, with the endpoints'
+# /20 beside it, as network.tf carves them) and ${VPC_CIDR}, with envsubst. Not yet applied to a cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: to-database-and-broker, namespace: "sdh-${PIPELINE}" }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ ipBlock: { cidr: "${PRIVATE_CIDR}" } }]
+      ports: [{ port: 5432 }, { port: 9096 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: control-to-issuer, namespace: "sdh-${PIPELINE}" }
+spec:
+  podSelector:
+    matchExpressions: [{ key: app, operator: In,
+                         values: [sdh-control-landing, sdh-control-split, sdh-control-convert, sdh-control-transform] }]
+  policyTypes: [Egress]
+  egress:
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: ["${VPC_CIDR}"] } }]
+      ports: [{ port: 443 }]
