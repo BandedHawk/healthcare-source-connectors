@@ -113,9 +113,10 @@ public enum ComplianceCheck
     CONTROL_TLS("control-tls", "a control API without TLS"),
 
     /**
-     * A control API that accepts tokens issued for longer than an hour, so
-     * a stolen token stays useful for longer (CONTROL-API-DESIGN.md §12;
-     * 45 CFR 164.312(a)(2)(iii), (d)).
+     * A control API that accepts tokens issued for longer than 90 minutes,
+     * so a stolen token stays useful for longer (CONTROL-API-DESIGN.md
+     * §12; 45 CFR 164.312(a)(2)(iii), (d)). 90 minutes is the longest of
+     * Entra ID's default tokens; the API's own default is an hour.
      */
     CONTROL_TOKEN_LIFETIME("control-token-lifetime",
             "a control API that accepts long-lived tokens"),

@@ -170,8 +170,9 @@ class ComplianceRulesTest
 
     /**
      * A control API (CONTROL-API-DESIGN.md §12) without TLS, or accepting
-     * tokens issued for longer than an hour, is refused; a worker's
-     * settings aren't judged as a control API's, and an hour passes.
+     * tokens issued for longer than 90 minutes, is refused; a worker's
+     * settings aren't judged as a control API's, and an hour or 90
+     * minutes passes.
      */
     @Test
     void aControlApiNeedsTlsAndShortTokens()
@@ -192,6 +193,12 @@ class ComplianceRulesTest
         settings.put("sdh.control.tls.enabled", "true");
         settings.put("sdh.control.auth.jwt.max-lifetime", "60m");
         assertThat(refused(settings)).isEmpty();
+        settings.put("sdh.control.auth.jwt.max-lifetime", "90m");
+        assertThat(refused(settings)).isEmpty();
+        settings.put("sdh.control.auth.jwt.max-lifetime", "91m");
+        assertThat(refused(settings)).containsExactly(new Finding(
+                ComplianceCheck.CONTROL_TOKEN_LIFETIME,
+                "sdh.control.auth.jwt.max-lifetime"));
         settings.remove("sdh.control.auth.jwt.max-lifetime");
         assertThat(refused(settings)).isEmpty();
         settings.put("sdh.control.auth.jwt.max-lifetime", "a while");

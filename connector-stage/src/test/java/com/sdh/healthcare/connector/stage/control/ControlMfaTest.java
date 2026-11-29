@@ -32,26 +32,29 @@ class ControlMfaTest
     @Test
     void nothingRequiredPassesAll()
     {
-        assertThat(passes(Map.of(), new ControlSettings.Mfa(null, null)))
+        assertThat(passes(Map.of(), new ControlSettings.Mfa(null, null, null,
+                null)))
                 .isTrue();
         assertThat(passes(Map.of(), new ControlSettings.Mfa(List.of(" "),
-                List.of()))).isTrue();
+                List.of(), null, null))).isTrue();
     }
 
     /**
-     * An accepted {@code amr} method among the token's passes; a password
-     * alone, or no {@code amr}, doesn't.
+     * An accepted {@code amr} method among the token's passes, listed or
+     * alone; a password alone, an object, or no {@code amr}, doesn't.
      */
     @Test
     void amrMethodsAreChecked()
     {
         ControlSettings.Mfa mfa = new ControlSettings.Mfa(null,
-                List.of("mfa", "hwk"));
+                List.of("mfa", "hwk"), null, null);
 
         assertThat(passes(Map.of("amr", List.of("pwd", "mfa")), mfa))
                 .isTrue();
         assertThat(passes(Map.of("amr", List.of("pwd")), mfa)).isFalse();
-        assertThat(passes(Map.of("amr", "mfa"), mfa)).isFalse();
+        assertThat(passes(Map.of("amr", "mfa"), mfa)).isTrue();
+        assertThat(passes(Map.of("amr", Map.of("mfa", true)), mfa))
+                .isFalse();
         assertThat(passes(Map.of(), mfa)).isFalse();
     }
 
@@ -60,12 +63,43 @@ class ControlMfaTest
     void acrValuesAreChecked()
     {
         ControlSettings.Mfa mfa = new ControlSettings.Mfa(List.of("gold"),
-                List.of("mfa"));
+                List.of("mfa"), " ", null);
 
         assertThat(passes(Map.of("acr", "gold"), mfa)).isTrue();
         assertThat(passes(Map.of("acr", "silver"), mfa)).isFalse();
         assertThat(passes(Map.of("acr", "silver", "amr", List.of("mfa")),
                 mfa)).isTrue();
+    }
+
+    /**
+     * Entra ID's authentication contexts, a list in {@code acrs}, pass
+     * when one is accepted; the {@code acr} claim is then not read.
+     */
+    @Test
+    void entraIdContextsAreChecked()
+    {
+        ControlSettings.Mfa mfa = new ControlSettings.Mfa(List.of("c1"),
+                null, "acrs", null);
+
+        assertThat(passes(Map.of("acrs", List.of("c2", "c1")), mfa))
+                .isTrue();
+        assertThat(passes(Map.of("acrs", List.of("c2")), mfa)).isFalse();
+        assertThat(passes(Map.of("acr", "c1"), mfa)).isFalse();
+    }
+
+    /**
+     * An {@code amr} claim of another name, such as one an Okta token
+     * inline hook adds, is read in place of {@code amr}.
+     */
+    @Test
+    void anAmrClaimMayHaveAnotherName()
+    {
+        ControlSettings.Mfa mfa = new ControlSettings.Mfa(null,
+                List.of("mfa"), null, "session_amr");
+
+        assertThat(passes(Map.of("session_amr", List.of("pwd", "mfa")),
+                mfa)).isTrue();
+        assertThat(passes(Map.of("amr", List.of("mfa")), mfa)).isFalse();
     }
 
     /**

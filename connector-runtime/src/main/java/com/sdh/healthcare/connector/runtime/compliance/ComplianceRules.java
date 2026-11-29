@@ -112,8 +112,12 @@ public final class ComplianceRules
     /** How much of the host's swap the container's cgroup (v2) may use. */
     static final String CGROUP_SWAP_MAX = "/sys/fs/cgroup/memory.swap.max";
 
-    /** The longest the profile lets a control API's token be issued for. */
-    static final Duration CONTROL_TOKEN_LIMIT = Duration.ofHours(1);
+    /**
+     * The longest the profile lets a control API's token be issued for:
+     * 90 minutes, the longest of Entra ID's default access tokens, which
+     * are issued for between 60 and 90 (IDENTITY-PROVIDER.md §4.1).
+     */
+    static final Duration CONTROL_TOKEN_LIMIT = Duration.ofMinutes(90);
 
     /** The settings naming who holds the keys; {@code local} if unset. */
     private static final List<String> KEY_PROVIDERS = List.of(
@@ -558,7 +562,7 @@ public final class ComplianceRules
 
     /**
      * The control API's own findings (CONTROL-API-DESIGN.md §12): TLS off,
-     * tokens accepted for longer than an hour, or tokens accepted without
+     * tokens accepted for longer than 90 minutes, or tokens accepted without
      * a multi-factor sign-in. A lifetime that can't be read is a finding,
      * since the API wouldn't start with it either. Authentication isn't a
      * check: the API never starts without it. Client certificates need no

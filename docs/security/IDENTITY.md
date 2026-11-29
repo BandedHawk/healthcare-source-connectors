@@ -96,7 +96,7 @@ The control API is the way people act on a pipeline; deploying it and connecting
 
 - **`jwt` (for people):** an OIDC bearer token from the customer's identity provider, checked for signature
   (against the issuer's JWKS), issuer, audience, expiry and not-before. A token issued for longer than
-  `max-lifetime` is refused, and the profile refuses a `max-lifetime` over an hour (`control-token-lifetime`). The
+  `max-lifetime` is refused, and the profile refuses a `max-lifetime` over 90 minutes (`control-token-lifetime`). The
   caller is the `principal-claim` (`sub` by default); its roles are the `roles-claim` (`groups` by default).
 - **`mtls` (for automation):** a client certificate from `trusted-ca`; the caller is its subject, and its roles
   come from `sdh.control.auth.mtls.roles`, since a certificate carries none. A certificate a CA's revocation list

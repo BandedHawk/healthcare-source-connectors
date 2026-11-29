@@ -1101,9 +1101,10 @@ components:
       description: >-
         From the customer's identity provider: signed (RS*, PS* or ES*),
         from `sdh.control.auth.jwt.issuer-uri`, for
-        `sdh.control.auth.jwt.audience`, with issue and expiry times no
-        more than `max-lifetime` apart (one hour at most under the hipaa
-        profile), naming the caller in the principal claim. Its roles claim
+        `sdh.control.auth.jwt.audience` (in `aud`, or the claim
+        `audience-claim` names), with issue and expiry times no more than
+        `max-lifetime` apart (90 minutes at most under the hipaa profile),
+        naming the caller in the principal claim. Its roles claim
         is mapped to permissions by `sdh.control.permissions`.
     clientCertificate:
       type: mutualTLS

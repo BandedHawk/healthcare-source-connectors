@@ -150,19 +150,19 @@ Register the control API with the identity provider as an API, or resource serve
 | | Set in the identity provider | Setting |
 |---|---|---|
 | Issuer | its issuer URI, exactly as the tokens' `iss` names it | `sdh.control.auth.jwt.issuer-uri` |
-| Audience | an identifier for this API, put in the access token's `aud` | `sdh.control.auth.jwt.audience` |
+| Audience | an identifier for this API, put in the access token's `aud` (for Cognito, its app client's ID in `client_id`) | `sdh.control.auth.jwt.audience`, `.audience-claim` (default `aud`) |
 | Principal | a claim that names each person uniquely and is never reused: `sub`, or an immutable ID (`oid` on Entra ID). Not an e-mail address | `sdh.control.auth.jwt.principal-claim` (default `sub`) |
-| Roles | a claim listing the person's groups or app roles, in the access token | `sdh.control.auth.jwt.roles-claim` (default `groups`) |
-| Lifetime | access tokens of an hour or less | `sdh.control.auth.jwt.max-lifetime` (default and, under the profile, longest `1h`: `control-token-lifetime`) |
+| Roles | a claim listing the person's groups or app roles, in the access token, at the top level or under a path such as `realm_access.roles` | `sdh.control.auth.jwt.roles-claim` (default `groups`) |
+| Lifetime | access tokens of an hour or less, or Entra ID's default 60–90 minutes | `sdh.control.auth.jwt.max-lifetime` (default `1h`; under the profile, longest `90m`: `control-token-lifetime`) |
 | Signing | an asymmetric algorithm: RS256–512, PS256–512 or ES256–512. HMAC-signed and unsigned tokens are refused | — |
-| MFA | required on every sign-in to the clients that get tokens for this audience, and shown in the access token by an `acr` value or `amr` method; a token without one is refused (IDENTITY-PROVIDER.md §4, each provider's way) | `sdh.control.auth.jwt.mfa.acr`, `.amr` (under the profile, one is required: `control-mfa`) |
+| MFA | required on every sign-in to the clients that get tokens for this audience, and shown in the access token by an `acr` value or `amr` method, under those claims' names or others (Entra ID's `acrs`); a token without one is refused (IDENTITY-PROVIDER.md §4, each provider's way) | `sdh.control.auth.jwt.mfa.acr`, `.amr` (under the profile, one is required: `control-mfa`); `.acr-claim`, `.amr-claim` |
 
 - **The roles claim's values are what `sdh.control.permissions` lists** (§5). Some providers put group IDs in it,
   others names. Entra ID puts group object IDs in `groups`, and app role values in `roles`. App roles are easier to
   review, and don't overflow when a person is in many groups.
 - **A token is checked** for its signature against the issuer's keys, its issuer, its audience, expiry and
   not-before (60 s of clock skew), its lifetime, and a principal. A refused call is audited as
-  `control.unauthenticated` with the class of reason.
+  `control.unauthenticated` with the class of its reason (IDENTITY-PROVIDER.md §7), never a claim's value.
 - **The clients** that get tokens for the API are the customer's: a command-line OIDC client on the operators'
   workstations (device code or authorization code with PKCE), and later the console. Allow only those. Don't let a
   long-lived refresh token stand in for the sign-in's MFA: limit refresh tokens to the provider's session.
@@ -226,11 +226,14 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.auth.jwt.issuer-uri` | — | the issuer; required in `jwt` mode. Its discovery document gives the key set |
 | `sdh.control.auth.jwt.jwk-set-uri` | — | the key set's URL, instead of discovering it from the issuer |
 | `sdh.control.auth.jwt.audience` | — | required in `jwt` mode |
+| `sdh.control.auth.jwt.audience-claim` | `aud` | the claim that must name the audience; `client_id` for Cognito tokens without a resource binding |
 | `sdh.control.auth.jwt.principal-claim` | `sub` | §3.1 |
-| `sdh.control.auth.jwt.roles-claim` | `groups` | §3.1 |
-| `sdh.control.auth.jwt.max-lifetime` | `1h` | tokens issued for longer are refused; the profile refuses over `1h` |
+| `sdh.control.auth.jwt.roles-claim` | `groups` | §3.1; a claim's name, or a path with dots (`realm_access.roles`) when no claim has that name |
+| `sdh.control.auth.jwt.max-lifetime` | `1h` | tokens issued for longer are refused; the profile refuses over `90m` |
 | `sdh.control.auth.jwt.mfa.acr` | — | `acr` values that show a multi-factor sign-in; a token with one of them is accepted |
 | `sdh.control.auth.jwt.mfa.amr` | — | `amr` methods that show one; a token whose `amr` has one is accepted. With neither set, any token is; the profile refuses that (`control-mfa`) |
+| `sdh.control.auth.jwt.mfa.acr-claim` | `acr` | the claim holding the `acr` values, one or a list: `acrs` for Entra ID's authentication contexts |
+| `sdh.control.auth.jwt.mfa.amr-claim` | `amr` | the claim holding the `amr` methods, one or a list: another name where a provider's hook adds one |
 | `sdh.control.auth.mtls.trusted-ca` | — | required in `mtls` mode |
 | `sdh.control.auth.mtls.roles` | — | subjects and their roles, §3.2 |
 | `sdh.control.auth.mtls.crl` | — | the revocation lists, PEM or DER, one for each CA in a client's chain; a revoked certificate is refused. This or `ocsp` required by the profile in `mtls` mode (`control-revocation`), §3.2 |

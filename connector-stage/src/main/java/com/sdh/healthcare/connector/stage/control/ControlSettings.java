@@ -108,14 +108,22 @@ public record ControlSettings(@DefaultValue("8443") int port,
      * @param jwkSetUri      where the issuer's keys are, if not found
      *                       from the issuer
      * @param audience       the audience the token must name
+     * @param audienceClaim  the claim that names the audience: {@code aud},
+     *                       or {@code client_id} for an issuer, such as
+     *                       Cognito, whose access tokens name their client
+     *                       there and have no {@code aud}
      * @param principalClaim the claim that names the caller
      * @param rolesClaim     the claim that holds the caller's roles: a
-     *                       list, or names separated by spaces
+     *                       list, or names separated by spaces; a claim
+     *                       of that name, or else a path of names
+     *                       separated by dots, such as
+     *                       {@code realm_access.roles}
      * @param maxLifetime    the longest a token may be issued for
      * @param mfa            how a token shows its caller signed in with more
      *                       than one factor
      */
     public record Jwt(String issuerUri, String jwkSetUri, String audience,
+            @DefaultValue("aud") String audienceClaim,
             @DefaultValue("sub") String principalClaim,
             @DefaultValue("groups") String rolesClaim,
             @DefaultValue("1h") Duration maxLifetime, @DefaultValue Mfa mfa)
@@ -127,15 +135,46 @@ public record ControlSettings(@DefaultValue("8443") int port,
      * {@code acr} value the provider gives such a sign-in, or an
      * {@code amr} method it lists. A token passes with either; with
      * neither configured, nothing is checked, which the {@code hipaa}
-     * profile refuses ({@code control-mfa}).
+     * profile refuses ({@code control-mfa}). Either claim may be a
+     * single value or a list, and either may have another name: Entra
+     * ID's version 2 tokens list the authentication contexts a sign-in
+     * met in {@code acrs}, and an Okta token inline hook adds a claim of
+     * its own (IDENTITY-PROVIDER.md §4.1, §4.2).
      *
-     * @param acr the {@code acr} values accepted, such as a Keycloak
-     *            level's name; null or empty for none
-     * @param amr the {@code amr} methods any one of which is accepted,
-     *            such as {@code mfa}; null or empty for none
+     * @param acr      the {@code acr} values accepted, such as a Keycloak
+     *                 level's name or an Entra ID authentication
+     *                 context's ID; null or empty for none
+     * @param amr      the {@code amr} methods any one of which is
+     *                 accepted, such as {@code mfa}; null or empty for
+     *                 none
+     * @param acrClaim the claim that holds the {@code acr} values:
+     *                 {@code acr} if null or blank
+     * @param amrClaim the claim that holds the {@code amr} methods:
+     *                 {@code amr} if null or blank
      */
-    public record Mfa(List<String> acr, List<String> amr)
+    public record Mfa(List<String> acr, List<String> amr, String acrClaim,
+            String amrClaim)
     {
+
+        /**
+         * The claim that holds the {@code acr} values.
+         *
+         * @return its name
+         */
+        public String acrClaimName()
+        {
+            return blank(acrClaim) ? "acr" : acrClaim.strip();
+        }
+
+        /**
+         * The claim that holds the {@code amr} methods.
+         *
+         * @return its name
+         */
+        public String amrClaimName()
+        {
+            return blank(amrClaim) ? "amr" : amrClaim.strip();
+        }
 
         /**
          * The {@code acr} values accepted, blanks left out.
@@ -243,6 +282,14 @@ public record ControlSettings(@DefaultValue("8443") int port,
             if (blank(auth.jwt().audience()))
             {
                 wrong.add("sdh.control.auth.jwt.audience is required");
+            }
+            if (blank(auth.jwt().audienceClaim())
+                    || blank(auth.jwt().principalClaim())
+                    || blank(auth.jwt().rolesClaim()))
+            {
+                wrong.add("sdh.control.auth.jwt.audience-claim,"
+                        + " .principal-claim and .roles-claim can't be"
+                        + " blank");
             }
             if (!auth.jwt().maxLifetime().isPositive())
             {

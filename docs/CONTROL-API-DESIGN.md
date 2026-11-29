@@ -69,8 +69,8 @@ sdh:
         issuer-uri: https://idp.example.org/realms/health
         audience: sdh-control
         principal-claim: sub  # or preferred_username, email, appid
-        roles-claim: groups   # or roles, scp
-        max-lifetime: 1h      # tokens issued for longer are refused
+        roles-claim: groups   # or roles, scp, realm_access.roles
+        max-lifetime: 1h      # tokens issued for longer are refused; 90m at most under the profile
         mfa: { acr: [mfa] }   # or amr: [mfa]; tokens without it are refused (control-mfa)
       mtls:
         trusted-ca: /run/secrets/control-clients-ca.crt
@@ -376,7 +376,7 @@ what is older than the policy in force. That keeps to the rule that the product 
 - **Compliance profile:** new checks, refused under `hipaa` unless waived:
   - `CONTROL_TLS`: control mode without TLS;
   - `CONTROL_AUTHENTICATION`: no issuer (JWT) or no trusted CA (mTLS);
-  - `CONTROL_TOKEN_LIFETIME`: `max-lifetime` over 1 h;
+  - `CONTROL_TOKEN_LIFETIME`: `max-lifetime` over 90 minutes (1 h until DESIGN.md (gd));
   - `CLI_FOUR_EYES`: the CLI allowed to run four-eyes operations (§3).
 
 ## 13. Chosen here, for the user to review
@@ -488,11 +488,13 @@ depends on neither of the others.
 - **Authentication** (Spring Security, stateless): only an authenticated `GET` under `/api/v1/` is let through on
   the API's port.
   - **JWT:** signed with an RSA or EC algorithm by the issuer's keys (fetched on the first request), from the
-    issuer, for the audience, in date, with issue and expiry times no more than `max-lifetime` apart, and a
-    principal claim of at most 256 characters with no control characters. Roles come from the roles claim, a list
-    or names separated by spaces.
+    issuer, for the audience (in `aud`, or the `audience-claim`), in date, with issue and expiry times no more
+    than `max-lifetime` apart, and a principal claim of at most 256 characters with no control characters. Roles
+    come from the roles claim, a list or names separated by spaces, found by its name or a path with dots.
   - **A refusal** is answered `401` with a problem body that names no detail, and audited as
-    `sdh.audit.control.unauthenticated`, with `sdh.auth`, `sdh.decision` and the failure's class as `sdh.reason`.
+    `sdh.audit.control.unauthenticated`, with `sdh.auth`, `sdh.decision` and the class of its reason as
+    `sdh.reason` (`issuer`, `audience`, `expired`, `lifetime`, `mfa`, `principal`, `signature`, `no-credential`,
+    `keys-unavailable`, `not-listed`, `other`; DESIGN.md (gd)).
 - **Authorization and audit** (`ControlService`): a request is bound into the operation's request through the
   command's own `bind`, from the path variables and query parameters its route names. A parameter the route doesn't
   name is refused, so a reading path can't be given an option that acts. Then:

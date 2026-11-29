@@ -256,7 +256,7 @@ class ControlServerTest
      * A request with no token, a token for another audience, an expired
      * one, one issued for longer than an hour, or one signed by another
      * key is refused as unauthenticated, names no detail, and is audited
-     * by the failure's class with the request ID the answer carries.
+     * by its reason's class with the request ID the answer carries.
      *
      * @throws Exception if the test fails to run
      */
@@ -296,8 +296,11 @@ class ControlServerTest
                 .containsEntry("sdh.auth", "jwt")
                 .containsEntry("sdh.decision", "unauthenticated")
                 .containsEntry("sdh.result", "refused")
-                .containsEntry("sdh.request_id", first)
-                .containsKey("sdh.reason");
+                .containsEntry("sdh.request_id", first);
+        assertThat(audit.all("control.unauthenticated"))
+                .extracting(event -> event.get("sdh.reason"))
+                .containsExactly("no-credential", "expired", "audience",
+                        "lifetime", "signature");
     }
 
     /**

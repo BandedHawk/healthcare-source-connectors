@@ -397,7 +397,7 @@ needed. Actions add `action_reason` and, where needed, `ticket`.
 | `control.operations` | I or W | `permission`, `decision`, `result` | operations were listed, or one looked up |
 | `control.operation_approve`, `control.operation_reject`, `control.operation_cancel` | I or W | `operation_id`, `decision`, `result` | a second person approved or rejected an operation, or its requester cancelled it. The requester can't approve their own |
 | `control.operation_result` | I or W | `permission` (`phi.break-glass`), `operation_id`, `decision`, `result`, `bytes` | a break-glass result was fetched, once. **Review:** each must match its approved operation and ticket |
-| `control.unauthenticated` | W | `auth`, `request_id`, `decision` (`unauthenticated`), `result`, `reason` | a call whose caller couldn't be authenticated. **Review:** repeated ones |
+| `control.unauthenticated` | W | `auth`, `request_id`, `decision` (`unauthenticated`), `result`, `reason` (its class: `no-credential`, `signature`, `keys-unavailable`, `issuer`, `audience`, `expired`, `lifetime`, `mfa`, `principal`, `not-listed`, `other`; [IDENTITY-PROVIDER.md](IDENTITY-PROVIDER.md) §7) | a call whose caller couldn't be authenticated. **Review:** repeated ones |
 
 ## 7. Not audit events: the journal's own health
 

@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.catalina.connector.Connector;
@@ -67,9 +68,10 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtClaimNames;
-import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtValidationException;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
@@ -507,7 +509,9 @@ public class ControlConfiguration
     }
 
     /**
-     * The checks a token must pass.
+     * The checks a token must pass, each failing with its reason's class
+     * ({@link Refusal}), the first failed of them named in the audit.
+     * Spring's own checks run last as well, for any they add.
      *
      * @param jwt the token settings
      * @return the validator
@@ -517,15 +521,61 @@ public class ControlConfiguration
         String audience = jwt.audience();
         Duration longest = jwt.maxLifetime();
         return new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer(jwt.issuerUri()),
-                new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
-                        named -> named != null && named.contains(audience)),
-                token -> lifetime(token, longest),
-                token -> mfa(token, jwt.mfa()),
-                token -> principal(token.getClaimAsString(
-                        jwt.principalClaim())) != null
+                classed(Refusal.ISSUER,
+                        new JwtIssuerValidator(jwt.issuerUri())),
+                classed(Refusal.AUDIENCE, token -> audience(token,
+                        jwt.audienceClaim(), audience)),
+                classed(Refusal.EXPIRED, new JwtTimestampValidator()),
+                classed(Refusal.LIFETIME, token -> lifetime(token, longest)),
+                classed(Refusal.MFA, token -> mfa(token, jwt.mfa())),
+                classed(Refusal.PRINCIPAL, token -> principal(
+                        token.getClaimAsString(jwt.principalClaim())) != null
                         ? OAuth2TokenValidatorResult.success()
-                        : failure("The token names no caller"));
+                        : failure("The token names no caller")),
+                classed(Refusal.OTHER, JwtValidators.createDefaultWithIssuer(
+                        jwt.issuerUri())));
+    }
+
+    /**
+     * A check whose failures carry a reason's class.
+     *
+     * @param reason the class
+     * @param check  the check
+     * @return the check, its failures classed
+     */
+    private static OAuth2TokenValidator<Jwt> classed(String reason,
+            OAuth2TokenValidator<Jwt> check)
+    {
+        return token ->
+        {
+            OAuth2TokenValidatorResult result = check.validate(token);
+            if (!result.hasErrors())
+            {
+                return result;
+            }
+            return OAuth2TokenValidatorResult.failure(result.getErrors()
+                    .stream().map(error -> (OAuth2Error) new Refusal(reason,
+                            error.getDescription()))
+                    .toList());
+        };
+    }
+
+    /**
+     * Checks that a token names the audience: in {@code aud}, a list or a
+     * single name, or in the claim an issuer uses instead, such as
+     * Cognito's {@code client_id}.
+     *
+     * @param token    the token
+     * @param claim    the claim that names the audience
+     * @param audience the audience it must name
+     * @return the result
+     */
+    static OAuth2TokenValidatorResult audience(Jwt token, String claim,
+            String audience)
+    {
+        return values(token.getClaims().get(claim)).contains(audience)
+                ? OAuth2TokenValidatorResult.success()
+                : failure("The token is for another audience");
     }
 
     /**
@@ -552,7 +602,8 @@ public class ControlConfiguration
     /**
      * Checks that a token shows a multi-factor sign-in, if that is
      * required: an accepted {@code acr} value, or an accepted {@code amr}
-     * method among those it lists.
+     * method, among those it gives, each claim a single value or a list,
+     * under the name the settings give it.
      *
      * @param token the token
      * @param mfa   what is accepted
@@ -564,18 +615,35 @@ public class ControlConfiguration
         {
             return OAuth2TokenValidatorResult.success();
         }
-        Object acr = token.getClaims().get("acr");
-        if (acr instanceof String value && mfa.acrValues().contains(value))
-        {
-            return OAuth2TokenValidatorResult.success();
-        }
-        Object amr = token.getClaims().get("amr");
-        if (amr instanceof Collection<?> methods && methods.stream()
-                .anyMatch(method -> mfa.amrMethods().contains(method)))
+        List<String> acr = values(token.getClaims().get(mfa.acrClaimName()));
+        List<String> amr = values(token.getClaims().get(mfa.amrClaimName()));
+        if (acr.stream().anyMatch(mfa.acrValues()::contains)
+                || amr.stream().anyMatch(mfa.amrMethods()::contains))
         {
             return OAuth2TokenValidatorResult.success();
         }
         return failure("The token shows no multi-factor sign-in");
+    }
+
+    /**
+     * A claim's values: a single text, or a list's texts. Anything else,
+     * an object or a number, has none, so it never matches.
+     *
+     * @param claim the claim; null if the token hasn't it
+     * @return its values
+     */
+    private static List<String> values(Object claim)
+    {
+        if (claim instanceof String single)
+        {
+            return List.of(single);
+        }
+        if (claim instanceof Collection<?> listed)
+        {
+            return listed.stream().filter(String.class::isInstance)
+                    .map(String.class::cast).toList();
+        }
+        return List.of();
     }
 
     /**
@@ -621,8 +689,36 @@ public class ControlConfiguration
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setPrincipalClaimName(jwt.principalClaim());
         converter.setJwtGrantedAuthoritiesConverter(token ->
-                roles(token.getClaim(jwt.rolesClaim())));
+                roles(claim(token.getClaims(), jwt.rolesClaim())));
         return converter;
+    }
+
+    /**
+     * A claim by its name, or else by a path of names separated by dots,
+     * each but the last naming an object: {@code realm_access.roles}. A
+     * name with dots of its own, such as a URL a provider uses for a
+     * custom claim, is found as it is first.
+     *
+     * @param claims the token's claims
+     * @param path   the claim's name or path
+     * @return the claim; null if there is none
+     */
+    static Object claim(Map<String, Object> claims, String path)
+    {
+        if (claims.containsKey(path))
+        {
+            return claims.get(path);
+        }
+        Object at = claims;
+        for (String name : path.split("\\.", -1))
+        {
+            if (!(at instanceof Map<?, ?> object))
+            {
+                return null;
+            }
+            at = object.get(name);
+        }
+        return at;
     }
 
     /**
@@ -742,7 +838,8 @@ public class ControlConfiguration
 
     /**
      * Refuses, and audits, a request without a valid credential. The
-     * event names why by the failure's class alone.
+     * event names why by the reason's class alone ({@link Refusal}),
+     * never a claim's value.
      *
      * @param settings the control API's settings
      * @param failure  why it was refused
@@ -760,7 +857,7 @@ public class ControlConfiguration
                         .toLowerCase(Locale.ROOT))
                 .with(Attr.REQUEST_ID, requestId)
                 .with(Attr.DECISION, "unauthenticated")
-                .with(Attr.REASON, failure.getClass().getSimpleName())
+                .with(Attr.REASON, Refusal.of(failure))
                 .with(Attr.RESULT, "refused"));
         if (settings.auth().mode() == ControlSettings.Mode.JWT)
         {
@@ -768,6 +865,105 @@ public class ControlConfiguration
         }
         ControlService.send(response, ControlService.problem(401,
                 "unauthenticated", null, requestId), requestId);
+    }
+
+    /**
+     * A token check's failure with its reason's class, which the audit of
+     * a refusal names (IDENTITY-PROVIDER.md §7). A class names what was
+     * wrong, never a value: {@code issuer}, {@code audience},
+     * {@code expired} (past its expiry or before its start),
+     * {@code lifetime} (issued for too long, or with no issue or expiry
+     * time), {@code mfa}, {@code principal} (no usable caller's name),
+     * {@code other}; and for a refusal no check made, {@code no-credential},
+     * {@code signature} (unreadable, or not signed by the issuer's keys),
+     * {@code keys-unavailable} (the issuer's keys couldn't be fetched),
+     * {@code not-listed} (a client certificate's subject has no roles).
+     */
+    static final class Refusal extends OAuth2Error
+    {
+
+        /** For serialization, as {@link OAuth2Error} is serializable. */
+        private static final long serialVersionUID = 1L;
+
+        /** A token from another issuer. */
+        static final String ISSUER = "issuer";
+
+        /** A token for another audience. */
+        static final String AUDIENCE = "audience";
+
+        /** A token past its expiry or before its start. */
+        static final String EXPIRED = "expired";
+
+        /** A token issued for too long, or with no issue or expiry time. */
+        static final String LIFETIME = "lifetime";
+
+        /** A token that shows no multi-factor sign-in. */
+        static final String MFA = "mfa";
+
+        /** A token that names no caller the audit can record. */
+        static final String PRINCIPAL = "principal";
+
+        /** A token refused by another of Spring's checks. */
+        static final String OTHER = "other";
+
+        /** The reason's class. */
+        private final String reason;
+
+        /**
+         * Creates a failure.
+         *
+         * @param reason      the reason's class
+         * @param description what failed, naming no claim's value
+         */
+        Refusal(String reason, String description)
+        {
+            super("invalid_token", description, null);
+            this.reason = reason;
+        }
+
+        /**
+         * The reason's class.
+         *
+         * @return it
+         */
+        String reason()
+        {
+            return reason;
+        }
+
+        /**
+         * The class of a refusal's reason: the first failed check's, if a
+         * token's check failed, else what the failure's type says.
+         *
+         * @param failure why a request was refused
+         * @return the class
+         */
+        static String of(AuthenticationException failure)
+        {
+            for (Throwable cause = failure; cause != null;
+                    cause = cause.getCause())
+            {
+                if (cause instanceof JwtValidationException invalid)
+                {
+                    return invalid.getErrors().stream()
+                            .filter(Refusal.class::isInstance)
+                            .map(error -> ((Refusal) error).reason())
+                            .findFirst().orElse(OTHER);
+                }
+            }
+            String type = failure.getClass().getSimpleName();
+            return switch (type)
+            {
+                case "InvalidBearerTokenException" -> "signature";
+                case "AuthenticationServiceException" -> "keys-unavailable";
+                case "UsernameNotFoundException" -> "not-listed";
+                case "InsufficientAuthenticationException",
+                        "AuthenticationCredentialsNotFoundException",
+                        "PreAuthenticatedCredentialsNotFoundException" ->
+                        "no-credential";
+                default -> OTHER;
+            };
+        }
     }
 
     /** Sets up Tomcat for the control API. */

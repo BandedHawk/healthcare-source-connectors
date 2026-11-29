@@ -91,18 +91,20 @@ Whatever the provider, the result must be an access token that:
 | Claim | Must be | Pipeline setting |
 |---|---|---|
 | `iss` | exactly the issuer URI, including or omitting a trailing `/` exactly as the provider does | `sdh.control.auth.jwt.issuer-uri` |
-| `aud` | the audience, alone or in a list | `sdh.control.auth.jwt.audience` |
-| `iat`, `exp` | present, and no more than an hour apart; the API refuses a token issued for longer, whatever its time left | `sdh.control.auth.jwt.max-lifetime` (`1h`, the longest the profile allows) |
+| `aud` | the audience, alone or in a list; for Cognito, `client_id` instead (§4.4) | `sdh.control.auth.jwt.audience`, and `.audience-claim` (`aud`, or `client_id`) |
+| `iat`, `exp` | present, and no more than `max-lifetime` apart; the API refuses a token issued for longer, whatever its time left | `sdh.control.auth.jwt.max-lifetime` (`1h` by default; the profile allows up to `90m`, for Entra ID's default, §4.1) |
 | the principal claim | present, unique, immutable | `sdh.control.auth.jwt.principal-claim` |
-| the roles claim | a **top-level** claim, a JSON list of strings (or one space-separated string), holding the values the mapping lists | `sdh.control.auth.jwt.roles-claim` |
+| the roles claim | a JSON list of strings (or one space-separated string), holding the values the mapping lists: a top-level claim, or a path into an object such as Keycloak's `realm_access.roles` | `sdh.control.auth.jwt.roles-claim` |
 | `alg` | RS256–512, PS256–512 or ES256–512 | — |
 
-The roles claim is read at the top level only: a nested claim such as Keycloak's `realm_access.roles` can't be
-named. Map groups or roles into a top-level claim instead.
+The roles claim is found by its name first, so a custom claim named by a URL (`https://example.com/roles`) works
+as it is; only when no claim has that name is it read as a path, a dot between each object's name and the next.
 
 And the provider must, for every sign-in to the operators' client:
 - **require MFA**, through its own policy, **and say so in the access token**: an `acr` value, or an `amr` method,
-  that only a multi-factor sign-in gets. Name it in `sdh.control.auth.jwt.mfa.acr` or `.amr`; a token without it
+  that only a multi-factor sign-in gets. Name it in `sdh.control.auth.jwt.mfa.acr` or `.amr`. Either claim may be a
+  single value or a list, and either may be read under another name (`mfa.acr-claim`, `mfa.amr-claim`), for
+  providers that use one (Entra ID's `acrs`, an Okta hook's claim). A token without it
   is refused, and under the `hipaa` profile a control API that names neither doesn't start (`control-mfa`). Where
   the provider's access tokens can't carry it, waive `control-mfa` with a reason naming the provider's policy that
   enforces MFA, and keep that policy with the security official's record. Each provider's way is below;
@@ -124,24 +126,31 @@ And the provider must, for every sign-in to the operators' client:
    and groups*, assign each role to its group; turn on *Assignment required*. App roles arrive in the `roles`
    claim. Group claims arrive as object IDs, and are left out of the token past a limit of groups (the *overage*),
    which the API can't follow; app roles have neither problem.
-4. **The lifetime.** Entra ID gives an access token a random lifetime of 60 to 90 minutes by default, so most of
-   its tokens would be refused. Create a token lifetime policy with `AccessTokenLifetime` of `01:00:00` (Microsoft
-   Graph, `tokenLifetimePolicy`) and assign it to the API's service principal. Microsoft documents that tenants
-   using Conditional Access *sign-in frequency* can't override the default variation, and that the policy isn't
-   honoured for clients that negotiate continuous access evaluation; check a real token (§6) either way.
+4. **The lifetime.** Entra ID gives an access token a random lifetime of 60 to 90 minutes by default, so with the
+   API's default `max-lifetime` of an hour most of its tokens would be refused. Set `max-lifetime: 90m`, which the
+   `hipaa` profile allows without a waiver for this reason. Or, to keep an hour, create a token lifetime policy
+   with `AccessTokenLifetime` of `01:00:00` (Microsoft Graph, `tokenLifetimePolicy`) and assign it to the API's
+   service principal; Microsoft documents that tenants using Conditional Access *sign-in frequency* can't override
+   the default variation that way. Neither covers clients that negotiate continuous access evaluation, whose
+   tokens live for up to 28 hours and are refused; check a real token (§6) either way.
 5. **The operators' client.** A second registration, `sdh-control-cli`, a public client: under *Authentication*,
    *Allow public client flows* (for the device code flow), or a mobile and desktop redirect URI
    `http://localhost` for code with PKCE. Under *API permissions*, add `sdh-control-api`'s `control.access`, and
    grant admin consent.
 6. **MFA.** A Conditional Access policy for the operators' groups, with `sdh-control-api` as the target resource,
    granting access only with MFA (phishing-resistant strength where you can). **The claim:** Microsoft's answers
-   say `amr` is in version 1 tokens only, not version 2. Either ask for version 1 tokens (step 2's other choice)
-   and set `mfa: { amr: [mfa] }`, or keep version 2 and waive `control-mfa`, naming the Conditional Access policy.
-   Check a real token (§6) for `amr` before relying on it.
+   say `amr` is in version 1 tokens only, not version 2. With version 2 tokens, use an *authentication context*:
+   create one (for example `c1`, "control API: MFA") under Conditional Access → Authentication contexts, make the
+   policy above target it as well as the app, and have the operators' client ask for it in its token request
+   (`claims={"access_token":{"acrs":{"essential":true,"value":"c1"}}}`). The access token then lists the contexts
+   the sign-in met in `acrs`: set `mfa: { acr: [c1], acr-claim: acrs }`. Or ask for version 1 tokens (step 2's
+   other choice) and set `mfa: { amr: [mfa] }`; or waive `control-mfa`, naming the Conditional Access policy.
+   Authentication contexts need Entra ID P1. Check a real token (§6) for `acrs` or `amr` before relying on it.
 
 Settings: `issuer-uri: https://login.microsoftonline.com/<tenant-id>/v2.0`, `audience: <api-client-id>`,
-`principal-claim: oid`, `roles-claim: roles`. `oid` is the person's object ID in the tenant: unique and never
-reused. The scope a client asks for is `api://sdh-control/control.access`.
+`principal-claim: oid`, `roles-claim: roles`, `max-lifetime: 90m`, `mfa: { acr: [c1], acr-claim: acrs }`. `oid`
+is the person's object ID in the tenant: unique and never reused. The scope a client asks for is
+`api://sdh-control/control.access`.
 
 ### 4.2 Okta
 
@@ -157,9 +166,10 @@ reused. The scope a client asks for is `api://sdh-control/control.access`.
 5. **The operators' client.** Applications → Create App Integration → OIDC → *Native application*, with the device
    authorization grant or authorization code with PKCE, assigned to the operators' groups.
 6. **MFA.** An authentication policy on that application requiring two factors (phishing-resistant where you
-   can). **The claim:** Okta puts `amr` in the ID token, not a custom authorization server's access token; a token
-   inline hook can copy it into the access token, after which `mfa: { amr: [mfa] }` works. Without the hook, waive
-   `control-mfa`, naming the authentication policy.
+   can). **The claim:** Okta puts `amr` in the ID token, not a custom authorization server's access token. A token
+   inline hook can add the session's factors to the access token under a claim of its own, such as
+   `session_amr`; then set `mfa: { amr: [mfa], amr-claim: session_amr }` (or `amr` alone if the hook names it
+   so). Without the hook, waive `control-mfa`, naming the authentication policy.
 
 Settings: `issuer-uri: https://<org>.okta.com/oauth2/<server-id>`, `audience: sdh-control`, `principal-claim: uid`,
 `roles-claim: groups`. **Not `sub`:** in an Okta access token `sub` is by default the person's login, often an
@@ -184,22 +194,29 @@ e-mail address; `uid` is their Okta user ID, which isn't reused.
    access token's `acr` is then that name after a two-factor sign-in.
 
 Settings: `issuer-uri: https://<keycloak-host>/realms/<realm>`, `audience: sdh-control`, `principal-claim: sub`
-(the user's ID, a UUID), `roles-claim: groups`, `mfa: { acr: [mfa] }`.
+(the user's ID, a UUID), `roles-claim: groups`, `mfa: { acr: [mfa] }`. With realm roles instead of groups, no
+mapper is needed: `roles-claim: realm_access.roles`.
 
 ### 4.4 Amazon Cognito
 
 A Cognito user pool's access token carries `client_id` and **no `aud`**, unless it is requested with a resource
-binding (the `resource` parameter, for a resource server you define). The control API checks `aud`, so only
-resource-bound tokens work: define a resource server with the identifier `sdh-control` and have the operators'
-client ask for `resource=sdh-control`. Groups arrive in `cognito:groups`. This path is the least certain of the
-four: check that your client tool can send the parameter.
+binding (the `resource` parameter, for a resource server you define). Either:
+- **check `client_id`:** set `audience-claim: client_id` and `audience` to the operators' app client's ID. Cognito's
+  ID tokens name the client in `aud`, not `client_id`, so they are still refused. Any API that accepts that
+  client's tokens accepts the same tokens, so give the operators' client to the control API alone; or
+- **bind the resource:** define a resource server with the identifier `sdh-control`, have the operators' client
+  ask for `resource=sdh-control`, and keep `audience-claim: aud`. Check that your client tool can send the
+  parameter.
+
+Groups arrive in `cognito:groups`.
 
 Cognito lists the factors a user completed in the access token's `amr` (such as `pwd`, `otp`, `mfa`), and a user
 federated from another provider gets `fed` instead: require MFA in the user pool, and for federated users at
 their own provider, whose tokens then can't show it (waive `control-mfa` for such a pool, naming the policy).
 
-Settings: `issuer-uri: https://cognito-idp.<region>.amazonaws.com/<user-pool-id>`, `audience: sdh-control`,
-`principal-claim: sub`, `roles-claim: cognito:groups`, `mfa: { amr: [mfa] }`.
+Settings: `issuer-uri: https://cognito-idp.<region>.amazonaws.com/<user-pool-id>`, `audience: <app-client-id>`,
+`audience-claim: client_id` (or `audience: sdh-control` with a resource binding), `principal-claim: sub`,
+`roles-claim: cognito:groups`, `mfa: { amr: [mfa] }`.
 
 ### 4.5 Other providers
 
@@ -222,8 +239,10 @@ federate it through one that issues them. Where the pods can't reach the discove
          jwt:
            issuer-uri: https://<issuer>          # exactly the tokens' iss
            audience: sdh-control                 # exactly what the tokens' aud holds
+           audience-claim: aud                   # §4.4: client_id for Cognito without a resource binding
            principal-claim: oid                  # §4: oid, uid or sub
-           roles-claim: roles                    # §4: roles, groups or cognito:groups
+           roles-claim: roles                    # §4: roles, groups, cognito:groups or realm_access.roles
+           max-lifetime: 1h                      # §4.1: 90m for Entra ID's default lifetimes
            mfa: { amr: [mfa] }                   # §4: what shows an MFA sign-in, acr or amr
        permissions:                              # the approved mapping; nothing is granted unless listed
          "[pipeline.view]": [sdh-viewers, sdh-operators]
@@ -276,8 +295,9 @@ jq -R 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | . + ("=" * ((4 - length %
   | {iss, aud, lifetime: (.exp - .iat), oid, uid, sub, roles, groups}' <<<"$token"
 ```
 
-Check `iss` and `aud` against the settings character for character, `lifetime` at 3600 or less, the principal
-claim present, and the roles claim holding the values the mapping lists.
+Check `iss` and `aud` (or `client_id`) against the settings character for character, `lifetime` at or under
+`max-lifetime` (3600 for an hour, 5400 for `90m`), the principal claim present, and the roles claim holding the
+values the mapping lists.
 
 ### 6.3 Call it
 
@@ -293,19 +313,33 @@ with `decision=denied`). Record the results with the change.
 
 ## 7. When it doesn't work
 
-The API's `401` says only `unauthenticated`, and its audit event names the failure's class, never a claim's value,
-so read the token (§6.2) first.
+The API's `401` says only `unauthenticated`. Its audit event, `control.unauthenticated`, names the class of the
+reason in `sdh.reason`, never a claim's value; read it, and the token (§6.2):
+
+| `sdh.reason` | What was wrong |
+|---|---|
+| `no-credential` | no bearer token, or no client certificate |
+| `signature` | the token couldn't be read, or wasn't signed by the issuer's keys (another key, HS256) |
+| `keys-unavailable` | the issuer's key set couldn't be fetched |
+| `issuer` | `iss` isn't `issuer-uri` |
+| `audience` | the audience claim doesn't name `audience` |
+| `expired` | past `exp`, or before `nbf` (a minute's clock skew is allowed) |
+| `lifetime` | issued for longer than `max-lifetime`, or with no `iat` or `exp` |
+| `mfa` | no accepted `acr` value or `amr` method |
+| `principal` | no principal claim, or one too long or with control characters |
+| `not-listed` | a client certificate whose subject has no roles |
+| `other` | another of Spring Security's checks (such as the token's `typ`) |
 
 | What you see | Likely cause | Fix |
 |---|---|---|
 | `401` on every call; the token looks right | `iss` differs from `issuer-uri`, often by a trailing `/` or a version path (Entra ID `v2.0`) | copy `iss` from a real token |
 | `401`; `aud` holds something else | Entra ID: version 2 tokens carry the client ID; Keycloak: no audience mapper; Cognito: no resource binding | §4.1 step 2, §4.3 step 2, §4.4 |
-| `401` for some tokens, not others | the lifetime is over an hour: Entra ID's default 60–90 minutes | §4.1 step 4 |
+| `401` for some tokens, not others (`lifetime`) | the lifetime is over `max-lifetime`: Entra ID's default 60–90 minutes | §4.1 step 4 |
 | `401` with an HS256 token | an HMAC-signed token | sign with the provider's asymmetric key |
 | `401` until a pod restarts | the pods couldn't reach the issuer's key set, or the provider rotated keys and they can't fetch the new ones | §5 step 2 |
-| `403 permission-required` for someone who should have it | the roles claim is missing, nested, a full group path (`/sdh-operators`), group IDs where the mapping has names, or past Entra ID's group overage | §4; compare §6.2's output with `GET /settings` |
+| `403 permission-required` for someone who should have it | the roles claim is missing, nested under a path `roles-claim` doesn't give, a full group path (`/sdh-operators`), group IDs where the mapping has names, or past Entra ID's group overage | §4; compare §6.2's output with `GET /settings` |
 | `403` only on one stage | that stage's mapping differs | the same ConfigMap on all four (§5) |
-| A person removed from a group still gets in | their current token is still valid | at most an hour (`max-lifetime`); to stop them now, disable the account and remove their sealing keys (IDENTITY.md §8) |
+| A person removed from a group still gets in | their current token is still valid | at most `max-lifetime`; to stop them now, disable the account and remove their sealing keys (IDENTITY.md §8) |
 | The audit names the wrong person, or changes their name | the principal claim is an e-mail or login, or was changed | §3 step 3; re-register their sealing keys under the new name |
 
 ## 8. Findings
@@ -313,31 +347,32 @@ so read the token (§6.2) first.
 - **No real identity provider has been connected.** The harness uses its own test issuer; §4's steps are from the
   providers' documentation, untested here.
 - **MFA in the access token depends on the provider** (since 2026-11-28, `control-mfa`). Keycloak (`acr`) and
-  Cognito (`amr`) put it there; by Microsoft's and Okta's own forums, Entra ID's version 2 tokens and Okta's
-  custom authorization servers don't, without the steps in §4.1 and §4.2. A check of Entra ID's authentication
-  context (`acrs`, a list) would let version 2 tokens pass; recorded in KNOWN-GAPS.md §5.
-- **Entra ID's default token lifetime is over the API's limit.** Without a token lifetime policy, most Entra ID
-  tokens are refused, and tenants using sign-in frequency can't set one. A `max-lifetime` above an hour would need
-  a waiver of `control-token-lifetime`; a better fix is to check the time left (`exp`) instead of `exp − iat`, or
-  to allow for the provider's variation. Recorded in KNOWN-GAPS.md §5.
-- **The roles claim can't be nested,** so providers that put roles under an object (Keycloak's `realm_access`) need
-  a mapper. A claim path setting would remove the step.
-- **Cognito needs resource-bound tokens** for an `aud`; accepting `client_id` as the audience for Cognito would be
-  an alternative.
-- **A refusal doesn't say why,** even to an administrator: the audit names only the failure's class. A reason class
-  (issuer, audience, lifetime, signature, no principal), still naming no claim's value, would shorten §7.
+  Cognito (`amr`) put it there. By Microsoft's and Okta's own forums, Entra ID's version 2 tokens and Okta's
+  custom authorization servers don't carry `amr`; since 2026-11-29 (DESIGN.md (gd)) the API reads Entra ID's
+  authentication contexts (`acrs`) and a hook's claim of another name (§4.1 step 6, §4.2 step 6), untried
+  against either provider.
+- **Entra ID's default token lifetime** (60–90 minutes) is allowed by a `max-lifetime` of `90m`, which the
+  profile accepts without a waiver since 2026-11-29 (DESIGN.md (gd)). The limit stays on the token's issued
+  lifetime (`exp − iat`), not its time left: checking the time left would refuse a 90-minute token for its
+  first half hour and accept it after. Tokens of continuous access evaluation, up to 28 hours, are still refused.
+- **The roles claim may be a path** (`realm_access.roles`) and **Cognito's `client_id` may be the audience**,
+  both since 2026-11-29 (DESIGN.md (gd)), untried against Keycloak and Cognito.
+- **A refusal names the class of its reason** in the audit (§7) since 2026-11-29, still naming no claim's value;
+  the caller's `401` still says only `unauthenticated`.
 
 ## Sources
 
 | Statement | Source |
 |---|---|
-| The token checks, the lifetime as `exp − iat`, the signing algorithms, key set discovery | `connector-stage` `control/ControlConfiguration` (`jwtDecoder`, `validator`, `lifetime`, `SIGNATURES`) |
-| The roles claim: a top-level list or space-separated string | `ControlConfiguration.roles`; `ControlSettings.Jwt` |
-| The refusal's audit event | `ControlConfiguration.unauthenticated`; AUDIT-EVENTS.md §6.3 |
+| The token checks, the lifetime as `exp − iat`, the audience claim, the signing algorithms, key set discovery | `connector-stage` `control/ControlConfiguration` (`jwtDecoder`, `validator`, `audience`, `lifetime`, `SIGNATURES`) |
+| The roles claim: a list or space-separated string, by name or path | `ControlConfiguration.roles`, `.claim`; `ControlSettings.Jwt` |
+| The refusal's audit event and its reason classes | `ControlConfiguration.unauthenticated`, `.Refusal`; AUDIT-EVENTS.md §6.3 |
+| The profile's 90-minute limit | `connector-runtime` `compliance/ComplianceRules.CONTROL_TOKEN_LIMIT` |
 | Control Deployments, Services, ports, paths | each kit's README, "Control API"; CONTROL-API-DEPLOYMENT.md §1, §2 |
 | The harness's issuer | `control-harness` `TestIssuer` |
 | Entra ID: 60–90 minute default, token lifetime policies and their limits | [Microsoft: access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens); [Microsoft: configurable token lifetimes](https://learn.microsoft.com/en-us/entra/identity-platform/configurable-token-lifetimes) |
 | Okta: custom authorization servers, `uid` and `sub`, the groups claim | [Okta: authorization servers](https://developer.okta.com/docs/concepts/auth-servers/); [Okta: claims and scopes](https://developer.okta.com/docs/concepts/oauth-claims/); [Okta: groups claim on a custom authorization server](https://developer.okta.com/docs/guides/customize-tokens-groups-claim/add-groups-claim-custom-as/) |
 | MFA claims: Entra ID's `amr` in version 1 tokens only; Okta's `amr` in ID tokens, an inline hook for access tokens; Cognito's `amr` and `fed` | [Microsoft Q&A: amr in v2.0 tokens](https://learn.microsoft.com/en-us/answers/questions/953276/is-there-an-option-to-add-an-optional-oidc-claim-a); [Microsoft: access token claims](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference); [Okta forum: amr in an access token](https://devforum.okta.com/t/how-to-add-session-amr-to-access-token-custom-claim/21972); [AWS: Cognito step-up authentication](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-step-up-authentication.html) |
+| Entra ID: authentication contexts, the `acrs` claim and the claims request | [Microsoft: developer guide to Conditional Access authentication context](https://learn.microsoft.com/entra/identity-platform/developer-guide-conditional-access-authentication-context); [Microsoft: claims challenges and claims requests](https://learn.microsoft.com/entra/identity-platform/claims-challenge); [Microsoft Graph: authenticationContextClassReference](https://learn.microsoft.com/graph/api/resources/authenticationcontextclassreference) |
 | Keycloak: `acr` from a level of authentication | [Keycloak forum: checking the ACR level](https://forum.keycloak.org/t/how-to-check-acr-level-to-decide-when-step-up-authentication-is-needed/23346) |
 | Cognito: `client_id` and no `aud` unless resource-bound | [AWS: the access token](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html); [AWS: verifying JWTs](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html) |
