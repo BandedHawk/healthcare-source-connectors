@@ -1,8 +1,8 @@
 # The WSTL set kit: making, checking and handing over a mapping
 
-Status: **Design, for review, 2026-11-29.** Nothing in it is built. What §1 says was decided with the user on
-2026-11-29; the rest is proposed. It closes the transform stage README's "no kit for writing, packaging and testing
-one is provided yet" (its "Your own sets"), and adds to STAGES.md §17.10.2, the WSTL set at run time.
+Status: **Design, for review, 2026-11-29.** Only the set sandbox (§3) is built. What §1 says was decided with the
+user on 2026-11-29; the rest is proposed. It closes the transform stage README's "no kit for writing, packaging and
+testing one is provided yet" (its "Your own sets"), and adds to STAGES.md §17.10.2, the WSTL set at run time.
 
 ## 1. What is decided
 
@@ -29,7 +29,7 @@ one is provided yet" (its "Your own sets"), and adds to STAGES.md §17.10.2, the
 
 | Piece | Where it is built | What it is |
 |---|---|---|
-| The set sandbox | transform stage, and the Whistle runtime's file loader | a set reads only its own files and loads only the plugins allowed (§3); the first thing built, before any set is written in the field |
+| The set sandbox | transform stage | a set reads only its own files and loads only the plugins allowed (§3); built 2026-11-29 |
 | `wstl-set` | transform stage (its image and distribution) | the tool: `new`, `add-case`, `check`, `accept`, `sign`, `bundle`, `verify` (§4) |
 | Helper library and templates | mapping, as an artifact the transform stage bundles | dates, identifiers, references, code-table lookup, failures that quote no values; a small working set per input kind (§6) |
 | Generic input shapes | the convert stage (`connector-core`) | delimited, schemaless XML and pass-through JSON as record JSON a set can read (§8) |
@@ -46,32 +46,45 @@ transform stage so that it loads, digests and signs a set with the stage's own c
 
 ## 3. The set sandbox
 
-A set is code that runs with the transform stage's privileges. Today nothing limits what it reaches, which is
-acceptable while engineering writes every set and isn't once sets are written in the field:
+**Built 2026-11-29** (DESIGN.md (gn)), in the transform stage: `SetSandbox`, used by `WstlSet` for every set it
+loads, so by the stage and its operator commands alike. No change to the Whistle runtime was needed: its built-ins
+plugin already takes a configuration (`BuiltinsConfig`) for the file built-ins, the clock, random IDs and the plugins
+a set may import, and the stage gives it a subclass of that plugin with its own loaders and targets.
 
-- **Files.** Whistle's file built-ins (`loadJson`, `loadText`, `listFiles`, `fileExists`, in the runtime's
-  `FileFns`) resolve any path through the `file` loader, whose root is `/` (`PackageContext`). A set could read the
-  stage's keys under `/etc/sdh/keys`, its settings, or its Secrets' environment as files, and write what it read
-  into gold.
-- **Plugins.** `import "class://…"` loads any plugin class on the stage's class path.
-- **Time and chance.** `currentTime`, and the runtime's other nondeterministic built-ins, make a set's output
-  differ run to run, which the stage finds only afterwards (`record.conflict`, reprocess `different`).
+A set is code that runs with the transform stage's privileges. Until then nothing limited what it reached, which was
+acceptable while engineering wrote every set and isn't once sets are written in the field:
 
-The stage is changed so that, for every set:
+- **Files.** Imports and Whistle's file built-ins (`loadJson`, `loadText`, `listFiles`, `fileExists`, in the
+  runtime's `FileFns`) reached any path: the `file` loader's root is `/`, and `listFiles` and `fileExists` look at
+  the file system directly. A set could read the stage's keys under `/etc/sdh/keys`, or its settings, and write
+  what it read into gold; an import of a file that isn't WSTL could put its text into the transpiler's message.
+- **Plugins.** `import "class://…"` loaded any plugin class on the stage's class path.
+- **Time and chance.** `currentTime`, `timed` and `uuid` make a set's output differ run to run, which the stage
+  finds only afterwards (`record.conflict`, reprocess `different`).
+- **The debug target.** `Debug(): …` writes a value, a record's, to the log.
 
-1. **Files resolve inside the set's folder only.** The stage gives the runtime a file system rooted at the set's
-   folder (or the folder the `.tar.gz` was unpacked to), read only; a path that leaves it (`..`, an absolute path,
-   a link) fails the load or the record, by code, naming no path outside the set. The runtime's file loader needs a
-   root it can be given, not `/`; that change is healthcare-data-harmonization's.
-2. **Plugins from an allow-list.** The set may import only the plugins the stage names: the runtime's checks
-   (`CheckPlugin`, which the US Core set uses) and the kit's helper plugins (§6). Any other `class://` import stops
-   the load (`transform.set_not_loaded`, naming the plugin, which is the set's own text, not a record's).
-3. **No clock or chance.** The nondeterministic built-ins aren't registered for a set; a call to one fails the
-   load. A set that needs a timestamp takes the record's own.
-4. **Under every profile.** The sandbox isn't a setting: the US Core set already meets it, and a set that doesn't
-   is a set to fix.
+For every set, now:
 
-`wstl-set check` runs the same load, so a set that breaks the sandbox fails in the workspace, never at start.
+1. **Files inside the set's folder only.** The `file` loader resolves a path, links followed, and refuses one that
+   leaves the set's folder (or the folder the `.tar.gz` was unpacked to): `..`, an absolute path, or a link. The
+   load stops, `transform.set_not_loaded` with "… reads <path>, which is outside the set": the path is the set's
+   own text, and nothing outside is read. A link in a folder set is refused even before that, as the digest takes
+   files and folders only, and a `.tar.gz` holding one isn't unpacked.
+2. **No file built-ins.** `loadJson`, `loadText`, `listFiles` and `fileExists` aren't given to a set at all; a call
+   to one fails the record. Code tables (§5) will be read through the kit's lookup helper, inside the set.
+3. **Plugins from an allow-list.** A set may import only the runtime's data checks (`CheckPlugin`, which the US
+   Core set uses), and later the kit's helper plugins (§6). Any other `class://` import stops the load, before its
+   class is looked up, naming the plugin (the set's own text).
+4. **No clock, chance or debug target.** A call to `currentTime`, `timed` or `uuid` fails the record
+   (`TRANSFORM_FAILED`, logged `transform.mapping_failed … refused=clock` or `refused=uuid`); `Debug()` isn't
+   there, so it fails the record and logs nothing. The runtime finds a function when it is called, not when the
+   set loads, so these can't stop the load; `wstl-set check` finds them with the set's cases (§4.3, step 4), before
+   any record is taken. A set that needs a timestamp takes the record's own.
+5. **Under every profile.** The sandbox isn't a setting: the US Core set meets it, and a set that doesn't is a set
+   to fix.
+
+Tests: `SetSandboxTest` in the transform stage. Each refusal is shown beside a control run with the runtime's
+built-ins unlimited, so the test proves the WSTL it refuses works without the sandbox.
 
 ## 4. The tool
 
@@ -226,8 +239,7 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 
 ## 12. Order of building
 
-1. The sandbox (§3), in the stage and the runtime's file loader, with its tests; the US Core set still loads and
-   maps as before.
+1. The sandbox (§3), with its tests; the US Core set still loads and maps as before. **Built 2026-11-29.**
 2. Coverage, tried in the runtime (§11, question 1).
 3. The CSV path end to end: the helpers and the CSV template, `new`, `add-case`, `check` (with coverage and
    validation against a supplied package), `accept`, `sign`, `bundle`, `verify`, and `render.sh` taking a bundle.
@@ -238,8 +250,9 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 
 ## 13. Tests
 
-- The sandbox: a set reading outside its folder, through a link, or importing a plugin not allowed, or calling
-  `currentTime`, fails to load; the US Core set loads and maps as before.
+- The sandbox (built): a set reading outside its folder, through a link, or importing a plugin not allowed, fails
+  to load; one calling `currentTime`, `uuid`, a file built-in or `Debug()` fails the record; the US Core set loads
+  and maps as before.
 - Packing: the same files give the same bytes, whatever their times, owners or order on disk; the digest `check`
   prints is what `set-digest` prints for the packed set.
 - `check`: each step's refusal, with its code; a set using a UUID fails determinism; a column no case reads fails
