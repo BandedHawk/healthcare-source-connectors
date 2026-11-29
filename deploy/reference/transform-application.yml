@@ -9,6 +9,7 @@ sdh:
   compliance: { profile: hipaa }
   connector-id: transform-${PIPELINE}
   telemetry:
+    pipeline: ${PIPELINE}                 # sent as service.namespace (OBSERVABILITY.md §2.2)
     otlp: { endpoint: "http://otel-collector.sdh-infra.svc:4318" }
   results: { enabled: false }
   transform:

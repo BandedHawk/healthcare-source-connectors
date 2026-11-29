@@ -336,7 +336,7 @@ spec:
             - name: POD_NAME
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
             - name: OTEL_RESOURCE_ATTRIBUTES   # each pod its own instance (OBSERVABILITY.md §2.2)
-              value: "service.instance.id=$(POD_NAME),service.namespace=<pipeline>"
+              value: "service.instance.id=$(POD_NAME)"
             - { name: SDH_LANDING_STANDBY, value: "true" }   # both replicas wait; the first to get the lease lands
           envFrom:
             - secretRef: { name: landing-claims-env }
@@ -399,7 +399,7 @@ spec:
             - name: POD_NAME
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
             - name: OTEL_RESOURCE_ATTRIBUTES   # each pod its own instance (OBSERVABILITY.md §2.2)
-              value: "service.instance.id=$(POD_NAME),service.namespace=<pipeline>"
+              value: "service.instance.id=$(POD_NAME)"
           envFrom:
             - secretRef: { name: landing-claims-env }
           securityContext:

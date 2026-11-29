@@ -8,6 +8,7 @@ sdh:
   compliance: { profile: hipaa }
   connector-id: split-${PIPELINE}
   telemetry:
+    pipeline: ${PIPELINE}                 # sent as service.namespace (OBSERVABILITY.md §2.2)
     otlp: { endpoint: "http://otel-collector.sdh-infra.svc:4318" }
   landing:
     intake: ${PIPELINE}

@@ -15,6 +15,7 @@ sdh:
   connector-id: landing-${PIPELINE}
   # Metrics for measuring the pipeline (docs/PERFORMANCE.md §10); the collector drops traces and logs.
   telemetry:
+    pipeline: ${PIPELINE}                 # sent as service.namespace (OBSERVABILITY.md §2.2)
     otlp: { endpoint: "http://otel-collector.sdh-infra.svc:4318" }
     metric-interval: 15s
     # Waits up to this long to write a fuller batch of audit events (docs/PERFORMANCE.md §13); apply.sh fills it.

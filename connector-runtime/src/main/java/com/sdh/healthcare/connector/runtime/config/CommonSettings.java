@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.util.unit.DataSize;
 
@@ -367,19 +368,44 @@ public final class CommonSettings
      * @param jvmMetrics     whether the JVM's metrics are exported too,
      *                       with an endpoint (design §12.2)
      * @param journal        the durable audit journal (HIPAA.md §3.1)
+     * @param pipeline       the pipeline's name, sent as the
+     *                       {@code service.namespace} resource attribute
+     *                       unless {@code OTEL_RESOURCE_ATTRIBUTES} names
+     *                       one (OBSERVABILITY.md §2.2); null sends none
      */
     public record Telemetry(@DefaultValue Otlp otlp,
             @DefaultValue("60s") Duration metricInterval,
             @DefaultValue("true") boolean jvmMetrics,
-            @DefaultValue Journal journal)
+            @DefaultValue Journal journal,
+            String pipeline)
     {
 
         /**
-         * Reads no journal settings as the defaults.
+         * A pipeline's name: one that makes a valid namespace name,
+         * {@code sdh-<pipeline>}, a DNS label of at most 63 characters.
+         */
+        private static final Pattern PIPELINE =
+                Pattern.compile("[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?");
+
+        /**
+         * Reads no journal settings as the defaults, and a blank pipeline
+         * as none.
+         *
+         * @throws IllegalArgumentException if the pipeline's name wouldn't
+         *                                  make a valid namespace name
          */
         public Telemetry
         {
             journal = journal == null ? Journal.DEFAULT : journal;
+            pipeline = pipeline == null || pipeline.isBlank() ? null
+                    : pipeline.strip();
+            if (pipeline != null && !PIPELINE.matcher(pipeline).matches())
+            {
+                throw new IllegalArgumentException(
+                        "sdh.telemetry.pipeline must be lower-case letters,"
+                        + " digits and hyphens, at most 59, starting and"
+                        + " ending with a letter or digit");
+            }
         }
     }
 

@@ -82,6 +82,7 @@ What each key is and who holds it is [KEYS.md](KEYS.md) (D3). The settings:
 | Setting | Safe value | What it does |
 |---|---|---|
 | `sdh.telemetry.otlp.endpoint` | the operator's collector | the audit export, for the SIEM (HIPAA-OPERATIONS.md §2.7, §3.1) |
+| `sdh.telemetry.pipeline` | the pipeline's name, as in its namespace `sdh-<pipeline>` | sent as `service.namespace`, so the SIEM and dashboards can tell pipelines apart (OBSERVABILITY.md §2.2); a name that makes no valid namespace stops the stage |
 | `sdh.telemetry.journal.enabled` | `true` | the durable journal in the stage's schema, hash-chained and sealed (HIPAA.md §8.1 item 1) |
 | `sdh.telemetry.journal.seal-interval` | `60s` (the default) | how often the chain's head is signed; a shorter interval narrows what an undetected change could cover |
 | `sdh.telemetry.journal.linger` | `0s` (the default) to `100ms` | how long events wait to be written together; never dropped either way |

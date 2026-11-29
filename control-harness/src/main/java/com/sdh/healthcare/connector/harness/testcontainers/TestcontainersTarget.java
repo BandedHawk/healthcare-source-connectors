@@ -408,6 +408,7 @@ public final class TestcontainersTarget implements Target
         each.put("sdh.crypto.vault.address", services.vaultAddress());
         each.put("sdh.crypto.vault.token", services.vaultToken);
         each.put("sdh.telemetry.otlp.endpoint", services.otlpEndpoint());
+        each.put("sdh.telemetry.pipeline", PIPELINE);
         // Maintenance carries out re-keys, purges and retention.
         each.put("sdh.maintenance.interval", "20s");
         each.put("logging.level.root", "WARN");

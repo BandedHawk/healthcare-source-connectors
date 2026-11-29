@@ -12,6 +12,8 @@ import com.sdh.healthcare.connector.runtime.config.ConnectorSettings;
 import io.micrometer.registry.otlp.OtlpConfig;
 import io.micrometer.registry.otlp.OtlpMeterRegistry;
 import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.exporter.otlp.http.logs.OtlpHttpLogRecordExporter;
 import io.opentelemetry.exporter.otlp.http.logs.OtlpHttpLogRecordExporterBuilder;
 import io.opentelemetry.exporter.otlp.http.metrics.OtlpHttpMetricExporter;
@@ -23,14 +25,18 @@ import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.micrometer.metrics.autoconfigure.MeterRegistryCustomizer;
+import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryProperties;
+import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryResourceAttributes;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 
 /**
  * OpenTelemetry export (design §12). Spring Boot builds the SDK from these
@@ -79,6 +85,71 @@ public class TelemetryConfiguration
     public static Map<String, String> headers(CommonSettings.Otlp otlp)
     {
         return otlp.headers() == null ? Map.of() : otlp.headers();
+    }
+
+    /** The resource attribute that names the pipeline. */
+    static final AttributeKey<String> SERVICE_NAMESPACE =
+            AttributeKey.stringKey("service.namespace");
+
+    /**
+     * What every signal says about the service: Spring Boot's resource
+     * ({@code service.name}, and {@code OTEL_RESOURCE_ATTRIBUTES} and
+     * {@code management.opentelemetry.resource-attributes}), with the
+     * pipeline's name from {@code sdh.telemetry.pipeline} as
+     * {@code service.namespace} when they give none (OBSERVABILITY.md
+     * §2.2). Replaces Boot's own resource bean, which it builds the same
+     * way.
+     *
+     * @param environment the application's environment
+     * @param properties  Boot's OpenTelemetry settings
+     * @param settings    the application's settings
+     * @return the resource
+     */
+    @Bean
+    Resource sdhResource(Environment environment,
+            OpenTelemetryProperties properties, ConnectorSettings settings)
+    {
+        return resource(environment, properties,
+                settings.telemetry().pipeline());
+    }
+
+    /**
+     * Boot's resource, with the pipeline's name added as
+     * {@link #sdhResource} describes.
+     *
+     * @param environment the application's environment
+     * @param properties  Boot's OpenTelemetry settings
+     * @param pipeline    the pipeline's name, or null
+     * @return the resource
+     */
+    static Resource resource(Environment environment,
+            OpenTelemetryProperties properties, String pipeline)
+    {
+        ResourceBuilder builder = Resource.builder();
+        new OpenTelemetryResourceAttributes(environment,
+                properties.getResourceAttributes()).applyTo(builder::put);
+        return withPipeline(Resource.getDefault().merge(builder.build()),
+                pipeline);
+    }
+
+    /**
+     * Adds the pipeline's name as {@code service.namespace}, unless the
+     * resource already has one: a name given to OpenTelemetry directly
+     * wins.
+     *
+     * @param resource the resource so far
+     * @param pipeline the pipeline's name, or null for none
+     * @return the resource, with the pipeline's name if it was added
+     */
+    public static Resource withPipeline(Resource resource, String pipeline)
+    {
+        if (pipeline == null || resource.getAttribute(SERVICE_NAMESPACE)
+                != null)
+        {
+            return resource;
+        }
+        return resource.merge(Resource.create(
+                Attributes.of(SERVICE_NAMESPACE, pipeline)));
     }
 
     /**

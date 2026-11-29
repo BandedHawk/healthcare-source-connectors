@@ -78,4 +78,5 @@ sdh:
                sha256: "${INBOX_SHA256}" }
       landing-signer: { kid: landing-${PIPELINE}, pem: /run/secrets/landing-signer.pem }
   telemetry:
+    pipeline: ${PIPELINE}                 # sent as service.namespace (OBSERVABILITY.md §2.2)
     otlp: { endpoint: "http://otel-collector.sdh-infra.svc:4318" }

@@ -70,9 +70,11 @@ public final class AdminTelemetry implements AutoCloseable
                         .setTimeout(otlp.timeout());
         TelemetryConfiguration.headers(otlp).forEach(exporter::addHeader);
         SdkLoggerProvider logs = SdkLoggerProvider.builder()
-                .setResource(Resource.getDefault().merge(Resource.create(
-                        Attributes.of(AttributeKey.stringKey("service.name"),
-                                service))))
+                .setResource(TelemetryConfiguration.withPipeline(
+                        Resource.getDefault().merge(Resource.create(
+                                Attributes.of(AttributeKey.stringKey(
+                                        "service.name"), service))),
+                        telemetry.pipeline()))
                 .addLogRecordProcessor(SimpleLogRecordProcessor.create(
                         new AuditOnlyLogRecordExporter(exporter.build())))
                 .build();

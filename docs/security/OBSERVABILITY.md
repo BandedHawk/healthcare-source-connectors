@@ -73,21 +73,30 @@ JVM's default trust store, so a certificate from your internal CA needs that CA 
 ### 2.2 Name each pod, and its pipeline
 
 Each stage reports its `service.name`: `landing-connector`, `file-connector` (the split stage), `convert-stage` or
-`transform-stage`. Its control pods use the same name. **Every kit Deployment, workers and control, sets in its
-pod template** (fill in `<pipeline>`; keep it if you write your own manifests):
+`transform-stage`. Its control pods use the same name.
+
+**Name the pipeline in the settings.** `sdh.telemetry.pipeline` is sent as `service.namespace`, which tells two
+pipelines' stages apart, since they share service names. The reference settings (`deploy/reference/`) set it to
+`${PIPELINE}`, filled in with the rest of the pipeline's names. It must be lower-case letters, digits and hyphens,
+at most 59, so that `sdh-<pipeline>` is a valid namespace; a stage refuses to start with any other. A
+`service.namespace` given to OpenTelemetry directly (`OTEL_RESOURCE_ATTRIBUTES`, or
+`management.opentelemetry.resource-attributes`) wins over it.
+
+**Every kit Deployment, workers and control, sets in its pod template** (keep it if you write your own manifests):
 
 ```yaml
 env:
   - name: POD_NAME
     valueFrom: { fieldRef: { fieldPath: metadata.name } }
   - name: OTEL_RESOURCE_ATTRIBUTES
-    value: "service.instance.id=$(POD_NAME),service.namespace=<pipeline>"
+    value: "service.instance.id=$(POD_NAME)"
 ```
 
 - **`service.instance.id`, one per pod, is not optional.** Without it every pod of a stage writes the same series:
   two pods' counters interleave, Prometheus reads each drop as a reset, and rates come out tens of times too high.
   We found that on the PoC (PERFORMANCE.md §10).
-- **`service.namespace=<pipeline>`** tells two pipelines' stages apart, since they share service names.
+- Kit READMEs before 2026-11-28 had `service.namespace=<pipeline>` here, filled in by hand. It still works, and
+  wins over the setting; drop it once `sdh.telemetry.pipeline` is set.
 - Instead of the variables, the collector's `k8sattributes` processor can add the pod's name and namespace, given
   read access to pods through its own service account. The variables need no extra rights.
 
@@ -267,17 +276,18 @@ Once after setup, and after any change to the collector or a back end:
 ## 8. Without Kubernetes
 
 On hosts (the distribution kit), run the collector on each host or one host nearby, and set
-`sdh.telemetry.otlp.endpoint` to it. Set `OTEL_RESOURCE_ATTRIBUTES` in each stage's service unit, with the host
-name as `service.instance.id`. The collector configuration of §3.2 applies unchanged, with the file storage on
-local disk.
+`sdh.telemetry.otlp.endpoint` to it, and `sdh.telemetry.pipeline` to the pipeline's name. Set
+`OTEL_RESOURCE_ATTRIBUTES` in each stage's service unit, with the host name as `service.instance.id`. The
+collector configuration of §3.2 applies unchanged, with the file storage on local disk.
 
 ## 9. Findings
 
 - **`service.instance.id` was missing from the kits** until 2026-11-27; only the AWS PoC's patches set it, and a
   stage with more than one pod reported wrong counts. The kits' Deployments now set it (§2.2), and the sandbox,
   built from them, fills in the pipeline. A deployment from older kit READMEs needs it added.
-- **The pipeline's name is filled in by hand.** A stage reports only its `service.name`, and the kits add
-  `service.namespace=<pipeline>`. A `sdh.pipeline` resource attribute from the settings would make it automatic.
+- **The pipeline's name was filled in by hand** until 2026-11-28, as `service.namespace=<pipeline>` in the kits'
+  Deployments. It now comes from the settings, `sdh.telemetry.pipeline` (§2.2), which the reference, sandbox and
+  PoC settings fill in with the pipeline's other names; admin commands' audit events carry it too.
 - **No dashboards or alert rules are shipped.** §6.1's alerts are a starting point written here, not tested rules.
   A Grafana dashboard and Prometheus rule file in the kits would save each customer writing them.
 - **Traces stop at the split stage, and don't join across stages:** the convert and transform stages create no

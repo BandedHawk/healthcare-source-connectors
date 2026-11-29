@@ -226,7 +226,7 @@ spec:
             - name: POD_NAME
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
             - name: OTEL_RESOURCE_ATTRIBUTES   # each pod its own instance (OBSERVABILITY.md §2.2)
-              value: "service.instance.id=$(POD_NAME),service.namespace=<pipeline>"
+              value: "service.instance.id=$(POD_NAME)"
           envFrom:
             - secretRef: { name: file-connector-env }
           securityContext:
@@ -329,7 +329,7 @@ spec:
             - name: POD_NAME
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
             - name: OTEL_RESOURCE_ATTRIBUTES   # each pod its own instance (OBSERVABILITY.md §2.2)
-              value: "service.instance.id=$(POD_NAME),service.namespace=<pipeline>"
+              value: "service.instance.id=$(POD_NAME)"
           envFrom:
             - secretRef: { name: file-connector-env }
           securityContext:

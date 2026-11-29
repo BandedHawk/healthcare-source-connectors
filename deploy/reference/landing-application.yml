@@ -14,6 +14,7 @@ sdh:
   compliance: { profile: hipaa }
   connector-id: landing-${PIPELINE}
   telemetry:
+    pipeline: ${PIPELINE}                 # sent as service.namespace (OBSERVABILITY.md §2.2)
     # Inside the cluster: the export holds no PHI, so the profile allows plain HTTP to a collector beside the
     # node. From the collector on, TLS (HIPAA-OPERATIONS.md §2.7).
     otlp: { endpoint: "http://otel-collector.sdh-infra.svc:4318" }

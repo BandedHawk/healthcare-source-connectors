@@ -65,4 +65,5 @@ sdh:
                sha256: "${CONVERT_INBOX_SHA256}" }
       landing-signer: { kid: splitter-${PIPELINE}, pem: /run/secrets/split-signer.pem }
   telemetry:
+    pipeline: ${PIPELINE}                 # sent as service.namespace (OBSERVABILITY.md §2.2)
     otlp: { endpoint: "http://otel-collector.sdh-infra.svc:4318" }
