@@ -139,7 +139,7 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | A harness scenario that waits for retention to delete rows | locally | RETENTION.md §8 |
 | A cryptographic erase rehearsed: a KEK destroyed, then a restore from an older backup tried | the sandbox | RETENTION.md §8 |
 | A self-hosted site restore: SeaweedFS copied by `filer.backup` or `filer.sync` (do versions, delete markers and locks survive?), Postgres from a base backup and WAL archive, Vault from a raft snapshot with its unseal keys, then the restore steps; timed for an RTO | the sandbox, with a second SeaweedFS and Vault | HIPAA-OPERATIONS.md §7, "Self-hosted stores" |
-| The restore drill at size, and the other steps of the AWS session | the AWS session | HIPAA.md §11.4 (A1, A3, A4) |
+| The restore drill at size, and objects deleted by hand then repaired | the AWS session, with its cost approved | HIPAA.md §11.4 (A3, A4; A1 done 2026-11-29) |
 | A region failover through a Multi-Region Access Point with two-way replication (delete markers and replica changes kept): the stages start in the other region, and the restore repair lists versions through the access point | the AWS session, with its cost approved | HIPAA-OPERATIONS.md §7, "Other losses" |
 | Postgres under a feed of many records an item (an X12 batch, a large CSV), and over a soak of a day or more: CPU, WAL, vacuum and retention's deletes | the AWS session, with its cost approved | DEPLOYMENT.md, "Postgres under load"; PERFORMANCE.md §11.1 |
 | A re-key to a KEK in another account or region of the same KMS | the sandbox (Vault) or the AWS session | HIPAA-OPERATIONS.md §7.3 |
