@@ -315,6 +315,12 @@ public class PushWebConfiguration
             {
                 connector.setProperty("connectionTimeout",
                         Integer.toString(readTimeout));
+                // NETWORK.md §9: connections beyond these wait, then are
+                // refused, before TLS or a thread is spent on them.
+                connector.setProperty("maxConnections",
+                        Integer.toString(settings.maxConnections()));
+                connector.setProperty("acceptCount",
+                        Integer.toString(settings.acceptCount()));
                 // No form parsing, so no body is read before the route.
                 connector.setMaxPostSize(0);
                 connector.setMaxSavePostSize(0);

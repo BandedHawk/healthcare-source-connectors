@@ -155,7 +155,8 @@ The source is a local or mounted directory (`type: directory`), an SFTP server (
   SHA-256 and landing time, and `sameAs` for an exact copy (see below). A producer that isn't sure a push arrived sends it again with the same
   `Idempotency-Key` header and gets the same receipt. Pushes are landed one at a time; one that waits longer than
   `max-wait` gets `503` with `Retry-After`, as does any push while storage or the broker is down. A body larger
-  than `max-item-bytes` gets `413`, and one cut off gets `400`. The port opens only on the active node, so a
+  than `max-item-bytes` gets `413`, and one cut off gets `400`. A sender past `pushes-per-minute` (600) gets `429`
+  with `Retry-After`; the port holds at most `max-connections` (100) open, and `accept-count` (20) waiting. The port opens only on the active node, so a
   standby isn't sent pushes; use a TCP probe on it. An `X-Correlation-Id` header (up to 255 visible ASCII
   characters) is kept, encrypted, as the producer's reference, and a `Replaces` header naming an item this intake
   landed records that the new item replaces it (an unknown item gets `400`).

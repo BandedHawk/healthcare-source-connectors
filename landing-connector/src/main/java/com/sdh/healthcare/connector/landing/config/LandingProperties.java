@@ -161,6 +161,12 @@ public record LandingProperties(
      *                     dropped
      * @param address      the address the port binds (NETWORK.md §2);
      *                     unset for every interface
+     * @param maxConnections the most connections open at once; more wait
+     *                     in the accept queue
+     * @param acceptCount  the most connections waiting to be accepted;
+     *                     more are refused
+     * @param pushesPerMinute the pushes each sender may make a minute,
+     *                     past which it is answered 429; 0 for no limit
      */
     public record Http(@DefaultValue("8443") int port,
             String auth,
@@ -171,7 +177,10 @@ public record LandingProperties(
             @DefaultValue("30s") Duration maxWait,
             @DefaultValue("30s") Duration retryAfter,
             @DefaultValue("60s") Duration readTimeout,
-            String address)
+            String address,
+            @DefaultValue("100") int maxConnections,
+            @DefaultValue("20") int acceptCount,
+            @DefaultValue("600") int pushesPerMinute)
     {
     }
 

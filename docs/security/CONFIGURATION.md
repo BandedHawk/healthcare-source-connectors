@@ -119,6 +119,7 @@ network only, never from the internet (D1).
 |---|---|---|
 | `sdh.landing.source.access`, `after` | `read-write` with `after: delete` (or `move`) where the producer allows it; `read-only` otherwise | whether a landed item stays on the source, outside the pipeline's protection (DATA-FLOWS.md §2) |
 | `sdh.landing.http.max-item-bytes` | the largest item the producer sends | refuses a push larger than that; unset, a push may be any size |
+| `sdh.landing.http.pushes-per-minute`, `max-connections`, `accept-count` | the producers' peak with room to spare; defaults 600, 100, 20 | a sender past its rate gets `429`; connections past the caps wait, then are refused (NETWORK.md §9) |
 | `sdh.landing.http.mtls.subjects` or `oauth2.subject` | exactly one sender when results are on | a producer gets results for its own items only; the node refuses to start otherwise (DESIGN.md §5.3.8) |
 | `sdh.results.enabled`, `sdh.results.queue.uri` | on only where the producer has a key and a queue of its own | results carry the producer's own references, sealed to it |
 

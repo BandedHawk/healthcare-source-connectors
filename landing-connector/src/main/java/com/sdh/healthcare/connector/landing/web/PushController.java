@@ -6,6 +6,9 @@
  */
 package com.sdh.healthcare.connector.landing.web;
 
+import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.core.telemetry.Fields;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.landing.config.HttpSettings;
 import com.sdh.healthcare.connector.landing.config.LandingProperties;
 import com.sdh.healthcare.connector.landing.intake.PushService;
@@ -48,6 +51,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code 404} for another intake's path;</li>
  *   <li>{@code 413} for a body over {@code max-item-bytes};</li>
  *   <li>{@code 415} for a form or multipart body;</li>
+ *   <li>{@code 429} with {@code Retry-After} for a sender past
+ *       {@code pushes-per-minute} (NETWORK.md §9);</li>
  *   <li>{@code 503} with {@code Retry-After} while another push holds the
  *       intake past {@code max-wait}, storage or the broker is down, or
  *       the intake is paused (CONTROL-API-DESIGN.md §9).</li>
@@ -97,6 +102,9 @@ public class PushController
     /** The {@code Retry-After} sent with a 503, in seconds. */
     private final long retryAfterSeconds;
 
+    /** Each sender's pushes a minute. */
+    private final PushRateLimit rateLimit;
+
     /**
      * Creates the endpoint.
      *
@@ -111,6 +119,8 @@ public class PushController
         this.service = runtime.pushService();
         this.paused = runtime::paused;
         this.retryAfterSeconds = settings.retryAfter().toSeconds();
+        this.rateLimit = new PushRateLimit(settings.pushesPerMinute(),
+                System::nanoTime);
     }
 
     /**
@@ -153,6 +163,12 @@ public class PushController
         if (sender == null)
         {
             return answer(HttpStatus.FORBIDDEN, null);
+        }
+        PushRateLimit.Verdict limit = rateLimit.take(sender);
+        if (limit != PushRateLimit.Verdict.ALLOWED)
+        {
+            return limited(sender,
+                    limit == PushRateLimit.Verdict.LIMITED_FIRST);
         }
         if (paused.getAsBoolean())
         {
@@ -221,6 +237,29 @@ public class PushController
      * @param authentication the authentication; may be null
      * @return the sender; null if not authenticated
      */
+    /**
+     * The answer to a sender past its pushes a minute: audited once a run,
+     * counted each time.
+     *
+     * @param sender the sender
+     * @param first  whether it is the first of a run turned away
+     * @return 429 with {@code Retry-After}
+     */
+    private ResponseEntity<String> limited(String sender, boolean first)
+    {
+        if (first)
+        {
+            Telemetry.get().auditWarn("push.rate_limited",
+                    Fields.of(Attr.INTAKE, intake));
+        }
+        Telemetry.get().pushed(intake, "limited", 0);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .cacheControl(CacheControl.noStore())
+                .header("Retry-After",
+                        Long.toString(rateLimit.secondsUntilNext(sender)))
+                .build();
+    }
+
     static String sender(Authentication authentication)
     {
         if (authentication == null || !authentication.isAuthenticated())

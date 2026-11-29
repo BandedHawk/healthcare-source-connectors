@@ -250,8 +250,13 @@ or a producer. It records:
   each now takes an address. Tried in the tests on the loopback address only, not on a host with two networks.
 - **No egress proxy has been tried.** The stages' clients (the AWS SDK, the JDBC and Kafka clients, the token key set
   fetch) were never run through one. Where egress must go through a proxy, test it first, with synthetic data.
-- **The push intake has no rate limit or connection limit of its own** beyond `max-item-bytes` and `max-wait`
-  (DESIGN.md §5.3.15): the load balancer in front of it must give them (HIPAA-OPERATIONS.md §11).
+- **The push intake had no rate limit or connection limit of its own** until 2026-11-29 (DESIGN.md (gg)). It now
+  caps its open connections (`sdh.landing.http.max-connections`, 100) and the queue waiting to be accepted
+  (`accept-count`, 20, more refused), and turns away a sender past `pushes-per-minute` (600, with a burst of a
+  tenth of that) with `429` and `Retry-After`, audited as `push.rate_limited`. The rate is counted per
+  authenticated sender, so it doesn't stop a flood of connections that never authenticate: the connection caps
+  bound those, and the load balancer's per-client limits and a WAF in front of an internet-facing ingress are
+  still advised (ENVIRONMENT-SETUP.md §1 step 5).
 
 ## Sources
 

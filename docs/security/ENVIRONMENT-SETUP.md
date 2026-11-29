@@ -51,7 +51,8 @@ Decide, and write down in the project's change record:
    test it with synthetic data first.
 5. **The push ingress,** if a pipeline takes pushes: an internal or partner-facing load balancer on the push port
    only, with TLS or mTLS to the landing node, **per-client rate and connection limits**, and a request size limit
-   at `sdh.landing.push.max-item-bytes` or below. The landing node has no rate limit of its own (D1 §9). Where
+   at `sdh.landing.push.max-item-bytes` or below. The landing node limits each authenticated sender's
+   pushes and its own connections (D1 §9), not unauthenticated clients by address. Where
    partners reach it over the internet, put a WAF and the provider's DDoS protection in front, with its rule set
    tuned to allow only the push API's paths and methods.
 6. **Network logs:** flow logs on every subnet in the pipeline's network, DNS query logs from its resolvers, and the
@@ -245,8 +246,8 @@ official.
 - **The control harness has no target for a customer's cluster** (`TestcontainersTarget`, `SandboxTarget`,
   `AwsTarget` only), so gate 7's scenarios are by hand. A target configured by URL, issuer and namespace would let
   a customer run the harness's scenarios on their own test environment. Recorded in KNOWN-GAPS.md §5.
-- **The push intake has no rate or connection limit of its own;** the load balancer or WAF must give them (§1 step
-  5; D1 §9).
+- **The push intake limits authenticated senders and its connections, not clients by address;** the load
+  balancer or WAF gives those (§1 step 5; D1 §9).
 - **Drift detection is the customer's:** the product exposes its settings and version (`GET /settings`,
   `/version`) but doesn't report a change itself; a settings digest and an event on change are a gap already
   recorded (KNOWN-GAPS.md §5, the configuration digest).
@@ -268,4 +269,4 @@ official.
 | Changes after go-live | UPGRADES.md §3.4, §3.5 |
 | Token clock skew of 60 seconds | `connector-stage` `control/ControlConfiguration` (`createDefaultWithIssuer`); CONTROL-API-DEPLOYMENT.md §3.1 |
 | The harness's targets and scenarios | `control-harness` `Target` implementations; `scenario/` |
-| No rate limit on push | NETWORK.md §9; DESIGN.md §5.3.15 |
+| Push rate and connection limits | `landing-connector` `web/PushRateLimit`, `web/PushWebConfiguration`; NETWORK.md §9 |

@@ -57,6 +57,10 @@ import javax.security.auth.x500.X500Principal;
  * @param readTimeout  how long the body may stall
  * @param address      the address the port binds; null for every
  *                     interface
+ * @param maxConnections the most connections open at once
+ * @param acceptCount  the most connections waiting to be accepted
+ * @param pushesPerMinute the pushes each sender may make a minute; 0 for
+ *                     no limit
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -66,7 +70,8 @@ public record HttpSettings(int port, Auth auth, Path certificate,
         String tokenSubject, Path trustedCas,
         Set<String> subjects, Path crl, Duration crlReload, boolean ocsp,
         long maxItemBytes, Duration maxWait,
-        Duration retryAfter, Duration readTimeout, InetAddress address)
+        Duration retryAfter, Duration readTimeout, InetAddress address,
+        int maxConnections, int acceptCount, int pushesPerMinute)
 {
 
     /** The settings' prefix, for messages. */
@@ -157,6 +162,16 @@ public record HttpSettings(int port, Auth auth, Path certificate,
         checkPositive(http.maxWait(), PREFIX + "max-wait");
         checkPositive(http.retryAfter(), PREFIX + "retry-after");
         checkPositive(http.readTimeout(), PREFIX + "read-timeout");
+        if (http.maxConnections() < 1)
+        {
+            throw new IllegalArgumentException(
+                    PREFIX + "max-connections must be at least 1");
+        }
+        if (http.acceptCount() < 0 || http.pushesPerMinute() < 0)
+        {
+            throw new IllegalArgumentException(PREFIX + "accept-count and "
+                    + PREFIX + "pushes-per-minute must not be negative");
+        }
         return new HttpSettings(http.port(), auth, certificate, privateKey,
                 blankToNull(tls.privateKeyPassword()), issuer, jwkSetUri,
                 audience, scope, tokenSubject, trustedCas, subjects, crl,
@@ -164,7 +179,9 @@ public record HttpSettings(int port, Auth auth, Path certificate,
                         : Duration.ofMinutes(1),
                 ocsp, http.maxItemBytes().toBytes(), http.maxWait(),
                 http.retryAfter(), http.readTimeout(),
-                ListenAddress.of(http.address(), PREFIX + "address"));
+                ListenAddress.of(http.address(), PREFIX + "address"),
+                http.maxConnections(), http.acceptCount(),
+                http.pushesPerMinute());
     }
 
     /**

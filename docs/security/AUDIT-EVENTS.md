@@ -321,6 +321,7 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | `resubmit.refused` | W | `intake`, `item_id`, `operator`, `reason` | a resubmission was refused |
 | `push.too_large` | W | `intake`, `item_id`, `bytes` | an HTTP push was larger than the intake allows and was refused |
 | `push.broken` | W | `intake`, `item_id`, `bytes` | an HTTP push's body ended early or didn't match its declared length; refused |
+| `push.rate_limited` | W | `intake` | a sender pushed past `pushes-per-minute` and was answered `429` with `Retry-After`; once a run, until a push of that sender's is let through again (each is counted in `sdh.push.requests` as `limited`) |
 | `push.busy` | W | `intake` | an HTTP push waited `max-wait` for the one before it and was answered `503` with `Retry-After`; the sender tries again |
 | `push.replayed` | I | `intake`, `item_id` | an HTTP push with a key already landed was answered with the first receipt |
 | `push.unknown_replaces` | W | `intake` | an HTTP push named an item it replaces that isn't known |

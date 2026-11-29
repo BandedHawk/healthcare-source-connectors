@@ -170,6 +170,19 @@ class PushMtlsApplicationTest extends PushTestSupport
     }
 
     /**
+     * The push port's connections are capped, and those beyond the accept
+     * queue refused (NETWORK.md §9), by default 100 and 20.
+     */
+    @Test
+    void capsItsConnections()
+    {
+        Connector connector = ((TomcatWebServer) context.getWebServer())
+                .getTomcat().getConnector();
+        assertThat(connector.getProperty("maxConnections")).hasToString("100");
+        assertThat(connector.getProperty("acceptCount")).hasToString("20");
+    }
+
+    /**
      * A listed client lands a push, whatever case or spacing its subject
      * is written in; its idempotency key is its own.
      *
