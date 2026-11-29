@@ -154,13 +154,14 @@ public enum ComplianceCheck
             "no longest retention, so rows may be kept for ever"),
 
     /**
-     * A transform stage whose WSTL set isn't pinned
-     * ({@code sdh.transform.wstl-digest} unset): another set, which could
+     * A transform stage whose WSTL set is neither pinned
+     * ({@code sdh.transform.wstl-digest}) nor required to be signed
+     * ({@code sdh.transform.wstl-signers}): another set, which could
      * change every resource it makes from PHI, would start without notice
      * (UPGRADES.md §3.4; 45 CFR 164.312(c)(1)).
      */
     WSTL_UNPINNED("wstl-unpinned",
-            "a WSTL set that isn't pinned by its digest"),
+            "a WSTL set that is neither pinned by its digest nor signed"),
 
     /**
      * The CLI allowed to run the operations that need a second person's

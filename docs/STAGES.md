@@ -2774,7 +2774,8 @@ needed the user are decided in §17.10.10; the rest is proposed.
   read only, so a new set is a new ConfigMap and a rollout, never a new image. Revised 2026-11-26 (DESIGN.md (fn)):
   the ConfigMap is immutable and named for the set (`<stage>-wstl-<first 12 hex of its digest>`), and the stage is
   pinned to the set's digest (`sdh.transform.wstl-digest`, printed by `set-digest`), so a set is never changed
-  under running pods; a new one is a change of the Deployment.
+  under running pods; a new one is a change of the Deployment. Revised 2026-11-29 (DESIGN.md (fz)): or signed, a
+  detached signature over the line `set-digest` prints, by a key in `sdh.transform.wstl-signers`.
 - **Loaded once, at start:** the engine's initialised builder (`Engine.Builder(...).initialize(meta)`, with
   `Checks.setMode(meta, FAIL_FAST)`), as quickrun does; each record gets its own engine from it
   (`initialized.build()`), closed after. A set that won't load stops the stage's start (`stage.not_started`),
@@ -2865,6 +2866,8 @@ sdh:
   transform:
     wstl: /etc/sdh/wstl           # the set: a directory or a .tar.gz (§17.10.2)
     # wstl-digest: <64 hex>       # the set's digest; another set doesn't start (added 2026-11-26, (fn))
+    # wstl-signers: <file>        # PEM public keys; the set must be signed by one (added 2026-11-29, (fz))
+    # wstl-signature: <file>      # the set's signature, base64 or DER, over set-digest's line
     max-bytes: 64MB               # larger records are kept as they came, TRANSFORM_TOO_LARGE
     memory:                       # the heap the mappings running at once may use; unset for a share of the heap
     memory-factor: 20             # heap per byte of input, measured (§17.10.8)

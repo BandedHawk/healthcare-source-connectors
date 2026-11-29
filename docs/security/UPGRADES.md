@@ -145,7 +145,11 @@ test, before production:
 5. **Pin it, and deploy it in production** as §3.2. `set-digest` prints the set's digest as the stage computes it
    (the transform stage's README, "The WSTL set"); give it to the stage as `sdh.transform.wstl-digest`, and the
    stage refuses to start with any other set (`transform.set_not_loaded`, naming both digests). Under the `hipaa`
-   profile the pin is required: without it the stage doesn't start (`wstl-unpinned`, CONFIGURATION.md §1). Put the set in a
+   profile the pin or a signature is required: without either the stage doesn't start (`wstl-unpinned`,
+   CONFIGURATION.md §1). To sign it, the reviewer signs the line `set-digest` prints (`cosign sign-blob
+   --tlog-upload=false`, or `openssl dgst -sha256 -sign`), and the stage, given the reviewers' public keys as
+   `sdh.transform.wstl-signers` and the signature as `sdh.transform.wstl-signature`, loads only a set one of them
+   signed (the transform stage's README, "Or sign it"). Put the set in a
    new immutable ConfigMap named for it, and change the Deployment's ConfigMap and pin together: a new set is then
    always a change of the Deployment, which `kubectl rollout undo` takes back with the set. Check that the release
    `stage.version_changed` names, and `version` lists, carries the set's name, version and digest as tested.
@@ -156,10 +160,13 @@ test, before production:
 so whoever can change it, or the Deployment, can change how PHI is mapped. Give write access to both only to those
 who may deploy the stage (Kubernetes RBAC). With the pin, a set can't be swapped without the Deployment being
 changed too, which the API server's audit log records; a version change that no ticket accounts for is a security
-incident to look into (HIPAA-OPERATIONS.md §6). **Never edit a set's ConfigMap in place:** a mounted ConfigMap
+incident to look into (HIPAA-OPERATIONS.md §6). With a signature, the pin's deployer no longer decides what runs:
+only a set signed by a reviewer's key loads, so keep the signing keys with the reviewers (in a KMS, ideally),
+out of reach of those who deploy, and the signers' ConfigMap as guarded as the Deployment, since whoever can
+change it can add a key. **Never edit a set's ConfigMap in place:** a mounted ConfigMap
 changed in place is changed under the running pods, which go on with the set they loaded, while each new pod (KEDA
 scaling out, a restart, a node drained) loads the new one, a new release the drain check holds back, not ready, so
-the stage quietly loses the pods it scales to. An immutable ConfigMap refuses the edit. The set isn't signed (§7).
+the stage quietly loses the pods it scales to. An immutable ConfigMap refuses the edit.
 
 **Why not send a set to running pods.** A set is code that decides what PHI goes into gold, and the stage's
 guarantees rest on a pod's set being fixed for its life: an item made under one version, the drain check, and
@@ -327,8 +334,10 @@ carries the fix. How quickly the vendor releases a fix is D11's.
 - **There is no way for a customer to build its own WSTL set.** §3.4 assumes a set in hand, but sets are packaged
   only by the vendor's mapping build: there is no template, packaging tool, local runner or guide for a
   proprietary CSV or other custom mapping (KNOWN-GAPS.md §5).
-- **A WSTL set isn't signed** (§3.4). The pin (`sdh.transform.wstl-digest`) ties what runs to what was tested,
-  but an unpinned stage loads any set, and nothing requires the pin under the `hipaa` profile.
+- **Fixed 2026-11-28 and 2026-11-29** (DESIGN.md revisions (fr), (fz)): a WSTL set wasn't signed, an unpinned
+  stage loaded any set, and nothing required the pin under the `hipaa` profile. The profile now requires the pin
+  or signers (`wstl-unpinned`), and a set can carry a detached signature (§3.4). A set larger than a ConfigMap
+  (1 MiB) has no way in yet (KNOWN-GAPS.md §5).
 - **The vendor's commitments are unanswered** (D11, drafted as [VENDOR-COMMITMENTS.md](VENDOR-COMMITMENTS.md)):
   how soon a fix for a High or Critical vulnerability is released, how long a release is supported, and how to
   report a vulnerability. The release registry and where releases are published are not set up yet (DESIGN.md

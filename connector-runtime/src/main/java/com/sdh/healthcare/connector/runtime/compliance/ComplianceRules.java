@@ -75,6 +75,9 @@ public final class ComplianceRules
     /** The digest the transform stage's WSTL set must have. */
     static final String WSTL_DIGEST = "sdh.transform.wstl-digest";
 
+    /** The public keys that may sign the transform stage's WSTL set. */
+    static final String WSTL_SIGNERS = "sdh.transform.wstl-signers";
+
     /** The longest a token the control API accepts may be issued for. */
     static final String CONTROL_TOKEN_LIFETIME =
             "sdh.control.auth.jwt.max-lifetime";
@@ -118,7 +121,7 @@ public final class ComplianceRules
                 CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME,
                 CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR,
                 CONTROL_CRL, MAINTENANCE_ENABLED, RETENTION_MAXIMUM, WSTL,
-                WSTL_DIGEST));
+                WSTL_DIGEST, WSTL_SIGNERS));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -423,7 +426,8 @@ public final class ComplianceRules
         }
         retention(settings, findings);
         if (!settings.getOrDefault(WSTL, "").isBlank()
-                && settings.getOrDefault(WSTL_DIGEST, "").isBlank())
+                && settings.getOrDefault(WSTL_DIGEST, "").isBlank()
+                && settings.getOrDefault(WSTL_SIGNERS, "").isBlank())
         {
             findings.add(new Finding(ComplianceCheck.WSTL_UNPINNED,
                     WSTL_DIGEST));

@@ -311,11 +311,12 @@ class ComplianceRulesTest
     }
 
     /**
-     * A transform stage's WSTL set must be pinned by its digest; a node
-     * with no WSTL set isn't a transform stage, and needs none.
+     * A transform stage's WSTL set must be pinned by its digest, or
+     * signed by a key it names, or both; a node with no WSTL set isn't a
+     * transform stage, and needs neither.
      */
     @Test
-    void aWstlSetMustBePinned()
+    void aWstlSetMustBePinnedOrSigned()
     {
         Map<String, String> unpinned = passing();
         unpinned.put("sdh.transform.wstl", "/etc/sdh/wstl/set.tar.gz");
@@ -325,6 +326,12 @@ class ComplianceRulesTest
         Map<String, String> pinned = new TreeMap<>(unpinned);
         pinned.put("sdh.transform.wstl-digest", "ab".repeat(32));
         assertThat(refused(pinned)).isEmpty();
+
+        Map<String, String> signed = new TreeMap<>(unpinned);
+        signed.put("sdh.transform.wstl-signers", "/etc/sdh/signers.pem");
+        assertThat(refused(signed)).isEmpty();
+        signed.put("sdh.transform.wstl-digest", "ab".repeat(32));
+        assertThat(refused(signed)).isEmpty();
 
         assertThat(refused(passing())).isEmpty();
     }

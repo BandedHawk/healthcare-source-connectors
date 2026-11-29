@@ -137,7 +137,8 @@ another pipeline's key, bucket or topic (try it from a debug pod with the restri
    `<pipeline>` in each Deployment's `OTEL_RESOURCE_ATTRIBUTES` (OBSERVABILITY.md §2.2).
 3. **The network policies** of NETWORK.md §4 in every pipeline namespace, with its own values.
 4. **The WSTL set** for the transform stage, in an immutable ConfigMap named for its digest, pinned in
-   `sdh.transform.wstl-digest` (UPGRADES.md (D12) §3.4).
+   `sdh.transform.wstl-digest` or signed by a key in `sdh.transform.wstl-signers`, or both (UPGRADES.md (D12)
+   §3.4).
 5. **Record the baseline:** the manifests and settings in a Git repository the deployers can't rewrite (protected
    branches, reviewed merges); each stage's `GET /api/v1/settings` and `GET /api/v1/version` saved with the change
    record. Changes from here on go through that repository (UPGRADES.md §3.5).
