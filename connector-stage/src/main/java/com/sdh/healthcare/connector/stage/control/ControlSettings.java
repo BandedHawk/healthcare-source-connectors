@@ -186,8 +186,13 @@ public record ControlSettings(@DefaultValue("8443") int port,
      * @param trustedCa the CA certificates a client's must be from, PEM
      * @param roles     each certificate subject's roles, by its subject's
      *                  name; in YAML, a name in brackets
+     * @param crl       the CA's certificate revocation list, PEM or DER;
+     *                  null for none, when revocation isn't checked
+     * @param crlReload how often the list's file is looked at for a new
+     *                  list
      */
-    public record Mtls(Path trustedCa, Map<String, List<String>> roles)
+    public record Mtls(Path trustedCa, Map<String, List<String>> roles,
+            Path crl, @DefaultValue("1m") Duration crlReload)
     {
     }
 
@@ -247,6 +252,17 @@ public record ControlSettings(@DefaultValue("8443") int port,
             if (auth.mtls().trustedCa() == null)
             {
                 wrong.add("sdh.control.auth.mtls.trusted-ca is required");
+            }
+            if (auth.mtls().crl() != null
+                    && !ControlCrl.readable(auth.mtls().crl()))
+            {
+                wrong.add("sdh.control.auth.mtls.crl holds no certificate"
+                        + " revocation list that can be read");
+            }
+            if (!auth.mtls().crlReload().isPositive())
+            {
+                wrong.add("sdh.control.auth.mtls.crl-reload must be"
+                        + " positive");
             }
         }
         if (permissions != null)

@@ -84,6 +84,9 @@ public final class ComplianceRules
     /** The {@code amr} methods that show a multi-factor sign-in. */
     static final String CONTROL_MFA_AMR = "sdh.control.auth.jwt.mfa.amr";
 
+    /** The client certificates' revocation list, for mTLS. */
+    static final String CONTROL_CRL = "sdh.control.auth.mtls.crl";
+
     /** The longest the profile lets a control API's token be issued for. */
     static final Duration CONTROL_TOKEN_LIMIT = Duration.ofHours(1);
 
@@ -104,7 +107,8 @@ public final class ComplianceRules
                 JOURNAL_ENABLED, KAFKA_COMPONENT_PROTOCOL, RABBIT_SSL,
                 CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME,
                 CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR,
-                MAINTENANCE_ENABLED, RETENTION_MAXIMUM, WSTL, WSTL_DIGEST));
+                CONTROL_CRL, MAINTENANCE_ENABLED, RETENTION_MAXIMUM, WSTL,
+                WSTL_DIGEST));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -435,7 +439,8 @@ public final class ComplianceRules
      * a multi-factor sign-in. A lifetime that can't be read is a finding,
      * since the API wouldn't start with it either. Authentication isn't a
      * check: the API never starts without it. Client certificates need no
-     * MFA setting: the certificate's key is a factor of its own.
+     * MFA setting: the certificate's key is a factor of its own; they need
+     * a revocation list, or a revoked one is let in until it expires.
      *
      * @param settings the settings
      * @param findings where findings are added
@@ -475,6 +480,11 @@ public final class ComplianceRules
         {
             findings.add(new Finding(ComplianceCheck.CONTROL_MFA,
                     "sdh.control.auth.jwt.mfa"));
+        }
+        if (!tokens && settings.getOrDefault(CONTROL_CRL, "").isBlank())
+        {
+            findings.add(new Finding(ComplianceCheck.CONTROL_REVOCATION,
+                    CONTROL_CRL));
         }
     }
 

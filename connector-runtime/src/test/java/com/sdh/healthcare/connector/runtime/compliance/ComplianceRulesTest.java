@@ -203,7 +203,8 @@ class ComplianceRulesTest
     /**
      * A control API taking tokens must say how a token shows a
      * multi-factor sign-in, by {@code acr} or {@code amr}, given whole or
-     * by index; one taking client certificates needn't.
+     * by index; one taking client certificates needs a revocation list
+     * instead.
      */
     @Test
     void aControlApiTakingTokensNeedsMfa()
@@ -224,6 +225,10 @@ class ComplianceRulesTest
 
         settings.remove("sdh.control.auth.jwt.mfa.acr[0]");
         settings.put("sdh.control.auth.mode", "mtls");
+        assertThat(refused(settings)).containsExactly(new Finding(
+                ComplianceCheck.CONTROL_REVOCATION,
+                "sdh.control.auth.mtls.crl"));
+        settings.put("sdh.control.auth.mtls.crl", "/run/control/ca.crl");
         assertThat(refused(settings)).isEmpty();
     }
 

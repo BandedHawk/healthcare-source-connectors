@@ -181,14 +181,22 @@ Register the control API with the identity provider as an API, or resource serve
         mode: mtls
         mtls:
           trusted-ca: /run/control-clients/ca.crt
+          crl: /run/control-clients/ca.crl
           roles:
             "[CN=noc-automation,O=Example]": [sdh-viewers]
   ```
 
 - The principal is the certificate's subject in canonical form, lower-cased: `cn=noc-automation,o=example`. That is
   how the audit names it, and how a sealing key is registered for it.
-- **Revocation isn't checked** (§9). To take a certificate's access away before it expires, remove its subject from
-  `roles` and restart the Deployment. Issue client certificates for short periods.
+- `sdh.control.auth.mtls.crl`: the CA's certificate revocation list, PEM or DER, kept current by the CA (a Secret
+  or a mounted file the CA's publisher rewrites). In the TLS handshake a revoked certificate is refused, even with
+  its subject listed, and so is every client certificate once the list is past its next update: publish a new list
+  before then. The file is looked at every `crl-reload` (1 minute) and a changed list taken up without a restart;
+  one that can't be read is logged (`control.crl_unreadable`) and the list in force kept. A list that can't be read
+  at startup keeps the API from starting. Under the profile it is required with client certificates
+  (`control-revocation`). OCSP isn't checked (§9).
+- To take a certificate's access away, revoke it at the CA. Removing its subject from `roles` and restarting the
+  Deployment refuses every certificate of that subject. Issue client certificates for short periods.
 
 ## 4. The settings
 
@@ -214,6 +222,8 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.auth.jwt.mfa.amr` | — | `amr` methods that show one; a token whose `amr` has one is accepted. With neither set, any token is; the profile refuses that (`control-mfa`) |
 | `sdh.control.auth.mtls.trusted-ca` | — | required in `mtls` mode |
 | `sdh.control.auth.mtls.roles` | — | subjects and their roles, §3.2 |
+| `sdh.control.auth.mtls.crl` | — | the CA's revocation list, PEM or DER; a revoked certificate is refused. Required by the profile in `mtls` mode (`control-revocation`), §3.2 |
+| `sdh.control.auth.mtls.crl-reload` | `1m` | how often the list's file is looked at for a new list |
 | `sdh.control.permissions` | none | each permission and the roles granted it, §5 |
 | `sdh.control.approval.ttl` | `24h` | a four-eyes request not decided within this expires |
 | `sdh.control.approval.break-glass-ttl` | `1h` | the same for a plaintext break-glass restore, and how long its result is held; no longer than `ttl` |
@@ -419,8 +429,9 @@ issuer (CONTROL-API-DESIGN.md §14). They don't check the customer's ingress or 
 - **`Location` and `resultAt` ignore the ingress's prefix.** They are paths on the pod (`/api/v1/operations/{id}`),
   so a client behind an ingress that strips `/pipelines/<p>/stages/<s>` must add it back itself. A setting for the
   public base path, or honouring `X-Forwarded-Prefix`, would fix it.
-- **Client certificates aren't checked for revocation:** no CRL or OCSP. A revoked certificate is refused only once
-  its subject is removed from `auth.mtls.roles` and the pods restarted (§3.2).
+- **Client certificates are checked against a CRL only, not OCSP,** and only the client certificate's own entry:
+  the trusted CA is the list's issuer, with no intermediate CA between (§3.2). The list is read from a file; it
+  isn't fetched from the certificate's distribution point.
 - **A control Deployment takes tokens or certificates, not both,** so people and automation on one stage need two
   Deployments (§1). The product hasn't been run that way.
 - **No ingress has been tried.** The harness reaches the control pods by port-forward. The prefix stripping,

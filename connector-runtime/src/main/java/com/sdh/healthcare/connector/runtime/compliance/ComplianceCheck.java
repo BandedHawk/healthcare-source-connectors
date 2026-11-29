@@ -123,6 +123,17 @@ public enum ComplianceCheck
                     + " sign-in"),
 
     /**
+     * A control API that accepts client certificates without a revocation
+     * list ({@code sdh.control.auth.mtls.crl} unset): a revoked
+     * certificate is let in until it expires or its subject is removed
+     * from the roles (CONTROL-API-DEPLOYMENT.md §3.2; 45 CFR
+     * 164.308(a)(3)(ii)(C), 164.312(d)).
+     */
+    CONTROL_REVOCATION("control-revocation",
+            "a control API that accepts client certificates without"
+                    + " checking their revocation"),
+
+    /**
      * No longest retention ({@code sdh.maintenance.retention-bounds.maximum}
      * unset), or maintenance, which applies retention, off: PHI the
      * customer's records policy says to remove would be kept for ever

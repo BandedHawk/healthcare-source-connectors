@@ -99,7 +99,9 @@ The control API is the way people act on a pipeline; deploying it and connecting
   `max-lifetime` is refused, and the profile refuses a `max-lifetime` over an hour (`control-token-lifetime`). The
   caller is the `principal-claim` (`sub` by default); its roles are the `roles-claim` (`groups` by default).
 - **`mtls` (for automation):** a client certificate from `trusted-ca`; the caller is its subject, and its roles
-  come from `sdh.control.auth.mtls.roles`, since a certificate carries none.
+  come from `sdh.control.auth.mtls.roles`, since a certificate carries none. A certificate the CA's revocation list
+  (`mtls.crl`) revokes is refused in the handshake; the profile requires the list (`control-revocation`,
+  CONTROL-API-DEPLOYMENT.md §3.2).
 
 There is no anonymous access: every path needs a credential, even the API's description and health; Kubernetes'
 probes have a port of their own that serves nothing else. A refusal is audited (`control.unauthenticated` with its

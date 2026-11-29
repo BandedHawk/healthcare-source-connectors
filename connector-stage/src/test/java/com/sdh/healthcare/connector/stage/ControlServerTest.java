@@ -34,6 +34,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -57,10 +58,13 @@ import javax.net.ssl.TrustManagerFactory;
 import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.CRLReason;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.cert.X509CRLHolder;
+import org.bouncycastle.cert.X509v2CRLBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
@@ -498,6 +502,87 @@ class ControlServerTest
     }
 
     /**
+     * With a revocation list, a revoked client certificate is refused in
+     * the handshake though its subject is listed, and another of the same
+     * subject is let in; a new list is taken up without a restart; and a
+     * list that can't be read keeps the API from starting.
+     *
+     * @param directory where the client's certificates and list go
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void refusesARevokedClientCertificate(@TempDir Path directory)
+            throws Exception
+    {
+        Pki.Issued revoked = pki.issue("CN=ops-tool,O=SDH Test", false);
+        Pki.Issued current = pki.issue("CN=ops-tool,O=SDH Test", false);
+        Path crl = directory.resolve("ca.crl");
+        pki.crl(crl, revoked.certificate());
+        int mtlsPort = freePort();
+        List<String> args = settings(mtlsPort, freePort());
+        args.add("--sdh.control.auth.mode=mtls");
+        args.add("--sdh.control.auth.mtls.trusted-ca=" + pki.caCertificate);
+        args.add("--sdh.control.auth.mtls.crl=" + crl);
+        args.add("--sdh.control.auth.mtls.crl-reload=200ms");
+        Path roles = Files.writeString(directory.resolve("roles.yml"), """
+                sdh.control.auth.mtls.roles:
+                  "[CN=ops-tool,O=SDH Test]": [viewers]
+                """);
+        args.add("--spring.config.additional-location=file:" + roles);
+        URI stuck = URI.create("https://localhost:" + mtlsPort
+                + "/api/v1/stuck");
+        try (ConfigurableApplicationContext mtls =
+                ControlServer.start(cli(), args))
+        {
+            assertThat(status(current, stuck)).isEqualTo(200);
+            assertThatThrownBy(() -> status(revoked, stuck))
+                    .isInstanceOf(IOException.class);
+
+            pki.crl(crl, revoked.certificate(), current.certificate());
+            Instant deadline = Instant.now().plusSeconds(20);
+            boolean refused = false;
+            while (!refused && Instant.now().isBefore(deadline))
+            {
+                try
+                {
+                    status(current, stuck);
+                    Thread.sleep(100);
+                }
+                catch (IOException handshake)
+                {
+                    refused = true;
+                }
+            }
+            assertThat(refused).as("the new list taken up").isTrue();
+        }
+
+        Files.writeString(crl, "not a list");
+        assertThatThrownBy(() -> ControlServer.start(cli(), args).close())
+                .rootCause().hasMessageContaining(
+                        "sdh.control.auth.mtls.crl holds no certificate"
+                                + " revocation list");
+    }
+
+    /**
+     * The status of a {@code GET} sent with a client certificate, on a
+     * new connection.
+     *
+     * @param client the client certificate
+     * @param uri    where to
+     * @return the status
+     * @throws Exception if it can't be sent, as when the handshake is
+     *                   refused
+     */
+    private static int status(Pki.Issued client, URI uri) throws Exception
+    {
+        try (HttpClient http = client(pki.clientContext(client)))
+        {
+            return http.send(HttpRequest.newBuilder(uri).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode();
+        }
+    }
+
+    /**
      * The API doesn't start without the settings to authenticate its
      * callers, or with a permission it doesn't know.
      */
@@ -721,6 +806,34 @@ class ControlServerTest
                                     "127.0.0.1")}));
             }
             return new Issued(sign(builder), keys.getPrivate());
+        }
+
+        /**
+         * Writes the CA's revocation list, PEM, current for a day.
+         *
+         * @param file    where it goes
+         * @param revoked the certificates it revokes
+         * @throws Exception if it can't be made or written
+         */
+        void crl(Path file, X509Certificate... revoked) throws Exception
+        {
+            Instant now = Instant.now();
+            X509v2CRLBuilder builder = new X509v2CRLBuilder(caName,
+                    Date.from(now.minusSeconds(60)));
+            builder.setNextUpdate(Date.from(now.plus(Duration.ofDays(1))));
+            for (X509Certificate each : revoked)
+            {
+                builder.addCRLEntry(each.getSerialNumber(),
+                        Date.from(now.minusSeconds(60)),
+                        CRLReason.keyCompromise);
+            }
+            X509CRLHolder signed = builder.build(new JcaContentSignerBuilder(
+                    "SHA256withECDSA").build(caKey));
+            Path written = Files.writeString(file.resolveSibling(
+                    file.getFileName() + ".new"),
+                    pem("X509 CRL", signed.getEncoded()));
+            Files.move(written, file, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
         }
 
         /**

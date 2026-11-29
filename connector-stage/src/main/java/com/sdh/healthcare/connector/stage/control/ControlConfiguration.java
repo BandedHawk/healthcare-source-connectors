@@ -167,10 +167,27 @@ public class ControlConfiguration
      */
     @Bean
     WebServerFactoryCustomizer<TomcatServletWebServerFactory> controlServer(
-            ControlSettings settings)
+            ControlSettings settings, ControlCrl crl)
     {
         settings.check();
-        return new ServerCustomizer(settings);
+        return new ServerCustomizer(settings, crl);
+    }
+
+    /**
+     * The client certificates' revocation list, for mTLS; nothing when
+     * none is set.
+     *
+     * @param settings the control API's settings
+     * @return the list, stopped with the server
+     */
+    @Bean(destroyMethod = "close")
+    ControlCrl controlCrl(ControlSettings settings)
+    {
+        ControlSettings.Mtls mtls = settings.auth().mtls();
+        boolean checked = settings.auth().mode()
+                == ControlSettings.Mode.MTLS && settings.tls().enabled();
+        return new ControlCrl(checked ? mtls.crl() : null,
+                mtls.crlReload());
     }
 
     /**
@@ -759,14 +776,19 @@ public class ControlConfiguration
         /** The control API's settings. */
         private final ControlSettings settings;
 
+        /** The client certificates' revocation list. */
+        private final ControlCrl crl;
+
         /**
          * Creates the customizer.
          *
          * @param settings the control API's settings
+         * @param crl      the client certificates' revocation list
          */
-        ServerCustomizer(ControlSettings settings)
+        ServerCustomizer(ControlSettings settings, ControlCrl crl)
         {
             this.settings = settings;
+            this.crl = crl;
         }
 
         /**
@@ -812,6 +834,10 @@ public class ControlConfiguration
                 ssl.setClientAuth(mtls ? Ssl.ClientAuth.NEED
                         : Ssl.ClientAuth.NONE);
                 factory.setSsl(ssl);
+                if (mtls)
+                {
+                    factory.addConnectorCustomizers(crl);
+                }
             }
             Connector probes = new Connector(
                     TomcatServletWebServerFactory.DEFAULT_PROTOCOL);
