@@ -231,7 +231,8 @@ public final class ControlStore
             statement.setQueryTimeout(TIMEOUT);
             if (schema != null)
             {
-                statement.execute("CREATE SCHEMA IF NOT EXISTS " + schema);
+                SchemaChanges.apply(statement,
+                        "CREATE SCHEMA IF NOT EXISTS " + schema);
             }
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS %s (

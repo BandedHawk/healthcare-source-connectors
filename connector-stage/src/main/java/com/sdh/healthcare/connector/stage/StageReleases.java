@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage;
 
 import com.sdh.healthcare.connector.core.failure.FailureReason;
+import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -170,7 +171,8 @@ public final class StageReleases
                 Statement statement = connection.createStatement())
         {
             statement.setQueryTimeout(queryTimeoutSeconds);
-            statement.execute("CREATE SCHEMA IF NOT EXISTS " + schema);
+            SchemaChanges.apply(statement,
+                    "CREATE SCHEMA IF NOT EXISTS " + schema);
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS %s (
                       seq       bigserial   PRIMARY KEY,

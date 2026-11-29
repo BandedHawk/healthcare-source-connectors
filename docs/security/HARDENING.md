@@ -183,8 +183,9 @@ journal is the evidence of who did what (D7).
 - **In transit:** TLS only, `ssl_min_protocol_version=TLSv1.2`, `hostssl` lines only in `pg_hba.conf`. The
   stages connect with `sslmode=verify-full` (CONFIGURATION.md §2), through PgBouncer if there is one, which
   verifies the server in turn (`server_tls_sslmode = verify-full`).
-- **Roles:** each pipeline's own database and roles, from `deploy/reference/postgres.sql`. No stage role is a
-  superuser or owns another pipeline's objects.
+- **Roles:** each pipeline's own database and roles, from `deploy/reference/postgres.sql`: a role per stage,
+  owning its own schema only (IDENTITY.md §2.3). No stage role is a superuser, may create schemas, or owns
+  another stage's or pipeline's objects.
 - **Logging:** `log_connections` and `log_disconnections` on, and role and DDL changes logged
   (`log_statement = ddl`, or pgAudit's `role` and `ddl` classes), to the SIEM. Never `log_statement = all` or
   `mod`: the stages' statements hold no PHI, but such a log is large and its parameters are not reviewed for

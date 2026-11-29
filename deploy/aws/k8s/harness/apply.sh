@@ -4,12 +4,12 @@
 # sdh-harness, its landing node (an HTTP push intake, so that the harness reads each receipt), split and convert
 # stages, one pod each and not scaled, and each stage's control API from its README, with a pod serving the
 # harness issuer's key set. No transform stage. Run by deploy/aws/poc.sh harness-up, after the pipeline's
-# topics, database roles and landing schema; poc.sh harness-down removes it and everything it stored.
+# topics, database and roles; poc.sh harness-down removes it and everything it stored.
 #
 # Its settings are the reference ones (deploy/reference/; HIPAA.md §11.4, L5): the hipaa profile with nothing
 # waived, Kafka over SASL_SSL with a SCRAM login per stage (the broker's second listener, 9094, and the rights
 # deploy/reference/kafka-acls.sh grants), Postgres with verify-full in the pipeline's own database, sdh_harness
-# (deploy/reference/postgres.sql), straight to Postgres rather than through PgBouncer (HIPAA.md §11.4, L2), both
+# (deploy/reference/postgres.sql: a role and schema per stage), straight to Postgres rather than through PgBouncer (HIPAA.md §11.4, L2), both
 # servers' certificates from poc.sh's CA ($SDH_POC_STATE/pki/ca.crt). Changed from the reference files, and only:
 #   - the landing source: an HTTP push intake (landing-source.yml), not the bucket intake;
 #   - the key aliases: the PoC's are alias/sdh-poc-<pipeline>-..., not alias/sdh-<pipeline>-...;
@@ -19,8 +19,8 @@
 #   - the pipeline's own KMS keys (terraform/persistent: harness_keks), the stages' roles through Pod Identity
 #     links for sdh-harness (terraform/compute: aws_eks_pod_identity_association.harness), the control APIs on the
 #     same service accounts;
-#   - each stage doing maintenance (re-keys, purges, retention) every 20 seconds, the landing node's tables in a
-#     schema of their own, and the split stage storing each record as it is split, as in the sandbox;
+#   - each stage doing maintenance (re-keys, purges, retention) every 20 seconds, and the split stage storing each
+#     record as it is split, as in the sandbox;
 #   - no duties pods: each stage's one pod does its own duties.
 #
 # Made here once and kept in $SDH_POC_STATE/harness: a CA, the landing node's and the control APIs' certificates
@@ -162,7 +162,7 @@ deploy_harness() {
     --from-file=kafka-ca.crt="$infra_ca" --from-file=postgres-ca.crt="$infra_ca"
   apply_secret "$n" landing-env --from-literal=SDH_LEASE_JDBC_PASSWORD="$(secret "db-landing-$P")" \
     --from-literal=SDH_KAFKA_JAAS="$(kafka_jaas "landing-$P")" \
-    --from-literal=SDH_MAINTENANCE_INTERVAL=20s --from-literal=SDH_LEASE_JDBC_TABLE="landing_$ICEBERG_PREFIX.sdh_lease"
+    --from-literal=SDH_MAINTENANCE_INTERVAL=20s
   apply_config "$n" landing-config --from-file=application.yml="$work/landing-application.yml"
   apply_secret "$n" splitter-keys --from-file=inbox.pem="$k-inbox.pem" \
     --from-file=inbox-public.pem="$k-inbox-public.pem" --from-file=recipient.pem="$k-convert-inbox-public.pem" \

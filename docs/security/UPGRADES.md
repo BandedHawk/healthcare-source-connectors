@@ -212,6 +212,31 @@ and whenever the environment or operations change.
 6. **Retire the old source:** revoke its credentials, remove its firewall rules and network policies, and dispose
    of anything left on it under your disposal policy (HIPAA-OPERATIONS.md §8).
 
+### 3.6 Moving to a database role per stage
+
+Before 2026-11-28 (DESIGN.md revision (fq)), `deploy/reference/postgres.sql` gave each stage a login role that
+acted as the pipeline's catalog role, which owned everything, and the landing node kept its tables in `public`.
+Now each stage's role owns a schema of its own and reaches the rest only as IDENTITY.md §2.3 says. The new release
+works on a database laid out the old way, with the old settings. The new settings need the new layout: a landing
+node started with them on the old one would make an empty schema of its own, and land its source again. Changing
+it is a one-off, with the pipeline stopped:
+
+1. **Stop every stage** of the pipeline (scale each to 0, control pods too), and back up the database
+   (HIPAA-OPERATIONS.md §7).
+2. **Deploy the new release's settings** with each stage's lease table in its own schema
+   (`sdh.lease.jdbc.table`: `landing_<p>.sdh_lease`, `split_<p>.sdh_lease`, `convert_<p>.sdh_lease`,
+   `transform_<p>.sdh_lease`, as `deploy/reference/*-application.yml` have them), still scaled to 0.
+3. **Run `deploy/reference/postgres-stage-roles.sql`** as a superuser or the managed service's administrator,
+   with `-v pipeline=<p>`. It moves the landing node's tables from `public` to `landing_<p>`, gives each stage's
+   tables to its role, and makes the grants. It deletes nothing; a table it can't move (one by the same name
+   already in `landing_<p>`) stays in `public`, reached by no stage, for the customer to keep or remove under their
+   policy.
+4. **Start the stages** and check: each reaches `connector.started`, `audit-verify` passes on each stage's chain,
+   and an item goes through to gold.
+
+Going back is restoring the backup of step 1. Leases are the one thing not carried over for the record stages:
+their old rows stay with the landing node's table, and each stage takes a new lease in its own table at start.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

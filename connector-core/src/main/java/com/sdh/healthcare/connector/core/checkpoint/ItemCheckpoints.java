@@ -292,7 +292,7 @@ public final class ItemCheckpoints
                 Statement statement = connection.createStatement())
         {
             statement.setQueryTimeout(queryTimeoutSeconds);
-            statement.execute("CREATE SCHEMA IF NOT EXISTS "
+            SchemaChanges.apply(statement, "CREATE SCHEMA IF NOT EXISTS "
                     + table.substring(0, table.indexOf('.')));
             SchemaChanges.apply(statement, ddl);
             // Added 2026-11-09 (STAGES.md §15.6e): how many times the item's

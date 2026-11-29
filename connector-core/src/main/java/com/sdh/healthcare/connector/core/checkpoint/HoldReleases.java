@@ -128,7 +128,7 @@ public final class HoldReleases
                 Statement statement = connection.createStatement())
         {
             statement.setQueryTimeout(timeout);
-            statement.execute("CREATE SCHEMA IF NOT EXISTS "
+            SchemaChanges.apply(statement, "CREATE SCHEMA IF NOT EXISTS "
                     + table.substring(0, table.indexOf('.')));
             SchemaChanges.apply(statement, ddl);
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"

@@ -32,9 +32,16 @@ import java.util.regex.Pattern;
  * once on a new table may both run one; its {@code IF NOT EXISTS} settles
  * that, with nothing yet using the table.
  * <p>
+ * {@code CREATE SCHEMA IF NOT EXISTS} is looked for too, for another
+ * reason: Postgres asks for the right to create schemas in the database
+ * before it looks whether the schema is there. A stage whose login role
+ * owns its schema, made for it beforehand, and has no such right
+ * (deploy/reference/postgres.sql, IDENTITY.md §2.3) could otherwise not
+ * start.
+ * <p>
  * Other statements ({@code CREATE TABLE IF NOT EXISTS}, which looks first,
- * {@code CREATE SCHEMA}, a {@code DO} block that looks in the catalogs
- * itself) are run as they are.
+ * a {@code DO} block that looks in the catalogs itself) are run as they
+ * are.
  */
 public final class SchemaChanges
 {
@@ -70,6 +77,16 @@ public final class SchemaChanges
             "\\s*ALTER\\s+TABLE\\s+" + NAME + "\\s+ALTER\\s+COLUMN\\s+"
                     + PLAIN + "\\s+DROP\\s+NOT\\s+NULL\\s*",
             Pattern.CASE_INSENSITIVE);
+
+    /** {@code CREATE SCHEMA IF NOT EXISTS name}. */
+    private static final Pattern SCHEMA = Pattern.compile(
+            "\\s*CREATE\\s+SCHEMA\\s+IF\\s+NOT\\s+EXISTS\\s+" + PLAIN
+                    + "\\s*",
+            Pattern.CASE_INSENSITIVE);
+
+    /** Whether the schema is there. */
+    private static final String HAS_SCHEMA =
+            "SELECT 1 FROM pg_namespace WHERE nspname = ?";
 
     /** Whether the table has an index of the name. */
     private static final String HAS_INDEX = """
@@ -114,6 +131,12 @@ public final class SchemaChanges
     public static boolean apply(Statement statement, String ddl)
             throws SQLException
     {
+        Matcher schema = SCHEMA.matcher(ddl);
+        if (schema.matches())
+        {
+            return runUnlessFound(statement, ddl, HAS_SCHEMA,
+                    schema.group(1));
+        }
         Matcher index = INDEX.matcher(ddl);
         if (index.matches())
         {
@@ -137,6 +160,37 @@ public final class SchemaChanges
         {
             return runUnless(statement, ddl, IS_NOT_NULL,
                     dropNotNull.group(1), dropNotNull.group(2), false);
+        }
+        statement.execute(ddl);
+        return true;
+    }
+
+    /**
+     * Runs a statement unless a lookup by one name finds a row.
+     *
+     * @param statement the statement to run it on
+     * @param ddl       the statement
+     * @param lookup    the query, taking the name, that finds a row
+     * @param name      the name, as the statement gives it
+     * @return whether it was run
+     * @throws SQLException if it, or the lookup, fails
+     */
+    private static boolean runUnlessFound(Statement statement, String ddl,
+            String lookup, String name) throws SQLException
+    {
+        try (PreparedStatement query = statement.getConnection()
+                .prepareStatement(lookup))
+        {
+            query.setQueryTimeout(statement.getQueryTimeout());
+            // An unquoted name is folded to lower case, as Postgres does.
+            query.setString(1, name.toLowerCase(Locale.ROOT));
+            try (ResultSet rows = query.executeQuery())
+            {
+                if (rows.next())
+                {
+                    return false;
+                }
+            }
         }
         statement.execute(ddl);
         return true;

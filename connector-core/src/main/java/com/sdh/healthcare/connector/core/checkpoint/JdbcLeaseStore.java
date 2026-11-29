@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.core.checkpoint;
 
+import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -150,7 +151,8 @@ public final class JdbcLeaseStore implements LeaseStore
     }
 
     /**
-     * Creates the lease table if it isn't there.
+     * Creates the lease table if it isn't there, and its schema if it names
+     * one that isn't.
      *
      * @throws IllegalStateException if it can't be created
      */
@@ -169,6 +171,12 @@ public final class JdbcLeaseStore implements LeaseStore
                 Statement statement = connection.createStatement())
         {
             statement.setQueryTimeout(queryTimeoutSeconds);
+            int dot = table.indexOf('.');
+            if (dot > 0)
+            {
+                SchemaChanges.apply(statement, "CREATE SCHEMA IF NOT EXISTS "
+                        + table.substring(0, dot));
+            }
             statement.execute(ddl);
         }
         catch (SQLException failure)

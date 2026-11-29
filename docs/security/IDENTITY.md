@@ -66,15 +66,24 @@ secret store that fills it), never in its settings files (CONFIGURATION.md §3):
 Postgres can use the cloud identity instead of a password (IAM authentication on RDS and Aurora, Entra ID on Azure),
 removing the first of these; the product hasn't been tried with it.
 
-### 2.3 Inside one pipeline's database, the stages share a role
+### 2.3 Inside one pipeline's database, a role per stage
 
-A Postgres JDBC catalog keeps every namespace in the same tables, so the stages of one pipeline each log in as their
-own role but act as the pipeline's catalog role, which owns the catalog, the leases, the registries, the audit
-journals and the control tables (`postgres.sql`). Pipelines are kept apart by having a database each, which only
-their own stages may connect to. Within a pipeline, a stage that is taken over can change another stage's rows,
-its audit journal included. The journal's hash chain and seals show such a change (`audit-verify`,
-HIPAA-OPERATIONS.md §3.2), but don't prevent it. A REST catalog with grants per principal would separate them
-(§9).
+Pipelines are kept apart by having a database each, which only their own stages may connect to. Within one, each
+stage logs in as its own role (`deploy/reference/postgres.sql`, since DESIGN.md revision (fq)), which:
+
+| Reaches | How |
+|---|---|
+| Its own tables: registry, leases, checkpoints, failures, control state, operators' sealing keys, audit journal | it owns its schema (`landing_<p>`, `split_<p>`, `convert_<p>`, `transform_<p>`) and makes them there at startup |
+| The Iceberg JDBC catalog's two tables in `public` | `SELECT`, `INSERT`, `UPDATE`, `DELETE`; they are made by `postgres.sql` and owned by the catalog role, which no one logs in as |
+| The next stage's `stage_item`, read only (split reads convert's, convert reads transform's) | `USAGE` on that schema from `postgres.sql`; the next stage grants `SELECT` on that table alone when it makes it |
+| Nothing else | no right to create a schema, or anything in `public`; nothing of the other stages' schemas |
+
+So a stage that is taken over can't read or change another stage's registry, failures (which hold PHI) or audit
+journal (StageRolesIT, file-connector). What it still can change is the catalog: a JDBC catalog keeps every
+namespace in the same tables, so any stage may repoint another's Iceberg table at other metadata. It can't read
+that table's data, which is under the other stage's keys and in buckets its cloud role can't reach (§2.1), but
+the change isn't prevented. A REST catalog with grants per principal would separate that too (§9). A database laid out before is changed by
+`deploy/reference/postgres-stage-roles.sql` (UPGRADES.md §3.6).
 
 ## 3. People
 
@@ -255,8 +264,10 @@ On the day a person leaves or changes role:
 - **Fixed 2026-11-28** (DESIGN.md revision (fp)): the API didn't check that a token came from an MFA sign-in. It
   now checks `sdh.control.auth.jwt.mfa`, and the profile requires it (`control-mfa`, §3.1). Entra ID's version 2
   tokens and Okta's custom authorization servers need extra steps to carry it (IDENTITY-PROVIDER.md §8).
-- **Within a pipeline, the stages share the database's catalog role** (§2.3), so one stage's identity can change
-  another's registry and audit journal. The journal shows the change but doesn't prevent it.
+- **Fixed 2026-11-28** (DESIGN.md revision (fq)): within a pipeline, the stages shared the database's catalog
+  role, so one stage's identity could change another's registry and audit journal. Each now has a role of its
+  own (§2.3). **Still open:** every stage may write the Iceberg JDBC catalog's rows, any table's; a REST catalog
+  with grants per principal, or row security on the catalog's tables by namespace, would separate them.
 - **The CLI checks no permissions** (§3.2). Since 2026-11-28 (revision (fp)), under the profile, it runs only what
   views a stage's state unless a break-glass is declared and audited; but anyone who may `exec` can declare one.
   Permissions in the CLI would need an identity it could check, which `exec` doesn't give.
@@ -275,7 +286,7 @@ On the day a person leaves or changes role:
 | Token lifetime, MFA, CLI four eyes | `ComplianceCheck` (`control-token-lifetime`, `control-mfa`, `cli-four-eyes`); `ControlConfiguration.mfa` |
 | The restricted CLI and its break-glass | `connector-stage` `AdminCli` (`viewsOnly`, `--break-glass`); `ComplianceRules.cliRestricted` |
 | Push authentication | DESIGN.md §5.3.15 |
-| Database roles | `deploy/reference/postgres.sql` |
+| Database roles | `deploy/reference/postgres.sql`, `postgres-layout.sql`; `StageRegistry` (the `stage_item` grant); file-connector `StageRolesIT` |
 | Broker rights | `deploy/reference/kafka-acls.sh`; DEPLOYMENT.md, "Broker rights" |
 | Control pods' rights | each kit's README, "Control API" |
 | Workload identity on the PoC | `deploy/aws/terraform/compute/main.tf` (`aws_eks_pod_identity_association`), `persistent/iam.tf` |

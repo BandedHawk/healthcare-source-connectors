@@ -163,8 +163,10 @@ public final class TestcontainersTarget implements Target
                 + ", SeaweedFS, Vault, the collector)");
         services = new Services(pki, List.of(LANDING, SPLIT, CONVERT),
                 List.of(topic("landed"), topic("split"), topic("records"),
-                        topic("convert.dlq")), login);
+                        topic("convert.dlq")), login,
+                root.resolve("deploy").resolve("reference"));
         secrets.add(services.postgresPassword);
+        secrets.addAll(services.databasePasswords.values());
         secrets.add(services.s3Secret);
         secrets.add(services.vaultToken);
         secrets.addAll(services.kafkaPasswords.values());
@@ -269,7 +271,8 @@ public final class TestcontainersTarget implements Target
         landing.put("sdh.landing.http.mtls.subjects[0]", PRODUCER);
         landing.put("sdh.storage.catalog-name", "sdh");
         landing.put("sdh.storage.namespace", PIPELINE + "_landing");
-        landing.putAll(services.catalog("sdh.storage.catalog", BRONZE));
+        landing.putAll(services.catalog("sdh.storage.catalog", BRONZE,
+                LANDING));
         landing.put("sdh.crypto.keys.landed-items-kek",
                 transitKek("landed-items"));
         landing.put("sdh.crypto.keys.signing.kid", LANDING + "-" + PIPELINE);
@@ -294,7 +297,7 @@ public final class TestcontainersTarget implements Target
         split.put("sdh.landing.reconcile.grace", "30s");
         split.put("sdh.landing.reconcile.interval", "1m");
         split.putAll(services.catalog("sdh.landing.storage.catalog",
-                BRONZE));
+                BRONZE, SPLIT));
         split.put("sdh.stage.input.type", "kafka");
         split.put("sdh.stage.input.uri", services.kafkaUri(topic("landed"),
                 SPLIT, "&groupId=" + PIPELINE + "-split"
@@ -312,7 +315,7 @@ public final class TestcontainersTarget implements Target
         split.put("sdh.storage.catalog-name", "sdh");
         split.put("sdh.storage.namespace", PIPELINE);
         split.put("sdh.storage.commit.max-records", "1");
-        split.putAll(services.catalog("sdh.storage.catalog", SILVER));
+        split.putAll(services.catalog("sdh.storage.catalog", SILVER, SPLIT));
         split.put("sdh.crypto.keys.records-kek", transitKek("records"));
         split.put("sdh.crypto.keys.landed-items-kek",
                 transitKek("landed-items"));
@@ -353,7 +356,8 @@ public final class TestcontainersTarget implements Target
         convert.put("sdh.reconcile.grace", "30s");
         convert.put("sdh.reconcile.interval", "1m");
         convert.put("sdh.reconcile.backlog-quiet", "0s");
-        convert.putAll(services.catalog("sdh.stage.source.catalog", SILVER));
+        convert.putAll(services.catalog("sdh.stage.source.catalog", SILVER,
+                CONVERT));
         convert.put("sdh.stage.sink.catalog-name", "sdh");
         convert.put("sdh.stage.sink.namespace", PIPELINE);
         convert.put("sdh.crypto.keys.records-kek", transitKek("records"));
@@ -402,8 +406,13 @@ public final class TestcontainersTarget implements Target
         each.put("sdh.compliance.profile", "none");
         each.put("sdh.connector-id", stage + "-" + PIPELINE);
         each.put("sdh.lease.jdbc.url", services.jdbcUrl());
-        each.put("sdh.lease.jdbc.username", "harness");
-        each.put("sdh.lease.jdbc.password", services.postgresPassword);
+        // Its own role, its tables in its own schema, beside its lease
+        // table (deploy/reference/postgres.sql).
+        each.put("sdh.lease.jdbc.username", Services.ROLES.get(stage));
+        each.put("sdh.lease.jdbc.password",
+                services.databasePasswords.get(stage));
+        each.put("sdh.lease.jdbc.table",
+                Services.SCHEMAS.get(stage) + ".sdh_lease");
         each.put("sdh.crypto.wrap-provider", "vault-transit");
         each.put("sdh.crypto.sign-provider", "vault-transit");
         each.put("sdh.crypto.vault.address", services.vaultAddress());
@@ -684,7 +693,7 @@ public final class TestcontainersTarget implements Target
     {
         String backup = "/tmp/sdh-backup-" + ++backups + ".dump";
         inDatabase("The backup", "pg_dump", "-U", "harness", "-d",
-                "harness", "-Fc", "-f", backup);
+                Services.DATABASE, "-Fc", "-f", backup);
         Harness.say("Backed up the database to " + backup);
         return backup;
     }
@@ -702,12 +711,11 @@ public final class TestcontainersTarget implements Target
         }
         inDatabase("Dropping the database", "psql", "-U", "harness", "-d",
                 "postgres", "-v", "ON_ERROR_STOP=1", "-c",
-                "DROP DATABASE harness WITH (FORCE)");
-        inDatabase("Creating the database", "psql", "-U", "harness", "-d",
-                "postgres", "-v", "ON_ERROR_STOP=1", "-c",
-                "CREATE DATABASE harness OWNER harness");
+                "DROP DATABASE " + Services.DATABASE + " WITH (FORCE)");
+        // The database made again as the dump has it: its owner, who may
+        // connect, and its roles' settings (deploy/reference/postgres.sql).
         inDatabase("The restore", "pg_restore", "-U", "harness", "-d",
-                "harness", "--exit-on-error", backup);
+                "postgres", "--create", "--exit-on-error", backup);
         Harness.say("Restored the database from " + backup);
         for (String stage : stages())
         {

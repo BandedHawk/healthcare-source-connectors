@@ -45,6 +45,8 @@ sdh:
     jdbc:
       url: "jdbc:postgresql://${POSTGRES_HOST}:5432/sdh_${PIPELINE}?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.crt"
       username: convert_${PIPELINE}
+      # In the stage's own schema, with its registry (postgres.sql).
+      table: convert_${PIPELINE}.sdh_lease
   crypto:
     wrap-provider: aws-kms
     sign-provider: aws-kms

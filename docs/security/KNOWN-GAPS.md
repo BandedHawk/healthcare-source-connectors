@@ -99,7 +99,7 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 |---|---|---|
 | The control Deployments aren't checked for version | refuse a control pod whose release isn't its workers' | UPGRADES.md §7 |
 | `control-mfa` needs an `acr` or `amr` claim in the control API's access tokens, which Entra ID's v2.0 tokens and Okta's custom authorization servers don't carry by default (IDENTITY-PROVIDER.md §8) | a provider-specific way to show MFA (Entra ID's authentication context `acrs`, Okta's token inline hook), or the waiver, recorded, where MFA is enforced at the provider | IDENTITY.md §9 |
-| A pipeline's stages share one database role | a role per stage, with rights on its own tables only | IDENTITY.md §9 |
+| Every stage of a pipeline may write the Iceberg JDBC catalog's rows, any stage's tables' | a REST catalog with grants per principal, or row security on the catalog's tables by namespace | IDENTITY.md §9 |
 | `kafka-acls.sh` grants nothing to gold readers | a `reads` entry for a reader | IDENTITY.md §9 |
 | A stage's signing key or inbox key can be replaced only by draining | a second key accepted for the length of a replacement | KEYS.md §8 |
 | `Location` and `resultAt` ignore the ingress's prefix | a public base path setting, or `X-Forwarded-Prefix` | CONTROL-API-DEPLOYMENT.md §9 |

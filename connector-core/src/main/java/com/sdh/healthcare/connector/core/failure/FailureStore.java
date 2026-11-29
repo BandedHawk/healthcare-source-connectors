@@ -274,7 +274,7 @@ public final class FailureStore
                 Statement statement = connection.createStatement())
         {
             statement.setQueryTimeout(queryTimeoutSeconds);
-            statement.execute("CREATE SCHEMA IF NOT EXISTS "
+            SchemaChanges.apply(statement, "CREATE SCHEMA IF NOT EXISTS "
                     + table.substring(0, table.indexOf('.')));
             for (String ddl : ddls(table,
                     table.substring(0, table.indexOf('.'))

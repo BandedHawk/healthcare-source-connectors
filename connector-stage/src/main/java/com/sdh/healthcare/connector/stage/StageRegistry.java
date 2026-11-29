@@ -61,6 +61,21 @@ public final class StageRegistry
             Pattern.compile("[a-z_][a-z0-9_]{0,62}");
 
     /**
+     * The roles given {@code USAGE} on the registry's schema, other than
+     * its owner, that may not yet read its items: the stage before, which
+     * looks for items whose end it should send again
+     * ({@link ItemEndResender}).
+     */
+    private static final String ITEM_READERS = """
+            SELECT r.rolname
+              FROM pg_namespace n
+             CROSS JOIN LATERAL aclexplode(n.nspacl) a
+              JOIN pg_roles r ON r.oid = a.grantee
+             WHERE n.nspname = ? AND a.privilege_type = 'USAGE'
+               AND a.grantee <> n.nspowner
+               AND NOT has_table_privilege(a.grantee, ?, 'SELECT')""";
+
+    /**
      * What a release adds to its update to take a claim's attempt back: the
      * next worker's claim adds it again, so the two cancel.
      */
@@ -366,6 +381,45 @@ public final class StageRegistry
     }
 
     /**
+     * Lets each role given {@code USAGE} on the registry's schema read its
+     * items table, and nothing else in it. With a role per stage
+     * (deploy/reference/postgres.sql, IDENTITY.md §2.3), the stage before
+     * reads this stage's items to find those whose end it should send
+     * again; the database's administrator says which role that is by
+     * giving it {@code USAGE} on the schema, and this stage, which owns
+     * the table, grants the rest when it makes the table. Where the roles
+     * all act as one, there is no such role and nothing is granted.
+     *
+     * @param connection the connection
+     * @param statement  a statement on it, its query timeout set
+     * @throws SQLException if the roles can't be read or a grant fails
+     */
+    private void grantItemReaders(Connection connection, Statement statement)
+            throws SQLException
+    {
+        List<String> readers = new ArrayList<>();
+        try (PreparedStatement query = connection.prepareStatement(
+                ITEM_READERS))
+        {
+            query.setQueryTimeout(queryTimeoutSeconds);
+            query.setString(1, schema());
+            query.setString(2, items);
+            try (ResultSet rows = query.executeQuery())
+            {
+                while (rows.next())
+                {
+                    readers.add(rows.getString(1));
+                }
+            }
+        }
+        for (String reader : readers)
+        {
+            statement.execute("GRANT SELECT ON " + items + " TO \""
+                    + reader.replace("\"", "\"\"") + "\"");
+        }
+    }
+
+    /**
      * This worker's name in the claims.
      *
      * @return the name
@@ -433,7 +487,7 @@ public final class StageRegistry
                 Statement statement = connection.createStatement())
         {
             statement.setQueryTimeout(queryTimeoutSeconds);
-            statement.execute("CREATE SCHEMA IF NOT EXISTS "
+            SchemaChanges.apply(statement, "CREATE SCHEMA IF NOT EXISTS "
                     + records.substring(0, records.indexOf('.')));
             SchemaChanges.apply(statement, recordDdl);
             // Kept since 2026-11-06 (STAGES.md §6); added to older tables.
@@ -536,6 +590,7 @@ public final class StageRegistry
             {
                 SchemaChanges.apply(statement, ddl);
             }
+            grantItemReaders(connection, statement);
         }
         catch (SQLException failure)
         {

@@ -328,7 +328,7 @@ public final class QueuedCommits implements GroupAppender.Committer
                 Statement statement = connection.createStatement())
         {
             statement.setQueryTimeout(queryTimeoutSeconds);
-            statement.execute("CREATE SCHEMA IF NOT EXISTS "
+            SchemaChanges.apply(statement, "CREATE SCHEMA IF NOT EXISTS "
                     + queue.substring(0, queue.indexOf('.')));
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS %s (

@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.runtime.compliance;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
@@ -252,7 +253,8 @@ public final class SettingsLedger
             statement.setQueryTimeout(TIMEOUT_SECONDS);
             if (schema != null)
             {
-                statement.execute("CREATE SCHEMA IF NOT EXISTS " + schema);
+                SchemaChanges.apply(statement,
+                        "CREATE SCHEMA IF NOT EXISTS " + schema);
             }
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS %s (

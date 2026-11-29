@@ -10,6 +10,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sdh.healthcare.connector.harness.Target;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -31,6 +32,7 @@ import org.apache.kafka.common.Uuid;
 import org.apache.kafka.common.config.SaslConfigs;
 import org.apache.kafka.common.config.SslConfigs;
 import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.images.builder.Transferable;
@@ -117,6 +119,27 @@ final class Services implements AutoCloseable
                 logs: {receivers: [otlp], exporters: [file]}
             """;
 
+    /** The pipeline's database (deploy/reference/postgres.sql). */
+    static final String DATABASE = "sdh_" + TestcontainersTarget.PIPELINE;
+
+    /**
+     * Each stage's database role, from deploy/reference/postgres.sql: one
+     * a stage, reaching its own tables only.
+     */
+    static final Map<String, String> ROLES = Map.of(
+            Target.LANDING, "landing_" + TestcontainersTarget.PIPELINE,
+            Target.SPLIT, "splitter_" + TestcontainersTarget.PIPELINE,
+            Target.CONVERT, "convert_" + TestcontainersTarget.PIPELINE);
+
+    /**
+     * Each stage's schema, its role's, which its tables are in, from
+     * deploy/reference/postgres.sql.
+     */
+    static final Map<String, String> SCHEMAS = Map.of(
+            Target.LANDING, "landing_" + TestcontainersTarget.PIPELINE,
+            Target.SPLIT, "split_" + TestcontainersTarget.PIPELINE,
+            Target.CONVERT, "convert_" + TestcontainersTarget.PIPELINE);
+
     /** Calls Vault's API. */
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -129,8 +152,11 @@ final class Services implements AutoCloseable
     /** The CA every server certificate is from, as a file. */
     final Path caFile;
 
-    /** Postgres's password. */
+    /** Postgres's password, its superuser's. */
     final String postgresPassword = random();
+
+    /** Each stage's database password, by stage. */
+    final Map<String, String> databasePasswords = new LinkedHashMap<>();
 
     /** The S3 secret key. */
     final String s3Secret = random();
@@ -174,15 +200,17 @@ final class Services implements AutoCloseable
     /**
      * Starts the services.
      *
-     * @param pki    issues their certificates
-     * @param users  the Kafka users, one a stage
-     * @param topics the topics to create
-     * @param login  how the users log in to Kafka
+     * @param pki       issues their certificates
+     * @param users     the Kafka users, one a stage
+     * @param topics    the topics to create
+     * @param login     how the users log in to Kafka
+     * @param reference deploy/reference, whose postgres.sql lays out the
+     *                  pipeline's database
      * @throws Exception if one can't start
      */
     @SuppressWarnings("resource")
     Services(Pki pki, List<String> users, List<String> topics,
-            KafkaLogin login) throws Exception
+            KafkaLogin login, Path reference) throws Exception
     {
         kafkaLogin = login;
         host = DockerClientFactory.instance().dockerHostIpAddress();
@@ -197,6 +225,12 @@ final class Services implements AutoCloseable
                         "/tmp/sdh/server.key")
                 .withCopyToContainer(Transferable.of(HBA),
                         "/tmp/sdh/pg_hba.conf")
+                .withCopyToContainer(Transferable.of(Files.readString(
+                        reference.resolve("postgres.sql"))),
+                        "/tmp/sdh/postgres.sql")
+                .withCopyToContainer(Transferable.of(Files.readString(
+                        reference.resolve("postgres-layout.sql"))),
+                        "/tmp/sdh/postgres-layout.sql")
                 .withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint(
                         "sh", "-c", "install -o postgres -m 0600"
                                 + " /tmp/sdh/server.key /tmp/sdh/server.crt"
@@ -292,6 +326,50 @@ final class Services implements AutoCloseable
             admin.createTopics(created).all().get();
         }
         vault("sys/mounts/transit", "{\"type\":\"transit\"}");
+        layOutDatabase();
+    }
+
+    /**
+     * Lays out the pipeline's database as deploy/reference/postgres.sql
+     * does, and gives each stage's role a password.
+     *
+     * @throws Exception if it fails
+     */
+    private void layOutDatabase() throws Exception
+    {
+        inPostgres("The database's layout", "psql", "-U", "harness", "-d",
+                "postgres", "-q", "-v", "ON_ERROR_STOP=1", "-v",
+                "pipeline=" + TestcontainersTarget.PIPELINE, "-f",
+                "/tmp/sdh/postgres.sql");
+        StringBuilder passwords = new StringBuilder();
+        ROLES.forEach((stage, role) ->
+        {
+            String password = random();
+            databasePasswords.put(stage, password);
+            passwords.append("ALTER ROLE ").append(role)
+                    .append(" PASSWORD '").append(password).append("';");
+        });
+        inPostgres("The roles' passwords", "psql", "-U", "harness", "-d",
+                "postgres", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+                passwords.toString());
+    }
+
+    /**
+     * Runs a command in Postgres's container.
+     *
+     * @param what    what it does, for a failure
+     * @param command the command
+     * @throws Exception if it fails
+     */
+    void inPostgres(String what, String... command) throws Exception
+    {
+        Container.ExecResult result = postgres.execInContainer(command);
+        if (result.getExitCode() != 0)
+        {
+            throw new IllegalStateException(what + " failed ("
+                    + result.getExitCode() + "): " + result.getStderr()
+                            .strip());
+        }
     }
 
     /**
@@ -447,25 +525,29 @@ final class Services implements AutoCloseable
     String jdbcUrl()
     {
         return "jdbc:postgresql://" + host + ":"
-                + postgres.getMappedPort(5432) + "/harness?sslmode=verify-full"
+                + postgres.getMappedPort(5432) + "/" + DATABASE
+                + "?sslmode=verify-full"
                 + "&sslrootcert=" + caFile;
     }
 
     /**
-     * The JDBC catalog's settings for a bucket, under a settings prefix.
+     * The JDBC catalog's settings for a bucket, under a settings prefix,
+     * for a stage, logging in as its role.
      *
      * @param prefix such as {@code sdh.storage.catalog}
      * @param bucket the bucket the warehouse is in
+     * @param stage  the stage
      * @return the settings
      */
-    Map<String, String> catalog(String prefix, String bucket)
+    Map<String, String> catalog(String prefix, String bucket, String stage)
     {
         Map<String, String> settings = new LinkedHashMap<>();
         settings.put(prefix + "[type]", "jdbc");
         settings.put(prefix + "[uri]", "jdbc:postgresql://" + host + ":"
-                + postgres.getMappedPort(5432) + "/harness");
-        settings.put(prefix + "[jdbc.user]", "harness");
-        settings.put(prefix + "[jdbc.password]", postgresPassword);
+                + postgres.getMappedPort(5432) + "/" + DATABASE);
+        settings.put(prefix + "[jdbc.user]", ROLES.get(stage));
+        settings.put(prefix + "[jdbc.password]",
+                databasePasswords.get(stage));
         settings.put(prefix + "[jdbc.sslmode]", "verify-full");
         settings.put(prefix + "[jdbc.sslrootcert]", caFile.toString());
         settings.put(prefix + "[jdbc.schema-version]", "V1");

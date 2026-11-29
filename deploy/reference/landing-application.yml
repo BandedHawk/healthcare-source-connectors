@@ -43,6 +43,8 @@ sdh:
     jdbc:
       url: "jdbc:postgresql://${POSTGRES_HOST}:5432/sdh_${PIPELINE}?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.crt"
       username: landing_${PIPELINE}
+      # The landing node keeps its tables beside its lease table: in its own schema (postgres.sql).
+      table: landing_${PIPELINE}.sdh_lease
   crypto:
     wrap-provider: aws-kms
     sign-provider: aws-kms

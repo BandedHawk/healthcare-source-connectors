@@ -1,36 +1,49 @@
--- A pipeline's own database, which only its stages may connect to (README.md here; HIPAA-OPERATIONS.md §2.8).
--- Each stage logs in as its own role and acts as the pipeline's catalog role, which owns the Iceberg JDBC catalog's
--- tables, the leases and the registries: a JDBC catalog keeps every namespace in the same tables, so it can't keep
--- one pipeline from another inside a database (SANDBOX.md, "Not yet as in production"). A database each can. The
--- refusal across databases is tried by file-connector's PipelineIsolationIT.
+-- A pipeline's own database, which only its stages may connect to (README.md here; HIPAA-OPERATIONS.md §2.8),
+-- with a login role per stage that reaches its own tables and nothing else of the others' (IDENTITY.md §2.3):
+--
+--   - Each stage's tables are in a schema of its own, which its role owns and the stage fills at startup. The
+--     landing node's are in landing_<pipeline>, by its lease table's name (landing-application.yml).
+--   - The Iceberg JDBC catalog's two tables are made here, in public, owned by the catalog role, which no one logs
+--     in as. Every stage reads and writes them: a JDBC catalog keeps every namespace in the same tables, so it
+--     can't keep one stage's tables from another's, nor one pipeline from another inside a database (SANDBOX.md,
+--     "Not yet as in production"). A database each keeps pipelines apart; the refusal across databases is tried by
+--     file-connector's PipelineIsolationIT.
+--   - The stage before reads one table of the next stage's: split reads convert's stage_item, and convert reads
+--     transform's, for items whose end it should send again. It has USAGE on that schema here, and the next stage
+--     grants it SELECT on stage_item when it makes the table (StageRegistry). Nothing else of the schema is
+--     granted.
+--   - No stage may create schemas, or anything in public.
+--
+-- Run it as a superuser, or as a managed service's administrator role that may act as each role it makes:
 --
 --   psql "host=$POSTGRES_HOST dbname=postgres sslmode=verify-full" -v pipeline=claims -f deploy/reference/postgres.sql
 --
 -- Then give each login role its password from the secret store, for example with psql's \password, never in a
 -- file. The server takes connections over TLS only: in pg_hba.conf, hostssl lines and no host lines (PostgresTlsIT
--- runs with that).
+-- runs with that). A database laid out before 2026-11-28, with every stage acting as the catalog role, is changed
+-- to this by postgres-stage-roles.sql (UPGRADES.md §3.6). file-connector's StageRolesIT runs this file.
 \set ON_ERROR_STOP on
 \set database sdh_:pipeline
 \set catalog catalog_:pipeline
+\set landing landing_:pipeline
+\set splitter splitter_:pipeline
+\set convert convert_:pipeline
+\set fhir fhir_:pipeline
 
 CREATE ROLE :"catalog" NOLOGIN;
 CREATE DATABASE :"database" OWNER :"catalog";
 REVOKE ALL ON DATABASE :"database" FROM PUBLIC;
 
-\set landing landing_:pipeline
-\set splitter splitter_:pipeline
-\set convert convert_:pipeline
-\set fhir fhir_:pipeline
-CREATE ROLE :"landing" LOGIN IN ROLE :"catalog";
-CREATE ROLE :"splitter" LOGIN IN ROLE :"catalog";
-CREATE ROLE :"convert" LOGIN IN ROLE :"catalog";
-CREATE ROLE :"fhir" LOGIN IN ROLE :"catalog";
+CREATE ROLE :"landing" LOGIN;
+CREATE ROLE :"splitter" LOGIN;
+CREATE ROLE :"convert" LOGIN;
+CREATE ROLE :"fhir" LOGIN;
 GRANT CONNECT ON DATABASE :"database" TO :"landing", :"splitter", :"convert", :"fhir";
-ALTER ROLE :"landing" SET role = :'catalog';
-ALTER ROLE :"splitter" SET role = :'catalog';
-ALTER ROLE :"convert" SET role = :'catalog';
-ALTER ROLE :"fhir" SET role = :'catalog';
+-- Unqualified names (the Iceberg catalog's) are public's alone, never a schema named as the role.
+ALTER ROLE :"landing" IN DATABASE :"database" SET search_path = public;
+ALTER ROLE :"splitter" IN DATABASE :"database" SET search_path = public;
+ALTER ROLE :"convert" IN DATABASE :"database" SET search_path = public;
+ALTER ROLE :"fhir" IN DATABASE :"database" SET search_path = public;
 
 \connect :"database"
--- Postgres 15 and later let no one but the owner create in public: the catalog role owns the database, so it may.
-GRANT ALL ON SCHEMA public TO :"catalog";
+\ir postgres-layout.sql

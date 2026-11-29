@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.stage.control;
 
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.crypto.WrappedKey;
+import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -227,7 +228,8 @@ public final class ControlResults
             statement.setQueryTimeout(TIMEOUT);
             if (schema != null)
             {
-                statement.execute("CREATE SCHEMA IF NOT EXISTS " + schema);
+                SchemaChanges.apply(statement,
+                        "CREATE SCHEMA IF NOT EXISTS " + schema);
             }
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS %s (

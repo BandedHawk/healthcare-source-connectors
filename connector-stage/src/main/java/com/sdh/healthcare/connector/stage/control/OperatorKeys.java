@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.stage.control;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 
 import com.nimbusds.jose.jwk.Curve;
+import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
 import com.sdh.healthcare.connector.stage.admin.ExportSealer;
 import java.security.PublicKey;
@@ -114,7 +115,8 @@ public final class OperatorKeys implements AutoCloseable
             statement.setQueryTimeout(TIMEOUT);
             if (schema != null)
             {
-                statement.execute("CREATE SCHEMA IF NOT EXISTS " + schema);
+                SchemaChanges.apply(statement,
+                        "CREATE SCHEMA IF NOT EXISTS " + schema);
             }
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS %s (

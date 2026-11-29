@@ -887,18 +887,21 @@ harness_sql() {  # <sql> [database]
 }
 
 # harness_database: the harness pipeline's database and roles from deploy/reference/postgres.sql, each login role's
-# password from the state directory (given on psql's input, never in a file or an argument), and the landing node's
-# own schema.
+# password from the state directory (given on psql's input, never in a file or an argument). postgres.sql makes
+# each stage's schema, the landing node's too.
 harness_database() {
   local x role sql=""
   x="$(prefix "$HARNESS")"
-  infra exec -i postgres-0 -c postgres -- psql -q -v ON_ERROR_STOP=1 -v pipeline="$x" -U postgres -d postgres \
-    < "$REFERENCE/postgres.sql" >/dev/null
+  # On psql's input in the pod, where its \ir of postgres-layout.sql would find nothing: that file in its place.
+  awk -v layout="$REFERENCE/postgres-layout.sql" \
+      '$0 == "\\ir postgres-layout.sql" { while ((getline line < layout) > 0) print line; next } { print }' \
+      "$REFERENCE/postgres.sql" \
+    | infra exec -i postgres-0 -c postgres -- psql -q -v ON_ERROR_STOP=1 -v pipeline="$x" -U postgres -d postgres \
+    >/dev/null
   for role in landing splitter convert fhir; do
     sql+="ALTER ROLE ${role}_$x PASSWORD '$(secret "db-$role-$HARNESS")';"$'\n'
   done
   harness_sql "$sql" postgres >/dev/null
-  harness_sql "CREATE SCHEMA IF NOT EXISTS landing_$x AUTHORIZATION catalog_$x;" "sdh_$x" >/dev/null
 }
 
 # kafka_user <user>: a SCRAM-SHA-512 user on the broker, with its password from the state directory (secret
