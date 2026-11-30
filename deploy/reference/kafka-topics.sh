@@ -17,8 +17,8 @@
 # broker's loss and none is taken while two are down; and no unclean leader election, so no acknowledged message is
 # dropped for a lagging replica. Retention is QUEUE_RETENTION, 30d as decided (PERFORMANCE.md §12, point 6):
 # longer than an outage lasts, and messages carry references only. Each stage's sdh.stage.retention.queue-retention
-# must say the same (its default is 7d: set it, DEPLOYMENT.md "Registry retention"), since a stage checks its
-# registry retention against it. DLQ_RETENTION for the dead-letter topics, the same by default: a failure is kept
+# must say the same (its default is 7d; the reference settings set 30d, DEPLOYMENT.md "Registry retention"), since
+# a stage checks its registry retention against it. DLQ_RETENTION for the dead-letter topics, the same by default: a failure is kept
 # in the stage's registry, not only on the topic.
 #
 # Partitions: each input topic needs at least its stage's most pods (k8s/keda.yaml maxReplicaCount) times

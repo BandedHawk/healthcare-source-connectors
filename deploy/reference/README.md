@@ -47,6 +47,9 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
 
 - `k8s/`: the pipeline on Kubernetes, below.
 - `collector/`: the operator's collector for the audit events, metrics and traces, and its audit store, below.
+- `pgbouncer/pgbouncer.yaml`: PgBouncer in front of the pipeline's Postgres, for when the stages' pools outgrow
+  `max_connections` (DEPLOYMENT.md, "Postgres under load"): transaction pooling, a pool per stage role, TLS both
+  ways, two replicas and its network policy. From the AWS PoC's; not yet run in this form.
 
 ## Deploying
 

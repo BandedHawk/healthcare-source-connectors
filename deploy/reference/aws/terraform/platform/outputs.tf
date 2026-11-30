@@ -39,6 +39,11 @@ output "kafka_secret_arns" {
   value = { for k, s in aws_secretsmanager_secret.kafka_user : k => s.arn }
 }
 
+output "audit_log_group" {
+  description = "SDH_AUDIT_LOG_GROUP for the collector's audit-cloudwatch.yaml (INSTALL-AWS.md §3.4)."
+  value       = aws_cloudwatch_log_group.audit.name
+}
+
 output "stage_role_arns" {
   description = "For ../keys (stage_role_arns): the roles each key policy names."
   value       = { for k, r in aws_iam_role.stage : k => r.arn }

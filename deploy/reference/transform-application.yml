@@ -29,6 +29,9 @@ sdh:
       type: kafka
       uri: "kafka:${PIPELINE}.records?brokers=${KAFKA_BROKERS}&securityProtocol=SASL_SSL&saslMechanism=SCRAM-SHA-512&saslJaasConfig=RAW({{env:SDH_KAFKA_JAAS}})&sslTruststoreType=PEM&sslTruststoreLocation=/run/secrets/kafka-ca.crt"
     registry-schema: transform_${PIPELINE}
+    # As long as kafka-topics.sh keeps this stage's input topic (QUEUE_RETENTION, 30d): checked against the
+    # registry's retention, if one is set (DEPLOYMENT.md, "Registry retention"). The registry is kept for ever here.
+    retention: { queue-retention: 30d }
     source:
       catalog-name: sdh
       namespace: ${PIPELINE}

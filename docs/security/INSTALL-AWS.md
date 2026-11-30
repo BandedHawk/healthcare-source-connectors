@@ -294,8 +294,9 @@ parameter group, against HARDENING.md §4.1:
 | backups | `backup_retention_period` 35 | point-in-time recovery over the window; RDS keeps the base backups and the WAL |
 | CA | `rds-ca-ecc384-g1` | the stages connect with `verify-full` against RDS's bundle (§2.2) |
 
-No PgBouncer: with three nodes, the stages' pools fit. A pipeline that outgrows that adds PgBouncer, as the PoC's
-(`deploy/aws/k8s/infra`); there is no reference PgBouncer configuration yet (KNOWN-GAPS.md §8). The size for an
+No PgBouncer: with three nodes, the stages' pools fit. A pipeline that outgrows that adds PgBouncer,
+`deploy/reference/pgbouncer/pgbouncer.yaml` (from the PoC's, not yet run in this form), with `POSTGRES_HOST` then
+pointing at it. The size for an
 initial load is DEPLOYMENT.md's, "Sizing Postgres and Kafka for an initial load": about 250 GiB for 15 million
 C-CDA documents; `db_allocated_storage` 100 GiB, growing to 400, is for the test.
 
@@ -422,9 +423,9 @@ an unauthenticated client on 9092 or 9094 gets no answer (no such listener); `ka
 `ReplicationFactor: 3` and `min.insync.replicas=2` for each topic. Broker logs, with the authorizer's denials, are
 in `/sdh/claims/msk-brokers` (HARDENING.md §4.2).
 
-**`queue-retention` must match.** The reference settings leave each record stage's
-`sdh.stage.retention.queue-retention` at its default, 7 days, while the topics keep 30. Set it to `30d` in the
-convert and transform stages' settings (§5.1); a stage checks its registry retention against it.
+**`queue-retention` must match.** The reference settings set each record stage's
+`sdh.stage.retention.queue-retention` to `30d`, as the topics keep (since 2026-11-30); a stage checks its registry
+retention against it. Change both together.
 
 ### 3.4 The images and the platform services
 
@@ -456,8 +457,12 @@ helm install keda kedacore/keda --version 2.21.0 --namespace keda --create-names
   --set image.webhooks.registry="$ecr" --set image.webhooks.repository=sdh/mirror/keda-admission-webhooks
 ```
 
-**The collector** in `sdh-infra`, as OBSERVABILITY.md §3 (its three pipelines; the audit events to a store the
-pipeline's staff can't change), at `otel-collector.sdh-infra.svc:4318`, where the reference settings send to.
+**The collector** in `sdh-infra`, from `deploy/reference/collector/` (its README): `collector.yaml` with
+`collector-base.yaml` and `audit-cloudwatch.yaml`, at `otel-collector.sdh-infra.svc:4318`, where the reference
+settings send to. `platform/collector.tf` makes the audit events' log group under the platform key, kept
+`audit_log_retention_days` (2192, six years: counsel's period), and the collector's role by Pod Identity, allowed
+only to add to it (`iam-cloudwatch.json`); the group's name is `terraform output -raw audit_log_group`, given to
+the collector as `SDH_AUDIT_LOG_GROUP` with `AWS_REGION` (the Secret `otel-collector-audit`).
 `sdh-infra` is labelled `sdh.smiledigitalhealth.com/infra-client` for the pipeline's namespace to reach it
 (`network-policies.yaml`, `to-platform`).
 
@@ -677,8 +682,6 @@ the WSTL set are the change record's. The set comes as the bundle its reviewers 
 §3.4), then give it as `WSTL_BUNDLE` and the reviewers' public keys as `WSTL_SIGNERS`, so each transform pod checks
 the signature at every start. The rest stays as the reference has it, except, each recorded with why:
 
-- **`sdh.stage.retention.queue-retention: 30d`** in `convert-application.yml` and `transform-application.yml`, as
-  the topics keep 30 days (§3.3);
 - **the control APIs' JWT settings** for Cognito (§4.2), in `k8s/control-application.yml`;
 - **`network-policies.yaml`'s `to-platform`** keeps its ports: the collector in `sdh-infra` is the only platform
   service in the cluster here, and §5.3 adds what RDS, MSK and S3 need.
@@ -775,8 +778,8 @@ Found while drafting, before anything was run; each is to be checked on the run:
 
 - **`network-policies.yaml` assumes in-cluster Postgres and Kafka, and an S3 interface endpoint.** On RDS, MSK and
   the S3 gateway endpoint the stages would be refused all three; §5.3 adds the policies, from a file beside it.
-- **`queue-retention` doesn't match the decided topic retention:** the reference settings leave it at 7 days; the
-  topics keep 30 (PERFORMANCE.md §12). §3.3 and §5.1.
+- **`queue-retention` didn't match the decided topic retention:** the reference settings left it at 7 days; the
+  topics keep 30 (PERFORMANCE.md §12). Fixed 2026-11-30: the reference settings say 30 days (§3.3).
 - **`control-application.yml` is written for a provider with `aud` in its access tokens;** Cognito needs four more
   settings (§4.2).
 - **`postgres.sql` on RDS** needs `createrole_self_grant` for the admin to act as the roles it makes (§3.2).
@@ -785,4 +788,5 @@ Found while drafting, before anything was run; each is to be checked on the run:
 - **One firewall and NAT gateway in one zone:** if that zone fails, the control APIs can't refresh the issuer's
   keys and the nodes can't pull from outside AWS until it is back; S3, KMS, RDS and MSK go on.
 - **Not covered:** admission of signed images and the CIS check (§3.4), the push and control ingresses with a WAF
-  (KNOWN-GAPS.md §8, "The perimeter"), and a reference PgBouncer.
+  (KNOWN-GAPS.md §8, "The perimeter"). A reference PgBouncer and collector exist since 2026-11-30, not yet run
+  in their reference form.

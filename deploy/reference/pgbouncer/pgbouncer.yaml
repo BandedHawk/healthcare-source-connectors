@@ -1,0 +1,144 @@
+# PgBouncer in front of a pipeline's Postgres (DEPLOYMENT.md, "Postgres under load"), for when the stages' pools
+# outgrow max_connections: every stage pod, the Iceberg catalog's clients and the control APIs connect here, and
+# Postgres keeps only as many connections as there are transactions in flight. Taken from the AWS PoC's
+# (deploy/aws/k8s/infra/state.yaml), which ran at 100 documents a second with TLS both ways (PERFORMANCE.md §10,
+# runs P and Q); in this form, with a login role per stage, it has not been run.
+# Fill in the ${...} values, or with envsubst:
+#   ${PLATFORM_NAMESPACE}  the namespace of the platform services, labelled for the pipelines to reach
+#   ${PIPELINE}            the pipeline: its database is sdh_${PIPELINE}, as postgres.sql makes it
+#   ${POSTGRES_SERVER}     the Postgres server's name, as its certificate names it (RDS: the instance endpoint)
+#   ${POSTGRES_CIDR}       the server's address range, for the network policy
+# Then point the stages at PgBouncer: POSTGRES_HOST=pgbouncer.${PLATFORM_NAMESPACE}.svc in values.env, and give
+# them, as postgres-ca.crt, the CA of PgBouncer's certificate (the secret pgbouncer-tls) instead of the server's.
+#
+# Transaction pooling: the stages hold no session state (no advisory locks, LISTEN, temporary tables or SET), and
+# pgjdbc's prepared statements need PgBouncer 1.21 or later with max_prepared_statements.
+#
+# Sizing: a pool per role (the four stages' login roles), default_pool_size each and reserve_pool_size more while
+# clients wait; max_db_connections keeps the whole under the server's max_connections, with room for the admin
+# and break-glass. Each replica has its own pools, so the server sees up to replicas × max_db_connections: with
+# two replicas, as here, 2 × 110 = 220 of RDS's 400 (INSTALL-AWS.md §3.2). A transform pod holds up to two
+# connections while its commit waits its turn (QueuedCommits), so allow two a transform pod in fhir's pool.
+# PgBouncer is single-threaded: half a CPU a replica carried the PoC's 100 documents a second with TLS both ways.
+#
+# TLS both ways: clients must use it (client_tls_sslmode = require; the stages verify PgBouncer's certificate,
+# verify-full) and PgBouncer verifies the server's (server_tls_sslmode = verify-full, against its CA).
+#   pgbouncer-tls     tls.crt, tls.key: PgBouncer's certificate for pgbouncer.${PLATFORM_NAMESPACE}.svc;
+#                     server-ca.crt: the Postgres server's CA (RDS: its regional bundle)
+#   pgbouncer-users   userlist.txt: one line a stage role, "<role>" "<password>", from the same secret store as
+#                     the stages' own passwords (postgres.sql), never in a file kept anywhere else. PgBouncer
+#                     logs in to the server as each role with it.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: pgbouncer, namespace: "${PLATFORM_NAMESPACE}" }
+data:
+  pgbouncer.ini: |
+    [databases]
+    sdh_${PIPELINE} = host=${POSTGRES_SERVER} port=5432 dbname=sdh_${PIPELINE}
+
+    [pgbouncer]
+    listen_addr = 0.0.0.0
+    listen_port = 5432
+    unix_socket_dir =
+    auth_type = scram-sha-256
+    auth_file = /etc/pgbouncer/users/userlist.txt
+    pool_mode = transaction
+    max_client_conn = 2000
+    default_pool_size = 20
+    reserve_pool_size = 5
+    reserve_pool_timeout = 2
+    max_db_connections = 110
+    max_prepared_statements = 200
+    ignore_startup_parameters = extra_float_digits
+    client_tls_sslmode = require
+    client_tls_cert_file = /etc/pgbouncer/tls/tls.crt
+    client_tls_key_file = /etc/pgbouncer/tls/tls.key
+    client_tls_protocols = tlsv1.2,tlsv1.3
+    server_tls_sslmode = verify-full
+    server_tls_ca_file = /etc/pgbouncer/tls/server-ca.crt
+    server_tls_protocols = tlsv1.2,tlsv1.3
+    server_idle_timeout = 120
+    query_wait_timeout = 120
+    ; The server logs connections (HARDENING.md §4.1); PgBouncer's own would log every client, many a second.
+    log_connections = 0
+    log_disconnections = 0
+---
+apiVersion: v1
+kind: Service
+metadata: { name: pgbouncer, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  selector: { app: pgbouncer }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: pgbouncer, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  replicas: 2
+  # One at a time, with no extra pod: the other keeps serving while one restarts. A transaction in flight on the
+  # pod that stops fails, as it would if Postgres restarted.
+  strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }
+  selector: { matchLabels: { app: pgbouncer } }
+  template:
+    metadata: { labels: { app: pgbouncer } }
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app: pgbouncer } }
+              topologyKey: kubernetes.io/hostname
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70                     # the image's postgres user
+        runAsGroup: 70
+        fsGroup: 70                       # so it can read the secrets (0440)
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: pgbouncer
+          image: edoburu/pgbouncer:v1.26.1-p0   # pin by digest from your mirror
+          # PgBouncer itself, not the image's entrypoint, which writes the settings from its environment.
+          command: [/usr/bin/pgbouncer, /etc/pgbouncer/config/pgbouncer.ini]
+          ports: [{ containerPort: 5432 }]
+          readinessProbe: { tcpSocket: { port: 5432 }, periodSeconds: 5 }
+          livenessProbe: { tcpSocket: { port: 5432 }, periodSeconds: 20, failureThreshold: 3 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 500m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/pgbouncer/config, readOnly: true }
+            - { name: users, mountPath: /etc/pgbouncer/users, readOnly: true }
+            - { name: tls, mountPath: /etc/pgbouncer/tls, readOnly: true }
+      volumes:
+        - { name: config, configMap: { name: pgbouncer } }
+        - { name: users, secret: { secretName: pgbouncer-users, defaultMode: 0440 } }
+        - { name: tls, secret: { secretName: pgbouncer-tls, defaultMode: 0440 } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: pgbouncer, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: pgbouncer } }
+---
+# In: the pipeline namespaces only. Out: the Postgres server and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: pgbouncer, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  podSelector: { matchLabels: { app: pgbouncer } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { sdh.smiledigitalhealth.com/infra-client: "true" } } }]
+      ports: [{ port: 5432 }]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } },
+             podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: "${POSTGRES_CIDR}" } }]
+      ports: [{ port: 5432 }]

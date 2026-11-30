@@ -77,6 +77,15 @@ variable "extra_s3_arns" {
   default     = []
 }
 
+variable "audit_log_retention_days" {
+  description = <<-EOT
+    CloudWatch retention of the pipeline's audit events (collector.tf): counsel's period (HIPAA-OPERATIONS.md §3.3).
+    One of CloudWatch's values; 2192 is six years.
+  EOT
+  type        = number
+  default     = 2192
+}
+
 variable "log_retention_days" {
   description = <<-EOT
     CloudWatch retention of the flow, DNS, firewall, cluster, database and broker logs; the SIEM keeps them longer.
