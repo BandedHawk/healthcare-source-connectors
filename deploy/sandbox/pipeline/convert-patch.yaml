@@ -11,9 +11,9 @@ spec:
     rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
   template:
     spec:
-      # The split pod and the convert pod on different workers, each stage held to one pod: whichever worker also
-      # holds the landing pod, the collector and the producer then has room for a transform pod (docs/SANDBOX.md
-      # "Memory").
+      # The split pod and the convert pod on different workers, each stage held to one pod; the landing pod goes
+      # beside the convert pod, the collector and the producer beside the split pod, so each worker has room for
+      # a transform pod (docs/SANDBOX.md "Memory").
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

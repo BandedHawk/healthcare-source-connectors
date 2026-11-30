@@ -3019,7 +3019,9 @@ Each part builds and passes its tests before the next:
     and the producer too has room for a transform pod: 768 (Kafka) + 1,536 (split) + 1,344 + 1,088 = 4,736 of
     4,753. 1,088 MiB is an estimate from the convert pod (940 of 1,024 used under load) plus Whistle: one pod is
     measured under load before KEDA is let to add the second. Two pods take 2,176 MiB of `sdh-fhir`'s 4 GiB
-    quota. SANDBOX.md "Memory" has the tables.
+    quota. SANDBOX.md "Memory" has the tables. (Resized to 1,920 MiB on 2026-11-30, with the landing pod beside
+    the convert pod and the collector and producer beside the split pod, so an operator command fits beside the
+    stage: SANDBOX.md "Memory".)
   - **Rollouts of split and convert stop the old pod first** (`maxSurge: 0`, `maxUnavailable: 1`), in the
     sandbox's patches only: at one pod each, with each on the other's node forbidden, a new pod can't be placed
     beside the old one. The stage pauses for the restart; its messages wait in Kafka.

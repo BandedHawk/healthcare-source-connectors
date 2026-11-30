@@ -1,7 +1,8 @@
 # The transform stage README's Deployment, with requests: its memory is reserved on the node, as its limit.
-# 1,088 MiB, not the README's 2 GiB: the most the busier worker has room for beside a split pod, the landing pod,
-# the collector and the producer (docs/SANDBOX.md "Memory"); the sample documents are small. ${...} are filled in
-# by scripts/sandbox.sh.
+# 1,920 MiB, not quite the README's 2 GiB: the most the worker with the convert pod and the landing pod has room
+# for (docs/SANDBOX.md "Memory"). The stage uses up to about 900 MiB under load, and an operator command runs a
+# second JVM beside it, which a scan of the records doesn't fit in less (it didn't in 1,088 MiB). ${...} are
+# filled in by scripts/sandbox.sh.
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: transform-${PIPELINE} }
@@ -17,5 +18,5 @@ spec:
       containers:
         - name: transform-stage
           resources:
-            requests: { cpu: 500m, memory: 1088Mi }
-            limits: { memory: 1088Mi }
+            requests: { cpu: 500m, memory: 1920Mi }
+            limits: { memory: 1920Mi }

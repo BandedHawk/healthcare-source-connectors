@@ -111,16 +111,16 @@ moves anything else off it, so that a restarting service always finds its memory
 | KEDA's three pods (held to 128 MiB each; they ask 100 and may grow to 1,000; they use under 50) | 3 × 128 |
 | Total, of 4,869 | 4,722 |
 
-| On the other two nodes (since 2026-11-10, with the transform stage) | MiB |
+| On the other two nodes (since 2026-11-10, with the transform stage; resized 2026-11-30) | MiB |
 |---|---|
 | Kafka (two brokers) | 2 × 768 |
 | Landing node (one pod, no standby) | 1,024 |
 | Split stage, one pod (768 MiB heap; its README says 2 GiB, the samples are small) | 1,536 |
 | Convert stage, one pod (its README says 2 GiB) | 1,024 |
-| Transform stage, one to two pods (its README says 2 GiB) | 2 × 1,088 |
+| Transform stage, one to two pods (its README says 2 GiB; 1,088 until 2026-11-30) | 2 × 1,920 |
 | OpenTelemetry collector | 256 |
 | Producer | 64 |
-| Total at most, of 2 × 4,753 = 9,506 | 7,616 |
+| Total at most, of 2 × 4,753 = 9,506 | 9,280 |
 
 A total isn't enough: a pod needs its memory on one node. Before the transform stage, the split and convert stages
 had two pods each, one per node, and the busier node held a Kafka broker, a split pod, a convert pod, and at worst
@@ -132,13 +132,26 @@ So the transform stage's room was found by holding the split and convert stages 
 user, 2026-11-10; STAGES.md §17.10.9, 4e), which frees 2,560 MiB:
 - **The split pod and the convert pod run on different nodes** (a required anti-affinity between the two, in
   `splitter-patch.yaml` and `convert-patch.yaml`), and the transform stage's two pods on different nodes too
-  (`fhir/transform-patch.yaml`). Each node then has room for a transform pod however the pods arrive. The busier
-  node holds a Kafka broker (768), the split pod (1,536), at worst the landing pod, the collector and the producer
-  (1,344), and a transform pod (1,088): 4,736 of its 4,753. The other holds a broker, the convert pod and a
-  transform pod: 2,880, or 4,224 with the landing pod, collector and producer.
-- **1,088 MiB is the most the busier node can give** a transform pod. It was set from the convert pod (about
-  940 MiB of its 1,024 used under load) plus the Whistle engine and its set, and measured once deployed (Checked,
-  below).
+  (`fhir/transform-patch.yaml`). Until 2026-11-30 that was all, and each node had room for a 1,088 MiB transform
+  pod however the pods arrived: the busier node held a Kafka broker (768), the split pod (1,536), at worst the
+  landing pod, the collector and the producer (1,344), and a transform pod (1,088): 4,736 of its 4,753.
+- **1,088 MiB was too little for an operator command** beside the stage. A command runs a second JVM in the pod
+  (`container.options`); the stage used about 625 MiB idle and up to 909 under load, and a command scanning the
+  records (the `patients` listing, `patients-index`) was killed by the kernel even with a 192 MiB heap (Checked,
+  the patient index). So since 2026-11-30 the transform pods have **1,920 MiB**, and the other pods are placed
+  so both nodes have room for one: the **landing pod goes beside the convert pod** (a preferred anti-affinity
+  to the split pod, `landing-patch.yaml`), and the **collector and the producer never beside the convert pod**
+  (a required anti-affinity to it in any namespace, `infra/telemetry.yaml`, `producers/producer.yaml`), so they
+  share the split pod's node. The convert pod's node: a broker, the convert pod, the landing pod and a transform
+  pod, 768 + 1,024 + 1,024 + 1,920 = 4,736 of its 4,753. The split pod's: a broker, the split pod, the collector,
+  the producer and a transform pod, 768 + 1,536 + 256 + 64 + 1,920 = 4,544. 1,920 is the most the convert pod's
+  node can give.
+- **The landing pod's placement is only preferred,** so that with a worker lost it still moves to the other (Checked,
+  losing a node). If it ends up beside the split pod (3,648 there, leaving no room for a
+  transform pod), the transform stage's pod for that node waits, unscheduled, and the stage runs on one pod until the
+  landing pod is moved back (`kubectl -n sdh-<pipeline> delete pod -l app=landing`, once the split pod's node
+  is back). The collector and the producer, required to keep away from the convert pod, wait with the split pod
+  when its node is lost, as the split pod does.
 - **The split and convert stages are updated by stopping the old pod first** (`maxSurge: 0`), since a new pod
   can't be placed beside the old one: the stage pauses for the restart, and its messages wait in Kafka.
 
@@ -159,20 +172,20 @@ stages (`autoscaling.keda.sh/paused-replicas: "0"`); their items wait in Kafka a
 | OpenTelemetry collector and producer | 256 + 64 |
 | Total, of 9,506 | 7,760 |
 
-However the pods are placed, a node has room: the busier holds a broker, the split pod, the landing pod, the
-collector, the producer and one control pod (4,416 of 4,753), the other a broker, the convert pod, two control
-pods and the key set (3,344).
+However the pods are placed, a node has room: the split pod's node holds a broker, the split pod, the collector,
+the producer and up to two control pods (4,160 of 4,753), the convert pod's a broker, the convert pod, the landing
+pod, up to two control pods and the key set (4,368); three control pods need only that each node take one or two.
 
 **The control gateway** (`gateway-up`, since 2026-11-30, below) takes the room of the demo pipeline's transform
 stage, whose workers it holds at none (KEDA's `paused-replicas: "0"`) until `gateway-down`:
 
-| In place of the two transform pods (2 × 1,088) | MiB |
+| In place of the two transform pods (2 × 1,920) | MiB |
 |---|---|
 | The transform stage's control API, one pod (its README says two) | 1,024 |
 | Envoy Gateway's controller (it asks for 256 and may grow to 1,024: held to 384) | 384 |
 | The gateway's Envoy pod: Envoy, and its shutdown manager (which asks for 32 and sets no limit) | 256 + 32 |
 | The test issuer's key set | 16 |
-| Total, of 2,176 | 1,712 |
+| Total, of 3,840 | 1,712 |
 
 The control pod takes one transform pod's place on one worker; the gateway's two pods the other's.
 
@@ -333,7 +346,7 @@ record with the Whistle mapping (the `mapping` repository's US Core 6.1 set), fa
 gold layer, and keeps what fails as it came in its fail store, as the other stages do. Most C-CDA documents fail
 a US Core check, so expect most records there. Per pipeline, in the namespace `sdh-fhir` (a quota of 3 CPUs and
 4 GiB the pipelines can't take, and the same network policies):
-- the Deployment `transform-<pipeline>`, from its kit README's, one to two pods of 1,088 MiB (Memory, above),
+- the Deployment `transform-<pipeline>`, from its kit README's, one to two pods of 1,920 MiB (1,088 until 2026-11-30; Memory, above),
   scaled by KEDA on the lag of `transform-<pipeline>` on `<pipeline>.records`;
 - its settings `deploy/sandbox/fhir/transform-application.yml` in the ConfigMap `transform-<pipeline>-config`; the
   set, as mapping packs it (a `.tar.gz`), in the immutable `transform-<pipeline>-wstl-<first 12 hex of its digest>`,
@@ -728,5 +741,10 @@ Checked again since: see the end of this section.
   (`container.options`), and in the transform's 1,088 MiB it doesn't fit beside the stage, which used about
   625 MiB: the day's listing and `patients-index` were killed by the kernel (exit 137) after about 18 s, even with
   a 192 MiB heap, and an indexed lookup was killed once while `scale-demo` ran. With the limit at 2 GiB
-  (`kubectl set resources`, undone by the next `deploy`) every command ran. The sandbox's memory sums (Memory,
-  above) are unchanged; on AWS the transform pods have 3 GiB.
+  (`kubectl set resources`, undone by the next `deploy`) every command ran. On AWS the transform pods have 3 GiB.
+  Since then the transform pods have 1,920 MiB here, with the other pods placed to make room (Memory, above).
+  Deployed so: the convert pod and the landing pod on one worker, the split pod, the collector and the producer on
+  the other, a transform pod on each during `scale-demo 120` (both took work). Run as documented, with no heap
+  option: the day's listing in 38 s, `patients-index` over 2026-11-18 to 2026-11-20 (3,029 FHIR records) in 35 s,
+  the lookup in 16 s; while `scale-demo` ran, the lookup (910 records) in 20 s and the listing in 37 s. `check`
+  passed (12 documents, 7 bundles to gold, 5 kept in the fail store), and no pod restarted.

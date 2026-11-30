@@ -12,8 +12,8 @@ metadata:
     pod-security.kubernetes.io/enforce-version: latest
     sdh.smiledigitalhealth.com/infra-client: "true"
 ---
-# Room kept for it on the cluster: what it may reserve, so the pipelines can't take it (two pods of 1,088 MiB
-# per pipeline, and one more in a rollout).
+# Room kept for it on the cluster: what it may reserve, so the pipelines can't take it (two pods of 1,920 MiB
+# for the one pipeline, a rollout's new pod while only one runs).
 apiVersion: v1
 kind: ResourceQuota
 metadata: { name: fhir-stage, namespace: sdh-fhir }

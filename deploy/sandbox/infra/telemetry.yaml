@@ -43,6 +43,14 @@ spec:
   template:
     metadata: { labels: { app: otel-collector } }
     spec:
+      # Never beside a convert pod, so the worker with the convert pod and the landing pod has room for a transform
+      # pod (docs/SANDBOX.md "Memory"): this pod and the split pod share the other.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app: convert } }
+              namespaceSelector: {}
+              topologyKey: kubernetes.io/hostname
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

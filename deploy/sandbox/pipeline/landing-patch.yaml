@@ -13,6 +13,16 @@ spec:
   strategy: { type: Recreate, rollingUpdate: null }
   template:
     spec:
+      # Beside the convert pod, away from the split pod, so each worker has room for a transform pod
+      # (docs/SANDBOX.md "Memory"). Preferred, not required: with a worker lost, the landing pod still moves to the
+      # other, and a transform pod waits for room instead.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector: { matchLabels: { app: splitter } }
+                topologyKey: kubernetes.io/hostname
       volumes:
         - { name: intake, $patch: delete }     # pushed, not picked up from a directory
       containers:
