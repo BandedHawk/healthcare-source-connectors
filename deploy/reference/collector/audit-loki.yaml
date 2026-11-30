@@ -1,0 +1,24 @@
+# The audit store: Grafana Loki, through its OTLP endpoint (as the sandbox does, there in-cluster and plain).
+# HIPAA-OPERATIONS.md §2.7, "By provider". With collector-base.yaml:
+#   otelcol-contrib --config=collector-base.yaml --config=audit-loki.yaml
+# The logs pipeline carries only audit events (sdh.audit.*), and keeps every one: no filter, no sampling, never
+# nop. The exporter's queue is on the persistent volume and retries without a limit (max_elapsed_time: 0), so an
+# outage of the store delays events and loses none; past what the volume holds, audit-export fills the gap
+# (HIPAA-OPERATIONS.md §3.3).
+#
+# Identity: the tenant (X-Scope-OrgID) and a token, from a Secret (LOKI_TENANT, LOKI_TOKEN). TLS, checked against
+# your CA (/etc/otelcol/ca/ca.crt). Loki's retention; its object storage with a lock. Set LOKI_OTLP_ENDPOINT
+# (https://<host>/otlp).
+exporters:
+  otlp_http/audit:
+    endpoint: ${env:LOKI_OTLP_ENDPOINT}
+    headers:
+      X-Scope-OrgID: ${env:LOKI_TENANT}
+      Authorization: Bearer ${env:LOKI_TOKEN}
+    tls: { ca_file: /etc/otelcol/ca/ca.crt }
+    sending_queue: { enabled: true, storage: file_storage/audit }
+    retry_on_failure: { enabled: true, max_elapsed_time: 0 }
+service:
+  extensions: [health_check, file_storage/audit]
+  pipelines:
+    logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/audit] }

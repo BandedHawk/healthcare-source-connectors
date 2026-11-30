@@ -210,9 +210,9 @@ The collector's onward link to the store must use TLS.
 | **Google Cloud Logging** | `googlecloud` | Workload Identity: the collector's Kubernetes service account acts as a Google service account with `roles/logging.logWriter` | Private Google Access on the nodes' subnet | A log bucket of its own, with a sink routing these logs to it; the bucket's retention; a locked bucket; CMEK |
 | **Azure Monitor** | `azuremonitor`, to Application Insights on a workspace-based Log Analytics workspace | The connection string, held in a Kubernetes Secret. Use Microsoft Entra authentication instead, where the exporter version supports it. | Azure Monitor Private Link Scope (AMPLS) | The workspace table's retention, and its archive; a customer-managed key through a dedicated cluster |
 | **Splunk** | `splunk_hec` | A HEC token in a Secret, for an index of its own | TLS to HEC, with the customer's CA | The index's retention; frozen buckets archived |
-| **Elastic** | `elasticsearch`, or `otlphttp` to Elastic's OTLP intake | An API key in a Secret, allowed to write one data stream | TLS, with the customer's CA | An ILM policy; snapshots to a locked repository |
-| **Grafana Loki** (as the sandbox does) | `otlphttp` to Loki's OTLP endpoint | A tenant ID and token through `headers` | TLS | Loki's retention; object storage with a lock |
-| **Any other SIEM** | `otlphttp` if it accepts OTLP; otherwise `syslog` (RFC 5424 over TLS) | Whatever the SIEM issues, in a Secret | TLS | The SIEM's own |
+| **Elastic** | `elasticsearch`, or `otlp_http` to Elastic's OTLP intake | An API key in a Secret, allowed to write one data stream | TLS, with the customer's CA | An ILM policy; snapshots to a locked repository |
+| **Grafana Loki** (as the sandbox does) | `otlp_http` (formerly `otlphttp`) to Loki's OTLP endpoint | A tenant ID and token through `headers` | TLS | Loki's retention; object storage with a lock |
+| **Any other SIEM** | `otlp_http` if it accepts OTLP; otherwise `syslog` (RFC 5424 over TLS) | Whatever the SIEM issues, in a Secret | TLS | The SIEM's own |
 
 **Without Kubernetes** (the distribution kit on hosts), run the collector on each host, or on one host nearby,
 and point `sdh.telemetry.otlp.endpoint` at it. The settings above apply unchanged, with a file-storage directory
@@ -220,9 +220,20 @@ on local disk.
 
 The whole collector, with its metrics and traces pipelines, the stages' resource attributes, and what to watch,
 is [security/OBSERVABILITY.md](security/OBSERVABILITY.md). The exporters and their options belong to the
-collector, not to the product. Check them against the documentation for the collector version you deploy. **Only
-the Loki path has been run** (the sandbox); the others have not been tried in our environments. Example
-configurations for each store are to come (HIPAA.md §8.1 item 15).
+collector, not to the product. Check them against the documentation for the collector version you deploy.
+
+**Ready-made configurations** are in `deploy/reference/collector/` (its README): `collector-base.yaml`, shared,
+and one `audit-<store>.yaml` per row above, run together (`--config` twice), with a hardened StatefulSet
+(`collector.yaml`) and the CloudWatch role's policy (`iam-cloudwatch.json`). Each passes the collector's
+`validate` (contrib 0.162.0). On the sandbox (2026-11-30) the StatefulSet with the OTLP file delivered an audit
+event to Loki, and one sent while the store was unreachable was retried, kept through a restart of both
+collectors, and delivered when the store came back. **Only that path has been run**; the other stores' files
+are validated, not tried against the store.
+
+**Never rename the audit exporter or its `file_storage` extension while events are queued.** The queue is kept
+under the exporter's name: renamed, the collector starts a new, empty queue and leaves what was queued unsent on
+the volume (seen on the sandbox, 2026-11-30). Let the queue empty first (the exporter's
+`otelcol_exporter_queue_size` at 0), or name it back to send what is left; `audit-export` fills any gap (§3.2).
 
 #### Checking it works
 

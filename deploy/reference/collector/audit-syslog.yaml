@@ -1,0 +1,27 @@
+# The audit store: a SIEM that takes syslog only (RFC 5424 over TLS).
+# HIPAA-OPERATIONS.md §2.7, "By provider". With collector-base.yaml:
+#   otelcol-contrib --config=collector-base.yaml --config=audit-syslog.yaml
+# The logs pipeline carries only audit events (sdh.audit.*), and keeps every one: no filter, no sampling, never
+# nop. The exporter's queue is on the persistent volume and retries without a limit (max_elapsed_time: 0), so an
+# outage of the store delays events and loses none; past what the volume holds, audit-export fills the gap
+# (HIPAA-OPERATIONS.md §3.3).
+#
+# Identity: the SIEM's, usually its client certificate, here in /etc/otelcol/client (tls.crt, tls.key); TLS checked
+# against your CA (/etc/otelcol/ca/ca.crt). Each event is one syslog message; the SIEM's own retention. Set
+# SYSLOG_HOST.
+exporters:
+  syslog/audit:
+    endpoint: ${env:SYSLOG_HOST}
+    port: 6514
+    network: tcp
+    protocol: rfc5424
+    tls:
+      ca_file: /etc/otelcol/ca/ca.crt
+      cert_file: /etc/otelcol/client/tls.crt
+      key_file: /etc/otelcol/client/tls.key
+    sending_queue: { enabled: true, storage: file_storage/audit }
+    retry_on_failure: { enabled: true, max_elapsed_time: 0 }
+service:
+  extensions: [health_check, file_storage/audit]
+  pipelines:
+    logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [syslog/audit] }

@@ -46,6 +46,7 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
   pipeline's settings.
 
 - `k8s/`: the pipeline on Kubernetes, below.
+- `collector/`: the operator's collector for the audit events, metrics and traces, and its audit store, below.
 
 ## Deploying
 
@@ -129,3 +130,31 @@ Change the lines the AWS PoC's own notes name, and nothing in the security setti
 One pipeline per customer, hybrid-entity component or Part 2 program: its own database, buckets, KEKs and signing
 keys, broker identities and topics, and namespace. HIPAA-OPERATIONS.md §2.8 describes the layout. These files are
 that layout for one pipeline, named by `${PIPELINE}`.
+
+## The collector
+
+`collector/` is the collector HIPAA-OPERATIONS.md §2.7 asks the operator to run: it takes the stages' OTLP and
+carries the audit events to a store the pipeline's staff can't change, keeping every one. Pick the file for your
+store and run it with the shared one:
+
+| File | What it holds |
+|---|---|
+| `collector-base.yaml` | the OTLP/HTTP receiver, `memory_limiter` and `batch`, the audit queue's `file_storage` on the volume, and metrics to Prometheus and traces to Tempo (security/OBSERVABILITY.md §3.2) |
+| `audit-cloudwatch.yaml`, `audit-googlecloud.yaml`, `audit-azuremonitor.yaml`, `audit-splunk.yaml`, `audit-elasticsearch.yaml`, `audit-loki.yaml`, `audit-otlp.yaml`, `audit-syslog.yaml` | the logs pipeline and its exporter for one store: queued on the volume, retried without a limit, TLS checked against your CA; each file's header names its identity, rights and the environment variables it reads |
+| `collector.yaml` | Service `otel-collector` (4318) in the platform namespace, two replicas on different nodes as a StatefulSet with a volume each for the queue, a PodDisruptionBudget, hardened as the stages are, and its network policy (in from the pipeline namespaces, out to the store, Prometheus, Tempo and DNS) |
+| `iam-cloudwatch.json` | the CloudWatch role's only rights: `logs:CreateLogStream` and `logs:PutLogEvents` on the audit log group |
+
+```sh
+kubectl -n <platform namespace> create configmap otel-collector \
+  --from-file=collector-base.yaml --from-file=audit.yaml=audit-<store>.yaml
+kubectl -n <platform namespace> create secret generic otel-collector-audit --from-literal=...   # its variables
+kubectl -n <platform namespace> create configmap otel-collector-ca --from-file=ca.crt=<your CA>
+PLATFORM_NAMESPACE=... AUDIT_STORE_CIDR=... MONITORING_NAMESPACE=... envsubst < collector.yaml | kubectl apply -f -
+```
+
+Every file passes `otelcol-contrib validate` (contrib 0.162.0, the image `collector.yaml` names). The StatefulSet
+with `audit-otlp.yaml` was run on the sandbox into Loki, through an outage of the store and a restart of both
+replicas, with nothing lost (HIPAA-OPERATIONS.md §2.7); the other stores' files have not been run against the
+store. After setup, run the checks in HIPAA-OPERATIONS.md §2.7, "Checking it works". Don't rename the audit
+exporter while events are queued: its queue is kept under its name.
+

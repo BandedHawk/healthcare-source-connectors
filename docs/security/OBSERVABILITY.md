@@ -130,7 +130,9 @@ Use the OpenTelemetry Collector's **contrib** distribution (we test with `otel/o
 ### 3.2 A configuration with all three pipelines
 
 This sends audit logs to the SIEM's OTLP intake, metrics to Prometheus, and traces to Tempo. §5 gives the exporters
-for other back ends; swap them in without changing the rest.
+for other back ends; swap them in without changing the rest. The same, split into a shared file and one file per
+audit store, each checked with the collector's `validate`, is in `deploy/reference/collector/`, with a StatefulSet
+to run it. Since contrib 0.162.0 the OTLP/HTTP exporter is `otlp_http`; `otlphttp` still works, with a warning.
 
 ```yaml
 receivers:
@@ -144,22 +146,22 @@ extensions:
   health_check: { endpoint: "0.0.0.0:13133" }
   file_storage/audit: { directory: /var/lib/otelcol/audit }   # on the persistent volume
 exporters:
-  otlphttp/audit:                                 # the audit store: HIPAA-OPERATIONS.md §2.7 for the choices
+  otlp_http/audit:                                # the audit store: HIPAA-OPERATIONS.md §2.7 for the choices
     endpoint: https://siem.example.internal/otlp
     headers: { Authorization: "${env:SIEM_TOKEN}" }
     tls: { ca_file: /etc/otelcol/ca/ca.crt }
     sending_queue: { enabled: true, storage: file_storage/audit }
     retry_on_failure: { enabled: true, max_elapsed_time: 0 }   # 0: keep retrying, never drop
-  otlphttp/prometheus:
+  otlp_http/prometheus:
     metrics_endpoint: http://prometheus.sdh-monitoring.svc:9090/api/v1/otlp/v1/metrics
-  otlphttp/tempo:
+  otlp_http/tempo:
     endpoint: http://tempo.sdh-monitoring.svc:4318
 service:
   extensions: [health_check, file_storage/audit]
   pipelines:
-    logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/audit] }
-    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/prometheus] }
-    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/tempo] }
+    logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/audit] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/prometheus] }
+    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/tempo] }
 ```
 
 The rules that matter:
@@ -194,7 +196,7 @@ Prometheus 3 takes OTLP directly; nothing scrapes the stages.
 
 | Back end | Metrics | Traces | Identity |
 |---|---|---|---|
-| **Grafana Mimir, Cortex, Thanos** | `prometheusremotewrite`, or `otlphttp` to Mimir's OTLP endpoint | `otlphttp` to Tempo | a tenant header and token from a Secret |
+| **Grafana Mimir, Cortex, Thanos** | `prometheusremotewrite`, or `otlp_http` to Mimir's OTLP endpoint | `otlp_http` to Tempo | a tenant header and token from a Secret |
 | **Grafana Cloud** | `otlphttp` to the stack's OTLP gateway (all three signals) | the same | basic auth: instance ID and token, from a Secret (`basicauth` extension) |
 | **AWS** | `prometheusremotewrite` with the `sigv4auth` extension to Amazon Managed Service for Prometheus; or `awsemf` to CloudWatch metrics | `awsxray` to X-Ray | an IAM role for the collector's service account (IRSA or EKS Pod Identity), limited to writing; VPC endpoints for the services in private subnets |
 | **Azure Monitor** | `azuremonitor` to Application Insights | the same | the connection string in a Secret, or Entra authentication where the exporter supports it |

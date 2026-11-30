@@ -1,0 +1,25 @@
+# The audit store: Splunk, through the HTTP Event Collector.
+# HIPAA-OPERATIONS.md §2.7, "By provider". With collector-base.yaml:
+#   otelcol-contrib --config=collector-base.yaml --config=audit-splunk.yaml
+# The logs pipeline carries only audit events (sdh.audit.*), and keeps every one: no filter, no sampling, never
+# nop. The exporter's queue is on the persistent volume and retries without a limit (max_elapsed_time: 0), so an
+# outage of the store delays events and loses none; past what the volume holds, audit-export fills the gap
+# (HIPAA-OPERATIONS.md §3.3).
+#
+# Identity: a HEC token for an index of its own, from a Secret (SPLUNK_HEC_TOKEN). TLS to HEC, checked against
+# your CA (mounted at /etc/otelcol/ca/ca.crt). The index's retention, frozen buckets archived. Set
+# SPLUNK_HEC_ENDPOINT (https://<host>:8088/services/collector).
+exporters:
+  splunk_hec/audit:
+    endpoint: ${env:SPLUNK_HEC_ENDPOINT}
+    token: ${env:SPLUNK_HEC_TOKEN}
+    index: sdh_audit
+    source: sdh-pipeline
+    sourcetype: sdh:audit
+    tls: { ca_file: /etc/otelcol/ca/ca.crt, insecure_skip_verify: false }
+    sending_queue: { enabled: true, storage: file_storage/audit }
+    retry_on_failure: { enabled: true, max_elapsed_time: 0 }
+service:
+  extensions: [health_check, file_storage/audit]
+  pipelines:
+    logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [splunk_hec/audit] }

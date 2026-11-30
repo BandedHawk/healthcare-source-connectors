@@ -1,0 +1,123 @@
+# The operator's collector for the pipelines' audit events, metrics and traces (HIPAA-OPERATIONS.md §2.7;
+# security/OBSERVABILITY.md §3.1), in the platform namespace the pipelines' network policies name
+# (network-policies.yaml, to-platform), as Service otel-collector on 4318, where the reference settings send OTLP.
+# Fill in the ${...} values, or with envsubst:
+#   ${PLATFORM_NAMESPACE}  the namespace of Postgres or PgBouncer, the broker and the collector
+#   ${AUDIT_STORE_CIDR}    the audit store's endpoint (its private endpoint's subnet, or its address)
+#   ${MONITORING_NAMESPACE}  where Prometheus and Tempo run (collector-base.yaml's endpoints)
+# Before applying, make the configuration, from the base and your store's file (README.md):
+#   kubectl -n ${PLATFORM_NAMESPACE} create configmap otel-collector \
+#     --from-file=collector-base.yaml --from-file=audit.yaml=audit-<store>.yaml
+# and the store's credentials and settings as the Secret otel-collector-audit (its file names them), and its CA
+# as the ConfigMap otel-collector-ca (ca.crt), where it has one.
+#
+# Two replicas on different nodes, each with a persistent volume for the audit exporter's queue; hardened as the
+# stages are; no service account token. On AWS, associate the service account with the CloudWatch role.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: otel-collector, namespace: "${PLATFORM_NAMESPACE}" }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata: { name: otel-collector, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  selector: { app: otel-collector }
+  ports: [{ name: otlp-http, port: 4318 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: otel-collector-headless, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  clusterIP: None
+  selector: { app: otel-collector }
+  ports: [{ name: otlp-http, port: 4318 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: otel-collector, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  serviceName: otel-collector-headless
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector: { matchLabels: { app: otel-collector } }
+  template:
+    metadata: { labels: { app: otel-collector } }
+    spec:
+      serviceAccountName: otel-collector
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app: otel-collector } }
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.162.0   # pin by digest from your mirror
+          args: [--config=/etc/otelcol/config/collector-base.yaml, --config=/etc/otelcol/config/audit.yaml]
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          envFrom:
+            - secretRef: { name: otel-collector-audit, optional: true }
+          ports: [{ name: otlp-http, containerPort: 4318 }]
+          readinessProbe: { httpGet: { path: /, port: 13133 }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /, port: 13133 }, periodSeconds: 10, failureThreshold: 6 }
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 256Mi }   # memory_limiter takes 80% of it
+          volumeMounts:
+            - { name: config, mountPath: /etc/otelcol/config, readOnly: true }
+            - { name: ca, mountPath: /etc/otelcol/ca, readOnly: true }
+            - { name: client, mountPath: /etc/otelcol/client, readOnly: true }
+            - { name: audit-queue, mountPath: /var/lib/otelcol/audit }
+      volumes:
+        - { name: config, configMap: { name: otel-collector } }
+        - { name: ca, configMap: { name: otel-collector-ca, optional: true } }
+        - { name: client, secret: { secretName: otel-collector-client, optional: true } }
+  # The audit exporter's queue: size it for the longest outage of the store you plan to ride out (§2.7, 2).
+  volumeClaimTemplates:
+    - metadata: { name: audit-queue }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: otel-collector, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: otel-collector } }
+---
+# In: OTLP from the pipeline namespaces only. Out: DNS, the audit store, and Prometheus and Tempo.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: otel-collector, namespace: "${PLATFORM_NAMESPACE}" }
+spec:
+  podSelector: { matchLabels: { app: otel-collector } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { sdh.smiledigitalhealth.com/infra-client: "true" } } }]
+      ports: [{ port: 4318 }]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } },
+             podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    # Keep only your store's port: 443 (CloudWatch, Cloud Logging, Azure Monitor, OTLP, Loki), 8088 (Splunk HEC),
+    # 9200 (Elastic), 6514 (syslog over TLS).
+    - to: [{ ipBlock: { cidr: "${AUDIT_STORE_CIDR}" } }]
+      ports: [{ port: 443 }, { port: 8088 }, { port: 9200 }, { port: 6514 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: "${MONITORING_NAMESPACE}" } } }]
+      ports: [{ port: 9090 }, { port: 4318 }]

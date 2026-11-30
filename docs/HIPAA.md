@@ -628,7 +628,10 @@ The outstanding work is restated, with what's decided since, in §11.
     last, so parts can't be dropped, reordered or moved unseen. Plaintext needs `--plaintext --ticket <ref>`, with
     the ticket audited.
 15. **No ready-made collector configurations for the audit store.** To do before the product is final (deferred
-    2026-11-20).
+    2026-11-20). **Done 2026-11-30** (DESIGN.md (gx)): `deploy/reference/collector/`, one configuration per store
+    below, each validated, with a StatefulSet and the CloudWatch policy; the OTLP one run on the sandbox through an
+    outage of the store and a restart, nothing lost. Still to do: the CloudWatch one end to end on the AWS PoC
+    (§8.5), and the other stores as customers' clouds allow.
     - [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §2.7 says what the operator's collector must do and what each
       store needs (exporter, identity and rights, network, retention and lock), but in words only. The one full
       configuration is the sandbox's Loki one, a demonstration without a disk-backed queue or TLS.
@@ -837,7 +840,8 @@ official's policies, the waivers' approvals, the review records of §3, and this
 The work still owed before a customer can run the product on real PHI, after the builds of revisions (d) and (e).
 **Left out, as later phases already noted:**
 - the web console and its role management, a separate project ([CONTROL-API.md](CONTROL-API.md));
-- example collector configurations for each audit store (§8.1 item 15, before the product is final).
+- example collector configurations for each audit store (§8.1 item 15): written 2026-11-30; running each against
+  its own store, all but OTLP into Loki, still to do.
 
 **Decided 2026-11-20 with the user:**
 - the product needs, now, a supported HTTPS control API with a permission per operation, giving full control of a

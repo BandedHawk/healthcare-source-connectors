@@ -1,0 +1,23 @@
+# The audit store: Google Cloud Logging.
+# HIPAA-OPERATIONS.md §2.7, "By provider". With collector-base.yaml:
+#   otelcol-contrib --config=collector-base.yaml --config=audit-googlecloud.yaml
+# The logs pipeline carries only audit events (sdh.audit.*), and keeps every one: no filter, no sampling, never
+# nop. The exporter's queue is on the persistent volume and retries without a limit (max_elapsed_time: 0), so an
+# outage of the store delays events and loses none; past what the volume holds, audit-export fills the gap
+# (HIPAA-OPERATIONS.md §3.3).
+#
+# Identity: Workload Identity, the collector's Kubernetes service account acting as a Google service account with
+# roles/logging.logWriter only. This exporter has no retry_on_failure setting (0.162.0): it retries through the
+# Google client, so check that an outage of the store holds events in the queue (§2.7, "Checking it works", 3).
+# Route the log (a sink on its name) to a log bucket of its own, locked, with its retention and CMEK. Network:
+# Private Google Access on the nodes' subnet. Set GOOGLE_CLOUD_PROJECT.
+exporters:
+  googlecloud/audit:
+    project: ${env:GOOGLE_CLOUD_PROJECT}
+    log:
+      default_log_name: sdh-audit
+    sending_queue: { enabled: true, storage: file_storage/audit }
+service:
+  extensions: [health_check, file_storage/audit]
+  pipelines:
+    logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [googlecloud/audit] }

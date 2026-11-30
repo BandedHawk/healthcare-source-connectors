@@ -1,0 +1,22 @@
+# The audit store: any SIEM or store that takes OTLP/HTTP.
+# HIPAA-OPERATIONS.md §2.7, "By provider". With collector-base.yaml:
+#   otelcol-contrib --config=collector-base.yaml --config=audit-otlp.yaml
+# The logs pipeline carries only audit events (sdh.audit.*), and keeps every one: no filter, no sampling, never
+# nop. The exporter's queue is on the persistent volume and retries without a limit (max_elapsed_time: 0), so an
+# outage of the store delays events and loses none; past what the volume holds, audit-export fills the gap
+# (HIPAA-OPERATIONS.md §3.3).
+#
+# Identity: whatever the store issues, from a Secret (SDH_AUDIT_TOKEN, sent as Authorization). TLS, checked against
+# your CA (/etc/otelcol/ca/ca.crt). The store's own retention and lock. Set SDH_AUDIT_OTLP_ENDPOINT.
+exporters:
+  otlp_http/audit:
+    endpoint: ${env:SDH_AUDIT_OTLP_ENDPOINT}
+    headers:
+      Authorization: ${env:SDH_AUDIT_TOKEN}
+    tls: { ca_file: /etc/otelcol/ca/ca.crt }
+    sending_queue: { enabled: true, storage: file_storage/audit }
+    retry_on_failure: { enabled: true, max_elapsed_time: 0 }
+service:
+  extensions: [health_check, file_storage/audit]
+  pipelines:
+    logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/audit] }

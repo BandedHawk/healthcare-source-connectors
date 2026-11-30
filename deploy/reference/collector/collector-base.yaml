@@ -1,0 +1,32 @@
+# The collector's settings every audit store shares (HIPAA-OPERATIONS.md §2.7; security/OBSERVABILITY.md §3.2).
+# Run with two files: this one, then the audit store's (audit-<store>.yaml), which adds the logs pipeline and its
+# exporter: otelcol-contrib --config=collector-base.yaml --config=audit-<store>.yaml. Checked with the
+# OpenTelemetry Collector contrib build 0.162.0 (`otelcol-contrib validate`); check the exporters' options against
+# the documentation of the version you run.
+#
+# Metrics go to Prometheus's OTLP receiver and traces to Tempo, as the PoC does (OBSERVABILITY.md §4); swap in
+# your own (OBSERVABILITY.md §5). They may be thinned; the logs pipeline may not (the store's file says why).
+receivers:
+  otlp:
+    protocols:
+      http: { endpoint: "0.0.0.0:4318" }   # the stages export OTLP/HTTP only; gRPC stays off
+processors:
+  memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
+  batch: {}
+extensions:
+  health_check: { endpoint: "0.0.0.0:13133" }
+  # The audit exporter's queue, on the replica's persistent volume: events waiting for the store survive a
+  # restart of the collector.
+  file_storage/audit:
+    directory: /var/lib/otelcol/audit
+    create_directory: false
+    fsync: true
+exporters:
+  otlp_http/prometheus:
+    metrics_endpoint: http://prometheus.sdh-monitoring.svc:9090/api/v1/otlp/v1/metrics
+  otlp_http/tempo:
+    endpoint: http://tempo.sdh-monitoring.svc:4318
+service:
+  pipelines:
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/prometheus] }
+    traces: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/tempo] }

@@ -1,0 +1,24 @@
+# The audit store: AWS CloudWatch Logs.
+# HIPAA-OPERATIONS.md §2.7, "By provider". With collector-base.yaml:
+#   otelcol-contrib --config=collector-base.yaml --config=audit-cloudwatch.yaml
+# The logs pipeline carries only audit events (sdh.audit.*), and keeps every one: no filter, no sampling, never
+# nop. The exporter's queue is on the persistent volume and retries without a limit (max_elapsed_time: 0), so an
+# outage of the store delays events and loses none; past what the volume holds, audit-export fills the gap
+# (HIPAA-OPERATIONS.md §3.3).
+#
+# Identity: the collector's service account takes an IAM role (EKS Pod Identity or IRSA) allowed only
+# logs:CreateLogStream and logs:PutLogEvents on arn:aws:logs:<region>:<account>:log-group:<group>:*. Make the group
+# beforehand, with its retention and a KMS key, so the role needs no logs:CreateLogGroup or
+# logs:PutRetentionPolicy; no pipeline role may delete it. Network: the interface VPC endpoint
+# com.amazonaws.<region>.logs. Set AWS_REGION, SDH_AUDIT_LOG_GROUP.
+exporters:
+  awscloudwatchlogs/audit:
+    region: ${env:AWS_REGION}
+    log_group_name: ${env:SDH_AUDIT_LOG_GROUP}
+    log_stream_name: ${env:POD_NAME}   # a stream per collector replica
+    sending_queue: { enabled: true, storage: file_storage/audit }
+    retry_on_failure: { enabled: true, max_elapsed_time: 0 }
+service:
+  extensions: [health_check, file_storage/audit]
+  pipelines:
+    logs: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [awscloudwatchlogs/audit] }
