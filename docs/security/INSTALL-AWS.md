@@ -114,6 +114,21 @@ section, the time, what was made (names and ARNs, never secrets), what was decid
   still running (`ps`, the log's tail), and goes on from the first step not marked done. A step not known to have
   finished is checked before it is run again; the key ceremony (§4.3), the database roles' passwords (§3.2) and
   the topics' ACLs (§3.3) are never run twice without looking at what the first run made.
+- Before a fresh session, try the stopped one: its transcript is kept, so `claude --continue` in the repo (under
+  the same account and config folder) reopens it with its context.
+
+**After the workstation crashes or reboots:** the AWS account, what was loaded and the files in `out/run/` are as
+they were; only the step in flight stops. By step:
+- `terraform apply`: its state lock may be left held. Check that no apply runs (`ps`), then
+  `terraform force-unlock <lock ID>` (the ID is in the error), `terraform plan`, and apply what's missing.
+- The load of §7 step 6: it is copied a slice at a time, with a journal line before and after each slice. Landed
+  objects leave the intake bucket, so a slice cut off part way can't be checked against the bucket: copied again,
+  its documents land a second time and are processed again. Harmless for the measurement, but the journal notes it
+  and the counts allow for it; copy only that slice again, never the whole load.
+- `patients-index`: run again over the same span. Rows written twice are counted once, and the index's
+  "every record from" moves only when a run finishes.
+- The key ceremony (§4.3), the database passwords (§3.2), the ACLs (§3.3): as above, look first.
+- Logins that lapsed: `aws login` (the user), and `aws eks update-kubeconfig` for the cluster.
 
 **Each day's end:** decide, and journal, whether the account stays up overnight (about $13 for 8 hours) or is torn
 down (§7, below the steps). A stopped session is not a stopped account.
@@ -812,7 +827,8 @@ D17 §7's steps, on AWS:
    - Make 30,000 documents with no PHI: `python3 -I deploy/aws/k8s/pipeline/load-inputs.py out/run/load <run>
      1000 0 <transformer>/transform-stage/target/test-documents <samples>` (mapping's 30 test documents, 1,000
      copies each, each made unique; read its usage line for `<samples>`). Copy them into the intake bucket in
-     slices (`aws s3 cp --recursive`), detached (§0.5), and check each slice's count with `aws s3 ls` after: the
+     slices (`aws s3 cp --recursive`), detached (§0.5), a journal line before and after each slice, and check
+     each slice's count with `aws s3 ls` after: the
      CLI has said it wrote objects it hadn't (PERFORMANCE.md §10, runs 55 to 59). Wait for every item to end at every stage.
    - Time, with the transform stage's pod as the operator would run it (no heap option): a lookup of one test
      patient, over the whole span and over one day (each test patient's records number about a thousand); a
