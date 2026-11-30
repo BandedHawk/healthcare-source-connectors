@@ -73,9 +73,9 @@ For every set, now:
    files and folders only, and a `.tar.gz` holding one isn't unpacked.
 2. **No file built-ins.** `loadJson`, `loadText`, `listFiles` and `fileExists` aren't given to a set at all; a call
    to one fails the record. Code tables (§5) will be read through the kit's lookup helper, inside the set.
-3. **Plugins from an allow-list.** A set may import only the runtime's data checks (`CheckPlugin`, which the US
-   Core set uses) and code tables (`TablesPlugin`, §14, since 2026-11-29). Any other `class://` import stops the load, before its
-   class is looked up, naming the plugin (the set's own text).
+3. **Plugins from an allow-list.** A set may import only the runtime's data checks (`CheckPlugin`, which the US Core
+   set uses) and code tables (`TablesPlugin`, §14, since 2026-11-29). Any other `class://` import stops the load,
+   before its class is looked up, naming the plugin (the set's own text).
 4. **No clock, chance or debug target.** A call to `currentTime`, `timed` or `uuid` fails the record
    (`TRANSFORM_FAILED`, logged `transform.mapping_failed … refused=clock` or `refused=uuid`); `Debug()` isn't
    there, so it fails the record and logs nothing. The runtime finds a function when it is called, not when the
@@ -194,8 +194,9 @@ that `check` passes, which a delivery team changes rather than starts from nothi
 | `report.txt` | the cases, coverage and its `unmapped` reasons, validation, the kit's and the stage's versions, who checked |
 
 It goes into the change ticket and to the deployer. The deployer runs `verify`, then `render.sh` with
-`WSTL_BUNDLE=<file>`, which fills in what `WSTL_SET` and `WSTL_DIGEST` give today, and the signature and signers
-when the pipeline checks signatures. Nobody copies a digest by hand.
+`WSTL_BUNDLE=<file>`, which fills in what `WSTL_SET` and `WSTL_DIGEST` give today, and, with `WSTL_SIGNERS`, the
+signature and the reviewers' public keys, so the pipeline itself refuses a set no reviewer signed (built
+2026-11-29, DESIGN.md (gr)). Nobody copies a digest by hand.
 
 ## 8. Inputs a set can read
 
@@ -247,8 +248,13 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
      `[*]` for every index, so a column or element is decided once, not per row.
 
    The trial is test code; `wstl-set check` takes it into the stage's code when it is built.
-2. **The HL7 validator in the image** (Apache-2.0, about 150 MB, and it fetches packages unless given them): bundle
-   it in the image, or as a separate kit image the tool runs alongside. The second keeps the stage's image small.
+2. **The HL7 validator: decided 2026-11-29, a separate kit image** (DESIGN.md (gr)). The validator (Apache-2.0,
+   about 150 MB) stays out of the stage's image, which every pipeline pod runs and which never uses it, so it
+   adds neither size nor exposure there. The kit image is built `FROM` the stage's image by digest, in the same
+   release, so `check` loads sets with the stage's own code; it adds the validator and sets `WSTL_SET_VALIDATOR`,
+   and is signed, scanned and verified with the release like the stage. Its costs: one more image a release, and
+   the validator's own vulnerabilities to patch in it. For machines without a container runtime, a kit archive
+   holds `bin/wstl-set` and the validator beside the stage's distribution. Neither is built yet (§12, step 4).
 3. **Sets over 1 MiB**, which a ConfigMap can't hold: published as an OCI artifact by digest and pulled by an init
    container, later; a row in KNOWN-GAPS until then.
 4. **Laptops without a container runtime** (some delivery teams' Windows machines): the distribution needs Java 25;
@@ -262,7 +268,8 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 3. The CSV path end to end: the helpers and the CSV template, `new`, `add-case`, `check` (with coverage and
    validation against a supplied package), `accept`, `sign`, `bundle`, `verify`, and `render.sh` taking a bundle.
    **Built 2026-11-29** (DESIGN.md (gp)); §14 says how it differs from the design above.
-4. The guide, and the changes to the transform README's "Your own sets", UPGRADES.md §3.4 and INSTALL-AWS.md.
+4. The kit image and archive (§11, question 2), the guide, and the changes to the transform README's "Your own
+   sets", UPGRADES.md §3.4 and INSTALL-AWS.md.
 5. Vendor-signed standards sets in the release.
 6. The other input shapes (§8), each with its template.
 7. Editor support.
@@ -300,7 +307,12 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
   `com.sdh.healthcare.transform.kit`. `ReadTracking` moved from the tests into it. `WstlSetToolTest` (6) runs the
   template through every command, with a stand-in for the validator.
 - **The connectors**: `render.sh` takes `WSTL_BUNDLE=<file>`, refuses it beside `WSTL_SET` or `WSTL_DIGEST`, and
-  refuses a bundle holding anything but its four files (`ReferenceManifestsTest`, 10).
+  refuses a bundle holding anything but its four files. With `WSTL_SIGNERS` (DESIGN.md (gr)) it puts the bundle's
+  signature and the reviewers' public keys in the set's ConfigMap and gives them to the transform stage and its
+  control API (`sdh.transform.wstl-signature`, `sdh.transform.wstl-signers`), so a pod refuses at start a set no
+  reviewer signed; it refuses an unsigned bundle then, a signature with no signers, and a signers' file holding a
+  private key. Without `WSTL_SIGNERS` the set is pinned by its digest only, and it says so
+  (`ReferenceManifestsTest`, 11).
 
 Where it differs from §4 to §7:
 
@@ -319,8 +331,8 @@ Where it differs from §4 to §7:
 5. **Validation runs the HL7 validator's JAR** (`--validator <jar>`, or `WSTL_SET_VALIDATOR`), offline
    (`-tx n/a`, packages from `kit.json`), its whole output in `out/validation.log` and its findings in the report by
    expression and message id, not its text, which can quote values. `check --no-validation` runs the rest; its
-   report says `NOT VALIDATED`, and `sign` and `bundle` refuse it. §11, question 2, where the validator ships, is
-   still open: today the deployer or delivery team supplies the JAR.
+   report says `NOT VALIDATED`, and `sign` and `bundle` refuse it. Until the kit image (§11, question 2, decided
+   2026-11-29) is built, the delivery team supplies the JAR.
 6. **The report isn't signed.** The signature is over the digest line, as the stage checks it; `verify` checks that
    the bundle's report passed for that digest, but text added to the report isn't caught. The digest and signature
    are what is trusted; the report is the reviewer's record.
@@ -334,4 +346,4 @@ Where it differs from §4 to §7:
 10. **Not yet:** `guide` (step 4); the container's run in the guide (§4.1), which likely needs
     `--user "$(id -u)"`, as the image runs as user 10001 and writes `out/` in the mounted workspace (untried); and
     the template passing `check` in the stage's build with the real validator (it does by hand, in about 10 s: ten
-    outputs, 40 warnings, no errors), which waits on §11, question 2.
+    outputs, 40 warnings, no errors), which waits on the kit image.

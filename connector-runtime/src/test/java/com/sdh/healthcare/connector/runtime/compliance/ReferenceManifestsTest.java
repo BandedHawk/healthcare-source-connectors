@@ -447,6 +447,97 @@ class ReferenceManifestsTest
     }
 
     /**
+     * With {@code WSTL_SIGNERS}, the pipeline checks the set's signature
+     * itself: the bundle's signature and the signers' public keys go into
+     * the set's ConfigMap, and the transform stage and its control API are
+     * given both. A bundle that isn't signed, a signature with no signers,
+     * a signature beside a bundle, and a signers' file holding a private
+     * key are refused.
+     *
+     * @param work a folder for the bundles and renderings
+     * @throws Exception if a file can't be written or a command run
+     */
+    @Test
+    void signersMakeThePipelineCheckTheSignature(@TempDir Path work)
+            throws Exception
+    {
+        assumeTrue(onPath("kubectl") && onPath("envsubst")
+                && onPath("bash") && onPath("tar"),
+                "kubectl, envsubst, bash and tar");
+        String digest = "cd".repeat(32);
+        Path parts = Files.createDirectories(work.resolve("parts"));
+        Files.write(parts.resolve("set.tar.gz"), new byte[] {31, 8});
+        Files.writeString(parts.resolve("set.digest"), digest
+                + "  csv-lab-results@1\n");
+        Files.writeString(parts.resolve("report.txt"), "Result: PASSED\n");
+        Files.writeString(parts.resolve("set.sig"), "c2lnbmF0dXJl\n");
+        Path signed = work.resolve("signed.wstlset");
+        assertThat(run(parts, "tar", "-cf", signed.toString(),
+                "report.txt", "set.digest", "set.sig", "set.tar.gz"))
+                .isZero();
+        Path unsigned = work.resolve("unsigned.wstlset");
+        assertThat(run(parts, "tar", "-cf", unsigned.toString(),
+                "report.txt", "set.digest", "set.tar.gz")).isZero();
+        Path signers = Files.writeString(work.resolve("signers.pem"),
+                "-----BEGIN PUBLIC KEY-----\nTUZrd0V3WUhLb1pJemowQ0FRWUlL"
+                        + "\n-----END PUBLIC KEY-----\n");
+        Path withPrivate = Files.writeString(work.resolve("private.pem"),
+                Files.readString(signers) + "-----BEGIN PRIVATE KEY-----\n"
+                        + "TUlH\n-----END PRIVATE KEY-----\n");
+        String example = Files.readString(K8S.resolve("values.env"));
+        String bundled = example.replaceAll("(?m)^WSTL_SET=.*\n", "")
+                .replaceAll("(?m)^WSTL_DIGEST=.*\n", "");
+        Path good = Files.writeString(work.resolve("good.env"), bundled
+                + "WSTL_BUNDLE=" + signed + "\nWSTL_SIGNERS=" + signers
+                + "\n");
+
+        assertThat(run(work, "bash", K8S.resolve("render.sh").toString(),
+                good.toString(), work.resolve("out").toString())).isZero();
+        assertThat(Files.readString(work.resolve("out/wstl/set.sig")))
+                .isEqualTo("c2lnbmF0dXJl\n");
+        assertThat(Files.readString(work.resolve("out/wstl/signers.pem")))
+                .isEqualTo(Files.readString(signers));
+        Path built = work.resolve("built.yaml");
+        assertThat(new ProcessBuilder("kubectl", "kustomize",
+                work.resolve("out").toString())
+                .redirectOutput(built.toFile())
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start().waitFor()).isZero();
+        String text = Files.readString(built);
+        assertThat(matches(Pattern.compile(
+                "name: (SDH_TRANSFORM_WSTLSIGNERS)\\s+value: "
+                        + "/etc/sdh/wstl/signers.pem"), text)).hasSize(2);
+        assertThat(matches(Pattern.compile(
+                "name: (SDH_TRANSFORM_WSTLSIGNATURE)\\s+value: "
+                        + "/etc/sdh/wstl/set.sig"), text)).hasSize(2);
+        assertThat(matches(Pattern.compile(
+                "name: (SDH_TRANSFORM_WSTL)\\s+value: "
+                        + "/etc/sdh/wstl/set.tar.gz"), text)).hasSize(2);
+        assertThat(text).contains("set.sig: |\n    c2lnbmF0dXJl",
+                "signers.pem: |", "value: " + digest);
+
+        Map<String, String> refused = new LinkedHashMap<>();
+        refused.put("unsigned", bundled + "WSTL_BUNDLE=" + unsigned
+                + "\nWSTL_SIGNERS=" + signers + "\n");
+        refused.put("no-signers", example + "WSTL_SIGNATURE="
+                + parts.resolve("set.sig") + "\n");
+        refused.put("signature-and-bundle", bundled + "WSTL_BUNDLE="
+                + signed + "\nWSTL_SIGNERS=" + signers
+                + "\nWSTL_SIGNATURE=" + parts.resolve("set.sig") + "\n");
+        refused.put("private", bundled + "WSTL_BUNDLE=" + signed
+                + "\nWSTL_SIGNERS=" + withPrivate + "\n");
+        for (Map.Entry<String, String> values : refused.entrySet())
+        {
+            Path file = Files.writeString(work.resolve(values.getKey()
+                    + ".env"), values.getValue());
+            assertThat(run(work, "bash", K8S.resolve("render.sh")
+                    .toString(), file.toString(), work.resolve(values
+                            .getKey()).toString()))
+                    .as(values.getKey()).isEqualTo(2);
+        }
+    }
+
+    /**
      * The example values, from {@code values.env}.
      *
      * @return each value, by name, in the file's order

@@ -72,12 +72,16 @@ pod that does only the stage's reconciler and maintenance, on a node that isn't 
 here: with Spot or other reclaimed nodes, add one per stage as `deploy/aws/k8s/pipeline/duties-patch.yaml` does.
 
 Before you start, the platform has KEDA and the pipeline's database, topics, users, buckets and keys
-(DEPLOYMENT.md; ENVIRONMENT-SETUP.md §1 to §4), and you have the transform stage's WSTL set and its digest. Then:
+(DEPLOYMENT.md; ENVIRONMENT-SETUP.md §1 to §4), and you have the transform stage's WSTL set and its digest, or the
+`.wstlset` bundle its makers handed over, which `wstl-set verify --signers <reviewers' keys>` has passed. Then:
 
 1. **Fill in the values:** copy `values.env`, set every value, and keep the copy with the change record. It holds
    no secret.
 2. **Render:** `k8s/render.sh claims.env out/claims`. It fills in the manifests and the stages' settings, copies the
    set, and builds the result with `kubectl kustomize`, refusing anything left unfilled. Nothing is applied yet.
+   With `WSTL_SIGNERS` (the reviewers' public keys) beside `WSTL_BUNDLE`, the set's signature and the keys go in
+   with it, and the transform stage and its control API check the signature at every start, refusing a set none
+   of them signed; without it, the set is pinned by its digest only, and `render.sh` says so.
 3. **The namespace:** `kubectl apply -f out/claims/namespace.yaml`.
 4. **The Secrets:** `k8s/secrets.sh claims /secure/claims`, from the folder the key ceremony left (KEYS.md §2),
    each file readable by its owner only. The script names what the folder must hold, and refuses a missing file
@@ -103,7 +107,8 @@ region, the key fingerprints, and how long each stage keeps its rows (`LANDING_R
 `CONVERT_RETENTION`, `TRANSFORM_RETENTION`) with the longest anyone may set (`RETENTION_MAXIMUM`), from the
 customer's records policy, as `2190d` or `30d` (docs/security/RETENTION.md §2.1). Fill them in, or leave them and
 set each as an environment variable: Spring resolves them at startup. The hipaa profile requires the longest, and
-the transform stage's WSTL set pinned (`SDH_TRANSFORM_WSTLDIGEST` on its Deployment). The secrets come from each stage's Kubernetes Secret, never from these files:
+the transform stage's WSTL set pinned (`SDH_TRANSFORM_WSTLDIGEST` on its Deployment). The secrets come from each
+stage's Kubernetes Secret, never from these files:
 
 - `SDH_LEASE_JDBC_PASSWORD`: the stage's database password.
 - `SDH_KAFKA_JAAS`: the stage's Kafka login, for example
