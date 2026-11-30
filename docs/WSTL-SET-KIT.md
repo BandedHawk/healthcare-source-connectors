@@ -325,7 +325,13 @@ Where it differs from §4 to §7:
    the bundle's report passed for that digest, but text added to the report isn't caught. The digest and signature
    are what is trusted; the report is the reviewer's record.
 7. **`extract`**, for `render.sh` and the deployer: writes one of the bundle's files out, after `verify`.
-8. **Not yet:** `guide` (step 4), the container's no-network run in the guide (§4.1), a test that a set differing
-   between two maps fails determinism (the sandbox already refuses the clock and random IDs), and the template
-   passing `check` in the stage's build with the real validator (it does by hand, in about 10 s: ten outputs, 40
-   warnings, no errors).
+8. **Determinism is tested through a seam.** No WSTL found that the sandbox loads maps differently twice: the
+   built-ins that could vary (clock, random IDs, files) are refused, and `hash`, `types` and `absPath` are stable.
+   So `WstlSetToolTest` gives step 5 its second mapping, changed for one case, and checks the check fails there
+   by code, quoting no value (DESIGN.md (gq)).
+9. **The report names the kit's build:** `Kit: transform-stage <version>, built <time>`, from the stage's
+   `META-INF/build-info.properties`, since the JAR's manifest can't give it (DESIGN.md (gq)).
+10. **Not yet:** `guide` (step 4); the container's run in the guide (§4.1), which likely needs
+    `--user "$(id -u)"`, as the image runs as user 10001 and writes `out/` in the mounted workspace (untried); and
+    the template passing `check` in the stage's build with the real validator (it does by hand, in about 10 s: ten
+    outputs, 40 warnings, no errors), which waits on §11, question 2.
