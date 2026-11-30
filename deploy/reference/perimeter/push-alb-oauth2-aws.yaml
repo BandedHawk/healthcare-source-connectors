@@ -1,0 +1,43 @@
+# An OAuth2 push intake on EKS behind an internet-facing Application Load Balancer with WAF (the AWS Load Balancer
+# Controller's): the ALB ends the producer's TLS with an ACM certificate for ${PUSH_HOST}, WAF filters the requests
+# (platform/push-waf.tf: the producers' ranges, POST to the intake's path only, a rate), and the ALB opens a new
+# TLS connection to the landing pod's push port. Only for auth: oauth2, where the landing node checks the bearer
+# token; an mTLS intake uses push-gateway.yaml behind an NLB instead.
+# The ALB doesn't verify the pod's certificate: the hop from the ALB to the pod is encrypted, inside the VPC, but
+# not authenticated (NETWORK.md §9). Fill in ${...}: ${PIPELINE}, ${INTAKE}, ${PUSH_HOST}, ${ACM_CERTIFICATE_ARN},
+# ${PUSH_WAF_ACL_ARN} (terraform output -raw push_waf_acl_arn), ${PRODUCER_CIDRS_CSV} (comma-separated). Checked as
+# YAML only; not yet run on AWS.
+apiVersion: v1
+kind: Service
+metadata: { name: landing-${INTAKE}-push, namespace: "sdh-${PIPELINE}" }
+spec:
+  selector: { app: landing-${INTAKE} }
+  ports: [{ name: push, port: 8443 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: landing-${INTAKE}-push
+  namespace: "sdh-${PIPELINE}"
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/certificate-arn: ${ACM_CERTIFICATE_ARN}
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    alb.ingress.kubernetes.io/backend-protocol: HTTPS
+    alb.ingress.kubernetes.io/healthcheck-protocol: HTTPS
+    alb.ingress.kubernetes.io/healthcheck-path: /intakes/${INTAKE}/items   # 405 to a GET: the port is open
+    alb.ingress.kubernetes.io/success-codes: "401,405"
+    alb.ingress.kubernetes.io/inbound-cidrs: ${PRODUCER_CIDRS_CSV}
+    alb.ingress.kubernetes.io/wafv2-acl-arn: ${PUSH_WAF_ACL_ARN}
+    alb.ingress.kubernetes.io/load-balancer-attributes: routing.http.drop_invalid_header_fields.enabled=true
+spec:
+  ingressClassName: alb
+  rules:
+    - host: ${PUSH_HOST}
+      http:
+        paths:
+          - path: /intakes/${INTAKE}/items
+            pathType: Exact
+            backend: { service: { name: landing-${INTAKE}-push, port: { number: 8443 } } }

@@ -1,0 +1,70 @@
+# The egress allow-list (NETWORK.md §3; ENVIRONMENT-SETUP.md §1 step 4): every destination a pipeline's pods reach,
+# by who reaches it, the port, the protocol, and how it leaves. Anything not here is refused. Three ways out:
+#   in-cluster  a Kubernetes network policy only (network-policies.yaml, collector/, pgbouncer/)
+#   endpoint    the cloud's private endpoint in the VPC; no firewall rule, no internet (AWS: platform/endpoints.tf)
+#   firewall    through the egress firewall to the internet, allowed by name or address (AWS: platform/firewall.tf,
+#               the variable named)
+# Fill in the <...> values for your deployment and keep this file with the network map (NETWORK.md §7); review it
+# with every change that adds a destination (UPGRADES.md §3.5).
+destinations:
+  - name: DNS
+    from: every pod
+    port: 53/udp, 53/tcp
+    protocol: DNS
+    via: in-cluster            # the cluster's resolver; it forwards to the VPC's
+  - name: Postgres, or PgBouncer in front of it
+    from: every stage and its control pods
+    port: 5432
+    protocol: TLS, sslmode=verify-full
+    via: in-cluster            # PgBouncer; a managed server (RDS) by its security group, in the VPC
+  - name: the broker
+    from: every stage and its control pods
+    port: the TLS listener (9094; MSK SASL/SCRAM 9096)
+    protocol: Kafka SASL_SSL, or SSL with client certificates
+    via: in-cluster            # or MSK by its security group, in the VPC
+  - name: the collector
+    from: every stage and its control pods
+    port: 4318
+    protocol: OTLP/HTTP, plain in the cluster (no PHI)
+    via: in-cluster
+  - name: the KMS
+    from: every stage and its control pods
+    port: 443
+    protocol: HTTPS
+    via: endpoint              # kms
+  - name: the object store
+    from: every stage and its control pods
+    port: 443
+    protocol: HTTPS; the bucket policy refuses plaintext
+    via: endpoint              # the S3 gateway endpoint
+  - name: workload identity
+    from: every pod with a cloud identity
+    port: 80 (EKS Pod Identity agent, 169.254.170.23, on the node); 443 (STS)
+    protocol: the provider's
+    via: endpoint              # eks-auth, sts
+  - name: the identity provider's issuer and key set
+    from: the control pods (jwt mode); the landing node of an OAuth2 push intake
+    port: 443
+    protocol: HTTPS
+    via: firewall              # egress_domains, by TLS SNI: <issuer host>, e.g. cognito-idp.<region>.amazonaws.com
+  - name: a client CA's OCSP responder
+    from: the control pods with mtls.ocsp; the landing node of an mTLS push intake with ocsp
+    port: 80
+    protocol: HTTP, OCSP (RFC 6960)
+    via: firewall              # egress_ocsp_hosts, by Host: <responder host>; not needed with CRL files
+  - name: the audit store
+    from: the collector only
+    port: 443
+    protocol: HTTPS
+    via: endpoint              # logs (CloudWatch); another store by its private endpoint, or firewall by SNI
+  - name: the container registry
+    from: the nodes (image pulls)
+    port: 443
+    protocol: HTTPS
+    via: endpoint              # ecr.api, ecr.dkr, with the images copied in; else egress_domains: <registry host>
+  - name: a polled source (per intake)
+    from: the landing node of that intake only
+    port: SFTP 22, SMB 445, a bucket 443, a broker's TLS listener
+    protocol: SSH (host key pinned), SMB 3 encrypted, HTTPS, the broker's TLS
+    via: firewall              # egress_sources by address for SFTP and SMB: <source address>/32; a bucket or broker
+                               # by SNI in egress_domains, or its private endpoint where the cloud's

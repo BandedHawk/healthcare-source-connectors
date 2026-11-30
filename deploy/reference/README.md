@@ -50,6 +50,7 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
 - `pgbouncer/pgbouncer.yaml`: PgBouncer in front of the pipeline's Postgres, for when the stages' pools outgrow
   `max_connections` (DEPLOYMENT.md, "Postgres under load"): transaction pooling, a pool per stage role, TLS both
   ways, two replicas and its network policy. From the AWS PoC's; not yet run in this form.
+- `perimeter/`: the way in for a push intake and the egress allow-list, below.
 
 ## Deploying
 
@@ -160,4 +161,25 @@ with `audit-otlp.yaml` was run on the sandbox into Loki, through an outage of th
 replicas, with nothing lost (HIPAA-OPERATIONS.md §2.7); the other stores' files have not been run against the
 store. After setup, run the checks in HIPAA-OPERATIONS.md §2.7, "Checking it works". Don't rename the audit
 exporter while events are queued: its queue is kept under its name.
+
+## The perimeter
+
+`perimeter/` holds what sits around a pipeline's namespace (security/NETWORK.md §1 to §3):
+
+| File | What it holds |
+|---|---|
+| `egress-allowlist.yaml` | every destination a pipeline reaches, with the stages that reach it, the port, the protocol and how it is let through (in the cluster, a private endpoint or the egress firewall): the list to give the customer's firewall team |
+| `push-gateway.yaml` | for an mTLS push intake: a Gateway API v1 TLS passthrough listener and TLSRoute, so the producer's TLS ends at the landing node, which checks its certificate; any controller with TLS passthrough serves it |
+| `push-envoyproxy-aws.yaml` | that gateway's GatewayClass for Envoy Gateway on EKS: an internet-facing NLB (TCP passthrough) open to the producers' ranges only |
+| `push-alb-oauth2-aws.yaml` | for an OAuth2 push intake on EKS: an ALB that ends TLS, applies the WAF and re-encrypts to the landing node |
+
+A WAF can't sit in front of an mTLS intake: it can't attach to an NLB, and it can't read a connection it passes
+through. That intake relies on the producers' ranges at the NLB and the landing node's own checks and limits. On
+AWS, `terraform/platform/` makes the rest: `push_waf = true` with `producer_cidrs` makes the WAF (`push-waf.tf`:
+the producers' ranges, `POST` to the intake's path only, a rate limit per address, AWS's known-bad-inputs and
+IP-reputation rules, logs with the `authorization` header redacted); `egress_ocsp_hosts` and `egress_sources` let
+the egress firewall pass OCSP and the polled sources that aren't HTTPS (SFTP, SMB), which its TLS-name list can't.
+
+The gateway's passthrough was run on the sandbox (security/SANDBOX.md, "The control gateway"); the AWS files pass
+`terraform validate` and parse as YAML, and have not been run on AWS.
 

@@ -1278,6 +1278,7 @@ subjectAltName=DNS:$control.sdh-fhir.svc"
     || { echo "The transform stage README's control Deployment isn't as gateway-up expects" >&2; exit 1; }
   kc -n sdh-fhir apply -f "$work/control.yaml" >/dev/null
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" | kc apply -f - >/dev/null
+  PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/push.yaml" | kc apply -f - >/dev/null
   rm -rf "$work"
   kc -n sdh-fhir rollout status deploy/jwks --timeout=120s >/dev/null || { kc -n sdh-fhir get pods -o wide; exit 1; }
   if ! kc -n sdh-fhir rollout status "deploy/$control" --timeout=300s >/dev/null; then
@@ -1293,6 +1294,8 @@ gateway_ready() {
   kc -n envoy-gateway-system wait pod -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
     --for=condition=Ready --timeout=5s && \
   [[ "$(kc -n sdh-fhir get httproute "sdh-control-transform-$GATEWAY_PIPELINE" \
+       -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]] && \
+  [[ "$(kc -n "$(ns "$GATEWAY_PIPELINE")" get tlsroute landing-push \
        -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]]
 }
 
@@ -1310,6 +1313,7 @@ gateway_check() {
     --pipeline "$GATEWAY_PIPELINE" --ca "$STATE/pki/ca.crt" --key "$STATE/keys/$HARNESS-issuer.pem" \
     --kid "$HARNESS-issuer" || status=$?
   kill "$forward" 2>/dev/null || true
+  gateway_push_check || status=1
   # The gateway logs no token (§2.2): its access log has the paths and statuses only.
   if kc -n envoy-gateway-system logs -l gateway.envoyproxy.io/owning-gateway-name=sdh-control -c envoy \
        --tail=-1 2>/dev/null | grep -qE 'Bearer|eyJ[A-Za-z0-9_-]{10,}\.'; then
@@ -1320,6 +1324,62 @@ gateway_check() {
   return "$status"
 }
 
+# gateway_push_check: a synthetic C-CDA pushed through the gateway's passthrough listener, as a producer outside
+# the cluster would (deploy/reference/perimeter/push-gateway.yaml): the landing node's own certificate comes back
+# (the gateway ends no TLS), the producer's certificate is checked by the landing node (a push without one is
+# refused), a name the route doesn't hold reaches nothing, and the push is landed with a receipt.
+gateway_push_check() {
+  local svc p="$GATEWAY_PIPELINE" host port=18444 forward="" status=0 sample served code
+  host="landing.$(ns "$p").svc"
+  svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].metadata.name}')"
+  # kubectl's port-forward ends after a connection the gateway resets, so each probe gets a forward of its own.
+  push_forward() {
+    [[ -n "$forward" ]] && { kill "$forward" 2>/dev/null; wait "$forward" 2>/dev/null; }
+    kc -n envoy-gateway-system port-forward "svc/$svc" "$port:8443" >/dev/null 2>&1 &
+    forward=$!
+    sleep 3
+  }
+  echo "Pushing through the gateway's passthrough listener as $host"
+  push_forward
+  served="$(openssl s_client -connect "localhost:$port" -servername "$host" </dev/null 2>/dev/null \
+    | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true)"
+  local own
+  own="$(openssl x509 -noout -fingerprint -sha256 -in "$STATE/pki/landing-$p.crt")"
+  if [[ -n "$served" && "$served" == "$own" ]]
+  then echo "  ok   the certificate served is the landing node's own: TLS passes through"
+  else echo "  FAIL the certificate served isn't the landing node's"; status=1
+  fi
+  push_forward
+  sample="$(ls "$ROOT"/connector-core/src/test/resources/ccda/*.xml | head -n 1)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" --cacert "$STATE/pki/ca.crt" \
+    -H "Content-Type: application/octet-stream" --data-binary "@$sample" "https://$host:$port/intakes/$p/items" \
+    2>/dev/null || true)"
+  if [[ "$code" != 202 ]]
+  then echo "  ok   a push without a client certificate is refused by the landing node (${code:-no answer})"
+  else echo "  FAIL a push without a client certificate was landed"; status=1
+  fi
+  push_forward
+  code="$(curl -s -o /dev/null -w '%{http_code}' --resolve "other.example.invalid:$port:127.0.0.1" -k \
+    "https://other.example.invalid:$port/intakes/$p/items" 2>/dev/null || true)"
+  if [[ "$code" == 000 || -z "$code" ]]
+  then echo "  ok   a name the route doesn't hold reaches nothing"
+  else echo "  FAIL another name reached something ($code)"; status=1
+  fi
+  local receipt
+  push_forward
+  receipt="$(curl -sS --fail-with-body --resolve "$host:$port:127.0.0.1" --cacert "$STATE/pki/ca.crt" \
+    --cert "$STATE/pki/producer.crt" --key "$STATE/pki/producer.key" -H "Content-Type: application/octet-stream" \
+    --data-binary "@$sample" "https://$host:$port/intakes/$p/items" 2>&1 || true)"
+  if [[ "$receipt" == *'"itemId"'* ]]
+  then echo "  ok   a producer's push through the gateway is landed, with a receipt"
+  else echo "  FAIL the producer's push wasn't landed: ${receipt:0:200}"; status=1
+  fi
+  kill "$forward" 2>/dev/null || true
+  unset -f push_forward
+  return "$status"
+}
+
 # gateway_down: removes the gateway, Envoy Gateway and the control API it served, and lets the transform stage
 # scale again.
 gateway_down() {
@@ -1327,6 +1387,7 @@ gateway_down() {
   start_cluster
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" \
     | kc delete --ignore-not-found -f - >/dev/null
+  PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/push.yaml" | kc delete --ignore-not-found -f - >/dev/null
   kc -n sdh-fhir delete --ignore-not-found deploy/"$control" svc/"$control" networkpolicy/"$control" \
     configmap/"$control" secret/"$control-tls" configmap/sdh-control-ca >/dev/null
   K8S_NS=sdh-fhir envsubst '$K8S_NS' < "$DEPLOY/harness/issuer.yaml" | kc delete --ignore-not-found -f - >/dev/null

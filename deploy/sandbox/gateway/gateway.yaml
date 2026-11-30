@@ -45,3 +45,14 @@ spec:
           from: Selector
           selector:
             matchExpressions: [{ key: kubernetes.io/metadata.name, operator: In, values: [sdh-fhir] }]
+    # The push intake's way in (deploy/reference/perimeter/push-gateway.yaml): TLS passes through to the landing
+    # node, which checks the producer's certificate itself. Routes only from the pipelines' namespaces.
+    - name: push
+      protocol: TLS
+      port: 8443
+      tls: { mode: Passthrough }
+      allowedRoutes:
+        kinds: [{ kind: TLSRoute }]
+        namespaces:
+          from: Selector
+          selector: { matchExpressions: [{ key: sdh.smiledigitalhealth.com/pipeline, operator: Exists }] }

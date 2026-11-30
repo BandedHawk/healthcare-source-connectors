@@ -1,0 +1,23 @@
+# A pipeline's push intake through the gateway (scripts/sandbox.sh gateway-up), as
+# deploy/reference/perimeter/push-gateway.yaml has it: producers' TLS passes through, by the landing node's name,
+# to its push port, where the landing node checks the producer's certificate. ${PIPELINE} is filled in by
+# scripts/sandbox.sh.
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata: { name: landing-push, namespace: sdh-${PIPELINE} }
+spec:
+  parentRefs: [{ name: sdh-control, namespace: envoy-gateway-system, sectionName: push }]
+  hostnames: [landing.sdh-${PIPELINE}.svc]
+  rules:
+    - backendRefs: [{ name: landing, port: 8443 }]
+---
+# The gateway's Envoy pods may reach the landing node's push port, as the producers' namespace may.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: push-from-gateway, namespace: sdh-${PIPELINE} }
+spec:
+  podSelector: { matchLabels: { app: landing } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } } }]
+      ports: [{ port: 8443 }]

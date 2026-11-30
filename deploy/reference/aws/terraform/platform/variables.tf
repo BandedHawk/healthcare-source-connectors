@@ -69,6 +69,46 @@ variable "egress_domains" {
   default = ["cognito-idp.us-east-2.amazonaws.com", "registry.example.org"]
 }
 
+variable "push_waf" {
+  description = "Make the WAF web ACL for an OAuth2 push intake behind an ALB (push-waf.tf)."
+  type        = bool
+  default     = false
+}
+
+variable "producer_cidrs" {
+  description = "The producers' address ranges, the only ones the push intake's edge lets in (push-waf.tf)."
+  type        = list(string)
+  default     = []
+}
+
+variable "push_rate_limit" {
+  description = <<-EOT
+    Requests from one address in five minutes past which WAF refuses it (push-waf.tf). The landing node's own limit
+    is 600 a minute a sender (pushes-per-minute); this is the edge's coarser one.
+  EOT
+  type        = number
+  default     = 3000
+}
+
+variable "egress_ocsp_hosts" {
+  description = <<-EOT
+    The client CAs' OCSP responders the firewall lets out on plain HTTP, by Host (firewall.tf), for control pods or
+    a push intake with ocsp: true. Empty when every client CA's revocation comes as CRL files.
+  EOT
+  type        = list(string)
+  default     = []
+}
+
+variable "egress_sources" {
+  description = <<-EOT
+    Polled sources outside the VPC the landing node reaches through the firewall, by address and port: an SFTP
+    server (22) or SMB share (445). SSH and SMB carry no name to match, so the rule is by address. Narrow each to
+    the source's own address.
+  EOT
+  type        = list(object({ cidr = string, port = number }))
+  default     = []
+}
+
 variable "extra_s3_arns" {
   description = <<-EOT
     Buckets beyond the pipeline's that the S3 gateway endpoint lets the VPC reach (object ARNs, ending /*).

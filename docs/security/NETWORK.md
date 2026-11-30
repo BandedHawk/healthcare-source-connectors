@@ -48,7 +48,9 @@ runs under them, but no cloud deployment has yet (§9).
   balancer. Every other intake is polled by the landing node, so nothing reaches the pipeline from outside for it.
   A push intake for producers outside the customer's network is the only public entry the product needs; put it
   behind the customer's edge (WAF, rate limits, request size), with TLS passing through to the pod for mTLS
-  (DESIGN.md §5.3.1).
+  (DESIGN.md §5.3.1). `deploy/reference/perimeter/` has examples of both: TLS passthrough for mTLS (a Gateway API
+  listener, and on AWS an NLB open to the producers' ranges), and for OAuth2 an ALB with a WAF in front
+  (`terraform/platform/push-waf.tf`). A WAF can't guard the mTLS path: it can't read a connection passed through.
 - **The control API inside the network only,** reached from the operator's path in, never the internet
   (CONTROL-API-DEPLOYMENT.md §2).
 - **Egress only to what each stage needs** (§3), over private endpoints where the service is the cloud's. No route to
@@ -104,7 +106,8 @@ pod's own node is let through regardless. On a CNI that applies policies to it, 
 
 Every connection that carries PHI, or keys to it, is TLS, and the profile refuses a stage that would make one
 without it (DATA-FLOWS.md §1, CONFIGURATION.md). The ports are those of the reference settings and the PoC; use
-the customer's own.
+the customer's own. `deploy/reference/perimeter/egress-allowlist.yaml` is this section as a list for the
+customer's firewall team.
 
 | To | From | Port | Protocol | Settings |
 |---|---|---|---|---|
@@ -257,6 +260,12 @@ or a producer. It records:
   authenticated sender, so it doesn't stop a flood of connections that never authenticate: the connection caps
   bound those, and the load balancer's per-client limits and a WAF in front of an internet-facing ingress are
   still advised (ENVIRONMENT-SETUP.md §1 step 5).
+- **The reference egress firewall allowed TLS names only** until 2026-11-30 (DESIGN.md (gz)): its list matches the
+  name in a TLS handshake, so OCSP (plain HTTP on 80) and the SFTP and SMB sources a landing node polls outside the
+  VPC were dropped. `egress_ocsp_hosts` (HTTP host names) and `egress_sources` (address and port) in
+  `terraform/platform/` now let them through. Checked with `terraform validate`, not yet applied.
+- **The push perimeter's AWS files are untried on AWS** (`deploy/reference/perimeter/`): the NLB, the ALB and the
+  WAF. The passthrough itself, a Gateway API TLSRoute to the landing node, was run on the sandbox.
 
 ## Sources
 

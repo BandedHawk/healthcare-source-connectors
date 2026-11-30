@@ -787,6 +787,10 @@ Found while drafting, before anything was run; each is to be checked on the run:
   authenticated users until §3.3 step 6; nothing of the pipeline's runs before then.
 - **One firewall and NAT gateway in one zone:** if that zone fails, the control APIs can't refresh the issuer's
   keys and the nodes can't pull from outside AWS until it is back; S3, KMS, RDS and MSK go on.
-- **Not covered:** admission of signed images and the CIS check (§3.4), the push and control ingresses with a WAF
+- **Not covered:** admission of signed images and the CIS check (§3.4), and the control API's ingress on AWS
   (KNOWN-GAPS.md §8, "The perimeter"). A reference PgBouncer and collector exist since 2026-11-30, not yet run
-  in their reference form.
+  in their reference form, and so do the push perimeter's files (`deploy/reference/perimeter/`, `push_waf` in
+  `platform/`), not yet run on AWS.
+- **The egress firewall dropped OCSP and non-HTTPS sources** (found 2026-11-30): its list matches TLS names only.
+  Set `egress_ocsp_hosts` for a client CA's OCSP responder and `egress_sources` for an SFTP or SMB source outside
+  the VPC (NETWORK.md §9).

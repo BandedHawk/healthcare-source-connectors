@@ -1,0 +1,50 @@
+# The push intake's way in (NETWORK.md §1, §2): producer TLS passes through the gateway to the landing node's push
+# port untouched, so the landing node itself checks the producer's client certificate or token (DESIGN.md §5.3.1);
+# the gateway routes by the TLS name (SNI) alone and never sees a request. Gateway API v1 (TLSRoute v1), so any
+# controller with TLS passthrough serves it; tried with Envoy Gateway 1.10.0 on the sandbox (SANDBOX.md, "The
+# control gateway"). Only a push intake needs this file: every other intake is polled.
+# Fill in the ${...} values, or with envsubst:
+#   ${PUSH_INGRESS_NAMESPACE}  the gateway's namespace (network-policies.yaml lets it reach the landing pods)
+#   ${GATEWAY_CLASS}           your controller's GatewayClass (with Envoy Gateway on EKS: push-envoyproxy-aws.yaml)
+#   ${PUSH_HOST}               the name producers connect to; the landing node's certificate (tls.crt) must name it
+#   ${PIPELINE}, ${INTAKE}     as in k8s/values.env
+# The landing Deployment of a push intake has a TCP readiness probe on 8443 (the landing kit's README): the port
+# opens only on the node holding the lease, so the standby is never sent a push.
+#
+# No WAF can look into a connection it passes through, so with mTLS the edge's part is the address allow-list
+# (the load balancer's source ranges), connection limits, and the landing node's own limits (pushes-per-minute,
+# max-connections, max-item-bytes). An OAuth2 intake may instead end TLS at a WAF'd load balancer that opens a new
+# TLS connection to the pod (aws/terraform/platform/push-waf.tf).
+apiVersion: v1
+kind: Service
+metadata: { name: landing-${INTAKE}-push, namespace: "sdh-${PIPELINE}" }
+spec:
+  selector: { app: landing-${INTAKE} }
+  ports: [{ name: push, port: 8443 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: sdh-push, namespace: "${PUSH_INGRESS_NAMESPACE}" }
+spec:
+  gatewayClassName: ${GATEWAY_CLASS}
+  listeners:
+    - name: push
+      protocol: TLS
+      port: 443
+      hostname: "${PUSH_HOST}"
+      tls: { mode: Passthrough }
+      # Routes only from the pipeline's namespace.
+      allowedRoutes:
+        kinds: [{ kind: TLSRoute }]
+        namespaces:
+          from: Selector
+          selector: { matchLabels: { kubernetes.io/metadata.name: "sdh-${PIPELINE}" } }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata: { name: landing-${INTAKE}-push, namespace: "sdh-${PIPELINE}" }
+spec:
+  parentRefs: [{ name: sdh-push, namespace: "${PUSH_INGRESS_NAMESPACE}", sectionName: push }]
+  hostnames: ["${PUSH_HOST}"]
+  rules:
+    - backendRefs: [{ name: landing-${INTAKE}-push, port: 8443 }]

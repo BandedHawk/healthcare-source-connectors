@@ -287,7 +287,12 @@ in `sdh-fhir` serves to it alone, and sets `sdh.control.public-base-path` to the
 (`scripts/control-gateway-check.py`) reaches the gateway through a port-forward and checks: the read operations,
 the support bundle, the pod's 401 and 403 coming back as they were, a path outside the prefix not routed, a drain
 whose `Location` is under the prefix and is followed as it is until the operation is done, a resume, and no token
-in the gateway's log. Run `deploy` before `gateway-up`, not while the gateway is up: `deploy` waits for a
+in the gateway's log. The same gateway has a second listener, `push` (8443), that passes TLS through by its name
+(a TLSRoute, `deploy/sandbox/gateway/push.yaml`, after `deploy/reference/perimeter/push-gateway.yaml`) to the first
+pipeline's landing node, and `gateway-check` then pushes through it: the certificate served is the landing node's
+own, a push without a client certificate is refused, another name reaches nothing, and the producer's push is
+landed with a receipt. All passed on 2026-11-30. kubectl's port-forward ends after a connection the gateway resets,
+so each of those probes opens its own. Run `deploy` before `gateway-up`, not while the gateway is up: `deploy` waits for a
 transform pod to start, and `gateway-up` holds them at none. The gateway holds no state; `gateway-down` removes it
 whole, Envoy Gateway and its CRDs included.
 

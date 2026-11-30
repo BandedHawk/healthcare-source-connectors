@@ -44,6 +44,11 @@ output "audit_log_group" {
   value       = aws_cloudwatch_log_group.audit.name
 }
 
+output "push_waf_acl_arn" {
+  description = "The push intake's WAF web ACL, for its Ingress (perimeter/push-alb-oauth2-aws.yaml); null without push_waf."
+  value       = var.push_waf ? aws_wafv2_web_acl.push[0].arn : null
+}
+
 output "stage_role_arns" {
   description = "For ../keys (stage_role_arns): the roles each key policy names."
   value       = { for k, r in aws_iam_role.stage : k => r.arn }

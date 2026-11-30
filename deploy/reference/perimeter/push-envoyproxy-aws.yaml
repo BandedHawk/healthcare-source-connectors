@@ -1,0 +1,38 @@
+# Envoy Gateway on EKS for push-gateway.yaml: its own GatewayClass, whose Envoy Service is an internet-facing
+# Network Load Balancer (the AWS Load Balancer Controller's), TCP only, so TLS passes through to the landing pod,
+# open only to the producers' address ranges. Fill in ${PUSH_INGRESS_NAMESPACE} (Envoy Gateway's namespace) and
+# ${PRODUCER_CIDRS} (a YAML list, as ["203.0.113.0/28"]). Checked as YAML only; not yet run on AWS.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata: { name: sdh-push, namespace: "${PUSH_INGRESS_NAMESPACE}" }
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 2
+        container:
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 256Mi }
+      envoyService:
+        type: LoadBalancer
+        externalTrafficPolicy: Local       # keeps the producer's address, for the source ranges
+        loadBalancerSourceRanges: ${PRODUCER_CIDRS}
+        annotations:
+          service.beta.kubernetes.io/aws-load-balancer-type: external
+          service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+          service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+          service.beta.kubernetes.io/aws-load-balancer-backend-protocol: tcp
+          service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata: { name: sdh-push }
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: sdh-push
+    namespace: "${PUSH_INGRESS_NAMESPACE}"
