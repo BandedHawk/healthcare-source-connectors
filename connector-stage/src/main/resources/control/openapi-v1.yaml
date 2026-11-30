@@ -950,12 +950,16 @@ paths:
       operationId: patientsLookup
       summary: The patients the stage's FHIR records name, sealed
       description: >-
-        Records-holding stages. Give `itemIds`, or `from` and `to` (at most
-        31 days apart). With `identifiers`, lists only the records naming
-        one of them (a patient's records); without, lists every record with
-        its patients' identifiers (who an incident touched). Each part is a
-        page of JSON lines: item, seq, record, patients. The identifiers
-        are never audited or answered. Permission `phi.export`.
+        Records-holding stages. With `identifiers`, lists only the records
+        naming one of them (a patient's records): at the transform stage
+        through its patient index, over `from` to `to` if given, else all
+        time, the answer saying from when the index holds every record; at
+        a stage without one, give `itemIds`, or `from` and `to` at most 31
+        days apart. Without `identifiers`, lists every record of `itemIds`,
+        or of `from` to `to` (at most 31 days), with its patients'
+        identifiers (who an incident touched). Each part is a page of JSON
+        lines: item, seq, record, patients. The identifiers are never
+        audited or answered. Permission `phi.export`.
       requestBody:
         required: true
         content:
@@ -979,6 +983,37 @@ paths:
                         description: "system|value, or a value for any system"
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
+  /patients/index:
+    post:
+      operationId: patientsIndex
+      summary: Indexes a span of the stage's records in its patient index
+      description: >-
+        The transform stage. Reads every FHIR record written from `from` to
+        `to`, each read audited, and adds keyed hashes of the patient
+        identifiers each names to the patient index, never the identifiers,
+        so `/patients/lookup` finds them: for records written before the
+        index was made, or by a release without it. Records indexed already
+        are indexed again, which a lookup counts once. If the span reaches
+        the time the index holds every record from, that time moves back to
+        `from`. Answered `202`; its result is counts only. Permission
+        `data.admin`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [from, to]
+                  properties:
+                    from: {type: string, description: A date or instant.}
+                    to: {type: string, description: A date or instant.}
+      responses:
+        "202": {$ref: "#/components/responses/Accepted"}
         default: {$ref: "#/components/responses/Problem"}
   /items/{itemId}/restore:
     post:

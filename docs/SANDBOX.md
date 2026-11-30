@@ -716,3 +716,17 @@ Checked again since: see the end of this section.
   `previous` on coming forward again. No pod restarted. Not tried here: going back with items part way (the drain
   check holds a release it doesn't know until nothing is), an Iceberg column added by the newer release, the
   stages' own database roles (A7; the sandbox's stages all act as one owner), and more than a day's gap.
+- **The patient index (2026-11-30, DESIGN.md (ha)).** Deployed over the tables the earlier runs had filled (gold:
+  5,339 records written 2026-11-11, 4,192 on 2026-11-18, 960 on 2026-11-19), the transform stage made its patient
+  index as it started, holding every record from then. Looked up by one demo patient's identifier value, with no
+  system: through the index, 20 records in 5 s; after `scale-demo 120`, on two pods, 40 in 5 s, the new records
+  indexed as they were stored. Listing a day's records, the scan (2026-11-11: 2,140 FHIR records, 3,258 passed
+  through as plain JSON, which the lookup skips): 38 s. `patients-index` from 2026-11-11 to the next day: 10,767
+  records read (5,273 FHIR, each naming a patient; 5,494 plain JSON) in 67 s, and the index then held every record
+  from 2026-11-11; the same lookup then found 894 records, over every day, in 17 s, and none over 2026-11-11 alone
+  (not checked against a scan of that day). **Found:** an operator command runs a second JVM in the pod
+  (`container.options`), and in the transform's 1,088 MiB it doesn't fit beside the stage, which used about
+  625 MiB: the day's listing and `patients-index` were killed by the kernel (exit 137) after about 18 s, even with
+  a 192 MiB heap, and an indexed lookup was killed once while `scale-demo` ran. With the limit at 2 GiB
+  (`kubectl set resources`, undone by the next `deploy`) every command ran. The sandbox's memory sums (Memory,
+  above) are unchanged; on AWS the transform pods have 3 GiB.

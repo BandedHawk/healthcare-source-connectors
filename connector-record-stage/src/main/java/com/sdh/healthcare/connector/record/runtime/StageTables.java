@@ -9,14 +9,18 @@ package com.sdh.healthcare.connector.record.runtime;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.record.RecordStageProcessor;
 import com.sdh.healthcare.connector.record.RecordTable;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.stage.StageProperties;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.apache.iceberg.CatalogUtil;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.NoSuchTableException;
@@ -184,6 +188,44 @@ public final class StageTables implements AutoCloseable
         return new RecordTable(sink.catalogName(), sink.namespace(),
                 sink.table(), IngestTables.shared(sinkCatalog,
                         sink.namespace(), sink.table()));
+    }
+
+    /**
+     * Opens the sink's patient index (DESIGN.md §11.4), created if
+     * missing, beside the sink: kept by a stage whose records are FHIR.
+     *
+     * @param now the time now, from which a new index holds every record
+     * @return the index
+     */
+    public Table patientIndex(Instant now)
+    {
+        return IngestTables.patientIndex(sinkCatalog, sink.namespace(),
+                PatientIndex.name(sink.table()), now);
+    }
+
+    /**
+     * Loads the sink's patient index, if it exists: for an operator
+     * command.
+     *
+     * @return the index; empty if the stage has never made one
+     */
+    public Optional<Table> existingPatientIndex()
+    {
+        TableIdentifier id = patientIndexId();
+        return sinkCatalog.tableExists(id)
+                ? Optional.of(sinkCatalog.loadTable(id)) : Optional.empty();
+    }
+
+    /**
+     * The sink's patient index's name in its catalog, whether or not it
+     * exists.
+     *
+     * @return it
+     */
+    public TableIdentifier patientIndexId()
+    {
+        return TableIdentifier.of(sink.namespace(),
+                PatientIndex.name(sink.table()));
     }
 
     /**

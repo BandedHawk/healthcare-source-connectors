@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -681,6 +682,95 @@ public final class CommittedRecords
             each(table, Expressions.and(Expressions.in(ITEM_ID, some),
                     Expressions.equal(CHUNK_INDEX, 0)), seen, visitor);
         }
+    }
+
+    /**
+     * Visits the records a patient index points to, each once, with where
+     * each one's rows are, in a scan for each {@link #ITEMS_A_SCAN} of
+     * them: by their days, items and record IDs, so a scan reads only the
+     * days' files that may hold the items (item IDs are UUIDv7, so a
+     * file's range of them is narrow). A record the table no longer holds
+     * is passed over.
+     *
+     * @param table   the table
+     * @param found   the records, from the index
+     * @param visitor given each record
+     * @throws UncheckedIOException if the table can't be read
+     * @throws Exception            if the visitor fails
+     */
+    public static void eachFound(Table table,
+            Collection<PatientIndex.Found> found, PlacedVisitor visitor)
+            throws Exception
+    {
+        List<PatientIndex.Found> all = new ArrayList<>(found);
+        Set<String> seen = new HashSet<>();
+        for (int from = 0; from < all.size(); from += ITEMS_A_SCAN)
+        {
+            List<PatientIndex.Found> some = all.subList(from,
+                    Math.min(all.size(), from + ITEMS_A_SCAN));
+            Set<UUID> items = new LinkedHashSet<>();
+            Set<String> records = new LinkedHashSet<>();
+            TreeSet<LocalDate> days = new TreeSet<>();
+            for (PatientIndex.Found each : some)
+            {
+                items.add(each.itemId());
+                records.add(each.recordId());
+                days.add(LocalDate.ofInstant(each.ingestedAt(),
+                        ZoneOffset.UTC));
+            }
+            each(table, Expressions.and(Expressions.and(
+                    Expressions.equal(CHUNK_INDEX, 0), daysOf(days)),
+                    Expressions.and(Expressions.in(ITEM_ID, items),
+                            Expressions.in(RECORD_ID, records))),
+                    seen, visitor);
+        }
+    }
+
+    /**
+     * A filter on {@code ingested_at} matching some whole UTC days, a range
+     * for each run of days in a row.
+     *
+     * @param days the days, at least one
+     * @return the filter
+     */
+    private static Expression daysOf(TreeSet<LocalDate> days)
+    {
+        Expression filter = Expressions.alwaysFalse();
+        LocalDate start = null;
+        LocalDate end = null;
+        for (LocalDate day : days)
+        {
+            if (start != null && !day.equals(end))
+            {
+                filter = Expressions.or(filter, dayRange(start, end));
+                start = null;
+            }
+            if (start == null)
+            {
+                start = day;
+            }
+            end = day.plusDays(1);
+        }
+        return start == null ? filter
+                : Expressions.or(filter, dayRange(start, end));
+    }
+
+    /**
+     * A filter on {@code ingested_at} matching the days from one, up to
+     * another.
+     *
+     * @param start the first day
+     * @param end   the day after the last
+     * @return the filter
+     */
+    private static Expression dayRange(LocalDate start, LocalDate end)
+    {
+        return Expressions.and(
+                Expressions.greaterThanOrEqual(INGESTED_AT,
+                        micros(start.atStartOfDay(ZoneOffset.UTC)
+                                .toInstant())),
+                Expressions.lessThan(INGESTED_AT, micros(
+                        end.atStartOfDay(ZoneOffset.UTC).toInstant())));
     }
 
     /**

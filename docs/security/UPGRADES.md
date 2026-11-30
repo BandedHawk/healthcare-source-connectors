@@ -258,6 +258,17 @@ it is a one-off, with the pipeline stopped:
 Going back is restoring the backup of step 1. Leases are the one thing not carried over for the record stages:
 their old rows stay with the landing node's table, and each stage takes a new lease in its own table at start.
 
+### 3.7 Indexing gold's records for the patient lookup
+
+From 2026-11-30 (DESIGN.md revision (ha)) the transform stage keeps a patient index beside gold, made at its first
+start on that release, and indexes every record it stores from then. Records stored before, and those stored by
+pods of the release before while the upgrade rolled out, aren't in it, so the lookup doesn't find them through it.
+Once the last such pod has stopped, a data admin indexes them, under a change ticket, a span at a time, backwards
+from the time `patients` prints ("holds every record from"), with the first span's end after the rollout finished:
+`patients-index --from <date> --to <date>` (HIPAA-OPERATIONS.md §4.1). It reads every FHIR record of the span, so
+plan it as a reprocess of that span is planned: off the busiest hours. Going back to a release without the index
+leaves the index as it is; records stored meanwhile aren't indexed, so index their span after coming forward again.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

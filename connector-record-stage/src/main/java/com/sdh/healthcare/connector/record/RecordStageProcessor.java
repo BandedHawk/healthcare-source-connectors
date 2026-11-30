@@ -25,6 +25,8 @@ import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
 import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitRecord;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
+import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.MessagePlace;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.WrittenRecord;
@@ -189,11 +191,28 @@ public final class RecordStageProcessor
      * @param kek    the KEK each new batch's data key is wrapped with: the
      *               setting's, or the one the stage was rotated to
      *               (CONTROL-API-DESIGN.md §11), read as each batch starts
-     * @param ids    makes record IDs with the sink's ID key
+     * @param ids    makes record IDs with the sink's ID key, and the
+     *               patient index's keys
+     * @param patients the sink's patient index (DESIGN.md §11.4); null
+     *               if the stage keeps none
      */
     public record Sink(RecordTable table, KeyProvider keys,
-            Supplier<String> kek, RecordIds ids)
+            Supplier<String> kek, RecordIds ids, Table patients)
     {
+
+        /**
+         * A sink without a patient index.
+         *
+         * @param table the sink table
+         * @param keys  wraps and unwraps the data keys
+         * @param kek   the KEK each new batch's data key is wrapped with
+         * @param ids   makes record IDs with the sink's ID key
+         */
+        public Sink(RecordTable table, KeyProvider keys,
+                Supplier<String> kek, RecordIds ids)
+        {
+            this(table, keys, kek, ids, null);
+        }
 
         /**
          * A sink whose KEK never changes.
@@ -206,7 +225,18 @@ public final class RecordStageProcessor
         public Sink(RecordTable table, KeyProvider keys, String kekRef,
                 RecordIds ids)
         {
-            this(table, keys, () -> kekRef, ids);
+            this(table, keys, () -> kekRef, ids, null);
+        }
+
+        /**
+         * The same sink, with a patient index.
+         *
+         * @param index the index
+         * @return the sink
+         */
+        public Sink withPatients(Table index)
+        {
+            return new Sink(table, keys, kek, ids, index);
         }
 
         /**
@@ -719,15 +749,17 @@ public final class RecordStageProcessor
     {
         Sink sink = tables.sink();
         Table table = sink.table().table();
+        Instant now = clock.instant();
         RecordBatchWriter writer = new RecordBatchWriter(table, sink.keys(),
-                sink.kekRef(), sink.ids(), clock.instant());
+                sink.kekRef(), sink.ids(), now);
         List<WrittenRecord> written = new ArrayList<>(outputs.size());
+        List<PatientIndex.Entry> named = new ArrayList<>();
         DataFile file;
         try
         {
             for (StageOutput<Prepared> output : outputs)
             {
-                written.add(write(writer, output.value()));
+                written.add(write(writer, output.value(), named));
             }
             file = writer.finish();
         }
@@ -739,6 +771,9 @@ public final class RecordStageProcessor
         {
             writer.close();
         }
+        // The index's rows first, so no committed record is missing from
+        // it (DESIGN.md §11.4).
+        commitIndex(sink, named, now);
         long snapshotId;
         if (committer == null)
         {
@@ -783,15 +818,85 @@ public final class RecordStageProcessor
     }
 
     /**
-     * Writes a record into the batch, with its queue message if it failed.
+     * Commits a batch's rows of the patient index, if the stage keeps one
+     * and a record of the batch names a patient: through the shared
+     * committer, as the records are, or alone.
+     *
+     * @param sink    the sink
+     * @param named   the batch's records naming patients, with their keys
+     * @param written when the batch's records are written
+     */
+    private void commitIndex(Sink sink, List<PatientIndex.Entry> named,
+            Instant written)
+    {
+        if (sink.patients() == null || named.isEmpty())
+        {
+            return;
+        }
+        Table index = sink.patients();
+        DataFile rows = PatientIndex.write(index, named, written)
+                .orElse(null);
+        if (rows == null)
+        {
+            return;
+        }
+        if (committer == null)
+        {
+            AppendFiles append = index.newAppend();
+            append.appendFile(rows);
+            append.commit();
+        }
+        else
+        {
+            committer.commit(index, List.of(rows), List.of());
+        }
+    }
+
+    /**
+     * The keys of the patients a record to be stored names, for the
+     * patient index: none if the stage keeps no index, the record failed,
+     * or it isn't FHIR.
+     *
+     * @param prepared the record
+     * @param bytes    what is stored
+     * @return the keys; empty for none
+     */
+    private Set<String> patientKeys(Prepared prepared, byte[] bytes)
+    {
+        Representation representation = prepared.representation();
+        if (tables.sink().patients() == null || prepared.error() != null
+                || representation == null
+                || !PatientIdentifiers.isFhir(representation.contentType()))
+        {
+            return Set.of();
+        }
+        try
+        {
+            return PatientIndex.keys(tables.sink().ids(),
+                    PatientIdentifiers.in(bytes));
+        }
+        catch (IllegalArgumentException notAnObject)
+        {
+            // Stored as made; only the class is logged, never the text.
+            LOG.warn("stage.patient_index_skipped stage={} error={}",
+                    stage(), notAnObject.getClass().getName());
+            return Set.of();
+        }
+    }
+
+    /**
+     * Writes a record into the batch, with its queue message if it failed,
+     * and adds it to the batch's records naming patients if it names one.
      *
      * @param writer   the batch
      * @param prepared the record
+     * @param named    the batch's records naming patients
      * @return the record as written
      * @throws IOException          if it can't be written
      * @throws InterruptedException if interrupted waiting for memory
      */
-    private WrittenRecord write(RecordBatchWriter writer, Prepared prepared)
+    private WrittenRecord write(RecordBatchWriter writer, Prepared prepared,
+            List<PatientIndex.Entry> named)
             throws IOException, InterruptedException
     {
         RecordInStorage input = prepared.input();
@@ -822,25 +927,49 @@ public final class RecordStageProcessor
             writer.place(itemId, seq, new MessagePlace(input.message(),
                     input.messageRef(), input.messageReplaces()));
         }
+        // Read before the writer clears the bytes.
         if (prepared.bytes() != null)
         {
-            return writer.addBytes(itemId, seq, input.format(), place,
-                    prepared.bytes(), prepared.representation(),
+            Set<String> keys = patientKeys(prepared, prepared.bytes());
+            return indexed(writer.addBytes(itemId, seq, input.format(),
+                    place, prepared.bytes(), prepared.representation(),
                     prepared.error(), prepared.errorPosition(),
-                    prepared.errorAt());
+                    prepared.errorAt()), keys, named);
         }
         int taken = budget.acquire(input.plaintextLength());
         try
         {
-            return writer.addBytes(itemId, seq, input.format(), place,
-                    reader.readRecord(input, Integer.MAX_VALUE - 8),
-                    prepared.representation(), prepared.error(),
-                    prepared.errorPosition(), prepared.errorAt());
+            byte[] bytes = reader.readRecord(input, Integer.MAX_VALUE - 8);
+            Set<String> keys = patientKeys(prepared, bytes);
+            return indexed(writer.addBytes(itemId, seq, input.format(),
+                    place, bytes, prepared.representation(),
+                    prepared.error(), prepared.errorPosition(),
+                    prepared.errorAt()), keys, named);
         }
         finally
         {
             budget.release(taken);
         }
+    }
+
+    /**
+     * Adds a record written to the batch's records naming patients, if it
+     * names one.
+     *
+     * @param record the record as written
+     * @param keys   its patients' keys
+     * @param named  the batch's records naming patients
+     * @return the record
+     */
+    private static WrittenRecord indexed(WrittenRecord record,
+            Set<String> keys, List<PatientIndex.Entry> named)
+    {
+        if (!keys.isEmpty())
+        {
+            named.add(new PatientIndex.Entry(record.itemId(), record.seq(),
+                    record.recordId(), keys));
+        }
+        return record;
     }
 
     /**

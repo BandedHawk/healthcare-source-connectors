@@ -10,6 +10,8 @@ import com.sdh.healthcare.connector.broker.send.ClosablePublisher;
 import com.sdh.healthcare.connector.broker.send.Publishers;
 import com.sdh.healthcare.connector.broker.send.QueueType;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
+import com.sdh.healthcare.connector.contract.message.StageMessages;
+import com.sdh.healthcare.connector.contract.table.PatientIndexTable;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
@@ -72,6 +74,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import org.apache.camel.CamelContext;
+import org.apache.iceberg.Table;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -278,6 +281,11 @@ public final class RecordStageRuntime implements AutoCloseable
             RecordTable sink = tables.sink();
             RecordIds ids = new RecordIds(IdKeys.loadOrCreateShared(
                     sink.table(), keys.wrap(), kek.get()));
+            Clock clock = Clock.systemUTC();
+            // A stage making FHIR keeps a patient index beside its sink,
+            // keyed with the sink's ID key (DESIGN.md §11.4).
+            Table patients = transform.messages() == StageMessages.TRANSFORM
+                    ? tables.patientIndex(clock.instant()) : null;
             // The KEK it starts with, kept beside its tables, so an erasure
             // names it once it is changed (RETENTION.md §4).
             ControlLog.of(sink.table(), control.scope()).keepKek(kek.get());
@@ -294,7 +302,6 @@ public final class RecordStageRuntime implements AutoCloseable
                     settings.retry().maxAttempts(),
                     settings.retry().initialBackoff(),
                     settings.retry().maxBackoff());
-            Clock clock = Clock.systemUTC();
             ClosablePublisher publisher = publisher(camel, output,
                     StageProperties.PREFIX + ".output.uri");
             opened.add(publisher);
@@ -340,7 +347,8 @@ public final class RecordStageRuntime implements AutoCloseable
             RecordStageProcessor processor = new RecordStageProcessor(
                     transform, reader, new RecordStageProcessor.Tables(
                             source, new RecordStageProcessor.Sink(sink,
-                                    keys.wrap(), kek, ids), earlier),
+                                    keys.wrap(), kek, ids, patients),
+                            earlier),
                     memory, results, clock, backlog, queued);
             StageWorker.Reprocessing reprocessing = reprocessing(camel,
                     stage, keys, new ReprocessStore(dataSource,
@@ -398,9 +406,8 @@ public final class RecordStageRuntime implements AutoCloseable
                             committer, maintenanceSettings,
                             maintenance.toSchedule(),
                             // The retention in force, read at each run.
-                            () -> List.of(MaintenanceScheduler.Target.of(
-                                    sink.table(), RecordsTable.INGESTED_AT,
-                                    retentionPolicy.forRuns(control).get())),
+                            () -> targets(sink.table(), patients,
+                                    retentionPolicy.forRuns(control).get()),
                             new ReentrantLock(), dutiesFatal, clock,
                             // A re-key or purges asked for, carried out
                             // here.
@@ -496,6 +503,30 @@ public final class RecordStageRuntime implements AutoCloseable
                 new MessageSealer(keys.messages(), keys.signerKid(),
                         self.inbox(), self.inboxKid()),
                 publisher, self.signerKid());
+    }
+
+    /**
+     * The tables the stage's maintenance runs on: the sink, and its patient
+     * index if it keeps one, each with the sink's retention, so a day's
+     * index rows go with its records, and an item's with its purge.
+     *
+     * @param sink      the sink
+     * @param patients  the patient index; null if none
+     * @param retention how long the sink keeps rows
+     * @return the targets
+     */
+    static List<MaintenanceScheduler.Target> targets(Table sink,
+            Table patients, Optional<Duration> retention)
+    {
+        List<MaintenanceScheduler.Target> targets = new ArrayList<>();
+        targets.add(MaintenanceScheduler.Target.of(sink,
+                RecordsTable.INGESTED_AT, retention));
+        if (patients != null)
+        {
+            targets.add(MaintenanceScheduler.Target.of(patients,
+                    PatientIndexTable.INGESTED_AT, retention));
+        }
+        return List.copyOf(targets);
     }
 
     /**

@@ -60,7 +60,7 @@ Everything stored is under a KEK: destroying a pipeline's KEKs makes all it stor
 | **An operator's key pair** | EC P-256 or P-384, or RSA ≥ 3072 bits | the operator, on a managed workstation | the private half on the workstation alone | the stage seals PHI results to the public half | registered in `sdh_operator_keys` (`/operator-keys`); the CLI reads it from standard input |
 | **The producer's key pair** | EC P-256 or RSA | the producer | the producer | the landing and convert stages seal results to it | `sdh.results.recipient` |
 | **Batch data key** | AES-256, random | the stage, per commit batch | wrapped by the KEK, in each chunk row (`bdk_wrapped`, `kek_ref`) | per-record keys are derived from it (HKDF-SHA256) | — |
-| **ID key** | 256-bit HMAC secret, random | the stage, at its first start | wrapped by the stage's KEK, in the output table's property `sdh.id-key` | record IDs, keyed hashes (the landing ledger) | — |
+| **ID key** | 256-bit HMAC secret, random | the stage, at its first start | wrapped by the stage's KEK, in the output table's property `sdh.id-key` | record IDs, keyed hashes (the landing ledger, the transform stage's patient index) | — |
 | **Ephemeral agreement key** | EC P-256 | the sealing stage | memory | one ECDH-ES agreement for up to 10,000 messages or 60 s | `sdh.crypto.jose.agreement-messages`, `-lifetime` |
 | **Held-result data key** | AES-256 | the control API, per break-glass result | wrapped by the stage's KEK, in `sdh_control_results` | the requester's one fetch, within an hour | — |
 
@@ -254,7 +254,7 @@ the table before, as they do for a revoked pod statement (PERFORMANCE.md §3.5).
 |---|---|---|
 | A stage's identity or credentials | its tables' data, through the KMS, until the credentials expire | Revoke the sessions; review CloudTrail for its `Decrypt` calls; then as the incident procedure says (HIPAA-OPERATIONS.md §6) |
 | A KEK's administration | changing who may use it | Review the key policy and its CloudTrail; rotate to a new KEK and re-key (§5) |
-| A pod's memory (a dump, a host) | the data keys it had unwrapped, its inbox private key, its ID key, its pod key | Revoke its pod statement (`sdh.crypto.pod-keys.revoked`, the ID from its `crypto.pod_statement` log line); replace the stage's inbox key pair (§5); re-key if the dump may have held many batch data keys; the ID key can't be replaced, which exposes the keyed hashes to guessing, not the data |
+| A pod's memory (a dump, a host) | the data keys it had unwrapped, its inbox private key, its ID key, its pod key | Revoke its pod statement (`sdh.crypto.pod-keys.revoked`, the ID from its `crypto.pod_statement` log line); replace the stage's inbox key pair (§5); re-key if the dump may have held many batch data keys; the ID key can't be replaced, which exposes the keyed hashes to guessing, not the data: for the patient index, whether a record names a guessed identifier |
 | A stage's signing key's use | signing as that stage: messages, statements, seals | Disable the key in the KMS, and revoke the pods' current statements, which otherwise stay good for up to an hour (the stage stops sealing as each pod's next statement fails); replace it (§5); check the stage's `Sign` calls in CloudTrail |
 | An inbox private key and its passphrase | the messages sealed to it still on the broker, within its retention | Replace it (§5); treat the topic's retained messages as exposed |
 | Gold readers' private key | the transform stage's messages still on the broker | Replace it (§5); gold at rest stays under the FHIR KEK |

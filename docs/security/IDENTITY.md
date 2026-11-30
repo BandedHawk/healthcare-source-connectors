@@ -163,7 +163,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 | `audit.read` | `audit-verify`, `audit-export` | — |
 | `audit.admin` | `audit-prune` | yes |
 | `keys.admin` | `keys`, `rotate`, `rekey`; `operator-keys`, `operator-key-register`, `operator-key-revoke` | `rekey` |
-| `data.admin` | `retention`, `retention-set`, `purges`, `purge`, `erase`, `restore-check`, `restore-repair`, `restore-release` | `purge`, `erase`, `restore-repair`, `restore-release` |
+| `data.admin` | `retention`, `retention-set`, `purges`, `purge`, `erase`, `restore-check`, `restore-repair`, `restore-release`, `patients-index` (indexing records for the patient lookup) | `purge`, `erase`, `restore-repair`, `restore-release` |
 
 - **Approving** an operation needs the same permissions as asking for it, from another principal. Principals are
   compared as authenticated, so one person must map to one principal through JWT and mTLS alike.

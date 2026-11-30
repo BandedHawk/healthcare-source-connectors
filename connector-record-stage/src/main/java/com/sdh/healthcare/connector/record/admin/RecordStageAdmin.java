@@ -15,7 +15,11 @@ import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
 import com.sdh.healthcare.connector.core.crypto.WrappedRows;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.crypto.IdKeys;
+import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
+import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.reader.QueueReader;
 import com.sdh.healthcare.connector.record.RecordTable;
 import com.sdh.healthcare.connector.record.RecordTransform;
@@ -48,6 +52,7 @@ import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.KeyCommands;
 import com.sdh.healthcare.connector.stage.admin.PatientAdmin;
 import com.sdh.healthcare.connector.stage.admin.PatientsCommand;
+import com.sdh.healthcare.connector.stage.admin.PatientsIndexCommand;
 import com.sdh.healthcare.connector.stage.admin.ReprocessCommand;
 import com.sdh.healthcare.connector.stage.admin.RestoreCommands;
 import com.sdh.healthcare.connector.stage.admin.StageAdmin;
@@ -56,14 +61,22 @@ import com.sdh.healthcare.connector.stage.admin.StuckCommand;
 import com.sdh.healthcare.connector.stage.admin.VersionCommand;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 import javax.sql.DataSource;
+import org.apache.iceberg.AppendFiles;
+import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Table;
 
 /**
@@ -174,7 +187,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         new StuckCommand<>(),
                         new ReprocessCommand<>(), new DrainCheckCommand<>(),
                         new DrainCommand<>(), new VersionCommand<>(),
-                        new PatientsCommand<>()));
+                        new PatientsCommand<>(),
+                        new PatientsIndexCommand<>()));
         commands.addAll(FailureCommands.<RecordStageAdmin<P>>all());
         commands.addAll(KeyCommands.<RecordStageAdmin<P>>all());
         commands.addAll(DataCommands.<RecordStageAdmin<P>>all());
@@ -429,11 +443,19 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         return Optional.of(settings.lease().jdbc().table());
     }
 
+    /**
+     * The sink, and for a stage making FHIR its patient index: dropped by
+     * an erasure, and checked and repaired by a restore, with the sink.
+     */
     @Override
     public List<DataAdmin.Erasable> erasable()
     {
-        return List.of(new DataAdmin.Erasable(tables().sinkCatalog(),
-                tables().sinkId()));
+        DataAdmin.Erasable sink = new DataAdmin.Erasable(
+                tables().sinkCatalog(), tables().sinkId());
+        return messages == StageMessages.TRANSFORM
+                ? List.of(sink, new DataAdmin.Erasable(tables().sinkCatalog(),
+                        tables().patientIndexId()))
+                : List.of(sink);
     }
 
     @Override
@@ -529,6 +551,160 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 CommittedRecords.eachBetween(table, from, to, each));
     }
 
+    @Override
+    public Optional<PatientAdmin.Index> patientIndex()
+    {
+        return tables().existingPatientIndex().map(SinkIndex::new);
+    }
+
+    /**
+     * The sink's patient index (DESIGN.md §11.4), keyed with the sink's ID
+     * key.
+     */
+    private final class SinkIndex implements PatientAdmin.Index
+    {
+
+        /** How many records' rows one file of an indexing holds, at most. */
+        private static final int ENTRIES_A_FILE = 10_000;
+
+        /** The index. */
+        private final Table index;
+
+        /**
+         * Reads an index.
+         *
+         * @param index the index
+         */
+        SinkIndex(Table index)
+        {
+            this.index = index;
+        }
+
+        /**
+         * The sink's ID key, which keys the index.
+         *
+         * @return record IDs and keyed hashes with it
+         * @throws Exception if the key can't be unwrapped
+         */
+        private RecordIds ids() throws Exception
+        {
+            return new RecordIds(IdKeys.load(tables().existingSink().table(),
+                    keys().wrap()));
+        }
+
+        @Override
+        public Instant indexedFrom()
+        {
+            index.refresh();
+            return PatientIndex.indexedFrom(index).orElseThrow(() ->
+                    new IllegalStateException("The patient index doesn't say"
+                            + " from when it holds every record"));
+        }
+
+        @Override
+        public void records(List<PatientIdentifiers.Identifier> wanted,
+                Instant from, Instant to, Visitor visitor) throws Exception
+        {
+            RecordIds ids = ids();
+            Set<String> keys = new LinkedHashSet<>();
+            for (PatientIdentifiers.Identifier each : wanted)
+            {
+                keys.add(PatientIndex.keyOf(ids, each));
+            }
+            List<PatientIndex.Found> found = PatientIndex.find(index, keys,
+                    from, to);
+            if (!found.isEmpty())
+            {
+                visit(visitor, (table, each) ->
+                        CommittedRecords.eachFound(table, found, each));
+            }
+        }
+
+        @Override
+        public PatientAdmin.Indexed index(Instant from, Instant to)
+                throws Exception
+        {
+            RecordIds ids = ids();
+            long[] counts = new long[3];
+            // By day, so each record's rows go in its own day, as the
+            // sink's do, and retention removes them together.
+            Map<LocalDate, List<PatientIndex.Entry>> named = new TreeMap<>();
+            int[] held = new int[1];
+            RecordStageAdmin.this.records(from, to, (record, content) ->
+            {
+                if (!PatientIdentifiers.isFhir(record.contentType()))
+                {
+                    counts[1]++;
+                    return;
+                }
+                byte[] bytes = content.read();
+                Set<PatientIdentifiers.Identifier> patients;
+                try
+                {
+                    patients = PatientIdentifiers.in(bytes);
+                }
+                catch (IllegalArgumentException notAnObject)
+                {
+                    patients = Set.of();
+                }
+                finally
+                {
+                    Arrays.fill(bytes, (byte) 0);
+                }
+                counts[0]++;
+                if (patients.isEmpty())
+                {
+                    return;
+                }
+                counts[2]++;
+                named.computeIfAbsent(record.ingestedDate(),
+                        day -> new ArrayList<>()).add(new PatientIndex.Entry(
+                                record.itemId(), record.seq(),
+                                record.recordId(),
+                                PatientIndex.keys(ids, patients)));
+                if (++held[0] >= ENTRIES_A_FILE)
+                {
+                    append(named);
+                    held[0] = 0;
+                }
+            });
+            append(named);
+            Instant indexedFrom = indexedFrom();
+            if (!to.isBefore(indexedFrom))
+            {
+                indexedFrom = PatientIndex.indexedFrom(index, from);
+            }
+            return new PatientAdmin.Indexed(counts[0], counts[1], counts[2],
+                    indexedFrom);
+        }
+
+        /**
+         * Appends the records held to the index, a file a day, and lets
+         * them go.
+         *
+         * @param named the records naming patients, by the day each was
+         *              written
+         */
+        private void append(Map<LocalDate, List<PatientIndex.Entry>> named)
+        {
+            List<DataFile> files = new ArrayList<>();
+            for (Map.Entry<LocalDate, List<PatientIndex.Entry>> day
+                    : named.entrySet())
+            {
+                PatientIndex.write(index, day.getValue(), day.getKey()
+                        .atStartOfDay(ZoneOffset.UTC).toInstant())
+                        .ifPresent(files::add);
+            }
+            named.clear();
+            if (!files.isEmpty())
+            {
+                AppendFiles append = index.newAppend();
+                files.forEach(append::appendFile);
+                append.commit();
+            }
+        }
+    }
+
     /**
      * Finds records in the sink, at one snapshot of it.
      */
@@ -581,7 +757,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 RecordLocation location = sink.location(itemId, row, place,
                         snapshot);
                 visitor.visit(new StoredRecord(itemId, row.seq(),
-                        row.recordId(), row.contentType()),
+                        row.recordId(), row.contentType(),
+                        row.ingestedDate()),
                         () -> reader.readRecord(location,
                                 Integer.MAX_VALUE - 8));
             });

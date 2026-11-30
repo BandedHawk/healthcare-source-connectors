@@ -368,7 +368,8 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `restore-check`, `restore-repair`, `restore-release` | all | `restore-repair`, `restore-release`: yes | `control_scope`, `tables`, `files`, `objects`, `ticket`, `result` |
 | `failures`, `decline`, `reopen`, `retry`, `correct`, `export` | all | | `stage`, `item_id`, `seq`, `state`, `from_state`, `correction`, `count`, `bytes`; `export`: `recipient_key` |
 | `reprocess` | all | | `stage`, `run_id`, `selector`, `state`, `count` |
-| `patients` | all | | `stage`, `item_id`, `count`, `outcome` (`list`, `find`), `recipient_key`. **Review:** each run must match a request on the privacy official's log |
+| `patients` | all | | `stage`, `item_id`, `count`, `outcome` (`list`, `find`, `find-indexed`), `recipient_key`. **Review:** each run must match a request on the privacy official's log |
+| `patients-index` | transform | | `stage`, `count` (records read; each read is a `reader.record_read`). **Review:** each run must match a change ticket |
 | `audit-verify`, `audit-export` | all | | `outcome` (`intact` or changed), `count` |
 | `audit-prune` | all | yes | `count` |
 | `restore` | split | with `--plaintext`: yes | `item_id`, `table`, `offset`, `bytes`, `outcome` (`plaintext`, `sealed`), `recipient_key`, `ticket`. **Review:** every `plaintext` must have its ticket (HIPAA-OPERATIONS.md §5) |

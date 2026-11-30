@@ -56,6 +56,7 @@ class OperationsTest
         operations.add(new VersionCommand<>());
         operations.add(new ReprocessCommand<>());
         operations.add(new PatientsCommand<>());
+        operations.add(new PatientsIndexCommand<>());
         FailureCommands.all().forEach(each ->
                 operations.add((Operation<?, ?, ?>) each));
         AuditCommands.all().forEach(each ->
@@ -79,6 +80,7 @@ class OperationsTest
                 Map.entry("reprocess", "pipeline.operate LONG"),
                 Map.entry("export", "phi.export SEALED"),
                 Map.entry("patients", "phi.export SEALED"),
+                Map.entry("patients-index", "data.admin LONG"),
                 Map.entry("audit-verify", "audit.read QUERY"),
                 Map.entry("audit-export", "audit.read QUERY"),
                 Map.entry("audit-prune", "audit.admin LONG")));

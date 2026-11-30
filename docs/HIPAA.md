@@ -286,7 +286,9 @@ reduced by these controls, never removed, and belongs in the customer's risk ana
   - Gold is readable with a read-only grant (AWS-POC §7, `gold-reader`).
   - **Finding one individual's records:** `patients` on a record stage takes patient identifiers on standard input
     and lists the records whose FHIR `Patient` resources carry them, sealed to the operator's public key; every
-    record read and the run are audited, with no identifier in the audit (DESIGN §11.4).
+    record read and the run are audited, with no identifier in the audit (DESIGN §11.4). At the transform stage it
+    finds them through a patient index of keyed hashes of the identifiers, so it reads only that individual's
+    records, over any span (since 2026-11-30, DESIGN revision (ha)).
 - **Amendment:** an accepted amendment is made by identifying the records affected and appending or linking the
   amendment (§ 164.526(c)(1)). The original is not erased. A denial's disagreement and rebuttal are appended or
   linked the same way (§ 164.526(d)).

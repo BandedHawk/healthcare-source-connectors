@@ -6,7 +6,9 @@
  */
 package com.sdh.healthcare.connector.core.storage;
 
+import com.sdh.healthcare.connector.contract.table.PatientIndexTable;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -192,6 +194,34 @@ public final class IngestTables
                 SHARED_COMMIT_RETRIES);
         return create(catalog, namespace, name, RecordsTable.SCHEMA,
                 RecordsTable.SPEC, RecordsTable.SORT_ORDER, properties);
+    }
+
+    /**
+     * Creates or loads a record stage's patient index (DESIGN.md §11.4),
+     * that every worker of the stage appends to: with more commit retries,
+     * as for {@code split_records}, a Parquet bloom filter on the key, so a
+     * lookup skips a row group without the key it looks for, and, for a new
+     * index, the time it holds every record from: now.
+     *
+     * @param catalog   the Iceberg catalog
+     * @param namespace the namespace the table is in, created if missing
+     * @param name      the index's name
+     * @param now       the time now
+     * @return the table
+     */
+    public static Table patientIndex(Catalog catalog, String namespace,
+            String name, Instant now)
+    {
+        Map<String, String> properties = new HashMap<>(PROPERTIES);
+        properties.put(TableProperties.COMMIT_NUM_RETRIES,
+                SHARED_COMMIT_RETRIES);
+        properties.put(
+                TableProperties.PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX
+                        + PatientIndexTable.PATIENT_KEY, "true");
+        properties.put(PatientIndexTable.INDEXED_FROM, now.toString());
+        return create(catalog, namespace, name, PatientIndexTable.SCHEMA,
+                PatientIndexTable.SPEC, PatientIndexTable.SORT_ORDER,
+                properties);
     }
 
     /**

@@ -33,6 +33,8 @@ import com.sdh.healthcare.connector.core.split.SplitRecord;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords.Failed;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
+import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.RecordInput;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.WrittenRecord;
@@ -50,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import javax.crypto.KeyGenerator;
+import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Snapshot;
@@ -488,6 +491,72 @@ class RecordStageProcessorTest
                     assertThat(row.stageVersion())
                             .isEqualTo(UpperTransform.VERSION);
                 });
+    }
+
+    /**
+     * As the transform stage with a patient index: each stored FHIR record
+     * naming a patient gets its keys in the index, committed before the
+     * record, and the index finds it, read by its place; a record naming no
+     * patient, one not FHIR and one that failed get none. A record the
+     * index points to that gold doesn't hold is passed over.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void keepsAPatientIndexOfWhatItStores() throws Exception
+    {
+        Table patients = IngestTables.patientIndex(catalog, NS,
+                PatientIndex.name(GOLD), NOW);
+        RecordIds ids = new RecordIds(new byte[32]);
+        List<String> committed = new ArrayList<>();
+        GroupAppender.Committer committer = (table, files, leases) ->
+        {
+            committed.add(table.name());
+            AppendFiles append = table.newAppend();
+            files.forEach(append::appendFile);
+            append.commit();
+            return table.currentSnapshot();
+        };
+        RecordStageProcessor processor = new RecordStageProcessor(
+                new UpperTransform(StageMessages.TRANSFORM), reader,
+                new RecordStageProcessor.Tables(table("records", records),
+                        new RecordStageProcessor.Sink(table(GOLD, gold), kms,
+                                KEK, ids).withPatients(patients), null),
+                64L << 20, null, Clock.fixed(NOW, ZoneOffset.UTC), null,
+                committer);
+        String alice = "{\"resourceType\":\"Bundle\",\"entry\":[{\"resource\":"
+                + "{\"resourceType\":\"Patient\",\"identifier\":[{\"system\":"
+                + "\"urn:mrn\",\"value\":\"998991\"}]}}]}";
+        String nobody = "{\"resourceType\":\"Observation\"}";
+
+        List<ConnectorMessage> sent = run(processor, converted(alice, nobody,
+                "{\"a\":1}", "{\"bad\":2}"));
+
+        assertThat(committed).containsExactly(
+                "prod." + NS + "." + PatientIndex.name(GOLD),
+                "prod." + NS + "." + GOLD);
+        patients.refresh();
+        assertThat(patients.currentSnapshot().summary())
+                .containsEntry("added-records", "2");
+        List<PatientIndex.Found> found = PatientIndex.find(patients,
+                List.of(PatientIndex.keyOf(ids, PatientIdentifiers.Identifier
+                        .parse("urn:mrn|998991"))), null, null);
+        String recordId = ((RecordTransformed) sent.get(0)).recordId();
+        assertThat(found).singleElement().isEqualTo(new PatientIndex.Found(
+                item, 0, recordId, NOW));
+
+        gold.refresh();
+        List<String> read = new ArrayList<>();
+        List<PatientIndex.Found> withGone = new ArrayList<>(found);
+        withGone.add(new PatientIndex.Found(item, 9, "gone", NOW));
+        CommittedRecords.eachFound(gold, withGone, (itemId, row, place) ->
+        {
+            assertThat(place).isNotNull();
+            read.add(new String(reader.readRecord(table(GOLD, gold).location(
+                    itemId, row, place, gold.currentSnapshot().snapshotId()),
+                    1 << 10), UTF_8));
+        });
+        assertThat(read).containsExactly(alice);
     }
 
     /**

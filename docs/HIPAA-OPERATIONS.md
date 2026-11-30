@@ -433,15 +433,31 @@ The privacy official logs the request, then asks a pipeline operator to run the 
 
 ```
 printf '%s\n' "$(cat privacy-reader-public.pem)" 'urn:oid:2.16.840.1.113883.19.5|998991' \
-  | kubectl exec -i <admin-pod> -- java ... patients --operator <name> --from 2026-10-01 --to 2026-10-31
+  | kubectl exec -i <admin-pod> -- java ... patients --operator <name>
 ```
 
 - Standard input is the public key of the person who will read the result, then one identifier a line
   (`system|value`, or a value alone for any system). Identifiers never go in the arguments, which the platform logs.
-- The span is at most 31 days; run it once a month of the period asked for, or by item with `--item-id`.
+- **The transform stage's patient index** finds the patient's records over all time, or `--from`/`--to` if given,
+  reading only those records (DESIGN.md §11.4, `patients-index`). The output says from when the index holds every
+  record: records written before then are found only once indexed (below). Without the index (another stage, or
+  listing every record's patients for an incident), the span is at most 31 days: run it once a month of the period
+  asked for, or by item with `--item-id`.
+- **Index what came before the index.** A pipeline upgraded to a release with the index (2026-11-30) holds every
+  record from its first start on that release. Once the last pod of the release before has stopped, a data admin
+  indexes the records before, a span at a time, backwards from the time the lookup prints, under a change ticket:
+
+  ```
+  kubectl exec <admin-pod> -- java ... patients-index --operator <name> --from 2026-10-01 --to 2026-11-30
+  ```
+
+  It reads every FHIR record of the span (each read audited) and writes only keyed hashes of the identifiers; a
+  span reaching the printed time moves it back to the span's start. Run it again over any span written while
+  pods of the release before were still running, so their records are indexed too.
 - **Allow for the deadline.** From 2027-07-19 an access request must be acted on within 15 calendar days, with
-  one extension of up to 30 (§ 164.524(b)(2), 91 FR 74848; HIPAA.md §4.7). A request covering years is many
-  runs: start them on the day it is logged. The lookup finds the records; the copy for the individual is made
+  one extension of up to 30 (§ 164.524(b)(2), 91 FR 74848; HIPAA.md §4.7). Through the index, a lookup reads only
+  the patient's records; index the records before the index long before a request comes, since that reads every
+  record once. The lookup finds the records; the copy for the individual is made
   from gold, or from the FHIR repository it feeds, in the electronic form asked for where it is readily
   producible. Record which layers hold your designated record set (§ 164.524(f)): normally gold, or what it
   feeds.

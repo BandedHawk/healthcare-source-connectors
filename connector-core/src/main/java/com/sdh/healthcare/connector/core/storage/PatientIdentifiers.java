@@ -4,7 +4,7 @@
  * Proprietary and confidential. Use is subject to the terms in the LICENSE file
  * in the root of this project.
  */
-package com.sdh.healthcare.connector.stage.admin;
+package com.sdh.healthcare.connector.core.storage;
 
 import com.nimbusds.jose.util.JSONObjectUtils;
 import java.nio.charset.StandardCharsets;
@@ -21,13 +21,17 @@ import java.util.Set;
  * every {@code Patient} in it, whether it is a Patient, a Bundle's entry or
  * a contained resource, at any depth. For the patient lookup (HIPAA.md
  * §4.2, §5): what an operator matches against the covered entity's own
- * patient index, nothing more.
+ * patient index, nothing more; and what the stage's patient index
+ * ({@link PatientIndex}) keeps a keyed hash of.
  *
  * @author Jonas Barnett
  * @since 0.1.0
  */
-final class PatientIdentifiers
+public final class PatientIdentifiers
 {
+
+    /** The FHIR JSON media type, whose records name patients. */
+    public static final String FHIR_JSON = "application/fhir+json";
 
     /** Not instantiated. */
     private PatientIdentifiers()
@@ -41,7 +45,7 @@ final class PatientIdentifiers
      *               for a value to match under any system
      * @param value  its value
      */
-    record Identifier(String system, String value)
+    public record Identifier(String system, String value)
     {
 
         /**
@@ -51,7 +55,7 @@ final class PatientIdentifiers
          * @param line the text
          * @return the identifier
          */
-        static Identifier parse(String line)
+        public static Identifier parse(String line)
         {
             int bar = line.indexOf('|');
             return bar < 0 ? new Identifier("", line)
@@ -66,11 +70,22 @@ final class PatientIdentifiers
          * @param found an identifier found in a record
          * @return true if it matches
          */
-        boolean matches(Identifier found)
+        public boolean matches(Identifier found)
         {
             return value.equals(found.value())
                     && (system.isEmpty() || system.equals(found.system()));
         }
+    }
+
+    /**
+     * Whether content of a type is FHIR JSON, whose patients can be found.
+     *
+     * @param contentType the type, with any parameters; null if unknown
+     * @return true if it is
+     */
+    public static boolean isFhir(String contentType)
+    {
+        return contentType != null && contentType.startsWith(FHIR_JSON);
     }
 
     /**
@@ -80,7 +95,7 @@ final class PatientIdentifiers
      * @return its patients' identifiers, in the order found
      * @throws IllegalArgumentException if it isn't a JSON object
      */
-    static Set<Identifier> in(byte[] json)
+    public static Set<Identifier> in(byte[] json)
     {
         Map<String, Object> root;
         try

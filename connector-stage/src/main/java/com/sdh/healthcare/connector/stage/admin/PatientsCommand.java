@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage.admin;
 
 import com.nimbusds.jose.util.JSONObjectUtils;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -20,6 +21,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -53,7 +55,7 @@ public final class PatientsCommand<C extends PatientAdmin>
 {
 
     /** The FHIR JSON media type, whose records are read. */
-    static final String FHIR_JSON = "application/fhir+json";
+    static final String FHIR_JSON = PatientIdentifiers.FHIR_JSON;
 
     /** How many bytes of found lines go in one sealed part, at most. */
     static final int PART_BYTES = 4 << 20;
@@ -101,9 +103,11 @@ public final class PatientsCommand<C extends PatientAdmin>
      * @param withPatients records naming a patient
      * @param listed       records listed
      * @param parts        parts sealed
+     * @param indexedFrom  from when the patient index the lookup used
+     *                     holds every record; null if it read without one
      */
     public record Result(long read, long skipped, long withPatients,
-            long listed, int parts)
+            long listed, int parts, Instant indexedFrom)
     {
     }
 
@@ -134,8 +138,8 @@ public final class PatientsCommand<C extends PatientAdmin>
     public String usage()
     {
         return """
-                patients (--item-id <id>[,<id>...] | --from <date|instant>
-                          --to <date|instant>) < key-and-identifiers
+                patients [--item-id <id>[,<id>...] | --from <date|instant>
+                          --to <date|instant>] < key-and-identifiers
                     Finds the patients the stage's FHIR records name, by
                     the identifiers of each Patient in them. Standard
                     input is the operator's public key (PEM, EC P-256 or
@@ -144,8 +148,12 @@ public final class PatientsCommand<C extends PatientAdmin>
                     none, lists every record of the items or span with its
                     patients' identifiers (who an incident touched); with
                     some, lists only the records naming them (a patient's
-                    records). Every copy and revision is read; spans are
-                    at most 31 days. The result is sealed (JWE) to the
+                    records). Every copy and revision is read. Looking
+                    for patients, the stage's patient index finds their
+                    records over any span, or all time without one, and
+                    says from when it holds every record; without the
+                    index, or listing, a span is at most 31 days. The
+                    result is sealed (JWE) to the
                     key, on lines starting "sdh-export: ", each a part of
                     JSON lines: item, seq, record, patients. Shows only
                     counts. Every record read is audited.""";
@@ -231,9 +239,15 @@ public final class PatientsCommand<C extends PatientAdmin>
         ExportSealer sealer = new ExportSealer(lookup.publicKey());
         audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());
         List<PatientIdentifiers.Identifier> wanted = lookup.wanted();
-        audit.add(Attr.OUTCOME, wanted.isEmpty() ? "list" : "find");
+        String outcome = wanted.isEmpty() ? "list" : "find";
 
         Found found = new Found(sealer, wanted, invocation.sink());
+        // A patient's records are found through the index, where there is
+        // one; a listing reads every record.
+        Optional<PatientAdmin.Index> index = wanted.isEmpty()
+                || request.itemIds() != null ? Optional.empty()
+                        : context.patientIndex();
+        Instant indexedFrom = null;
         if (request.itemIds() != null)
         {
             if (request.from() != null || request.to() != null)
@@ -246,6 +260,20 @@ public final class PatientsCommand<C extends PatientAdmin>
                     : null);
             context.records(items, found::visit);
         }
+        else if (index.isPresent())
+        {
+            // A patient's records, through the index: over any span.
+            Instant from = request.from();
+            Instant to = request.to();
+            if (from != null && to != null && !to.isAfter(from))
+            {
+                throw new AdminArgs.UsageException("--to must be after"
+                        + " --from");
+            }
+            indexedFrom = index.get().indexedFrom();
+            outcome = "find-indexed";
+            index.get().records(wanted, from, to, found::visit);
+        }
         else
         {
             Instant from = required(request.from(), "from");
@@ -254,14 +282,16 @@ public final class PatientsCommand<C extends PatientAdmin>
                     || Duration.between(from, to).compareTo(MAX_SPAN) > 0)
             {
                 throw new AdminArgs.UsageException("--to must be after"
-                        + " --from, by at most 31 days");
+                        + " --from, by at most 31 days without the patient"
+                        + " index");
             }
             context.records(from, to, found::visit);
         }
         found.finish();
+        audit.add(Attr.OUTCOME, outcome);
         audit.add(Attr.COUNT, found.read);
         return new Result(found.read, found.skipped, found.withPatients,
-                found.listed, found.parts);
+                found.listed, found.parts, indexedFrom);
     }
 
     @Override
@@ -271,6 +301,12 @@ public final class PatientsCommand<C extends PatientAdmin>
                 + result.skipped() + ", with patients "
                 + result.withPatients() + ", listed " + result.listed()
                 + ", in " + result.parts() + " sealed parts");
+        if (result.indexedFrom() != null)
+        {
+            out.println("through the patient index, which holds every"
+                    + " record from " + result.indexedFrom() + "; run"
+                    + " patients-index over any span before it");
+        }
     }
 
     /**
@@ -348,8 +384,7 @@ public final class PatientsCommand<C extends PatientAdmin>
         void visit(PatientAdmin.StoredRecord record,
                 PatientAdmin.ContentReader content) throws Exception
         {
-            if (record.contentType() == null
-                    || !record.contentType().startsWith(FHIR_JSON))
+            if (!PatientIdentifiers.isFhir(record.contentType()))
             {
                 skipped++;
                 return;

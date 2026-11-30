@@ -130,6 +130,12 @@ final class UpperTransform implements RecordTransform
         {
             return new Result.Failed(ErrorCode.CONVERT_CSV_MALFORMED, bad);
         }
+        // A FHIR resource already, as for the patient index: kept as it is.
+        if (text.contains("\"resourceType\""))
+        {
+            return new Result.Made(bytes.clone(), new Representation(
+                    "application/fhir+json", MAPPING), null);
+        }
         // Labelled as a mapping labels its output: "restricted" in the
         // record makes it R.
         return new Result.Made(text.toUpperCase(Locale.ROOT).getBytes(UTF_8),

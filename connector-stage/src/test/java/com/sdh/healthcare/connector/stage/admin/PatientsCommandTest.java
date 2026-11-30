@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nimbusds.jose.JWEObject;
 import com.nimbusds.jose.crypto.ECDHDecrypter;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -24,6 +25,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +67,12 @@ class PatientsCommandTest
 
     /** How many records were read. */
     private int reads;
+
+    /** The stage's patient index; null for none. */
+    private PatientAdmin.Index index;
+
+    /** The span the index was last asked for, from and to. */
+    private final List<Instant> asked = new ArrayList<>();
 
     /** Creates the tests; JUnit runs each test on a new instance. */
     PatientsCommandTest()
@@ -180,6 +188,105 @@ class PatientsCommandTest
     }
 
     /**
+     * With an index, a patient's records are found through it over any
+     * span, or all time, and each is still read to check it names the
+     * patient; the output says from when the index holds every record.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void findsThroughTheIndexOverAnySpan() throws Exception
+    {
+        index = new FakeIndex(stored.subList(0, 2));
+        AuditRecord audit = new AuditRecord("alice");
+        String out = run(audit, "111-00-2330\n");
+        String found = unseal(out);
+        String years = unseal(run(new AuditRecord("alice"),
+                "111-00-2330\n", "--from", "2020-01-01", "--to",
+                "2026-11-30"));
+
+        // The index pointed at r1 too, which doesn't name the patient.
+        assertThat(found).contains("\"record\":\"r0\"")
+                .doesNotContain("\"record\":\"r1\"");
+        assertThat(years).isEqualTo(found);
+        assertThat(out).contains("records read 2, not FHIR 0, with"
+                + " patients 2, listed 1")
+                .contains("holds every record from 2026-11-01T00:00:00Z")
+                .doesNotContain("111-00-2330");
+        assertThat(asked).containsExactly(null, null,
+                Instant.parse("2020-01-01T00:00:00Z"),
+                Instant.parse("2026-11-30T00:00:00Z"));
+        assertThat(audit.fields().toStrings())
+                .containsEntry("sdh.outcome", "find-indexed")
+                .doesNotContainValue("111-00-2330");
+    }
+
+    /**
+     * Listing every record's patients reads every record, so its span is
+     * at most 31 days even where there is an index; so is a lookup where
+     * there is none.
+     */
+    @Test
+    void listingAndLookingWithoutAnIndexStayWithinAMonth()
+    {
+        index = new FakeIndex(stored);
+        assertThatThrownBy(() -> run(new AuditRecord("alice"), "",
+                "--from", "2026-01-01", "--to", "2026-03-01"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("31 days");
+        index = null;
+        assertThatThrownBy(() -> run(new AuditRecord("alice"),
+                "111-00-2330\n", "--from", "2026-01-01", "--to",
+                "2026-03-01"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("31 days");
+        assertThatThrownBy(() -> run(new AuditRecord("alice"),
+                "111-00-2330\n"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("--from");
+        assertThat(asked).isEmpty();
+        assertThat(reads).isZero();
+    }
+
+    /**
+     * {@code patients-index} indexes the span asked and shows counts only;
+     * a stage without an index refuses it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void indexesASpanShowingCountsOnly() throws Exception
+    {
+        index = new FakeIndex(stored);
+        PatientsIndexCommand<Context> command = new PatientsIndexCommand<>();
+        AuditRecord audit = new AuditRecord("dana");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        command.run(AdminArgs.parse(List.of("patients-index", "--from",
+                "2026-10-01", "--to", "2026-11-01"), command.flags()),
+                new Context(new byte[0]), audit,
+                new PrintStream(out, true, UTF_8));
+
+        assertThat(out.toString(UTF_8)).isEqualTo("records read 2, not"
+                + " FHIR 1, with patients 2; the index holds every record"
+                + " from 2026-10-01T00:00:00Z\n");
+        assertThat(asked).containsExactly(
+                Instant.parse("2026-10-01T00:00:00Z"),
+                Instant.parse("2026-11-01T00:00:00Z"));
+        assertThat(audit.fields().toStrings())
+                .containsEntry("sdh.count", "2");
+        assertThat(command.permission()).isEqualTo(Permission.DATA_ADMIN);
+
+        index = null;
+        assertThatThrownBy(() -> command.run(AdminArgs.parse(List.of(
+                "patients-index", "--from", "2026-10-01", "--to",
+                "2026-11-01"), command.flags()), new Context(new byte[0]),
+                new AuditRecord("dana"), new PrintStream(
+                        new ByteArrayOutputStream(), true, UTF_8)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no patient index");
+    }
+
+    /**
      * Runs the command.
      *
      * @param audit       the audit event
@@ -233,6 +340,58 @@ class PatientsCommandTest
         return found.toString();
     }
 
+    /**
+     * An index pointing at some of the records, whatever is looked for:
+     * the command must still check each names the patient.
+     */
+    private final class FakeIndex implements PatientAdmin.Index
+    {
+
+        /** The records it points at. */
+        private final List<Stored> points;
+
+        /**
+         * Creates the index.
+         *
+         * @param points the records it points at
+         */
+        FakeIndex(List<Stored> points)
+        {
+            this.points = List.copyOf(points);
+        }
+
+        @Override
+        public Instant indexedFrom()
+        {
+            return Instant.parse("2026-11-01T00:00:00Z");
+        }
+
+        @Override
+        public void records(List<PatientIdentifiers.Identifier> wanted,
+                Instant from, Instant to, PatientAdmin.Visitor visitor)
+                throws Exception
+        {
+            asked.add(from);
+            asked.add(to);
+            for (Stored each : points)
+            {
+                visitor.visit(each.record(), () ->
+                {
+                    reads++;
+                    return each.content().getBytes(UTF_8);
+                });
+            }
+        }
+
+        @Override
+        public PatientAdmin.Indexed index(Instant from, Instant to)
+        {
+            asked.add(from);
+            asked.add(to);
+            return new PatientAdmin.Indexed(2, 1, 2, from);
+        }
+    }
+
     /** The stage, holding {@link #stored}. */
     private final class Context implements PatientAdmin
     {
@@ -260,6 +419,12 @@ class PatientsCommandTest
         public InputStream patientInput()
         {
             return new ByteArrayInputStream(input);
+        }
+
+        @Override
+        public Optional<PatientAdmin.Index> patientIndex()
+        {
+            return Optional.ofNullable(index);
         }
 
         @Override
