@@ -1620,24 +1620,6 @@ public final class IngestPipeline implements AutoCloseable
     }
 
     /**
-     * The message announcing a record written in a batch: a
-     * {@code record.split}, with the error code of a piece the splitter
-     * couldn't parse (STAGES.md §8), placed in its message for a batch
-     * (§9).
-     *
-     * @param record the record
-     * @param ref    where it is stored
-     * @param refs    what landing kept about its item
-     * @param version the split stage's version
-     * @return the message
-     */
-    private static RecordSplit message(WrittenRecord record, StorageRef ref,
-            LandedRefs refs, String version)
-    {
-        return message(record, ref, refs, version, null);
-    }
-
-    /**
      * The message announcing a record written by an operator's correction
      * or retry, naming the failure it resolves (STAGES.md §15.6e).
      *

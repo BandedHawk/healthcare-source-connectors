@@ -1207,9 +1207,6 @@ public final class StageRegistry
     private static final class ItemRow
     {
 
-        /** The generation it had when read. */
-        private final int readGeneration;
-
         /** Its records counted when read. */
         private final long readDone;
 
@@ -1242,7 +1239,6 @@ public final class StageRegistry
         ItemRow(int generation, long done, long failed, boolean created)
         {
             this.created = created;
-            this.readGeneration = generation;
             this.readDone = done;
             this.readFailed = failed;
             this.generation = generation;

@@ -96,8 +96,12 @@ public final class BrokerWatch implements AutoCloseable
     /** Runs the checks; null until started, or with no check. */
     private ScheduledExecutorService scheduler;
 
-    /** The check; null until started, or for SQS. */
-    private BrokerCheck check;
+    /**
+     * The check; null until started, for SQS, and once closed. Volatile: the
+     * scheduler's thread reads it, and close clears it even if a check
+     * outlasts close's wait.
+     */
+    private volatile BrokerCheck check;
 
     /**
      * Watches a broker.
@@ -247,10 +251,15 @@ public final class BrokerWatch implements AutoCloseable
      */
     void runCheck()
     {
+        BrokerCheck current = check;
+        if (current == null)
+        {
+            return;
+        }
         BrokerProblem problem;
         try
         {
-            problem = check.check();
+            problem = current.check();
         }
         catch (InterruptedException stopping)
         {

@@ -19,4 +19,115 @@
   <Match>
     <Bug pattern="VA_FORMAT_STRING_USES_NEWLINE"/>
   </Match>
+
+  <!-- Triage of 2026-11-30 (TRIAGE.md beside this file). Each exclusion below names the classes reviewed, so the
+       same pattern in other or new code is still reported. -->
+
+  <!-- SQL put together from a schema, table or column name: each name is a constant or checked against a
+       lower-case identifier pattern where it enters (the class's constructor, StageProperties, AuditTables,
+       WrappedRows, QueuedCommits); values are always bound as parameters. Role names in GRANT are quoted. -->
+  <Match>
+    <Bug pattern="SQL_INJECTION_JDBC,SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(StageRegistry|ReprocessStore|CorrectionStore|ItemCheckpoints|FailureStore|QueuedCommits|ControlState|JdbcLeaseStore|ControlStore|HoldReleases|PurgeRequests|ControlResults|AuditTrail|StageReleases|OperatorKeys|JdbcAuditJournal|WrappedRows|SettingsLedger|ResubmitRequests|Revisions|AuditTables|SchemaChanges|PurgePass|RegistryPruner|DataCommands|RestoreCommands|SplitItemReport|ItemEndResender|RegistryReport|SchemaReaders)(\$.*)?"/>
+  </Match>
+
+  <!-- CSRF off on the push intake and the control API: both are stateless (no session, no cookie), callers
+       authenticated by bearer token or client certificate on every request. -->
+  <Match>
+    <Bug pattern="SPRING_CSRF_PROTECTION_DISABLED"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(PushWebConfiguration|ControlConfiguration)(\$.*)?"/>
+  </Match>
+
+  <!-- The C-CDA reader's factory turns DTDs and external entities off (CcdaConverter.factory); SpotBugs can't
+       see a factory held in a field. No other XML parser is used. -->
+  <Match>
+    <Bug pattern="XXE_XMLSTREAMREADER"/>
+    <Class name="com.sdh.healthcare.connector.core.convert.CcdaConverter"/>
+  </Match>
+
+  <!-- AES/KWP (RFC 5649) is a key wrap with its own integrity check. -->
+  <Match>
+    <Bug pattern="CIPHER_INTEGRITY"/>
+    <Class name="com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider"/>
+  </Match>
+
+  <!-- Compares no secret: the caller's own request hash, within its own principal (ControlStore), and a WSTL
+       set's public digest against its pin (TransformConfiguration). -->
+  <Match>
+    <Bug pattern="UNSAFE_HASH_EQUALS"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(ControlStore|TransformConfiguration)"/>
+  </Match>
+
+  <!-- Location is built by the server from the base path and an operation ID it made. -->
+  <Match>
+    <Bug pattern="UNVALIDATED_REDIRECT"/>
+    <Class name="com.sdh.healthcare.connector.stage.control.ControlService"/>
+  </Match>
+
+  <!-- Neither pattern can backtrack: a fixed count (TableRestore), and segments split by a character the
+       segment can't hold (ControlSettings); both read names the product or operator gives. -->
+  <Match>
+    <Bug pattern="REDOS"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(TableRestore|ControlSettings)"/>
+  </Match>
+
+  <!-- Plain TCP that carries no data: SMB's own transport, whose session must be encrypted (SmbSource refuses
+       the share otherwise), a reachability probe (SupportCommands), and the readiness port (DrainGate). -->
+  <Match>
+    <Bug pattern="UNENCRYPTED_SOCKET,UNENCRYPTED_SERVER_SOCKET"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(SmbSource(\$.*)?|SupportCommands|DrainGate)"/>
+  </Match>
+
+  <!-- Retry jitter, not a secret. -->
+  <Match>
+    <Bug pattern="PREDICTABLE_RANDOM"/>
+    <Class name="com.sdh.healthcare.connector.core.pipeline.RetryPolicy"/>
+  </Match>
+
+  <!-- A new SecureRandom for each key or probe, made rarely: correct for key material. -->
+  <Match>
+    <Bug pattern="DMI_RANDOM_USED_ONLY_ONCE"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(IdKeys|KeyMaterial)"/>
+  </Match>
+
+  <!-- The control harness is a test tool run by the operator against a test pipeline: it starts kubectl and the
+       stages with argument lists (no shell), opens local ports, uses its own test keystore's password, and
+       prints its scenarios' failures. -->
+  <Match>
+    <Package name="~com\.sdh\.healthcare\.connector\.harness(\..*)?"/>
+    <Bug pattern="COMMAND_INJECTION,UNENCRYPTED_SOCKET,UNENCRYPTED_SERVER_SOCKET,HARD_CODE_PASSWORD,DMI_RANDOM_USED_ONLY_ONCE,INFORMATION_EXPOSURE_THROUGH_AN_ERROR_MESSAGE,OS_OPEN_STREAM"/>
+  </Match>
+
+  <!-- The WSTL set kit runs the HL7 validator with an argument list (no shell), and writes a failed case's stack
+       trace to the author's own workspace, whose cases are synthetic (the kit's GUIDE.md). -->
+  <Match>
+    <Bug pattern="COMMAND_INJECTION,INFORMATION_EXPOSURE_THROUGH_AN_ERROR_MESSAGE"/>
+    <Class name="~com\.sdh\.healthcare\.transform\.kit\.(Validation|SetCheck)"/>
+  </Match>
+
+  <!-- Guarded by other means SpotBugs can't see: the push writer's ReentrantLock (PushService), and a split's
+       counters touched by its one thread (IngestPipeline). -->
+  <Match>
+    <Bug pattern="AT_STALE_THREAD_WRITE_OF_PRIMITIVE,AT_NONATOMIC_OPERATIONS_ON_SHARED_VARIABLE"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(PushService|IngestPipeline(\$.*)?)"/>
+  </Match>
+
+  <!-- Locks on objects no other code can reach (the stage's own watches and sources): no outside caller can
+       hold them. -->
+  <Match>
+    <Bug pattern="USO_UNSAFE_METHOD_SYNCHRONIZATION,USO_UNSAFE_OBJECT_SYNCHRONIZATION,USO_UNSAFE_STATIC_METHOD_SYNCHRONIZATION"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(KekWatch|PauseWatch|StageDuties|SftpSource|SmbSource|JoseCrypto)(\$.*)?"/>
+  </Match>
+
+  <!-- Process-wide singletons by design (the telemetry, the JOSE provider). -->
+  <Match>
+    <Bug pattern="MS_EXPOSE_REP,EI_EXPOSE_STATIC_REP2"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(Telemetry|JoseCrypto)"/>
+  </Match>
+
+  <!-- try (writer) on a writer made just before: never null. -->
+  <Match>
+    <Bug pattern="NP_NULL_ON_SOME_PATH"/>
+    <Class name="~com\.sdh\.healthcare\..*\.(LandingLedger|TableMaintenance)"/>
+  </Match>
 </FindBugsFilter>

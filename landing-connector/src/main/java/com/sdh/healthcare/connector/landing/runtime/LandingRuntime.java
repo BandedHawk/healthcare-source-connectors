@@ -105,9 +105,6 @@ public final class LandingRuntime implements AutoCloseable
     private static final Logger LOG =
             LoggerFactory.getLogger(LandingRuntime.class);
 
-    /** Stops the route on close. */
-    private final CamelContext camel;
-
     /** The lease database's pool. */
     private final HikariDataSource dataSource;
 
@@ -233,7 +230,6 @@ public final class LandingRuntime implements AutoCloseable
         this.route = paused.route();
         this.pause = paused.watch();
         this.kek = paused.kek();
-        this.camel = camel;
         this.dataSource = dataSource;
         this.catalog = catalog;
         this.lease = lease;

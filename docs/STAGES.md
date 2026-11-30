@@ -188,8 +188,9 @@ Two new modules, both published, so `healthcare-data-transformer` can use them:
   fails on the way, so the batch is tried again in place and what was already stored is recognised. A processor
   returns an error in a record as a failed output; whatever it throws is taken as passing, and the batch is tried
   again. `StageRegistry` holds `stage_record` and `stage_item` in the lease database (schema
-  `sdh.stage.registry-schema`, `sdh_stage` by default). The received batch is the commit batch, so its limits
-  (`sdh.stage.input.batch.max-messages`, `max-bytes`, `max-wait`) replace `max-records` and `max-wait`. Claims last
+  `sdh.stage.registry-schema`, `sdh_stage` by default; a lower-case identifier, or the stage doesn't start). The
+  received batch is the commit batch, so its limits (`sdh.stage.input.batch.max-messages`, `max-bytes`,
+  `max-wait`) replace `max-records` and `max-wait`. Claims last
   `sdh.stage.claim.ttl` (60 s), renewed every `renew-interval` (15 s). A message that can't be trusted is audited
   (`stage.message_rejected`) and dropped, one the processor doesn't take is audited (`stage.message_unwanted`) and
   acknowledged, and one of a later contract major version holds the batch back until the stage is upgraded

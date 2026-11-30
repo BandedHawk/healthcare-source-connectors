@@ -49,9 +49,6 @@ public final class StageReceiver implements PauseWatch.Pausable,
     private static final Logger LOG =
             LoggerFactory.getLogger(StageReceiver.class);
 
-    /** The stage's Camel context. */
-    private final CamelContext camel;
-
     /** Starts, pauses and stops the route. */
     private final PausableRoute route;
 
@@ -77,7 +74,6 @@ public final class StageReceiver implements PauseWatch.Pausable,
             BatchHandler handler, BrokerHealth health, Fields labels,
             Duration initialBackoff, Duration maxBackoff) throws Exception
     {
-        this.camel = camel;
         CachingConnectionFactory factory = null;
         if (settings.kind() == BrokerKind.RABBITMQ)
         {

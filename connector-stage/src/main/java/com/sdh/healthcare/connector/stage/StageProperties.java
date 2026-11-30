@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
@@ -85,12 +86,36 @@ public record StageProperties(ReceiveProperties input,
 {
 
     /**
+     * A registry schema's form: a lower-case Postgres identifier, as the
+     * registry, its stores and the statements built from it take it.
+     */
+    private static final Pattern SCHEMA =
+            Pattern.compile("[a-z_][a-z0-9_]{0,62}");
+
+    /**
      * No commit settings is the default's: each pod commits its own; no
      * duties settings, any pod does the duties; no retention, the registry
-     * is kept for ever.
+     * is kept for ever. The registry schemas are checked here, once, as
+     * they are put into SQL by name.
+     *
+     * @throws IllegalArgumentException if a registry schema isn't a
+     *                                  lower-case identifier
      */
     public StageProperties
     {
+        if (registrySchema == null
+                || !SCHEMA.matcher(registrySchema).matches())
+        {
+            throw new IllegalArgumentException("sdh.stage.registry-schema"
+                    + " must be a lower-case identifier");
+        }
+        if (nextRegistrySchema != null && !nextRegistrySchema.isEmpty()
+                && !SCHEMA.matcher(nextRegistrySchema).matches())
+        {
+            throw new IllegalArgumentException(
+                    "sdh.stage.next-registry-schema must be a lower-case"
+                    + " identifier");
+        }
         commit = commit == null ? new Commit(false, Duration.ZERO) : commit;
         duties = duties == null ? Duties.ANY : duties;
         retention = retention == null ? Retention.FOREVER : retention;
