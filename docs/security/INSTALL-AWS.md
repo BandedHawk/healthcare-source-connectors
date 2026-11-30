@@ -441,7 +441,9 @@ crane copy registry.example.org/sdh/landing-connector@sha256:<digest> "$ecr/sdh/
 #   three images, cert-manager's four, otel/opentelemetry-collector-contrib:0.162.0, each by its digest
 ```
 
-The digests go in `values.env` (`LANDING_IMAGE` and the others) with the ECR names.
+The digests go in `values.env` (`LANDING_IMAGE` and the others) with the ECR names. The WSTL set kit's image
+(`wstl-set-kit`) isn't copied: the pipeline never runs it. It is for the team that makes WSTL sets, on its own
+machines (the kit's guide, `wstl-set guide`).
 
 **KEDA** 2.21.0, from its chart, with its images from the mirror:
 
@@ -671,7 +673,9 @@ alert likewise. Try each once, then reseal it.
 
 Fill in `values.env` (`deploy/reference/README.md`, "Deploying"): `terraform output -raw values_env` gives the
 platform's lines, the key ceremony the four fingerprints, the image copy (§3.4) the images by digest; retention and
-the WSTL set are the change record's. The rest stays as the reference has it, except, each recorded with why:
+the WSTL set are the change record's. The set comes as the bundle its reviewers signed: verify it (UPGRADES.md
+§3.4), then give it as `WSTL_BUNDLE` and the reviewers' public keys as `WSTL_SIGNERS`, so each transform pod checks
+the signature at every start. The rest stays as the reference has it, except, each recorded with why:
 
 - **`sdh.stage.retention.queue-retention: 30d`** in `convert-application.yml` and `transform-application.yml`, as
   the topics keep 30 days (§3.3);

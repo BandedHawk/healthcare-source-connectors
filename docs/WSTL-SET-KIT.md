@@ -1,7 +1,7 @@
 # The WSTL set kit: making, checking and handing over a mapping
 
-Status: **Design, for review, 2026-11-29.** The set sandbox (§3) and the CSV path (§12, step 3; §14) are built;
-the guide, vendor-signed standards sets and the other input shapes aren't. What §1 says was decided with the user
+Status: **Design, for review, 2026-11-29.** The set sandbox (§3), the CSV path (§12, step 3; §14), the kit image
+and archive, and the guide (§12, step 4) are built; vendor-signed standards sets and the other input shapes aren't. What §1 says was decided with the user
 on 2026-11-29; the rest is proposed. It closes the transform stage README's "no kit for writing, packaging and
 testing one is provided yet" (its "Your own sets"), and adds to STAGES.md §17.10.2, the WSTL set at run time.
 
@@ -31,12 +31,12 @@ testing one is provided yet" (its "Your own sets"), and adds to STAGES.md §17.1
 | Piece | Where it is built | What it is |
 |---|---|---|
 | The set sandbox | transform stage | a set reads only its own files and loads only the plugins allowed (§3); built 2026-11-29 |
-| `wstl-set` | transform stage (its image and distribution) | the tool: `new`, `add-case`, `check`, `accept`, `sign`, `bundle`, `verify` (§4); built 2026-11-29, but `guide` (§14) |
+| `wstl-set` | transform stage (its image and distribution) | the tool: `new`, `add-case`, `check`, `accept`, `sign`, `bundle`, `verify`, `guide` (§4); built 2026-11-29 |
 | Helper library and templates | mapping, as an artifact the transform stage bundles | dates, identifiers, references, code-table lookup, failures that quote no values; a small working set per input kind (§6); the CSV template built 2026-11-29 (§14) |
 | Generic input shapes | the convert stage (`connector-core`) | delimited, schemaless XML and pass-through JSON as record JSON a set can read (§8) |
 | Vendor-signed standards sets | the release (`sign-release.sh`) | each standards set signed with the vendor's set key (§9) |
 | `render.sh` takes a bundle | `deploy/reference/k8s/` | `WSTL_BUNDLE=` instead of `WSTL_SET` and `WSTL_DIGEST` (§7); built 2026-11-29 |
-| The guide | the transform stage's distribution, printed by `wstl-set guide` | for delivery teams: a Whistle primer around the helpers, the process from change ticket to handover, the codes `check` gives |
+| The guide | the transform stage's distribution, printed by `wstl-set guide` | for delivery teams: a Whistle primer around the helpers, the process from change ticket to handover, the codes `check` gives; built 2026-11-29 (§14) |
 | Editor support | healthcare-data-harmonization's Whistle language server | later: an editor plugin that shows errors as they are typed (§11) |
 
 The repositories' direction holds (healthcare-data-harmonization depends on neither; mapping on both; the
@@ -292,8 +292,8 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 3. The CSV path end to end: the helpers and the CSV template, `new`, `add-case`, `check` (with coverage and
    validation against a supplied package), `accept`, `sign`, `bundle`, `verify`, and `render.sh` taking a bundle.
    **Built 2026-11-29** (DESIGN.md (gp)); §14 says how it differs from the design above.
-4. The kit image and archive (§11, question 2; **built 2026-11-29**), the guide, and the changes to the transform
-   README's "Your own sets", UPGRADES.md §3.4 and INSTALL-AWS.md.
+4. The kit image and archive (§11, question 2), the guide, and the changes to the transform README's "Your own
+   sets", UPGRADES.md §3.4 and INSTALL-AWS.md. **Built 2026-11-29** (DESIGN.md (gs), (gt)).
 5. Vendor-signed standards sets in the release.
 6. The other input shapes (§8), each with its template.
 7. Editor support.
@@ -367,7 +367,16 @@ Where it differs from §4 to §7:
    by code, quoting no value (DESIGN.md (gq)).
 9. **The report names the kit's build:** `Kit: transform-stage <version>, built <time>`, from the stage's
    `META-INF/build-info.properties`, since the JAR's manifest can't give it (DESIGN.md (gq)).
-10. **Not yet:** `guide` (step 4); the template passing `check` with the real validator in the stage's build (it
+10. **The guide** is `transform-stage/src/main/resources/wstl-set/GUIDE.md`: `wstl-set guide` prints it from the
+    class path, and the kit archive carries it as `GUIDE.md`. It is written for delivery teams, with no links into
+    the repositories: ground rules, running the kit, the process from ticket to DevOps' deployment, the workspace
+    and `kit.json`, a Whistle primer around the template with a worked example (a new column through a new code
+    table), the helpers, cases, coverage's limits, validation and packages, signing keys with OpenSSL, every code
+    and what to do. Every command in it was run against the packaged archive, through `render.sh` with the bundle
+    and signers; `WstlSetToolTest.theGuideExplainsEveryCode` fails if a code the kit's sources raise isn't in it
+    (DESIGN.md (gt)).
+11. **Not yet:** the template passing `check` with the real validator in the stage's build (it
     does by hand and in the kit image, in about 8 s: ten outputs, 40 warnings, no errors; the build's tests use a
-    stand-in, as the validator and packages come only with `-Pdist`); a release run with the kit; and a full US
-    Core validation with all its dependencies.
+    stand-in, as the validator and packages come only with `-Pdist`); a release run with the kit; a full US
+    Core validation with all its dependencies; and a delivery team working from the guide, whose questions will
+    say what it lacks.

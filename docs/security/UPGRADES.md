@@ -128,7 +128,14 @@ finish them.
 A WSTL set decides what goes into gold: a mistake in one maps records wrongly, or leaves a field out, without an
 error. The stage checks only that the set loads (a set that won't load stops the stage's start, before it takes any
 message, so no record fails) and puts the set's digest in its version. Whether the output is right is the customer's
-test, before production:
+test, before production.
+
+A set your own team made with the WSTL set kit (its guide, `wstl-set guide`) comes as a bundle (`.wstlset`) that
+its reviewer checked and signed: the kit has already run step 1's review record and, on the set's cases, steps 3
+and 4. Verify it first, against your reviewers' public keys: `wstl-set verify <bundle> --signers <keys>` checks that
+the set is the one checked, the check passed and a reviewer signed it. Then steps 2 to 5 as for any set, on a
+corpus rather than cases, and deploy it with `render.sh`'s `WSTL_BUNDLE` and `WSTL_SIGNERS` (deploy/reference/README,
+"Deploying"), which pin and check its signature for you:
 
 1. **Review the change as code.** Keep the set in version control, have each change reviewed by someone other than
    its author, and raise the `version` in its `wstl-set.json`. Record the set's name and version in the change
@@ -340,9 +347,10 @@ carries the fix. How quickly the vendor releases a fix is D11's.
   `SftpSourceTest` serves a directory's files over SFTP and shows a file with a whole-second time keeps its ledger
   key, and one with a fraction doesn't (§3.5, step 4). The other pairs (SMB, the object stores) are read from the
   code, not tested.
-- **There is no way for a customer to build its own WSTL set.** §3.4 assumes a set in hand, but sets are packaged
-  only by the vendor's mapping build: there is no template, packaging tool, local runner or guide for a
-  proprietary CSV or other custom mapping (KNOWN-GAPS.md §5).
+- **Fixed 2026-11-29: a customer can build its own WSTL set** (DESIGN.md revisions (gn) to (gt)): the WSTL set
+  kit, an image and an archive with a template, a sandboxed check (cases, determinism, coverage, offline
+  validation), signing, a handover bundle and a guide (§3.4). Only CSV (`csv-row/1`) has a template so far, and no
+  delivery team has yet used the kit or its guide.
 - **Fixed 2026-11-28 and 2026-11-29** (DESIGN.md revisions (fr), (fz)): a WSTL set wasn't signed, an unpinned
   stage loaded any set, and nothing required the pin under the `hipaa` profile. The profile now requires the pin
   or signers (`wstl-unpinned`), and a set can carry a detached signature (§3.4). A set larger than a ConfigMap
