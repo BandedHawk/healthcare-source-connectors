@@ -607,10 +607,12 @@
         </plugin>
         <!-- Third-party attribution (design §14.2), adapted from healthcare-data-harmonization. Enabled in modules
              whose artifact bundles dependencies (file-connector and landing-connector, from which the images and the
-             distribution archives are built). At prepare-package: download-licenses fetches the license texts named in dependency POMs, add-third-party writes
-             META-INF/THIRD-PARTY.txt from src/license/third-party.ftl, and the gmavenplus step below replaces each license
-             with its canonical text and fills in each component's own NOTICE. Runtime dependencies only; our own modules
-             are excluded. Needs network access when packaging; offline, a placeholder is written and a warning logged. -->
+             distribution archives are built). At prepare-package: download-licenses fetches the license texts named
+             in dependency POMs, add-third-party writes META-INF/THIRD-PARTY.txt from src/license/third-party.ftl,
+             and the gmavenplus step below replaces each license with its canonical text and fills in each
+             component's own NOTICE. Runtime dependencies only; our own modules are excluded (com.sdh.*, and
+             sdh.mapping, whose WSTL set kit templates the transform stage carries). Needs network access when
+             packaging; offline, a placeholder is written and a warning logged. -->
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>license-maven-plugin</artifactId>
@@ -619,7 +621,7 @@
                canonical one, and is also the file name of its text in META-INF/licenses/. -->
           <configuration>
             <excludedScopes>test,provided,system</excludedScopes>
-            <excludedGroups>^com\.sdh\.</excludedGroups>
+            <excludedGroups>^(com\.sdh\.|sdh\.mapping)</excludedGroups>
             <licensesConfigFile>${sdh.license.dir}/licenses.xml</licensesConfigFile>
             <licenseMerges>
               <licenseMerge>Apache-2.0|The Apache Software License, Version 2.0|Apache License, Version 2.0|The Apache License, Version 2.0|Apache License 2.0|Apache 2.0|Apache 2|apache 2|AL 2.0</licenseMerge>

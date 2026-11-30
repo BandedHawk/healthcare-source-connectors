@@ -7,7 +7,8 @@
 # The values file is values.env's form: NAME=value lines, read as data, never run. Each ${NAME} it names is filled
 # in, in these manifests and in the stages' settings (../*-application.yml, ../network-policies.yaml); the
 # ${SDH_...} in the settings are left for Spring, which reads them from the stage's Secret. The WSTL set is copied
-# in. The folder must not exist yet. It holds no secret, and nothing is applied: the rendering is then built with
+# in: WSTL_SET and WSTL_DIGEST, or instead WSTL_BUNDLE, a .wstlset the WSTL set kit made, which gives both (run
+# wstl-set verify on it first: this script checks only that it is a bundle). The folder must not exist yet. It holds no secret, and nothing is applied: the rendering is then built with
 # kubectl kustomize, and refused if anything is left unfilled.
 set -euo pipefail
 
@@ -37,6 +38,22 @@ done < "$values"
 [[ ${#names[@]} -gt 0 ]] || die "$values names nothing"
 [[ "${PIPELINE:-}" =~ ^[a-z][a-z0-9]{0,30}$ ]] || die "PIPELINE is lower-case letters and digits, from a letter"
 [[ "${INTAKE:-}" == "$PIPELINE" ]] || die "INTAKE must be PIPELINE: the reference settings' sdh.landing.intake"
+if [[ -n "${WSTL_BUNDLE:-}" ]]; then
+  # A bundle (the WSTL set kit, WSTL-SET-KIT.md §7): a tar of the set, its digest line, its report and maybe its
+  # signature, nothing else.
+  [[ -z "${WSTL_SET:-}" && -z "${WSTL_DIGEST:-}" ]] || die "give WSTL_BUNDLE, or WSTL_SET and WSTL_DIGEST, not both"
+  [[ -f "$WSTL_BUNDLE" ]] || die "no WSTL bundle: WSTL_BUNDLE=$WSTL_BUNDLE"
+  members="$(tar -tf "$WSTL_BUNDLE" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" || die "$WSTL_BUNDLE isn't a tar"
+  [[ "$members" == "report.txt set.digest set.sig set.tar.gz " || "$members" == "report.txt set.digest set.tar.gz " ]] \
+    || die "$WSTL_BUNDLE isn't a WSTL set bundle (wstl-set bundle makes one)"
+  bundle="$(mktemp -d)"
+  trap 'rm -rf "$bundle"' EXIT
+  tar -xf "$WSTL_BUNDLE" -C "$bundle" set.tar.gz set.digest
+  read -r WSTL_DIGEST _ < "$bundle/set.digest"
+  [[ "$WSTL_DIGEST" =~ ^[0-9a-f]{64}$ ]] || die "$WSTL_BUNDLE's set.digest isn't a digest line"
+  export WSTL_SET="$bundle/set.tar.gz" WSTL_DIGEST
+  names+=(WSTL_DIGEST)
+fi
 [[ -f "${WSTL_SET:-}" ]] || die "no WSTL set: WSTL_SET=${WSTL_SET:-}"
 (( $(wc -c < "$WSTL_SET") <= 1048576 )) || die "the WSTL set is over 1 MiB, more than a ConfigMap holds"
 

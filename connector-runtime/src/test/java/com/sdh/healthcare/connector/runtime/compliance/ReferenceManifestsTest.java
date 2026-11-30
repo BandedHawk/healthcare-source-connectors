@@ -395,6 +395,58 @@ class ReferenceManifestsTest
     }
 
     /**
+     * With {@code WSTL_BUNDLE} instead of {@code WSTL_SET} and {@code
+     * WSTL_DIGEST}, {@code render.sh} takes the set and its digest from the
+     * bundle the WSTL set kit made; it refuses a tar that isn't one, and
+     * both ways at once.
+     *
+     * @param work a folder for the bundles and renderings
+     * @throws Exception if a file can't be written or a command run
+     */
+    @Test
+    void aBundleGivesTheSetAndItsDigest(@TempDir Path work) throws Exception
+    {
+        assumeTrue(onPath("kubectl") && onPath("envsubst")
+                && onPath("bash") && onPath("tar"),
+                "kubectl, envsubst, bash and tar");
+        String digest = "ab".repeat(32);
+        Path parts = Files.createDirectories(work.resolve("parts"));
+        Files.write(parts.resolve("set.tar.gz"), new byte[] {31, 7});
+        Files.writeString(parts.resolve("set.digest"), digest
+                + "  csv-lab-results@1\n");
+        Files.writeString(parts.resolve("report.txt"), "Result: PASSED\n");
+        Path bundle = work.resolve("set.wstlset");
+        assertThat(run(parts, "tar", "-cf", bundle.toString(),
+                "report.txt", "set.digest", "set.tar.gz")).isZero();
+        Path other = work.resolve("other.wstlset");
+        assertThat(run(parts, "tar", "-cf", other.toString(),
+                "set.tar.gz")).isZero();
+        String example = Files.readString(K8S.resolve("values.env"))
+                .replaceAll("(?m)^WSTL_SET=.*\n", "")
+                .replaceAll("(?m)^WSTL_DIGEST=.*\n", "");
+        Path good = Files.writeString(work.resolve("good.env"), example
+                + "WSTL_BUNDLE=" + bundle + "\n");
+        Path notOne = Files.writeString(work.resolve("not.env"), example
+                + "WSTL_BUNDLE=" + other + "\n");
+        Path both = Files.writeString(work.resolve("both.env"), example
+                + "WSTL_BUNDLE=" + bundle + "\nWSTL_DIGEST=" + digest
+                + "\n");
+
+        assertThat(run(work, "bash", K8S.resolve("render.sh").toString(),
+                good.toString(), work.resolve("out").toString())).isZero();
+        assertThat(Files.readAllBytes(work.resolve("out/wstl/set.tar.gz")))
+                .containsExactly(31, 7);
+        assertThat(Files.readString(work.resolve("out/transform.yaml")))
+                .contains("value: \"" + digest + "\"");
+        assertThat(run(work, "bash", K8S.resolve("render.sh").toString(),
+                notOne.toString(), work.resolve("not").toString()))
+                .isEqualTo(2);
+        assertThat(run(work, "bash", K8S.resolve("render.sh").toString(),
+                both.toString(), work.resolve("both").toString()))
+                .isEqualTo(2);
+    }
+
+    /**
      * The example values, from {@code values.env}.
      *
      * @return each value, by name, in the file's order

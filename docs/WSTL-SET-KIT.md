@@ -1,7 +1,8 @@
 # The WSTL set kit: making, checking and handing over a mapping
 
-Status: **Design, for review, 2026-11-29.** Only the set sandbox (§3) is built. What §1 says was decided with the
-user on 2026-11-29; the rest is proposed. It closes the transform stage README's "no kit for writing, packaging and
+Status: **Design, for review, 2026-11-29.** The set sandbox (§3) and the CSV path (§12, step 3; §14) are built;
+the guide, vendor-signed standards sets and the other input shapes aren't. What §1 says was decided with the user
+on 2026-11-29; the rest is proposed. It closes the transform stage README's "no kit for writing, packaging and
 testing one is provided yet" (its "Your own sets"), and adds to STAGES.md §17.10.2, the WSTL set at run time.
 
 ## 1. What is decided
@@ -30,11 +31,11 @@ testing one is provided yet" (its "Your own sets"), and adds to STAGES.md §17.1
 | Piece | Where it is built | What it is |
 |---|---|---|
 | The set sandbox | transform stage | a set reads only its own files and loads only the plugins allowed (§3); built 2026-11-29 |
-| `wstl-set` | transform stage (its image and distribution) | the tool: `new`, `add-case`, `check`, `accept`, `sign`, `bundle`, `verify` (§4) |
-| Helper library and templates | mapping, as an artifact the transform stage bundles | dates, identifiers, references, code-table lookup, failures that quote no values; a small working set per input kind (§6) |
+| `wstl-set` | transform stage (its image and distribution) | the tool: `new`, `add-case`, `check`, `accept`, `sign`, `bundle`, `verify` (§4); built 2026-11-29, but `guide` (§14) |
+| Helper library and templates | mapping, as an artifact the transform stage bundles | dates, identifiers, references, code-table lookup, failures that quote no values; a small working set per input kind (§6); the CSV template built 2026-11-29 (§14) |
 | Generic input shapes | the convert stage (`connector-core`) | delimited, schemaless XML and pass-through JSON as record JSON a set can read (§8) |
 | Vendor-signed standards sets | the release (`sign-release.sh`) | each standards set signed with the vendor's set key (§9) |
-| `render.sh` takes a bundle | `deploy/reference/k8s/` | `WSTL_BUNDLE=` instead of `WSTL_SET` and `WSTL_DIGEST` (§7) |
+| `render.sh` takes a bundle | `deploy/reference/k8s/` | `WSTL_BUNDLE=` instead of `WSTL_SET` and `WSTL_DIGEST` (§7); built 2026-11-29 |
 | The guide | the transform stage's distribution, printed by `wstl-set guide` | for delivery teams: a Whistle primer around the helpers, the process from change ticket to handover, the codes `check` gives |
 | Editor support | healthcare-data-harmonization's Whistle language server | later: an editor plugin that shows errors as they are typed (§11) |
 
@@ -73,7 +74,7 @@ For every set, now:
 2. **No file built-ins.** `loadJson`, `loadText`, `listFiles` and `fileExists` aren't given to a set at all; a call
    to one fails the record. Code tables (§5) will be read through the kit's lookup helper, inside the set.
 3. **Plugins from an allow-list.** A set may import only the runtime's data checks (`CheckPlugin`, which the US
-   Core set uses), and later the kit's helper plugins (§6). Any other `class://` import stops the load, before its
+   Core set uses) and code tables (`TablesPlugin`, §14, since 2026-11-29). Any other `class://` import stops the load, before its
    class is looked up, naming the plugin (the set's own text).
 4. **No clock, chance or debug target.** A call to `currentTime`, `timed` or `uuid` fails the record
    (`TRANSFORM_FAILED`, logged `transform.mapping_failed … refused=clock` or `refused=uuid`); `Debug()` isn't
@@ -260,6 +261,7 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 2. Coverage, tried in the runtime (§11, question 1). **Done 2026-11-29:** it works with no runtime change.
 3. The CSV path end to end: the helpers and the CSV template, `new`, `add-case`, `check` (with coverage and
    validation against a supplied package), `accept`, `sign`, `bundle`, `verify`, and `render.sh` taking a bundle.
+   **Built 2026-11-29** (DESIGN.md (gp)); §14 says how it differs from the design above.
 4. The guide, and the changes to the transform README's "Your own sets", UPGRADES.md §3.4 and INSTALL-AWS.md.
 5. Vendor-signed standards sets in the release.
 6. The other input shapes (§8), each with its template.
@@ -278,3 +280,52 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 - `render.sh` with a bundle renders what it renders today with `WSTL_SET` and `WSTL_DIGEST`
   (`ReferenceManifestsTest`).
 - The CSV template passes `check` as shipped, in the build.
+
+## 14. What step 3 built
+
+**Built 2026-11-29** (DESIGN.md (gp)), across three repositories:
+
+- **The Whistle runtime** (healthcare-data-harmonization): a code-table plugin, `TablesPlugin`
+  (`class://com.sdh.healthcare.whistle.tables.TablesPlugin`). A set imports each table as a file
+  (`import "./tables/sex.csv"`, after the plugin's import); the table is read once, at the load, and named by its
+  file. `tables::lookup(table, code)` gives the coding or nothing; `tables::coding(table, code, where)` raises a
+  data check's error naming the table, not the code. A table is UTF-8 CSV with the header `local,system,code,display`
+  exactly; a repeated local code, an empty local code, system or code, or a malformed line stops the load, by line
+  number, quoting nothing. The sandbox (§3) allows it beside `CheckPlugin`.
+- **mapping**: the module `wstl-set-templates`, a jar of the templates as class-path resources, which the transform
+  stage carries. Its one template, `csv-row`, is a laboratory results extract as a FHIR R4 collection Bundle of a
+  Patient and an Observation, with three tables, a synthetic source of ten rows and its ten cases. Its own test
+  checks that each template's `index.txt` lists its files and that each case maps as expected.
+- **The transform stage**: `wstl-set`, as `bin/wstl-set` and the image's `wstl-set` argument, in
+  `com.sdh.healthcare.transform.kit`. `ReadTracking` moved from the tests into it. `WstlSetToolTest` (6) runs the
+  template through every command, with a stand-in for the validator.
+- **The connectors**: `render.sh` takes `WSTL_BUNDLE=<file>`, refuses it beside `WSTL_SET` or `WSTL_DIGEST`, and
+  refuses a bundle holding anything but its four files (`ReferenceManifestsTest`, 10).
+
+Where it differs from §4 to §7:
+
+1. **The helpers are copied, not imported by name.** `new` copies the template's `lib/kit.wstl` (package `kit`:
+   `Required`, `Date`, `DateTime` to UTC from a named offset, `Decimal`, which warns when trailing zeros would be
+   lost, hash-based `Id`, `Ref`, `Entry`) into the workspace, and it is packed with the set. The set then needs
+   nothing outside its own files, so the sandbox needed no exception, and the digest covers the helpers it was
+   checked with. A fix to the helpers reaches a set only when its workspace takes the new copy.
+2. **Code-table lookup is a runtime plugin**, not WSTL: reading CSV once at the load needs Java.
+3. **The steps' order:** the manifest (and that it reads the intake's mapping), the code tables, the load, the cases,
+   determinism, coverage, validation, the pack. A step that fails stops the check, except that every case is mapped
+   and each difference listed, at most 20 a case. The values in the code tables aren't checked against the profile's
+   value sets: validation of the outputs finds a code its value set doesn't hold.
+4. **The workspace** also has `sources/`, the synthetic files cases are made from, and each case a `case.json`
+   (its source, its record and the source's header), so coverage names a column `column N (header)`.
+5. **Validation runs the HL7 validator's JAR** (`--validator <jar>`, or `WSTL_SET_VALIDATOR`), offline
+   (`-tx n/a`, packages from `kit.json`), its whole output in `out/validation.log` and its findings in the report by
+   expression and message id, not its text, which can quote values. `check --no-validation` runs the rest; its
+   report says `NOT VALIDATED`, and `sign` and `bundle` refuse it. §11, question 2, where the validator ships, is
+   still open: today the deployer or delivery team supplies the JAR.
+6. **The report isn't signed.** The signature is over the digest line, as the stage checks it; `verify` checks that
+   the bundle's report passed for that digest, but text added to the report isn't caught. The digest and signature
+   are what is trusted; the report is the reviewer's record.
+7. **`extract`**, for `render.sh` and the deployer: writes one of the bundle's files out, after `verify`.
+8. **Not yet:** `guide` (step 4), the container's no-network run in the guide (§4.1), a test that a set differing
+   between two maps fails determinism (the sandbox already refuses the clock and random IDs), and the template
+   passing `check` in the stage's build with the real validator (it does by hand, in about 10 s: ten outputs, 40
+   warnings, no errors).

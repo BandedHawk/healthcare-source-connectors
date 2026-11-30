@@ -2777,9 +2777,9 @@ needed the user are decided in §17.10.10; the rest is proposed.
   under running pods; a new one is a change of the Deployment. Revised 2026-11-29 (DESIGN.md (fz)): or signed, a
   detached signature over the line `set-digest` prints, by a key in `sdh.transform.wstl-signers`.
 - **What a set may reach** (revised 2026-11-29, DESIGN.md (gn)): files inside its own folder only, no file
-  built-ins, only the data checks' plugin (`CheckPlugin`), no clock, random IDs or debug target, whoever wrote it
-  ([WSTL-SET-KIT.md](WSTL-SET-KIT.md) §3, `SetSandbox`). A path outside the set or another plugin stops the load; a
-  call to the clock, `uuid`, a file built-in or `Debug()` fails the record.
+  built-ins, only the data checks' and code tables' plugins (`CheckPlugin`, `TablesPlugin`, (gp)), no clock, random
+  IDs or debug target, whoever wrote it ([WSTL-SET-KIT.md](WSTL-SET-KIT.md) §3, `SetSandbox`). A path outside the
+  set or another plugin stops the load; a call to the clock, `uuid`, a file built-in or `Debug()` fails the record.
 - **Loaded once, at start:** the engine's initialised builder (`Engine.Builder(...).initialize(meta)`, with
   `Checks.setMode(meta, FAIL_FAST)`), as quickrun does; each record gets its own engine from it
   (`initialized.build()`), closed after. A set that won't load stops the stage's start (`stage.not_started`),
