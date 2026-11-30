@@ -82,6 +82,49 @@ gateway, ten interface endpoints in three zones, and the keys. The firewall endp
 interface endpoints charge by the hour whatever the load. `platform/` keeps the buckets, keys, database and broker
 with `prevent_destroy` and deletion protection: tearing the test account down takes a deliberate edit (§7.7).
 
+### 0.5 Running part 2: the session
+
+Planned for the end of the week of 2026-11-30, as one long working session (or a few), possibly under another
+Claude account. Nothing below relies on a Claude session's memory: this guide, its `# not yet run` markers and the
+run's journal hold the whole state, so a fresh session (any account) carries on where the last one stopped.
+
+**Before it starts (the user):** the member account made, and its cost approved (§0.4: about $1.66 an hour while
+up); an AWS Budgets alarm on the account at $150, actual and forecast, emailing the user, made first, before
+anything else is applied; `aws login` done by the user (Claude never handles credentials); the workstation set
+not to sleep for the day.
+
+**The phases, in order:** §1 to §7 steps 1 to 5 (the install itself and its acceptance), then §7 step 6 (the
+patient lookup at size), kept apart: its findings go to KNOWN-GAPS.md §5 and PERFORMANCE.md, not into this
+guide's corrections. Then the end of the session (§7, below the steps).
+
+**The journal:** `out/run/JOURNAL.md` (`out/` is ignored by git), one line per step as it starts and ends: the
+section, the time, what was made (names and ARNs, never secrets), what was decided and why, and the cost so far
+(Cost Explorer's month to date). Each command block run is marked in this guide with its date, in place of
+`# not yet run`, and corrected where it was wrong; the corrections are the deliverable.
+
+**If the Claude session stops** (the app closes, the session ends, the account changes):
+- AWS goes on charging whether or not anyone is connected: about $40 a day with everything up. The budget alarm is
+  the backstop.
+- Steps that take long (`terraform apply`, the load of §7 step 6, `patients-index`) are run detached, so they
+  outlive the session: `setsid nohup <command> > out/run/<step>.log 2>&1 < /dev/null &`, their process ID in the
+  journal. A command in a session's own background shell stops with the session.
+- Terraform's state is in the account (the backend block of §1.3, filled in first), so `terraform plan` from any
+  session shows what exists.
+- A fresh session reads this section, then `out/run/JOURNAL.md` and the logs, checks whether a detached step is
+  still running (`ps`, the log's tail), and goes on from the first step not marked done. A step not known to have
+  finished is checked before it is run again; the key ceremony (§4.3), the database roles' passwords (§3.2) and
+  the topics' ACLs (§3.3) are never run twice without looking at what the first run made.
+
+**Each day's end:** decide, and journal, whether the account stays up overnight (about $13 for 8 hours) or is torn
+down (§7, below the steps). A stopped session is not a stopped account.
+
+**To start it in a new session,** whichever account, paste:
+
+> Run part 2 of docs/security/INSTALL-AWS.md (the AWS install guide) in the healthcare-source-connectors repo,
+> as its §0.5 says: read §0.5 first, then out/run/JOURNAL.md if it exists, and carry on from the first step not
+> done. The cost is approved up to the $150 budget alarm. Never commit, branch or push; give commit messages in
+> the chat. Never print or log document content, object keys or secrets.
+
 ## 1. Accounts, network and guards
 
 ### 1.1 The account baseline (D17 §1 step 1)
@@ -764,6 +807,24 @@ D17 §7's steps, on AWS:
    can't use the landed-items or FHIR KEK, and can't sign with another stage's key (D17 gate 4).
 5. **The egress guard** with the stages running: the firewall's alert log shows no drop for the stages' own traffic
    (only the tests' of §1.4).
+6. **The patient lookup at size** (DESIGN.md (ha); KNOWN-GAPS.md §5), its own phase after the steps above. On the
+   sandbox it was measured over 10,767 records only (SANDBOX.md, Checked).
+   - Make 30,000 documents with no PHI: `python3 -I deploy/aws/k8s/pipeline/load-inputs.py out/run/load <run>
+     1000 0 <transformer>/transform-stage/target/test-documents <samples>` (mapping's 30 test documents, 1,000
+     copies each, each made unique; read its usage line for `<samples>`). Copy them into the intake bucket in
+     slices (`aws s3 cp --recursive`), detached (§0.5), and check each slice's count with `aws s3 ls` after: the
+     CLI has said it wrote objects it hadn't (PERFORMANCE.md §10, runs 55 to 59). Wait for every item to end at every stage.
+   - Time, with the transform stage's pod as the operator would run it (no heap option): a lookup of one test
+     patient, over the whole span and over one day (each test patient's records number about a thousand); a
+     listing of one day (the scan); `patients-index` over the whole span (it reads every record again: its rate
+     gives a year's backfill time); then the lookup again once the stage's table maintenance has compacted the index (it runs on its own interval;
+     its log says when).
+   - Watch the transform pod's memory while each command runs (`kubectl top pod`, and the stage's
+     `jvm_memory_*` metrics): an operator command is a second JVM in the pod, which didn't fit in the sandbox's
+     1,088 MiB. Note any pod restart.
+   - Record in PERFORMANCE.md (a new section: the conditions, the counts and times, extrapolated to 15M records a
+     year) and the KNOWN-GAPS.md §5 lookup row; if the lookup or the backfill won't meet the 15-day deadline at a
+     year's records, say what would.
 
 **At the end of the test account's session** (part 2): `terraform destroy` is refused by `prevent_destroy` and the
 deletion protections, as meant. Tearing it down is: the deletion protections off (RDS, EKS, the firewall, Cognito),
