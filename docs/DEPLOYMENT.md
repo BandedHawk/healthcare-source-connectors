@@ -176,6 +176,25 @@ of a day or two; spread a larger buyer over several pipelines next.
 
 ## Formats: what has been tested
 
+**What the first release supports.** Two formats are supported: tested end to end, at load and through a mapping
+set, for use with PHI once the buyer's own acceptance testing passes. The rest ship as **previews**: the pipeline
+reads, splits and stores them, with unit and integration tests of that, but none has been run end to end or at
+load, and only some can be read by a mapping set at all. A preview may change in a later release; a buyer who
+wants one runs it first in their own environment with synthetic data, and a gap found that way is fixed in a
+later release, not worked around in the field. Turning a preview into a supported format takes what PERFORMANCE.md
+§11.1 lists for it, and, for most, a mapping set.
+
+| Format | In the first release | Why |
+|---|---|---|
+| C-CDA (`ccda`, `ccda/2`) | **Supported**, with the US Core 6.1 set | end to end and at load on AWS (PERFORMANCE.md, PERFORMANCE-MILESTONES.md); the set checked against US Core 6.1 |
+| CSV (`csv`, `csv-row/1`) | **Supported**, with a set the buyer or a delivery team makes with the WSTL set kit | end to end at load on AWS (below); the kit's CSV template and checks ([WSTL-SET-KIT.md](WSTL-SET-KIT.md) §12, step 3). No set ships for it: each CSV feed has its own columns |
+| X12 (`x12`, `x12/1`), EDIFACT (`edifact`, `edifact/1`), Parquet and Iceberg tables (`parquet`, `parquet-row/1`) | Preview | stored as record JSON a set could read, but not run end to end or at load, no set ships, and the kit has no template for them ([PAYER-X12-FUTURE-WORK.md](PAYER-X12-FUTURE-WORK.md) for X12) |
+| Other delimited files (`delimited`), XML other than C-CDA (`xml`), FHIR and bulk NDJSON (`fhir`) | Preview, split and stored only | stored as split, with no record JSON a set can read (WSTL-SET-KIT.md §8), so nothing maps them yet |
+| HL7 v2 | Not in the release | no splitter, converter, intake or set ([HL7V2-FUTURE-WORK.md](HL7V2-FUTURE-WORK.md)) |
+| A plugin splitter (`format: <plugin>`) | The customer's | the product loads it; testing it is the customer's |
+
+What has been tested, format by format:
+
 **Only C-CDA has been tested end to end and under load with a mapping set.** It has one (US Core 6.1, in the
 mapping repository), and nearly every measurement in PERFORMANCE.md is of it. CSV has been run end to end at load
 on the AWS PoC, with no mapping set (PERFORMANCE.md §13.2, runs G and H). The product also splits and stores the

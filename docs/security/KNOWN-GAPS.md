@@ -127,7 +127,7 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 |---|---|---|
 | No identity provider has been connected to the control API; only the harness's test issuer | the sandbox or a test pipeline, with trial tenants of Entra ID, Okta and Keycloak (IDENTITY-PROVIDER.md §4 to §6), with the `acr` and `amr` each puts in an access token after an MFA sign-in | IDENTITY-PROVIDER.md §8 |
 | Only Prometheus's OTLP receiver and Grafana LGTM have received the telemetry; an export to a collector with a private CA (`trusted-cas`, DESIGN.md (gi)) is untried | the sandbox, with each back end's trial (OBSERVABILITY.md §5) and an `https://` collector | OBSERVABILITY.md §9 |
-| Formats beyond C-CDA and CSV at the pipeline level: X12, EDIFACT, delimited, XML, FHIR, Parquet; X12 at a payer's size, with history since 2016 | locally or the sandbox; size on AWS | D10 §4; DEPLOYMENT.md, "Formats" |
+| Formats beyond C-CDA and CSV at the pipeline level: X12, EDIFACT, delimited, XML, FHIR, Parquet, which the first release ships as previews (DEPLOYMENT.md, "Formats"); X12 at a payer's size, with history since 2016 | locally or the sandbox; size on AWS | D10 §4; DEPLOYMENT.md, "Formats" |
 | The release before run against tables a newer release made | locally | UPGRADES.md §7 |
 | No terminology server has been run against the pipeline's gold; only the HL7 validator against tx.fhir.org, on the set's public samples | locally, with a terminology server loaded as the US Core set's README says, and synthetic documents | mapping us-core-6.1 dist README, "Setting up your terminology server" |
 | A whole-pipeline upgrade timed at size | the AWS session (HIPAA.md §11.4), with its cost approved | UPGRADES.md §7 |

@@ -11,6 +11,10 @@ the stage's fail store (`stage_failure` in its registry schema, audited `failure
 item then ends in `item.progress` instead of `item.split`, until every failure is corrected or declined
 (STAGES.md §15).
 
+In the first release only C-CDA and CSV are supported, tested end to end and at load; the other formats are
+previews, which a buyer tests with synthetic data before relying on them (DEPLOYMENT.md, "Formats: what has been
+tested").
+
 This distribution contains no Java runtime. Run it on a host with Java 25, or build a container image from it
 on a Java 25 base image of your choice.
 

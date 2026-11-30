@@ -12,6 +12,10 @@ it announces `item.progress` instead, again whenever the counts change, and the 
 `incomplete`, listing the problems of both stages. The producer gets one result per item, the first: nothing an
 operator does afterwards (a correction, retry, decline or reopen) sends it another (STAGES.md §15.8.7).
 
+In the first release only C-CDA and CSV are supported, tested end to end and at load; the other formats are
+previews, which a buyer tests with synthetic data before relying on them (DEPLOYMENT.md, "Formats: what has been
+tested").
+
 This distribution contains no Java runtime. Run it on a host with Java 25, or build a container image from it
 on a Java 25 base image of your choice.
 
