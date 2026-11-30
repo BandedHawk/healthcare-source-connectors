@@ -15,6 +15,8 @@
 #     openssl alone;
 #   - each customer image and service image: cosign signatures in the registry, next to each image, plus a signed
 #     CycloneDX SBOM of each image as an attestation.
+#   - the WSTL set kit: its tarball (wstl-set-kit-<v>.tar.gz) and its image (wstl-set-kit), built from the transform
+#     stage's image by the digest just pushed.
 # Writes to target/release/: the tarballs and their signatures, the public key (cosign.pub), the SBOMs (each jar,
 # customer image and service image), their vulnerability reports (*.vulns.json, not published) and
 # image-digests.txt.
@@ -73,6 +75,9 @@ for app in "${APPS[@]}"; do
   tarball="${APP_DIR[$app]}/target/$app-${APP_VERSION[$app]}-dist.tar.gz"
   [[ -f "$tarball" ]] || { echo "No tarball at $tarball; build with -Pdist" >&2; exit 1; }
 done
+# The WSTL set kit (WSTL-SET-KIT.md §11 question 2), which the transform stage's -Pdist build makes beside its own.
+KIT_TARBALL="$TRANSFORM/target/wstl-set-kit-$TRANSFORM_VERSION.tar.gz"
+[[ -f "$KIT_TARBALL" ]] || { echo "No WSTL set kit at $KIT_TARBALL; build the transformer with -Pdist" >&2; exit 1; }
 
 source "$ROOT/scripts/minikube-env.sh"
 if [[ "${SDH_SKIP_BUILD:-0}" != "1" ]]; then
@@ -153,14 +158,22 @@ for app in "${APPS[@]}"; do
   put "$tarball" "$(basename "$tarball")"
   echo "   $(basename "$tarball")"
 done
+TAR_NAMES+=("$(basename "$KIT_TARBALL")")
+cp "$KIT_TARBALL" "$OUT/"
+put "$KIT_TARBALL" "$(basename "$KIT_TARBALL")"
+echo "   $(basename "$KIT_TARBALL")"
 
 : > "$OUT/image-digests.txt"
 for image in landing-connector:$VERSION landing-connector-service:$VERSION split-stage:$VERSION \
   split-stage-service:$VERSION convert-stage:$VERSION convert-stage-service:$VERSION \
-  transform-stage:$TRANSFORM_VERSION transform-stage-service:$TRANSFORM_VERSION; do
+  transform-stage:$TRANSFORM_VERSION transform-stage-service:$TRANSFORM_VERSION wstl-set-kit:$TRANSFORM_VERSION; do
   name="${image%%:*}"; version="${image#*:}"
   local_tag="sdh/$name:$version"
   remote_tag="$REGISTRY/$name:$version"
+  if [[ "$name" == wstl-set-kit ]]; then
+    # Built from the stage's image as pushed, by digest, so the kit runs exactly the stage's signed code.
+    SDH_IT_STOP=0 SDH_SKIP_MAVEN=1 SDH_STAGE_IMAGE="$STAGE_REF" "$ROOT/scripts/build-image.sh" "$TRANSFORM" kit
+  fi
   echo ">> Image $local_tag"
   docker tag "$local_tag" "$remote_tag"
   docker push -q "$remote_tag" >/dev/null
@@ -168,6 +181,7 @@ for image in landing-connector:$VERSION landing-connector-service:$VERSION split
   [[ -n "$ref" ]] || { echo "No digest for $remote_tag" >&2; exit 1; }
   echo "$ref" >> "$OUT/image-digests.txt"
   echo "   pushed: $ref"
+  [[ "$name" != transform-stage ]] || STAGE_REF="$ref"
   # The image's own SBOM: OS packages and the Java components in app.jar.
   syft "registry:$ref" -q -o "cyclonedx-json=/work/$name.cdx.json"
   get "$name.cdx.json" "$OUT/$name-$version-image.cdx.json"

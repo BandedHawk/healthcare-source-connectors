@@ -14,6 +14,7 @@
 #   SDH_IT_STOP=1 scripts/build-image.sh           # stop the VM afterwards
 #   SDH_PLATFORM=linux/arm64 scripts/build-image.sh customer   # for another architecture (customer images)
 #   scripts/build-image.sh ../healthcare-data-transformer/transform-stage customer   # a module of another project
+#   scripts/build-image.sh ../healthcare-data-transformer/transform-stage kit        # the WSTL set kit's image
 #
 # The application is file-connector (also: split, splitter; the default; its images are named split-stage, as
 # decided in STAGES.md §11), landing-connector (also: landing) or convert-stage (also: convert), or the folder of a
@@ -23,6 +24,9 @@
 # service:  <module>/Dockerfile, from the packaged jar (full Ubuntu/Temurin image with a shell).
 # customer: the distribution kit's container/Dockerfile on a shell-less Java 25 base (distroless by default), then
 #           docker/customer-inventory.Dockerfile adds the OS package inventory.
+# kit:      the transform stage's WSTL set kit (WSTL-SET-KIT.md §11 question 2): its archive's container/Dockerfile,
+#           FROM the stage's customer image (SDH_STAGE_IMAGE, by default sdh/transform-stage:<version>, built
+#           first; the release gives it by digest), adding the HL7 validator and its FHIR packages: sdh/wstl-set-kit.
 # Both bases are pinned by digest in docker/base-images.env (design §14.5).
 # Extra arguments go to `docker build` (for the customer image, to the first build).
 set -euo pipefail
@@ -56,7 +60,7 @@ MODULE="$(realpath --relative-to="$PROJECT" "$APP_DIR")"
 NAME="$APP"
 [[ "$APP" == "file-connector" ]] && NAME="split-stage"
 VARIANT="service"
-if [[ "${1:-}" == "service" || "${1:-}" == "customer" ]]; then
+if [[ "${1:-}" == "service" || "${1:-}" == "customer" || "${1:-}" == "kit" ]]; then
   VARIANT="$1"
   shift
 fi
@@ -72,7 +76,21 @@ VERSION="$(cd "$PROJECT" && ./mvnw -q -f "$MODULE/pom.xml" help:evaluate -Dexpre
 source "$ROOT/scripts/minikube-env.sh"
 
 status=0
-if [[ "$VARIANT" == "service" ]]; then
+if [[ "$VARIANT" == "kit" ]]; then
+  IMAGE="${SDH_IMAGE:-sdh/wstl-set-kit:$VERSION}"
+  KIT="$APP_DIR/target/wstl-set-kit-$VERSION/wstl-set-kit-$VERSION"
+  if [[ ! -f "$KIT/container/Dockerfile" ]]; then
+    echo "No WSTL set kit at $KIT; package $APP with -Pdist first" >&2
+    exit 1
+  fi
+  STAGE_IMAGE="${SDH_STAGE_IMAGE:-sdh/$NAME:$VERSION}"
+  if ! docker image inspect "$STAGE_IMAGE" >/dev/null 2>&1; then
+    echo "No stage image $STAGE_IMAGE: build the customer image first" >&2
+    exit 1
+  fi
+  docker build -f "$KIT/container/Dockerfile" --build-arg STAGE_IMAGE="$STAGE_IMAGE" -t "$IMAGE" "$@" "$KIT" \
+    || status=$?
+elif [[ "$VARIANT" == "service" ]]; then
   IMAGE="${SDH_IMAGE:-sdh/$NAME-service:$VERSION}"
   jars=("$APP_DIR/target/$APP"-*.jar)
   if [[ ${#jars[@]} -ne 1 || ! -f "${jars[0]}" ]]; then

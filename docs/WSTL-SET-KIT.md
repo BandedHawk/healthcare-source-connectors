@@ -91,15 +91,18 @@ built-ins unlimited, so the test proves the WSTL it refuses works without the sa
 
 ### 4.1 How it is run
 
-From the transform stage's signed image, with no network and the workspace the only thing mounted:
+From the kit's signed image (§11, question 2, built 2026-11-29), with no network, as yourself, and the workspace
+the only thing mounted:
 
 ```sh
-docker run --rm --network none -v "$PWD:/work" -w /work <transform-stage image@digest> wstl-set check
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work <wstl-set-kit image@digest> check
 ```
 
-or from the distribution (`bin/wstl-set`, Java 25 on the PATH). The image needs no Java on the laptop and is
-already verified with the release (the transform stage's README, "Verify what you received"); the guide gives a
-launcher script for each, so that a delivery team types `wstl-set check`.
+or from the kit archive (`bin/wstl-set`, Java 25 on the PATH). The image needs no Java on the laptop and is
+verified with the release (the transform stage's README, "Verify what you received"); the guide gives a launcher
+script for each, so that a delivery team types `wstl-set check`. `--user` matters: the image's own user (10001)
+can't write a workspace the person owns. Mount the workspace's folder itself (`-v "$PWD:/work"`): an empty named
+volume takes the image's `/work`, owned by 10001.
 
 ### 4.2 The workspace
 
@@ -254,7 +257,28 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
    release, so `check` loads sets with the stage's own code; it adds the validator and sets `WSTL_SET_VALIDATOR`,
    and is signed, scanned and verified with the release like the stage. Its costs: one more image a release, and
    the validator's own vulnerabilities to patch in it. For machines without a container runtime, a kit archive
-   holds `bin/wstl-set` and the validator beside the stage's distribution. Neither is built yet (§12, step 4).
+   holds `bin/wstl-set` and the validator beside the stage's distribution. **Built 2026-11-29** (DESIGN.md (gs)):
+   - **Offline, always the same.** The validator, run with no network, still needs the FHIR base specification
+     and terminology, and asks the package servers for the latest terminology and extensions, so on a networked
+     machine its result could change as HL7 publishes. The kit pins the seven packages it needs (R4 core 4.0.1,
+     `hl7.terminology` 7.5.0, R4 6.2.0 and R5 7.5.0, `hl7.fhir.uv.extensions` 5.4.1 and R4 5.2.0,
+     `hl7.fhir.xver-extensions` 0.1.0; all CC0-1.0), each from packages.fhir.org by version and checked by SHA-256
+     as the validator is, and runs the validator with `-no-http-access` and a package cache of its own
+     (`PackageCache`, in `out/fhir`, about 300 MB a workspace, made again only when its packages change). The same
+     result came with the network up or cut off.
+   - **A profile's packages bring their dependencies.** US Core 6.1 alone needs nine others (VSAC and PHIN VADS
+     among them). Every `.tgz` in the workspace's `packages/` goes into the cache, and `kit.json` names only the
+     profiles' ones; `check` lists, before the validator runs, every dependency no package gives
+     (`validation.package_missing`), and refuses an archive with a link or a path that leaves its folder.
+   - **What ships.** `wstl-set-kit-<version>.tar.gz` (`-Pdist`; about 420 MB: the stage's JAR, the validator, the
+     packages, the kit image's Dockerfile, notices in `legal/THIRD-PARTY-KIT.txt`), and the image
+     `wstl-set-kit` (`build-image.sh <stage> kit`), the stage's image plus 236 MB, with `wstl-set` as its
+     command. `sign-release.sh` builds the image from the stage's image by the digest it just pushed, then pushes,
+     scans, signs and attests it and signs the tarball, as the others (untried: no release run since).
+   - **Tried:** the image in the sdh-it VM with `--network none`, a read-only root, `--user 4321:4321` and a
+     bind-mounted workspace: `new`, then `check`, passed all eight steps in 8 s, every file the user's; the archive
+     the same, offline with an empty home. A full US Core 6.1 validation is untried: three of its dependencies
+     weren't at hand.
 3. **Sets over 1 MiB**, which a ConfigMap can't hold: published as an OCI artifact by digest and pulled by an init
    container, later; a row in KNOWN-GAPS until then.
 4. **Laptops without a container runtime** (some delivery teams' Windows machines): the distribution needs Java 25;
@@ -268,8 +292,8 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 3. The CSV path end to end: the helpers and the CSV template, `new`, `add-case`, `check` (with coverage and
    validation against a supplied package), `accept`, `sign`, `bundle`, `verify`, and `render.sh` taking a bundle.
    **Built 2026-11-29** (DESIGN.md (gp)); §14 says how it differs from the design above.
-4. The kit image and archive (§11, question 2), the guide, and the changes to the transform README's "Your own
-   sets", UPGRADES.md §3.4 and INSTALL-AWS.md.
+4. The kit image and archive (§11, question 2; **built 2026-11-29**), the guide, and the changes to the transform
+   README's "Your own sets", UPGRADES.md §3.4 and INSTALL-AWS.md.
 5. Vendor-signed standards sets in the release.
 6. The other input shapes (§8), each with its template.
 7. Editor support.
@@ -328,11 +352,11 @@ Where it differs from §4 to §7:
    value sets: validation of the outputs finds a code its value set doesn't hold.
 4. **The workspace** also has `sources/`, the synthetic files cases are made from, and each case a `case.json`
    (its source, its record and the source's header), so coverage names a column `column N (header)`.
-5. **Validation runs the HL7 validator's JAR** (`--validator <jar>`, or `WSTL_SET_VALIDATOR`), offline
-   (`-tx n/a`, packages from `kit.json`), its whole output in `out/validation.log` and its findings in the report by
-   expression and message id, not its text, which can quote values. `check --no-validation` runs the rest; its
-   report says `NOT VALIDATED`, and `sign` and `bundle` refuse it. Until the kit image (§11, question 2, decided
-   2026-11-29) is built, the delivery team supplies the JAR.
+5. **Validation runs the HL7 validator's JAR** (`--validator <jar>`, or `WSTL_SET_VALIDATOR`; the kit's image and
+   archive set it), offline (`-tx n/a`, `-no-http-access`, the kit's packages and the workspace's, §11 question
+   2), its whole output in `out/validation.log` and its findings in the report by expression and message id, not
+   its text, which can quote values. `check --no-validation` runs the rest; its report says `NOT VALIDATED`, and
+   `sign` and `bundle` refuse it.
 6. **The report isn't signed.** The signature is over the digest line, as the stage checks it; `verify` checks that
    the bundle's report passed for that digest, but text added to the report isn't caught. The digest and signature
    are what is trusted; the report is the reviewer's record.
@@ -343,7 +367,7 @@ Where it differs from §4 to §7:
    by code, quoting no value (DESIGN.md (gq)).
 9. **The report names the kit's build:** `Kit: transform-stage <version>, built <time>`, from the stage's
    `META-INF/build-info.properties`, since the JAR's manifest can't give it (DESIGN.md (gq)).
-10. **Not yet:** `guide` (step 4); the container's run in the guide (§4.1), which likely needs
-    `--user "$(id -u)"`, as the image runs as user 10001 and writes `out/` in the mounted workspace (untried); and
-    the template passing `check` in the stage's build with the real validator (it does by hand, in about 10 s: ten
-    outputs, 40 warnings, no errors), which waits on the kit image.
+10. **Not yet:** `guide` (step 4); the template passing `check` with the real validator in the stage's build (it
+    does by hand and in the kit image, in about 8 s: ten outputs, 40 warnings, no errors; the build's tests use a
+    stand-in, as the validator and packages come only with `-Pdist`); a release run with the kit; and a full US
+    Core validation with all its dependencies.
