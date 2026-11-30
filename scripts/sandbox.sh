@@ -22,6 +22,10 @@
 #   scripts/sandbox.sh harness-down
 #                                  delete the harness pipeline and everything it stored, and start the demo
 #                                  pipelines again
+#   scripts/sandbox.sh gateway-up  hold the first pipeline's transform stage at none, and put its control API behind
+#                                  Envoy Gateway (namespace envoy-gateway-system), as CONTROL-API-DEPLOYMENT.md §2.2
+#                                  describes; gateway-check tries it through the gateway; gateway-down removes it
+#                                  all and lets the transform stage scale again
 #   scripts/sandbox.sh grafana     port-forward Grafana to http://localhost:3000 (until interrupted)
 #   scripts/sandbox.sh stop        stop the cluster's VMs; `up` starts them again, with everything kept
 #   scripts/sandbox.sh delete --yes
@@ -61,6 +65,11 @@ REGISTRY="localhost:5000"
 # manifest's was taken when it was pinned, and every download is checked against it.
 KEDA_VERSION="2.21.0"
 KEDA_SHA256="b43c89ffeef81722d7e2dd2c079d74789767a0f89cae1336cff784994814f6d7"
+# Envoy Gateway, the control gateway's controller (gateway-up), pinned the same way.
+EG_VERSION="1.10.0"
+EG_SHA256="f87f4d59b983aa760da52a2a0002c612028106fe69beefdf3d30cfb03905944e"
+# The pipeline whose transform stage's control API gateway-up puts behind the gateway: the first.
+GATEWAY_PIPELINE="${PIPELINES%% *}"
 # Partitions of each stage's input topic: the most pods KEDA could give a stage.
 STAGE_PARTITIONS=6
 # Memory (MiB; docs/SANDBOX.md "Memory"): each VM's size; what the kubelet keeps from pods on each node, measured
@@ -1086,6 +1095,157 @@ print(json.dumps({"keys": [{"kty": "EC", "crv": "P-256", "use": "sig", "alg": "E
                             "x": b64(point[1:33]), "y": b64(point[33:])}]}))' "$HARNESS-issuer" > "$jwks"
 }
 
+# --- The control gateway -------------------------------------------------------------------------------------
+# One pipeline's transform stage's control API behind Envoy Gateway (docs/SANDBOX.md, "The control gateway";
+# CONTROL-API-DEPLOYMENT.md §2.2), while the pipeline's transform workers are held at none, whose memory it takes.
+
+# gateway_manifest: Envoy Gateway's install.yaml (the Gateway API's CRDs, and its controller), downloaded once and
+# checked against the digest taken when it was pinned; its path.
+gateway_manifest() {
+  local cache="$SDH_SANDBOX/sdh-demo/downloads/envoy-gateway-v$EG_VERSION"
+  mkdir -p "$cache"
+  if [[ ! -s "$cache/install.yaml" ]]; then
+    say "Downloading Envoy Gateway $EG_VERSION" >&2
+    curl -sSfL --max-time 120 -o "$cache/install.yaml.part" \
+      "https://github.com/envoyproxy/gateway/releases/download/v$EG_VERSION/install.yaml"
+    mv "$cache/install.yaml.part" "$cache/install.yaml"
+  fi
+  if [[ "$(sha256sum "$cache/install.yaml" | cut -d' ' -f1)" != "$EG_SHA256" ]]; then
+    rm -f "$cache/install.yaml"
+    echo "Envoy Gateway $EG_VERSION's manifest doesn't match its pinned checksum" >&2
+    exit 1
+  fi
+  echo "$cache/install.yaml"
+}
+
+# transform_held <pipeline>: none of its transform workers left.
+transform_held() { [[ -z "$(kc -n sdh-fhir get pods -l "app=transform-$1" -o name)" ]]; }
+
+gateway_up() {
+  local p="$GATEWAY_PIPELINE" manifest work wstl_sha control="sdh-control-transform-$GATEWAY_PIPELINE"
+  start_cluster
+  start_services
+  need_images
+  kc -n sdh-fhir get "deploy/transform-$p" >/dev/null 2>&1 \
+    || { echo "Pipeline $p has no transform stage: run scripts/sandbox.sh deploy first" >&2; exit 1; }
+  say "Holding pipeline $p's transform stage at none while the gateway runs"
+  kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+  wait_for 300 transform_held "$p" || { echo "Pipeline $p's transform pods didn't stop" >&2; exit 1; }
+
+  manifest="$(gateway_manifest)"
+  say "Envoy Gateway $EG_VERSION (namespace envoy-gateway-system)"
+  kc apply --server-side --force-conflicts -f "$manifest" >/dev/null
+  # Held to its memory, as every sandbox pod is: it asks for 256 MiB and may grow to 1 GiB.
+  kc -n envoy-gateway-system set resources deploy/envoy-gateway --requests=cpu=100m,memory=384Mi \
+    --limits=memory=384Mi >/dev/null
+  kc -n envoy-gateway-system rollout status deploy/envoy-gateway --timeout=300s >/dev/null \
+    || { kc -n envoy-gateway-system get pods -o wide; exit 1; }
+
+  # The gateway's certificate, for the name callers use (here, through a port-forward), and the control pod's,
+  # for its Service's name, which the gateway verifies.
+  issue "$STATE/pki/control-gateway" "/O=SDH Sandbox/CN=localhost" "extendedKeyUsage=serverAuth
+subjectAltName=DNS:localhost,IP:127.0.0.1"
+  issue "$STATE/pki/$control" "/O=SDH Sandbox/CN=$control.sdh-fhir.svc" "extendedKeyUsage=serverAuth
+subjectAltName=DNS:$control.sdh-fhir.svc"
+  kc -n envoy-gateway-system create secret tls sdh-control-gateway-tls --cert="$STATE/pki/control-gateway.crt" \
+    --key="$STATE/pki/control-gateway.key" --dry-run=client -o yaml | kc apply -f - >/dev/null
+  kc apply -f "$DEPLOY/gateway/gateway.yaml" >/dev/null
+
+  work="$(mktemp -d)"
+  # The control harness's test issuer, whose tokens the control API takes (gateway-check signs them).
+  harness_issuer
+  K8S_NS=sdh-fhir envsubst '$K8S_NS' < "$DEPLOY/harness/issuer.yaml" | kc apply -f - >/dev/null
+  kc -n sdh-fhir create configmap jwks --from-file=jwks.json="$STATE/keys/$HARNESS-issuer-jwks.json" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+  K8S_NS=sdh-fhir envsubst '$K8S_NS' < "$DEPLOY/harness/control-application.yml" > "$work/application.yml"
+  # Behind the gateway, its Location and resultAt carry the route's prefix.
+  printf '    public-base-path: /pipelines/%s/stages/transform\n' "$p" >> "$work/application.yml"
+  kc -n sdh-fhir create configmap "$control" --from-file=application.yml="$work/application.yml" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+  kc -n sdh-fhir create secret tls "$control-tls" --cert="$STATE/pki/$control.crt" \
+    --key="$STATE/pki/$control.key" --dry-run=client -o yaml | kc apply -f - >/dev/null
+  kc -n sdh-fhir create configmap sdh-control-ca --from-file=ca.crt="$STATE/pki/ca.crt" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+
+  # The README's Deployment, Service and network policy, as the workers' are made from it, for the pipeline: one
+  # replica, requests for the namespace's quota, and the gateway's namespace let in.
+  wstl_sha="$(wstl_digest "$STATE/wstl-us-core.tar.gz")"
+  # The control API mounts the workers' set, by the name the set's digest gives it (deploy makes it).
+  kc -n sdh-fhir get configmap "transform-$p-wstl-${wstl_sha:0:12}" >/dev/null 2>&1 \
+    || { echo "Pipeline $p's transform stage doesn't have the WSTL set last built: run scripts/sandbox.sh deploy" \
+           >&2; exit 1; }
+  readme_control_yaml "$TRANSFORMER/transform-stage/src/dist/README.md" \
+    | sed -e 's/replicas: 2 /replicas: 1 /' -e 's/<ingress-namespace>/envoy-gateway-system/' \
+          -e "s#<registry>/transform-stage:<version>#$transform_stage#" \
+          -e "s/transform-stage-\(env\|keys\|config\|wstl\)/transform-$p-\1/g" \
+          -e "s/<set id>/${wstl_sha:0:12}/g" -e "s/<set digest>/$wstl_sha/g" \
+          -e "s/sdh-control-transform/$control/g" \
+          -e 's/resources: { limits: { memory: 1Gi } }/resources: { requests: { cpu: 100m, memory: 1Gi }, limits: { memory: 1Gi } }/' \
+    > "$work/control.yaml"
+  grep -q 'requests: { cpu: 100m, memory: 1Gi }' "$work/control.yaml" \
+    || { echo "The transform stage README's control Deployment isn't as gateway-up expects" >&2; exit 1; }
+  kc -n sdh-fhir apply -f "$work/control.yaml" >/dev/null
+  PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" | kc apply -f - >/dev/null
+  rm -rf "$work"
+  kc -n sdh-fhir rollout status deploy/jwks --timeout=120s >/dev/null || { kc -n sdh-fhir get pods -o wide; exit 1; }
+  if ! kc -n sdh-fhir rollout status "deploy/$control" --timeout=300s >/dev/null; then
+    kc -n sdh-fhir get pods -o wide; kc -n sdh-fhir logs "deploy/$control" --tail=60; exit 1
+  fi
+  wait_for 300 gateway_ready || { kc -n envoy-gateway-system get pods -o wide; exit 1; }
+  say "The transform stage's control API is at https://localhost:<port>/pipelines/$p/stages/transform/ through" \
+    "the gateway: scripts/sandbox.sh gateway-check tries it"
+}
+
+# gateway_ready: the gateway's Envoy pod is ready, and the route is accepted.
+gateway_ready() {
+  kc -n envoy-gateway-system wait pod -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    --for=condition=Ready --timeout=5s && \
+  [[ "$(kc -n sdh-fhir get httproute "sdh-control-transform-$GATEWAY_PIPELINE" \
+       -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]]
+}
+
+# gateway_check: tries the control API through the gateway (scripts/control-gateway-check.py), from a
+# port-forward to the gateway's Service.
+gateway_check() {
+  local svc port=18443 forward status=0
+  svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].metadata.name}')"
+  [[ -n "$svc" ]] || { echo "No gateway: run scripts/sandbox.sh gateway-up" >&2; exit 1; }
+  kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
+  forward=$!
+  sleep 3
+  python3 -I "$ROOT/scripts/control-gateway-check.py" --url "https://localhost:$port" \
+    --pipeline "$GATEWAY_PIPELINE" --ca "$STATE/pki/ca.crt" --key "$STATE/keys/$HARNESS-issuer.pem" \
+    --kid "$HARNESS-issuer" || status=$?
+  kill "$forward" 2>/dev/null || true
+  # The gateway logs no token (§2.2): its access log has the paths and statuses only.
+  if kc -n envoy-gateway-system logs -l gateway.envoyproxy.io/owning-gateway-name=sdh-control -c envoy \
+       --tail=-1 2>/dev/null | grep -qE 'Bearer|eyJ[A-Za-z0-9_-]{10,}\.'; then
+    echo "  FAIL the gateway's log holds a token"; status=1
+  else
+    echo "  ok   the gateway's log holds no token"
+  fi
+  return "$status"
+}
+
+# gateway_down: removes the gateway, Envoy Gateway and the control API it served, and lets the transform stage
+# scale again.
+gateway_down() {
+  local p="$GATEWAY_PIPELINE" control="sdh-control-transform-$GATEWAY_PIPELINE" manifest
+  start_cluster
+  PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" \
+    | kc delete --ignore-not-found -f - >/dev/null
+  kc -n sdh-fhir delete --ignore-not-found deploy/"$control" svc/"$control" networkpolicy/"$control" \
+    configmap/"$control" secret/"$control-tls" configmap/sdh-control-ca >/dev/null
+  K8S_NS=sdh-fhir envsubst '$K8S_NS' < "$DEPLOY/harness/issuer.yaml" | kc delete --ignore-not-found -f - >/dev/null
+  kc -n sdh-fhir delete --ignore-not-found configmap/jwks >/dev/null
+  kc delete --ignore-not-found -f "$DEPLOY/gateway/gateway.yaml" >/dev/null 2>&1 || true
+  manifest="$(gateway_manifest)"
+  kc delete --ignore-not-found -f "$manifest" >/dev/null 2>&1 || true
+  kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
+  say "Gateway removed; pipeline $p's transform stage scales again"
+}
+
 # demo_scaled <pipeline>: the demo pipeline's ScaledObjects, as "<namespace> <name>", those that exist.
 demo_scaled() {
   local n so
@@ -1436,6 +1596,9 @@ case "${1:-}" in
   status) status ;;
   harness-up) harness_up ;;
   harness-down) harness_down ;;
+  gateway-up) gateway_up ;;
+  gateway-check) gateway_check ;;
+  gateway-down) gateway_down ;;
   grafana)
     say "Grafana at http://localhost:3000, user admin, password in $STATE/secrets/grafana (Ctrl-C to stop)"
     infra port-forward svc/lgtm 3000:3000
@@ -1446,5 +1609,5 @@ case "${1:-}" in
       exit 2; }
     minikube delete -p "$PROFILE"
     ;;
-  *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

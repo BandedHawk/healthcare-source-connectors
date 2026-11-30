@@ -163,6 +163,19 @@ However the pods are placed, a node has room: the busier holds a broker, the spl
 collector, the producer and one control pod (4,416 of 4,753), the other a broker, the convert pod, two control
 pods and the key set (3,344).
 
+**The control gateway** (`gateway-up`, since 2026-11-30, below) takes the room of the demo pipeline's transform
+stage, whose workers it holds at none (KEDA's `paused-replicas: "0"`) until `gateway-down`:
+
+| In place of the two transform pods (2 × 1,088) | MiB |
+|---|---|
+| The transform stage's control API, one pod (its README says two) | 1,024 |
+| Envoy Gateway's controller (it asks for 256 and may grow to 1,024: held to 384) | 384 |
+| The gateway's Envoy pod: Envoy, and its shutdown manager (which asks for 32 and sets no limit) | 256 + 32 |
+| The test issuer's key set | 16 |
+| Total, of 2,176 | 1,712 |
+
+The control pod takes one transform pod's place on one worker; the gateway's two pods the other's.
+
 ## Using it
 
 ```sh
@@ -175,6 +188,9 @@ scripts/sandbox.sh scale-demo [count]   # push count copies of the samples (300)
 scripts/sandbox.sh status    # nodes, pods, topic counts, scaling
 scripts/sandbox.sh harness-up     # stop the demo pipeline, deploy the control harness's pipeline (scripts/harness.sh does this)
 scripts/sandbox.sh harness-down   # remove the harness pipeline and all it stored, start the demo pipeline again
+scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its control API behind Envoy Gateway
+scripts/sandbox.sh gateway-check  # try the control API through the gateway
+scripts/sandbox.sh gateway-down   # remove the gateway and the control API, let the transform stage scale again
 scripts/sandbox.sh grafana   # http://localhost:3000, user admin, password in state/secrets/grafana
 scripts/sandbox.sh stop      # stop the VMs; `up` starts them again with everything kept
 scripts/sandbox.sh delete --yes   # delete the cluster and its volumes (state/ is kept)
@@ -256,6 +272,22 @@ landing node keeps its tables in a schema of its own (`landing_harness`). Its sc
 afresh each time: `harness-up` makes its database and buckets, and `harness-down` drops the database, deletes the
 buckets with every version in them, its topics and groups, and the namespace. Its Vault keys stay, as no Vault
 key can be deleted.
+
+**The control gateway** (`gateway-up`, `deploy/sandbox/gateway/`; CONTROL-API-DEPLOYMENT.md §2.2): the first
+pipeline's transform stage's control API, from the Deployment, Service and network policy in the stage's README
+("Control API"), renamed for the pipeline (`sdh-control-transform-<pipeline>`, in `sdh-fhir`), with one replica,
+behind Envoy Gateway (namespace `envoy-gateway-system`, its release's `install.yaml` pinned by checksum, the
+Gateway API's CRDs with it). The gateway ends the caller's TLS with a certificate from the sandbox CA, routes
+`/pipelines/<pipeline>/stages/transform/` to the control Service with the prefix stripped and a 30-minute request
+timeout (an HTTPRoute), and reaches the pod over TLS, verified against the sandbox CA by the Service's name (a
+BackendTLSPolicy). The control API takes tokens from the control harness's test issuer, whose key set a `jwks` pod
+in `sdh-fhir` serves to it alone, and sets `sdh.control.public-base-path` to the route's prefix. `gateway-check`
+(`scripts/control-gateway-check.py`) reaches the gateway through a port-forward and checks: the read operations,
+the support bundle, the pod's 401 and 403 coming back as they were, a path outside the prefix not routed, a drain
+whose `Location` is under the prefix and is followed as it is until the operation is done, a resume, and no token
+in the gateway's log. Run `deploy` before `gateway-up`, not while the gateway is up: `deploy` waits for a
+transform pod to start, and `gateway-up` holds them at none. The gateway holds no state; `gateway-down` removes it
+whole, Envoy Gateway and its CRDs included.
 
 **Network policies:** each pipeline's namespace denies everything but DNS, the shared services' ports and, for the
 landing node, pushes from `sdh-producers`. The shared services accept only namespaces labelled

@@ -1,0 +1,50 @@
+# A pipeline's transform stage's control API behind the gateway (scripts/sandbox.sh gateway-up). The Deployment,
+# Service and network policy themselves come from the transform stage's README ("Control API"), renamed for the
+# pipeline, with one replica and requests for the namespace's quota (scripts/sandbox.sh); this adds the test
+# issuer's key set reachable from it, and the route and backend TLS of CONTROL-API-DEPLOYMENT.md §2.2.
+# ${PIPELINE} is filled in by scripts/sandbox.sh.
+# The test issuer's key set (deploy/sandbox/harness/issuer.yaml) for this control API too.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: jwks-from-control-transform-${PIPELINE}, namespace: sdh-fhir }
+spec:
+  podSelector: { matchLabels: { app: jwks } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: sdh-control-transform-${PIPELINE} } } }]
+      ports: [{ port: 8080 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: control-transform-${PIPELINE}-to-jwks, namespace: sdh-fhir }
+spec:
+  podSelector: { matchLabels: { app: sdh-control-transform-${PIPELINE} } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app: jwks } } }]
+      ports: [{ port: 8080 }]
+---
+# /pipelines/<pipeline>/stages/transform/... reaches the pods as /..., and the request may last 30 minutes: a
+# sealed result is a stream (§2.2). Envoy streams responses as they come; nothing here buffers them.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: sdh-control-transform-${PIPELINE}, namespace: sdh-fhir }
+spec:
+  parentRefs: [{ name: sdh-control, namespace: envoy-gateway-system }]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /pipelines/${PIPELINE}/stages/transform } }]
+      filters:
+        - type: URLRewrite
+          urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: / } }
+      backendRefs: [{ name: sdh-control-transform-${PIPELINE}, port: 8443 }]
+      timeouts: { request: 30m }
+---
+# TLS to the pod, verified against the sandbox CA by the Service's name.
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata: { name: sdh-control-transform-${PIPELINE}, namespace: sdh-fhir }
+spec:
+  targetRefs: [{ group: "", kind: Service, name: sdh-control-transform-${PIPELINE} }]
+  validation:
+    caCertificateRefs: [{ group: "", kind: ConfigMap, name: sdh-control-ca }]
+    hostname: sdh-control-transform-${PIPELINE}.sdh-fhir.svc

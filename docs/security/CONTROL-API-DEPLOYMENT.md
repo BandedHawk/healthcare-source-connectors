@@ -442,21 +442,26 @@ issuer (CONTROL-API-DESIGN.md §14). They don't check the customer's ingress or 
 
 ## 9. Findings
 
-- **The transform stage's control API has never been deployed.** The stage has control mode
-  (`TransformStageApplication`), but the harness runs the other three stages only (CONTROL-API-DESIGN.md §15.11,
-  §15.12). Its kit had no "Control API" section; one was added with this document, from the convert stage's, with
-  the WSTL set mounted, since its `version` operations load it, and 1 GiB for that. Until it is tried, check it on
-  a test pipeline first.
+- **The transform stage's control API was first deployed on 2026-11-30,** on the sandbox, from its kit's README
+  ("Control API") with one replica, behind a gateway (below): its read operations, support bundle, refusals, a
+  drain and a resume all answered as the contract says (docs/SANDBOX.md, "The control gateway"). It used 407 MiB
+  of its 1 GiB, with the US Core set loaded. Its other operations ran only in the stage's own tests.
 - **`Location` and `resultAt` carry the ingress's prefix** once `sdh.control.public-base-path` is set (§2.2,
-  DESIGN.md (ge)); `X-Forwarded-Prefix` isn't read, since any caller could send it. `resultAt` under a base path
-  isn't covered by a test: only `Location` is (`ControlActionsTest`).
+  DESIGN.md (ge)); `X-Forwarded-Prefix` isn't read, since any caller could send it. `Location` under a base path is
+  tested (`ControlActionsTest`) and was followed through a gateway; `resultAt` under one isn't covered by a test.
 - **Revocation lists are read from a file,** not fetched from a certificate's distribution point, and OCSP asks
   only the responder a certificate names: there is no setting for a responder of the deployer's choosing, no soft
   fail, and no cache of answers (§3.2). OCSP was tested against a responder in the tests only, not a CA's.
 - **A control Deployment takes tokens or certificates, not both,** so people and automation on one stage need two
   Deployments (§1). The product hasn't been run that way.
-- **No ingress has been tried.** The harness reaches the control pods by port-forward. The prefix stripping,
-  re-encryption, streaming and passthrough of §2 are untested.
+- **One gateway has been tried, with tokens (§2.2):** Envoy Gateway 1.10 on the sandbox (2026-11-30), with this
+  document's HTTPRoute and BackendTLSPolicy for the transform stage. The prefix was stripped, the token passed
+  through and never logged, the pod's own refusals (401, 403) came back as they were, a path outside the prefix
+  wasn't routed, and a drain's `Location`, under `public-base-path`, was followed through the gateway as it was.
+  The gateway verified the pod's certificate: with the policy's hostname changed, every call failed (`503`) rather
+  than reaching the pod. Changes to a route or policy took up to 30 seconds to reach Envoy. Untried: client
+  certificates through TLS passthrough (§2.3), a sealed result's stream at size, rate and body limits, and every
+  other gateway and ingress controller. The harness itself still reaches the control pods by port-forward.
 - **CONTROL-API-DESIGN.md §2's example is out of date:** it has an `mtls.principal` setting that wasn't built (the
   principal is always the canonical subject), and permission names without the brackets the kits' READMEs use.
 

@@ -1,0 +1,47 @@
+# The sandbox's internal gateway for the control APIs (scripts/sandbox.sh gateway-up; docs/SANDBOX.md, "The
+# control gateway"): Envoy Gateway, the Gateway API's HTTPRoute and BackendTLSPolicy as CONTROL-API-DEPLOYMENT.md
+# §2.2 describes them. It ends the caller's TLS with a certificate from the sandbox CA, and starts its own to each
+# control pod, verifying the pod's certificate by its Service's name. One Envoy pod, held to its memory as every
+# sandbox pod is (requests = limits, docs/SANDBOX.md "Memory").
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata: { name: sdh-control, namespace: envoy-gateway-system }
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 1
+        container:
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 256Mi }
+      # Reached by port-forward; a customer's is an internal load balancer.
+      envoyService: { type: ClusterIP }
+  # Envoy's access log names the method, path, status and timings, never a header or a body (§2.2): the control
+  # API puts no PHI in a path.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata: { name: sdh-control }
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef: { group: gateway.envoyproxy.io, kind: EnvoyProxy, name: sdh-control,
+                   namespace: envoy-gateway-system }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: sdh-control, namespace: envoy-gateway-system }
+spec:
+  gatewayClassName: sdh-control
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls: { mode: Terminate, certificateRefs: [{ name: sdh-control-gateway-tls }] }
+      # Routes only from the namespaces that hold control APIs.
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions: [{ key: kubernetes.io/metadata.name, operator: In, values: [sdh-fhir] }]

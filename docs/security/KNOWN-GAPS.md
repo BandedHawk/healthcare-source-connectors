@@ -131,7 +131,7 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | The release before run against tables a newer release made | locally | UPGRADES.md §7 |
 | No terminology server has been run against the pipeline's gold; only the HL7 validator against tx.fhir.org, on the set's public samples | locally, with a terminology server loaded as the US Core set's README says, and synthetic documents | mapping us-core-6.1 dist README, "Setting up your terminology server" |
 | A whole-pipeline upgrade timed at size | the AWS session (HIPAA.md §11.4), with its cost approved | UPGRADES.md §7 |
-| The transform stage's control API deployed, and through an ingress | the sandbox | CONTROL-API-DEPLOYMENT.md §9 |
+| The control API through an ingress with client certificates (TLS passthrough, §2.3), a sealed result streamed at size through one, and gateways other than Envoy Gateway. **Done 2026-11-30:** the transform stage's control API deployed, behind Envoy Gateway with tokens (`scripts/sandbox.sh gateway-up`, `gateway-check`) | the sandbox | CONTROL-API-DEPLOYMENT.md §9 |
 | A control Deployment of each kind on one stage, tokens and certificates | the sandbox | CONTROL-API-DEPLOYMENT.md §9 |
 | The network policies on a cloud deployment, and through an egress proxy | the AWS session | NETWORK.md §9 |
 | Signed-image admission, a CIS benchmark, an external secret store, Object Lock | the sandbox or the AWS session | HARDENING.md §6 |
