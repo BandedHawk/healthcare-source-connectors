@@ -140,7 +140,8 @@ workspace.
 5. **Determinism:** every case is mapped twice, by two engines; any difference fails it.
 6. **Coverage:** every input field that no case's mapping read, by path (a CSV column by its header or position).
    Each must be read, or named in `kit.json`'s `unmapped`, with why: a dropped column is then a decision on the
-   record, not an accident.
+   record, not an accident. How it is found, and its limits (a field only tested counts as read), is §11,
+   question 1.
 7. **Validation:** every output validated against the profile the buyer chose, from the implementation guide
    packages `kit.json` names (`.tgz` files in the workspace, so no network: AU Core, an EU profile, US Core), with
    the HL7 validator. Errors fail the check, as US Core errors do in mapping's own build; warnings are listed.
@@ -226,9 +227,25 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 
 ## 11. Open questions
 
-1. **Coverage needs the runtime to tell which input fields a mapping read.** Whether Whistle can report that
-   without a change, or needs a hook in the runtime, isn't known yet; it is the riskiest piece, so it is tried
-   first.
+1. **Coverage: answered 2026-11-29, it works with no runtime change** (DESIGN.md (go)). A trial in the transform
+   stage's tests (`ReadTracking`, `ReadTrackingTest`) wraps a record's input so that each value is noted when the
+   mapping takes its text, number or truth, compares it, or makes text of it (`strFmt` and `strJoin` do so through
+   `toString`). A copy stays tracked, so a value copied into the output is read when the output is written. The
+   runtime reads data only through its interfaces (`Container`, `Array`, `Primitive`), so the wrappers need no
+   hook. Over the 17 synthetic C-CDA documents the US Core set maps, tracking changed no output, byte for byte,
+   and cost nothing measurable (2.1 s against 2.4 s untracked). Of 30,914 values, 3,222 outside the converter's
+   positions (`#line`, `#col`) were never read, under 793 paths: mostly the structure's own codes (`classCode`,
+   `moodCode`, template extensions) and the narrative's layout (`width`, `border`), but also, for example, a
+   concern act's own code and `effectiveTime`. Those are for the standards team to confirm as meant; the kit's
+   report would list them the same way. Three limits, which the guide must say:
+   - **A field only tested counts as read.** The runtime takes a value to test it (`if $root[1] then …`), so a
+     column a set tests but never maps passes coverage.
+   - **A value used only as a key** (its hash, as `unique` uses it) isn't counted, so it shows as unread: the safe
+     side.
+   - **Converter metadata** (`#line`, `#col`) is left out of the report, and `unmapped` takes general paths, with
+     `[*]` for every index, so a column or element is decided once, not per row.
+
+   The trial is test code; `wstl-set check` takes it into the stage's code when it is built.
 2. **The HL7 validator in the image** (Apache-2.0, about 150 MB, and it fetches packages unless given them): bundle
    it in the image, or as a separate kit image the tool runs alongside. The second keeps the stage's image small.
 3. **Sets over 1 MiB**, which a ConfigMap can't hold: published as an OCI artifact by digest and pulled by an init
@@ -240,7 +257,7 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 ## 12. Order of building
 
 1. The sandbox (§3), with its tests; the US Core set still loads and maps as before. **Built 2026-11-29.**
-2. Coverage, tried in the runtime (§11, question 1).
+2. Coverage, tried in the runtime (§11, question 1). **Done 2026-11-29:** it works with no runtime change.
 3. The CSV path end to end: the helpers and the CSV template, `new`, `add-case`, `check` (with coverage and
    validation against a supplied package), `accept`, `sign`, `bundle`, `verify`, and `render.sh` taking a bundle.
 4. The guide, and the changes to the transform README's "Your own sets", UPGRADES.md §3.4 and INSTALL-AWS.md.
