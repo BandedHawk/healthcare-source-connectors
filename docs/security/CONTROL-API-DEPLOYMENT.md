@@ -453,7 +453,15 @@ issuer (CONTROL-API-DESIGN.md §14). They don't check the customer's ingress or 
   only the responder a certificate names: there is no setting for a responder of the deployer's choosing, no soft
   fail, and no cache of answers (§3.2). OCSP was tested against a responder in the tests only, not a CA's.
 - **A control Deployment takes tokens or certificates, not both,** so people and automation on one stage need two
-  Deployments (§1). The product hasn't been run that way.
+  Deployments (§1). **Run that way on 2026-11-30,** on the sandbox's harness pipeline (docs/SANDBOX.md, "Two
+  control Deployments on one stage"): the split stage's token Deployment and a second in `mtls` mode, from the same
+  README, image, Secret and keys, with a CA of the clients' own and its revocation list. Each turned away the other's
+  kind of caller; the mtls one let in only its listed, unrevoked subjects, with their roles; a drain, a resume and
+  a sealing key's registration and revocation asked through one were seen through the other; the audit named each
+  caller with its `sdh.auth`; the compliance checks raised no `control-revocation`. The principal of a certificate
+  is its canonical subject, lower-cased (`cn=harness-automation,o=sdh sandbox`), which a sealing key registered for
+  it must name. Revoking a sealing key needs `keys.admin`, even one's own. Untried: OCSP against a CA's responder,
+  a CRL replaced while the pod runs, and both kinds behind one ingress.
 - **One gateway has been tried, with tokens (§2.2):** Envoy Gateway 1.10 on the sandbox (2026-11-30), with this
   document's HTTPRoute and BackendTLSPolicy for the transform stage. The prefix was stripped, the token passed
   through and never logged, the pod's own refusals (401, 403) came back as they were, a path outside the prefix

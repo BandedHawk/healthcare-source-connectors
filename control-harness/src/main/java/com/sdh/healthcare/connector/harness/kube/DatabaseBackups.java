@@ -94,6 +94,100 @@ public final class DatabaseBackups
      */
     public void restore(String backup) throws IOException
     {
+        replace(backup);
+        for (String control : controls)
+        {
+            Kubectl.Result result = Kubectl.run(kubectl.command("-n",
+                    namespace, "rollout", "status", "deploy/" + control,
+                    "--timeout=" + Workers.READY.toSeconds() + "s"), null,
+                    Workers.READY.plusMinutes(1));
+            if (!result.ok())
+            {
+                throw new IOException(control + " wasn't back in "
+                        + Workers.READY + ": " + result.errors().strip());
+            }
+        }
+    }
+
+    /**
+     * Restores the database as {@link #restore} does, after every stage's
+     * KEK was destroyed: each control API's pod is expected to stop, and
+     * to have said it was on a KEK it can't use, rather than become ready.
+     * Its log is only searched for that, never printed.
+     *
+     * @param backup the backup's file, from {@link #backUp}
+     * @return the control APIs that became ready, stopped for another
+     *         reason, or did neither in time; empty if each refused
+     * @throws IOException if it can't be restored
+     * @throws InterruptedException if interrupted while waiting
+     */
+    public List<String> restoreRefused(String backup)
+            throws IOException, InterruptedException
+    {
+        replace(backup);
+        List<String> wrong = new ArrayList<>();
+        for (String control : controls)
+        {
+            String outcome = refusal(control);
+            if (outcome != null)
+            {
+                wrong.add(control + " (" + outcome + ")");
+            }
+        }
+        return wrong;
+    }
+
+    /**
+     * Waits for a control API's pod to stop or become ready.
+     *
+     * @param control its Deployment
+     * @return null if it stopped on a KEK it can't use; else what it did
+     * @throws IOException if the cluster can't be asked
+     * @throws InterruptedException if interrupted while waiting
+     */
+    private String refusal(String control)
+            throws IOException, InterruptedException
+    {
+        long until = System.nanoTime() + Workers.READY.toNanos();
+        while (System.nanoTime() < until)
+        {
+            String state = kubectl.kubectl("-n", namespace, "get", "pod",
+                    "-l", "app=" + control, "-o",
+                    "jsonpath={range .items[*]}"
+                            + "{.status.containerStatuses[0].ready},"
+                            + "{.status.containerStatuses[0].restartCount}"
+                            + "{\"\\n\"}{end}").strip();
+            for (String pod : state.lines().toList())
+            {
+                String[] parts = pod.split(",");
+                if (parts[0].equals("true"))
+                {
+                    return "ready";
+                }
+                if (parts.length > 1 && !parts[1].isEmpty()
+                        && Integer.parseInt(parts[1]) > 0)
+                {
+                    Kubectl.Result log = Kubectl.run(kubectl.command("-n",
+                            namespace, "logs", "deploy/" + control,
+                            "--previous"), null, Kubectl.COMMAND);
+                    return log.ok() && log.text().contains(" is not usable")
+                            ? null : "stopped, not on its KEK";
+                }
+            }
+            Thread.sleep(5_000);
+        }
+        return "neither ready nor stopped in " + Workers.READY;
+    }
+
+    /**
+     * Stops the control APIs, drops the database and restores it as it
+     * was, then scales the control APIs back up.
+     *
+     * @param backup the backup's file
+     * @throws IOException if it can't be restored
+     */
+    private void replace(String backup) throws IOException
+    {
         for (String control : controls)
         {
             kubectl.kubectl("-n", namespace, "scale", "deploy/" + control,
@@ -112,18 +206,6 @@ public final class DatabaseBackups
         {
             kubectl.kubectl("-n", namespace, "scale", "deploy/" + control,
                     "--replicas=1");
-        }
-        for (String control : controls)
-        {
-            Kubectl.Result result = Kubectl.run(kubectl.command("-n",
-                    namespace, "rollout", "status", "deploy/" + control,
-                    "--timeout=" + Workers.READY.toSeconds() + "s"), null,
-                    Workers.READY.plusMinutes(1));
-            if (!result.ok())
-            {
-                throw new IOException(control + " wasn't back in "
-                        + Workers.READY + ": " + result.errors().strip());
-            }
         }
     }
 

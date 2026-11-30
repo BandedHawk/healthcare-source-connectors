@@ -27,6 +27,7 @@ import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.inmemory.InMemoryFileIO;
@@ -102,6 +103,27 @@ class TableRestoreTest
         assertThat(after.referenced()).isEqualTo(repaired.referenced());
         assertThat(restored.io().newInputFile(second.location()).exists())
                 .isTrue();
+    }
+
+    /**
+     * A file a rewrite writes in an unpartitioned table, as a purge does in
+     * the landing ledger, has no empty partition path in its key: a store
+     * that collapses a double slash would keep it under another key, whose
+     * versions a repair couldn't find by the table's name for it.
+     */
+    @Test
+    void aRewrittenFileHasNoEmptyPartitionPath()
+    {
+        JdbcCatalog catalog = catalog(VersionedFileIO.class);
+        Table table = catalog.buildTable(ID, SCHEMA)
+                .withProperty(TableProperties.OBJECT_STORE_ENABLED, "true")
+                .create();
+
+        String location = TableMaintenance.newLocation(table, null, "purge");
+
+        assertThat(location.substring(location.indexOf("://") + 3))
+                .doesNotContain("//").contains("/purge-")
+                .endsWith(".parquet");
     }
 
     /**

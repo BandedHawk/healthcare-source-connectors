@@ -175,6 +175,9 @@ stages (`autoscaling.keda.sh/paused-replicas: "0"`); their items wait in Kafka a
 However the pods are placed, a node has room: the split pod's node holds a broker, the split pod, the collector,
 the producer and up to two control pods (4,160 of 4,753), the convert pod's a broker, the convert pod, the landing
 pod, up to two control pods and the key set (4,368); three control pods need only that each node take one or two.
+`control-modes-check` adds a fourth control pod (768) for as long as the harness pipeline is up; it went beside the
+split pod, whose node then held two control pods. A rerun deletes it first: there is no room for a second of its
+pods while one rolls.
 
 **The control gateway** (`gateway-up`, since 2026-11-30, below) takes the room of the demo pipeline's transform
 stage, whose workers it holds at none (KEDA's `paused-replicas: "0"`) until `gateway-down`:
@@ -201,6 +204,7 @@ scripts/sandbox.sh scale-demo [count]   # push count copies of the samples (300)
 scripts/sandbox.sh status    # nodes, pods, topic counts, scaling
 scripts/sandbox.sh harness-up     # stop the demo pipeline, deploy the control harness's pipeline (scripts/harness.sh does this)
 scripts/sandbox.sh harness-down   # remove the harness pipeline and all it stored, start the demo pipeline again
+scripts/sandbox.sh control-modes-check   # after harness-up: a second, mtls control Deployment on the split stage
 scripts/sandbox.sh images-before 4be6a88   # build the same images from an earlier commit, as the release before
 scripts/sandbox.sh going-back   # current release, then the release before over its tables, then current again
 scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its control API behind Envoy Gateway
@@ -308,6 +312,19 @@ landed with a receipt. All passed on 2026-11-30. kubectl's port-forward ends aft
 so each of those probes opens its own. Run `deploy` before `gateway-up`, not while the gateway is up: `deploy` waits for a
 transform pod to start, and `gateway-up` holds them at none. The gateway holds no state; `gateway-down` removes it
 whole, Envoy Gateway and its CRDs included.
+
+**Two control Deployments on one stage** (`control-modes-check`, after `harness-up`; CONTROL-API-DEPLOYMENT.md §1,
+§3.2): the harness pipeline's split stage keeps its token control API, and gains `sdh-control-split-mtls`, made from
+the same README Deployment, image, Secret and keys, with `deploy/sandbox/harness/control-mtls-application.yml` in
+place of the token settings: `mtls` mode, a CA for the clients alone and its revocation list (made each run by
+`scripts/control-modes-check.py pki` in `state/pki/control-clients/`), and roles for four listed subjects.
+`scripts/control-modes-check.py check` reaches both through port-forwards and checks that each takes only its own
+kind of caller; that the mtls one turns away no certificate, a token, another CA's certificate, a revoked one and
+an unlisted subject, and applies each subject's roles; and that the two share the stage's state: a drain asked
+through one seen and finished through the other, a resume likewise, a sealing key registered through one listed and
+revoked through the other (by a `keys.admin` subject; the key's own subject is refused), and the audit naming the
+certificate's subject (`sdh.auth` `mtls`) and the token's (`jwt`). The mtls pod's log holds no token or key. The
+deployment is left up until `harness-down`.
 
 **Going back** (`images-before`, `going-back`; UPGRADES.md §4): `images-before <commit> [<transformer commit>]`
 builds the four customer images from earlier commits, as `git archive` gives them (neither working folder is
@@ -748,3 +765,15 @@ Checked again since: see the end of this section.
   option: the day's listing in 38 s, `patients-index` over 2026-11-18 to 2026-11-20 (3,029 FHIR records) in 35 s,
   the lookup in 16 s; while `scale-demo` ran, the lookup (910 records) in 20 s and the listing in 37 s. `check`
   passed (12 documents, 7 bundles to gold, 5 kept in the fail store), and no pod restarted.
+- **Two control Deployments on one stage (2026-11-30, DESIGN.md (hc)).** `control-modes-check` after `harness-up`:
+  every check passed (21, and the mtls pod's log holding no token or key; above). The mtls pod went beside the
+  split pod, which then held two control pods. Its first runs found faults in the check, not the product (DESIGN.md
+  (hc)).
+- **A cryptographic erase rehearsed (2026-11-30, DESIGN.md (hb); RETENTION.md §4, §5).** `scripts/harness.sh sandbox
+  failures,keys,erasure`: an item read through the split stage, the database backed up, every stage erased, the
+  three KEKs the certificates named (`harness-landed-items`, `harness-records`, `harness-records-2`) deleted in
+  Vault, the database restored; then each control API's pod stopped, its log saying its KEK isn't usable, and no
+  stage's workers started. The stages' Vault policies grant `update`, not `create`, so the KEKs stayed gone;
+  `harness-up` makes them again. **Found:** after the restore the three control pods came back while every worker
+  was stopped, and filled the only worker the convert pod may go on (it keeps off the collector's and producer's),
+  so a convert pod started last stayed `Pending`; the scenario now starts the convert stage's first.

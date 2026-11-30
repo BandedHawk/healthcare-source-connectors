@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.harness;
 
 import java.net.URI;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -253,6 +254,25 @@ public interface Target extends AutoCloseable
     }
 
     /**
+     * Restores the pipeline's database from a backup, as
+     * {@link #restoreDatabase} does, after the KEKs of every stage were
+     * destroyed (a cryptographic erase): each control API is started again
+     * and expected to refuse, its KEK not usable.
+     *
+     * @param backup the backup's name
+     * @return the stages, or control APIs, that started all the same, or
+     *         stopped for another reason; empty if each refused as it
+     *         should
+     * @throws Exception if it can't be restored
+     */
+    default List<String> restoreDatabaseKeysGone(String backup)
+            throws Exception
+    {
+        throw new UnsupportedOperationException(name() + " restores its"
+                + " database through its own procedure");
+    }
+
+    /**
      * Stops a stage's workers and leaves them stopped, their leases
      * released, until {@link #restartWorkers}.
      *
@@ -263,5 +283,31 @@ public interface Target extends AutoCloseable
     {
         throw new UnsupportedOperationException(name() + " doesn't leave"
                 + " workers stopped");
+    }
+
+    /**
+     * Whether the target can destroy the pipeline's KEKs, as the key
+     * custodians do at the end of a contract (RETENTION.md §4), for the
+     * erasure scenario's rehearsal of a cryptographic erase. Only where
+     * the keys are the harness's own and can be made again.
+     *
+     * @return false unless it can
+     */
+    default boolean destroysKeys()
+    {
+        return false;
+    }
+
+    /**
+     * Destroys KEKs in the pipeline's KMS, for good: nothing wrapped with
+     * them can be unwrapped again.
+     *
+     * @param keks the KEKs, by the references the stages name them by
+     * @throws Exception if one can't be destroyed
+     */
+    default void destroyKeys(Collection<String> keks) throws Exception
+    {
+        throw new UnsupportedOperationException(name() + " leaves its"
+                + " keys to its custodians");
     }
 }

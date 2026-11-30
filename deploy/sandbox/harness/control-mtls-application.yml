@@ -1,0 +1,28 @@
+# The harness pipeline's second control API for the split stage, for automation (scripts/sandbox.sh
+# control-modes-check; CONTROL-API-DEPLOYMENT.md §1, §3.2): the same image, Secret and keys as the token one, with
+# these settings in place of control-application.yml's. Client certificates from a CA for the clients alone, made
+# by scripts/control-modes-check.py with its revocation list, and only the subjects listed here let in, each with
+# its roles; harness-stranger is left out, and harness-revoked is revoked. Each permission is granted to the role
+# of the same name, as for the token one.
+sdh:
+  control:
+    tls: { certificate: /run/control/tls.crt, key: /run/control/tls.key }
+    auth:
+      mode: mtls
+      mtls:
+        trusted-ca: /run/control-clients/ca.crt
+        crl: /run/control-clients/ca.crl
+        roles:
+          "[CN=harness-automation,O=SDH Sandbox]": [pipeline.view, pipeline.operate]
+          "[CN=harness-keys,O=SDH Sandbox]": [pipeline.view, keys.admin]
+          "[CN=harness-watcher,O=SDH Sandbox]": [pipeline.view]
+          "[CN=harness-revoked,O=SDH Sandbox]": [pipeline.view]
+    permissions:
+      "[pipeline.view]": [pipeline.view]
+      "[pipeline.operate]": [pipeline.operate]
+      "[phi.export]": [phi.export]
+      "[phi.break-glass]": [phi.break-glass]
+      "[audit.read]": [audit.read]
+      "[audit.admin]": [audit.admin]
+      "[keys.admin]": [keys.admin]
+      "[data.admin]": [data.admin]

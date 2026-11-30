@@ -8,7 +8,9 @@ package com.sdh.healthcare.connector.harness.scenario;
 
 import static com.sdh.healthcare.connector.harness.Harness.DATA;
 import static com.sdh.healthcare.connector.harness.Harness.DATA_2;
+import static com.sdh.healthcare.connector.harness.Harness.EXPORTER;
 import static com.sdh.healthcare.connector.harness.Harness.OPERATOR;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.sdh.healthcare.connector.harness.Harness;
 import com.sdh.healthcare.connector.harness.HarnessFailure;
@@ -16,9 +18,12 @@ import com.sdh.healthcare.connector.harness.Reply;
 import com.sdh.healthcare.connector.harness.Samples;
 import com.sdh.healthcare.connector.harness.Scenario;
 import com.sdh.healthcare.connector.harness.Target;
+import com.sdh.healthcare.connector.harness.Unsealer;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Retention and erasure (CONTROL-API.md): retention set within its
@@ -26,7 +31,11 @@ import java.util.Map;
  * passed, each with a ticket and a second person; then the pipeline
  * paused, drained and erased stage by stage, each answering a signed
  * certificate, leaving nothing in the store, and its workers refusing to
- * start. Runs last: nothing runs on an erased pipeline.
+ * start. Where the target can destroy its own keys, the cryptographic
+ * erase is rehearsed after (RETENTION.md §4, §5): the database backed up
+ * before the erasure, an item read then, the KEKs the certificates name
+ * destroyed, then the database restored, and no stage starts.
+ * Runs last: nothing runs on an erased pipeline.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -131,6 +140,22 @@ public final class RetentionScenario implements Scenario
                     });
         }
 
+        // An item read before the cryptographic erase, so that its stages
+        // refusing to start afterwards isn't for want of anything stored.
+        Target target = harness.target();
+        boolean rehearse = target.restores() && target.destroysKeys();
+        String kept = null;
+        String tag = Samples.tag("crypto-erase");
+        if (rehearse)
+        {
+            kept = Steps.push(harness, Samples.single(harness.samples()
+                    .document(Samples.SYNTHEA, tag)));
+            Steps.complete(harness, convert, kept);
+            harness.sealingKey(Target.SPLIT, EXPORTER);
+            HarnessFailure.check(readable(harness, kept, tag),
+                    "The item can't be read before the erasure");
+        }
+
         for (String stage : harness.stages())
         {
             Steps.pause(harness, stage, true);
@@ -144,6 +169,9 @@ public final class RetentionScenario implements Scenario
                     OPERATOR, drain.field("id"), RUN).field("state")),
                     stage + ": not drained");
         }
+        // A backup from before the erasure, as a customer's would be.
+        String backup = rehearse ? target.backUpDatabase() : null;
+        Set<String> named = new TreeSet<>();
         for (String stage : harness.stages())
         {
             // So that the store's being empty afterwards shows something.
@@ -165,6 +193,139 @@ public final class RetentionScenario implements Scenario
                     + " objects left in the store");
             HarnessFailure.check(!harness.target().restartWorkers(stage),
                     stage + ": its workers started after erasure");
+            collectKeks(erased.json(), named);
+        }
+        if (rehearse)
+        {
+            cryptographicErase(harness, backup, named);
+        }
+        else
+        {
+            Harness.say("No cryptographic erase rehearsed: "
+                    + target.name() + " leaves its keys to its custodians,"
+                    + " or doesn't restore");
+        }
+    }
+
+    /**
+     * Rehearses the cryptographic erase (RETENTION.md §4, §5): the KEKs the
+     * certificates name destroyed, as the custodians would; then the
+     * database restored from the backup taken before the erasure, which
+     * points the catalogs at the erased tables again. No stage can use its
+     * KEK, so none of its control APIs starts, each saying so, and none of
+     * its workers: nothing the backup or the store's versions hold can be
+     * read through the product.
+     *
+     * @param harness the harness
+     * @param backup  the backup from before the erasure
+     * @param named   the KEKs the erasure certificates name
+     * @throws Exception if a step fails, or a stage starts
+     */
+    static void cryptographicErase(Harness harness, String backup,
+            Set<String> named) throws Exception
+    {
+        Target target = harness.target();
+        for (String stage : List.of(Target.LANDING, Target.CONVERT))
+        {
+            HarnessFailure.check(named.contains(target.kek(stage)),
+                    "The certificates don't name " + stage + "'s KEK "
+                            + target.kek(stage) + ": " + named);
+        }
+        Harness.say("Destroying the KEKs the certificates name: " + named);
+        target.destroyKeys(named);
+        for (String stage : List.of(Target.LANDING, Target.SPLIT,
+                Target.CONVERT))
+        {
+            target.stopWorkers(stage);
+        }
+        List<String> started = target.restoreDatabaseKeysGone(backup);
+        HarnessFailure.check(started.isEmpty(), "After the restore, these"
+                + " control APIs started, or stopped for another reason than"
+                + " their KEK: " + started);
+        // The journal went back with the database.
+        harness.forgetCalls();
+        // The convert stage's first: on the sandbox its pod may go on one
+        // worker only, which the others' pods could fill first.
+        for (String stage : List.of(Target.CONVERT, Target.SPLIT,
+                Target.LANDING))
+        {
+            HarnessFailure.check(!target.restartWorkers(stage),
+                    stage + ": its workers started without their KEKs");
+        }
+    }
+
+    /**
+     * Whether an item can be read: restored at the split stage, sealed to
+     * the exporter, and opened, its content the item's.
+     *
+     * @param harness the harness
+     * @param itemId  the item
+     * @param tag     what its content holds
+     * @return true if it was read
+     * @throws Exception if the stage can't be asked
+     */
+    static boolean readable(Harness harness, String itemId, String tag)
+            throws Exception
+    {
+        Reply sealed = harness.stage(Target.SPLIT).post(EXPORTER,
+                "/items/" + itemId + "/restore", Steps.body("harness: can"
+                        + " the item be read", "sealTo",
+                        EXPORTER.fingerprint()));
+        String plain = opened(sealed);
+        return plain != null && plain.contains(tag);
+    }
+
+    /**
+     * Opens a sealed answer.
+     *
+     * @param sealed the answer
+     * @return its plaintext; null if it isn't a whole sealed result
+     */
+    static String opened(Reply sealed)
+    {
+        if (sealed.status() != 200)
+        {
+            return null;
+        }
+        try
+        {
+            return new String(Unsealer.unseal(sealed.body(),
+                    EXPORTER.sealing().getPrivate()), UTF_8);
+        }
+        catch (HarnessFailure cutOff)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * Adds the KEKs an erasure's answer names, as its {@code keks} and
+     * {@code retiredKeks}, at any depth.
+     *
+     * @param answer the answer, or part of one
+     * @param named  the KEKs found
+     */
+    static void collectKeks(Object answer, Set<String> named)
+    {
+        if (answer instanceof Map<?, ?> map)
+        {
+            for (Map.Entry<?, ?> entry : map.entrySet())
+            {
+                if (("keks".equals(entry.getKey())
+                        || "retiredKeks".equals(entry.getKey()))
+                        && entry.getValue() instanceof List<?> keks)
+                {
+                    keks.forEach(kek -> named.add(String.valueOf(kek)));
+                }
+                else
+                {
+                    collectKeks(entry.getValue(), named);
+                }
+            }
+        }
+        else if (answer instanceof List<?> list)
+        {
+            list.forEach(each -> collectKeks(each, named));
         }
     }
 

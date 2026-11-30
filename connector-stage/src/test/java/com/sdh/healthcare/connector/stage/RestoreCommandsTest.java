@@ -231,6 +231,35 @@ class RestoreCommandsTest
     }
 
     /**
+     * A table whose current metadata file is gone, as after an erasure and
+     * a restore of the database from before it, is reported
+     * {@code unloadable}, not whole, and the check doesn't fail; once the
+     * operator brings that file back from the store's versions, the check
+     * finds the table whole.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void reportsATableWhoseMetadataIsGone() throws Exception
+    {
+        Table table = catalog.createTable(id, SCHEMA,
+                PartitionSpec.unpartitioned());
+        append(table, "a");
+        String metadata = current(table);
+        table.io().deleteFile(metadata);
+        Context context = new Context(false, keys);
+
+        assertThat(run(context, "restore-check"))
+                .contains(SCOPE + ": checked; NOT whole")
+                .contains(id + ": unloadable");
+
+        assertThat(((VersionedFileIO) table.io()).recoverFile(metadata))
+                .isTrue();
+        assertThat(run(context, "restore-check")).contains(SCOPE
+                + ": checked; whole, may start").contains(id + ": checked");
+    }
+
+    /**
      * The landing node's table, restored to an earlier point, is brought
      * forward to its newest metadata, so no item landed since is lost, and
      * the leases' epochs are raised to the one it records, so the next

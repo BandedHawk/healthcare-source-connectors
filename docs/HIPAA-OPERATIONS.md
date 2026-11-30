@@ -659,14 +659,19 @@ the time T restored to; every step below is audited under it.
    landing node, the newer metadata its tables will be brought forward to; then the control changes made since T
    that the database lacks, each KEK and whether it can be used, and `whole`. Names, counts and times only: no
    record or value. Before repairing:
-   - a table `unloadable`: its current metadata file is gone; restore that object to its last version with the
-     store's tools, and check again;
+   - a table `unloadable`: its current metadata file is gone, as after an erasure made since T (§8). Its location
+     is the catalog's row for the table (`metadata_location` in `iceberg_tables`, under the stage's catalog name);
+     restore that object to its last version with the store's tools, and check again. The repair brings back the
+     rest;
    - files `missing` on GCS or Azure Blob: the product brings back deleted files on S3 only; restore those with
      the store's tools, and check again. A file whose versions have expired can't be brought back: restore to a
      later T, or contact support;
    - `rivals` on the landing node: two newest metadata files of one table, both complete; contact support, who
      will help choose;
    - a KEK that can't be used: the key custodian enables it again (a re-key since T had it disabled, §6.1).
+     A KEK destroyed since T, at the end of a contract (§8), can't be: that stage's control API and workers
+     refuse to start ("KEK … is not usable"), and nothing of it can be read. Don't restore an erased pipeline; if
+     it was, delete its schemas again (§8, step 5).
 5. **Repair each stage,** with four eyes and the ticket:
 
    ```

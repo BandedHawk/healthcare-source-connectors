@@ -11,6 +11,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sdh.healthcare.connector.harness.Harness;
+import com.sdh.healthcare.connector.harness.HarnessFailure;
 import com.sdh.healthcare.connector.harness.Reply;
 import com.sdh.healthcare.connector.harness.Target;
 import com.sdh.healthcare.connector.harness.TestIssuer;
@@ -27,12 +28,14 @@ import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -105,6 +108,10 @@ public final class SandboxTarget implements Target
             Dependency.BROKER, List.of("kafka-0", "kafka-1", "kafka-2"),
             Dependency.STORE, List.of("seaweedfs-0"),
             Dependency.KMS, List.of("vault-0"));
+
+    /** A key of the harness pipeline's own, as a stage names it. */
+    private static final Pattern OWN_KEY = Pattern.compile(
+            Pattern.quote(PIPELINE) + "-[a-z0-9-]+");
 
     /** Reads the cluster's answers. */
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -487,6 +494,17 @@ public final class SandboxTarget implements Target
         }
     }
 
+    /**
+     * The forwards are left as they are: no control API comes back for
+     * them to reach.
+     */
+    @Override
+    public List<String> restoreDatabaseKeysGone(String backup)
+            throws Exception
+    {
+        return backups.restoreRefused(backup);
+    }
+
     @Override
     public void stopWorkers(String stage) throws Exception
     {
@@ -498,6 +516,39 @@ public final class SandboxTarget implements Target
     {
         return PIPELINE + (stage.equals(LANDING) ? "-landed-items"
                 : "-records");
+    }
+
+    /**
+     * The harness pipeline's keys are its own, and {@code sandbox.sh up}
+     * makes any that are missing again.
+     */
+    @Override
+    public boolean destroysKeys()
+    {
+        return true;
+    }
+
+    /**
+     * Destroys transit keys in the sandbox's Vault, as root: each allowed
+     * deletion, then deleted. Only the harness pipeline's own.
+     */
+    @Override
+    public void destroyKeys(Collection<String> keks) throws Exception
+    {
+        StringBuilder script = new StringBuilder(
+                "read -r VAULT_TOKEN; export VAULT_TOKEN; set -e;");
+        for (String kek : keks)
+        {
+            HarnessFailure.check(OWN_KEY.matcher(kek).matches(),
+                    "Not the harness pipeline's own key: " + kek);
+            script.append(" vault write -f transit/keys/").append(kek)
+                    .append("/config deletion_allowed=true >/dev/null;")
+                    .append(" vault delete transit/keys/").append(kek)
+                    .append(" >/dev/null;");
+        }
+        kubectl.given((secret("vault-root-token") + "\n").getBytes(UTF_8),
+                "-n", INFRA, "exec", "-i", "vault-0", "--", "sh", "-c",
+                script.toString());
     }
 
     @Override
@@ -516,13 +567,8 @@ public final class SandboxTarget implements Target
     @Override
     public List<String> stored(String stage) throws Exception
     {
-        String bucket = stage.equals(LANDING) ? BRONZE : SILVER;
-        String prefix = switch (stage)
-        {
-            case LANDING -> "warehouse/" + PIPELINE + "_landing/";
-            case SPLIT -> "warehouse/" + PIPELINE + "/split_records";
-            default -> "warehouse/" + PIPELINE + "/records";
-        };
+        String bucket = bucket(stage);
+        String prefix = prefix(stage);
         List<String> keys = new ArrayList<>();
         try (S3Client s3 = s3(WORKERS.get(stage) + "-" + PIPELINE))
         {
@@ -532,6 +578,33 @@ public final class SandboxTarget implements Target
                     .forEach(keys::add);
         }
         return keys;
+    }
+
+    /**
+     * The bucket a stage's tables are in.
+     *
+     * @param stage the stage
+     * @return it
+     */
+    private static String bucket(String stage)
+    {
+        return stage.equals(LANDING) ? BRONZE : SILVER;
+    }
+
+    /**
+     * The prefix of a stage's tables in their bucket.
+     *
+     * @param stage the stage
+     * @return it
+     */
+    private static String prefix(String stage)
+    {
+        return switch (stage)
+        {
+            case LANDING -> "warehouse/" + PIPELINE + "_landing/";
+            case SPLIT -> "warehouse/" + PIPELINE + "/split_records";
+            default -> "warehouse/" + PIPELINE + "/records";
+        };
     }
 
     /** Restores any service left cut off, and ends the forwards. */

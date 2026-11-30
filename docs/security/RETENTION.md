@@ -265,7 +265,10 @@ pipeline has caught up; each needs `data.admin`). The repair then makes the remo
   run deleted after T are back until the stage's next maintenance run deletes them again.
 
 So a restore can't undo a removal for good, as long as the control log and the noncurrent versions it needs are
-there. A restore point taken before the KEKs were destroyed restores nothing readable.
+there. A restore point taken before the KEKs were destroyed restores nothing readable: with its KEK gone, a stage's
+control API and workers refuse to start ("KEK … is not usable"), so nothing can be checked, repaired or read
+through the product, and the restored schemas are deleted again as HIPAA-OPERATIONS.md §8 step 5 has it
+(rehearsed 2026-11-30, §8).
 
 ## 6. At the end of a contract
 
@@ -304,8 +307,14 @@ sealed results, and any removable media an export was written to, are the custom
 - **Retention deleting old days is tested only below the harness:** `TableMaintenanceTest` deletes whole days and
   their files; the control harness's `erasure` scenario sets retention within its bounds, purges an item at
   three stages and erases every stage, but no scenario waits for a retention run to delete rows.
-- **No cryptographic erase has been rehearsed:** no KEK has been destroyed and a restore from an older backup then
-  tried.
+- **A cryptographic erase was rehearsed on 2026-11-30** (control harness, `erasure` scenario, on Testcontainers and
+  the sandbox): an item read, the database backed up, every stage erased, the KEKs the certificates name destroyed
+  in Vault, then the database restored from the backup. No stage's control API or workers started, each on its KEK.
+  Found on the way: a stage whose Vault token may `create` remakes a destroyed KEK, new and empty, at its next
+  wrap (KEYS.md §4.2); a restore's check failed (`500`) on a table whose metadata file was gone, rather than
+  reporting it `unloadable`; and a purge or compaction of an unpartitioned table (the landing ledger) wrote its
+  file under a key with a double slash, which SeaweedFS keeps under another key, so a repair couldn't find its
+  versions (all fixed, DESIGN.md (hb)). Untried: AWS KMS's waiting period, and Vault's own snapshots (§4).
 - **CONFIGURATION.md §8 named the split stage's retention for every stage;** the convert and transform stages'
   is `sdh.maintenance.retention` (corrected 2026-11-25).
 

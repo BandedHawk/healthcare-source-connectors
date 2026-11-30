@@ -18,6 +18,7 @@ import javax.sql.DataSource;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.NotFoundException;
 
 /**
  * What the data commands, {@code retention}, {@code retention-set},
@@ -131,22 +132,34 @@ public interface DataAdmin extends KeyAdmin
 
     /**
      * Where the stage's control changes are kept in the store
-     * (DESIGN.md §18.6): beside the first of its tables there is.
+     * (DESIGN.md §18.6): beside the first of its tables there is that can
+     * be loaded. One whose current metadata file is gone, as a restore's
+     * check finds after an erasure, is passed over.
      *
-     * @return the log; empty if the stage has no table yet
+     * @return the log; empty if the stage has no table yet, or none that
+     *         can be loaded
      * @throws Exception if the tables or the control state can't be read
      */
     default Optional<ControlLog> controlLog() throws Exception
     {
         for (Erasable each : erasable())
         {
-            if (each.catalog().tableExists(each.id()))
+            Table table;
+            try
             {
-                Table table = each.catalog().loadTable(each.id());
-                return Optional.of(new ControlLog(table.io(),
-                        ControlLog.namespaceOf(table.location()),
-                        controlState(false).scope()));
+                if (!each.catalog().tableExists(each.id()))
+                {
+                    continue;
+                }
+                table = each.catalog().loadTable(each.id());
             }
+            catch (NotFoundException gone)
+            {
+                continue;
+            }
+            return Optional.of(new ControlLog(table.io(),
+                    ControlLog.namespaceOf(table.location()),
+                    controlState(false).scope()));
         }
         return Optional.empty();
     }

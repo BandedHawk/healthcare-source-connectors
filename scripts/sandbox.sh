@@ -25,6 +25,10 @@
 #   scripts/sandbox.sh harness-up  stop the demo pipelines and deploy the control harness's own pipeline, harness
 #                                  (namespace sdh-harness: landing node, split and convert stages, one pod each,
 #                                  each with its control API), for scripts/harness.sh sandbox
+#   scripts/sandbox.sh control-modes-check
+#                                  on the harness pipeline (harness-up), add a second control API for its split
+#                                  stage, taking client certificates, and try it beside the token one
+#                                  (CONTROL-API-DEPLOYMENT.md §1); harness-down removes it with the pipeline
 #   scripts/sandbox.sh harness-down
 #                                  delete the harness pipeline and everything it stored, and start the demo
 #                                  pipelines again
@@ -449,7 +453,8 @@ setup_vault() {
   # The harness pipeline's keys and tokens too, made once, so that harness-up has them (its scenarios rotate
   # its stages to the second KEKs).
   for p in $(all_pipelines); do
-    # The KEKs and signing keys never leave Vault, and can't be deleted (deletion_allowed is false).
+    # The KEKs and signing keys never leave Vault, and can't be deleted (deletion_allowed is false), but for the
+    # harness pipeline's KEKs, which its erasure scenario destroys (it allows their deletion first): made again here.
     vault_sh "
       for k in $p-landed-items $p-records $p-fhir $(harness_keks "$p"); do
         vault read transit/keys/\$k >/dev/null 2>&1 || vault write -f transit/keys/\$k type=aes256-gcm96
@@ -1170,6 +1175,82 @@ deploy_controls() {
   done
 }
 
+# modes_forwards_stop: ends control-modes-check's port-forwards, an earlier run's too.
+modes_forwards_stop() {
+  pkill -f "kubectl.* port-forward svc/sdh-control-split-mtls 18451:8443" 2>/dev/null || true
+  pkill -f "kubectl.* port-forward svc/sdh-control-split 18452:8443" 2>/dev/null || true
+}
+
+# control_modes_check: the harness pipeline's split stage given a second control Deployment, sdh-control-split-mtls,
+# from the same README, image, Secret and keys, in mtls mode (deploy/sandbox/harness/control-mtls-application.yml),
+# with a CA for its clients alone and a revocation list, made afresh each run (scripts/control-modes-check.py); then
+# both tried side by side through port-forwards. One more 768 MiB pod: room for it beside the harness's three
+# (docs/SANDBOX.md "Memory").
+control_modes_check() {
+  local p="$HARNESS" n work clients mtls="sdh-control-split-mtls" status=0
+  n="$(ns "$p")"
+  kc get ns "$n" >/dev/null 2>&1 || { echo "No harness pipeline: run scripts/sandbox.sh harness-up" >&2; exit 1; }
+  need_images
+  work="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" RETURN
+  clients="$STATE/pki/control-clients"
+  say "A second control API for the split stage, taking client certificates ($mtls)"
+  python3 -I "$ROOT/scripts/control-modes-check.py" pki --dir "$clients" >/dev/null
+  kc -n "$n" create secret generic "$mtls-clients" --from-file=ca.crt="$clients/ca.crt" \
+    --from-file=ca.crl="$clients/ca.crl" --dry-run=client -o yaml | kc apply -f - >/dev/null
+  kc -n "$n" create secret tls "$mtls-tls" --cert="$STATE/pki/control-$p.crt" --key="$STATE/pki/control-$p.key" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+  kc -n "$n" create configmap "$mtls" --from-file=application.yml="$DEPLOY/harness/control-mtls-application.yml" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+  # The clients' CA and revocation list, mounted beside the pod's own TLS files.
+  local mount="            - { name: clients, mountPath: /run/control-clients, readOnly: true }"
+  local volume="        - { name: clients, secret: { secretName: $mtls-clients, defaultMode: 0440 } }"
+  readme_control_yaml "$ROOT/file-connector/src/dist/README.md" \
+    | sed -e 's/replicas: 2 /replicas: 1 /' -e 's/<ingress-namespace>/sdh-ingress/' -e "s/<pipeline>/$p/g" \
+          -e "s#<registry>/split-stage:<version>#$split_stage#" \
+          -e 's/file-connector-\(env\|keys\|config\)/splitter-\1/g' \
+          -e "s/sdh-control-split/$mtls/g" \
+          -e "/name: tls, mountPath: \/run\/control,/a\\$mount" \
+          -e "/secretName: $mtls-tls,/a\\$volume" \
+    > "$work/mtls.yaml"
+  grep -q "name: clients, secret" "$work/mtls.yaml" || { echo "The clients' CA wasn't mounted" >&2; exit 1; }
+  # A new CA each run: a Deployment from an earlier run is deleted, not restarted, since the sandbox has no room for
+  # a second of its pods beside the first while it rolls.
+  kc -n "$n" delete "deploy/$mtls" --ignore-not-found --wait=true --timeout=120s >/dev/null
+  kc -n "$n" wait --for=delete pod -l "app=$mtls" --timeout=120s >/dev/null 2>&1 || true
+  kc -n "$n" apply -f "$work/mtls.yaml" >/dev/null
+  if ! kc -n "$n" rollout status "deploy/$mtls" --timeout=300s >/dev/null; then
+    kc -n "$n" get pods -o wide; kc -n "$n" logs "deploy/$mtls" --tail=60; exit 1
+  fi
+  # A forward is a kubectl under minikube's wrapper, which killing the wrapper leaves running, on its port: ended by
+  # its command line, before and after.
+  modes_forwards_stop
+  kc -n "$n" port-forward "svc/$mtls" 18451:8443 >/dev/null 2>&1 &
+  kc -n "$n" port-forward svc/sdh-control-split 18452:8443 >/dev/null 2>&1 &
+  local port tries
+  for port in 18451 18452; do
+    tries=0
+    until (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
+      (( ++tries < 60 )) || { echo "The forward on port $port didn't open" >&2; modes_forwards_stop; return 1; }
+      sleep 0.5
+    done
+  done
+  python3 -I "$ROOT/scripts/control-modes-check.py" check --mtls https://localhost:18451 \
+    --jwt https://localhost:18452 --server-ca "$STATE/pki/ca.crt" --clients "$clients" \
+    --other-cert "$STATE/pki/producer.crt" --other-key "$STATE/pki/producer.key" \
+    --key "$STATE/keys/$p-issuer.pem" --kid "$p-issuer" || status=$?
+  modes_forwards_stop
+  # Neither pod logs a token or a certificate's key.
+  if kc -n "$n" logs "deploy/$mtls" --tail=-1 2>/dev/null \
+      | grep -qE 'Bearer|eyJ[A-Za-z0-9_-]{10,}\.|PRIVATE KEY'; then
+    echo "  FAIL the mtls pod's log holds a token or a key"; status=1
+  else
+    echo "  ok   the mtls pod's log holds no token or key"
+  fi
+  return "$status"
+}
+
 # harness_issuer: the harness's token-signing key (EC P-256, PKCS#8, kept in the state directory, made once) and
 # its key set, which the control APIs are given. The harness reads the key from the state directory.
 harness_issuer() {
@@ -1757,6 +1838,7 @@ case "${1:-}" in
   scale-demo) scale_demo "${2:-300}" ;;
   status) status ;;
   harness-up) harness_up ;;
+  control-modes-check) start_cluster; control_modes_check ;;
   harness-down) harness_down ;;
   gateway-up) gateway_up ;;
   gateway-check) gateway_check ;;

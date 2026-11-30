@@ -171,7 +171,9 @@ granted `kms:Sign` and `kms:GetPublicKey`, and no condition (signing takes no en
 account; the custodians get `roles/cloudkms.admin` without those. **Azure Key Vault:** with Azure RBAC, `Key Vault
 Crypto User` on each key (wrap, unwrap, sign) and `Key Vault Crypto Officer` for the custodians. **Vault Transit:**
 a policy per stage allowing `update` on `transit/encrypt/<kek>`, `transit/decrypt/<kek>` and
-`transit/sign/<signing-key>/*`, and `read` on `transit/keys/<signing-key>`.
+`transit/sign/<signing-key>/*`, and `read` on `transit/keys/<signing-key>`. Never `create`, nor a root token: with it, Vault's
+`encrypt` makes a key that isn't there, so a KEK destroyed for an erasure would come back under its name, new and
+holding nothing, at the stage's next wrap (found rehearsing a cryptographic erase, RETENTION.md §8).
 
 ### 4.3 The AWS PoC is looser
 

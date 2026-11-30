@@ -767,6 +767,29 @@ public final class TableMaintenance
     }
 
     /**
+     * Where a rewritten file goes: its partition's path, as Iceberg's own
+     * writers do, and none for an unpartitioned table, whose empty path
+     * would put a double slash in the key. A store that collapses it, as
+     * SeaweedFS does, keeps the object under another key than the table
+     * names, so its versions can't be found by that name.
+     *
+     * @param table     the table
+     * @param partition the file's partition
+     * @param prefix    its name's prefix
+     * @return its location
+     */
+    static String newLocation(Table table, StructLike partition,
+            String prefix)
+    {
+        String name = FileFormat.PARQUET.addExtension(prefix + "-"
+                + UUID.randomUUID());
+        return table.spec().isUnpartitioned()
+                ? table.locationProvider().newDataLocation(name)
+                : table.locationProvider().newDataLocation(table.spec(),
+                        partition, name);
+    }
+
+    /**
      * Sorts rows and writes them to one new file.
      *
      * @param table      the table
@@ -786,10 +809,7 @@ public final class TableMaintenance
         {
             run.sort(comparator);
         }
-        String location = table.locationProvider().newDataLocation(
-                table.spec(), first.partition(),
-                FileFormat.PARQUET.addExtension(
-                        prefix + "-" + UUID.randomUUID()));
+        String location = newLocation(table, first.partition(), prefix);
         DataWriter<Record> writer = Parquet.writeData(
                 table.io().newOutputFile(location))
                 .schema(table.schema())
@@ -887,10 +907,7 @@ public final class TableMaintenance
             String prefix, UnaryOperator<Record> change)
     {
         DataFile first = files.getFirst();
-        String location = table.locationProvider().newDataLocation(
-                table.spec(), first.partition(),
-                FileFormat.PARQUET.addExtension(
-                        prefix + "-" + UUID.randomUUID()));
+        String location = newLocation(table, first.partition(), prefix);
         DataWriter<Record> writer;
         try
         {

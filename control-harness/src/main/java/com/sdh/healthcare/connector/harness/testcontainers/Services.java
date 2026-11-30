@@ -164,6 +164,9 @@ final class Services implements AutoCloseable
     /** Vault's root token. */
     final String vaultToken = random();
 
+    /** The stages' Vault token, once made. */
+    private String stagesToken;
+
     /**
      * Each Kafka user's secret, the stages' and admin's: its SCRAM password,
      * or its key store's.
@@ -617,6 +620,70 @@ final class Services implements AutoCloseable
     void transitKey(String name, String type) throws Exception
     {
         vault("transit/keys/" + name, "{\"type\":\"" + type + "\"}");
+    }
+
+    /**
+     * The stages' Vault token, made on first use: a policy that lets them
+     * wrap, unwrap and sign with any transit key and read keys, as
+     * KEYS.md §4.2 has it, and never create one. With {@code create}, an
+     * encryption with a key that isn't there makes it, so a destroyed KEK
+     * would come back, new and empty, at the next wrap.
+     *
+     * @return the token
+     * @throws Exception if Vault refuses
+     */
+    synchronized String stagesToken() throws Exception
+    {
+        if (stagesToken == null)
+        {
+            String policy = """
+                    path "transit/encrypt/*" { capabilities = ["update"] }
+                    path "transit/decrypt/*" { capabilities = ["update"] }
+                    path "transit/sign/*" { capabilities = ["update"] }
+                    path "transit/keys/*" { capabilities = ["read"] }
+                    """;
+            vault("sys/policies/acl/sdh-stages", JSON.writeValueAsString(
+                    Map.of("policy", policy)));
+            HttpResponse<String> response = HTTP.send(HttpRequest
+                    .newBuilder(URI.create(vaultAddress()
+                            + "/v1/auth/token/create"))
+                    .header("X-Vault-Token", vaultToken)
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            "{\"policies\":[\"sdh-stages\"],"
+                                    + "\"no_default_policy\":true,"
+                                    + "\"ttl\":\"24h\"}"))
+                    .build(), HttpResponse.BodyHandlers.ofString(UTF_8));
+            if (response.statusCode() != 200)
+            {
+                throw new IllegalStateException("Vault token create: "
+                        + response.statusCode());
+            }
+            stagesToken = JSON.readTree(response.body()).path("auth")
+                    .path("client_token").asText();
+        }
+        return stagesToken;
+    }
+
+    /**
+     * Destroys a transit key, as a key custodian would: its deletion
+     * allowed, then the key deleted, every version of it.
+     *
+     * @param name the key
+     * @throws Exception if Vault refuses
+     */
+    void destroyTransitKey(String name) throws Exception
+    {
+        vault("transit/keys/" + name + "/config",
+                "{\"deletion_allowed\":true}");
+        HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(
+                URI.create(vaultAddress() + "/v1/transit/keys/" + name))
+                .header("X-Vault-Token", vaultToken).DELETE().build(),
+                HttpResponse.BodyHandlers.ofString(UTF_8));
+        if (response.statusCode() / 100 != 2)
+        {
+            throw new IllegalStateException("Vault delete of " + name + ": "
+                    + response.statusCode());
+        }
     }
 
     /**

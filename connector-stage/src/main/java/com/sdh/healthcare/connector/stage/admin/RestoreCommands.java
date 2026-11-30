@@ -589,13 +589,15 @@ public final class RestoreCommands
             boolean repair, Instant now)
     {
         String name = each.id().toString();
-        if (!each.catalog().tableExists(each.id()))
-        {
-            return TableState.of(name, "absent");
-        }
         Table table;
         try
         {
+            // Asking whether it exists loads it too, so a table whose
+            // current metadata file is gone fails there.
+            if (!each.catalog().tableExists(each.id()))
+            {
+                return TableState.of(name, "absent");
+            }
             table = each.catalog().loadTable(each.id());
         }
         catch (RuntimeException unloadable)

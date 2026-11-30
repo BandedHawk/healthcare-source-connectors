@@ -6,7 +6,10 @@
  */
 package com.sdh.healthcare.connector.harness.testcontainers;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import com.sdh.healthcare.connector.harness.Harness;
+import com.sdh.healthcare.connector.harness.HarnessFailure;
 import com.sdh.healthcare.connector.harness.Reply;
 import com.sdh.healthcare.connector.harness.Target;
 import com.sdh.healthcare.connector.harness.TestIssuer;
@@ -28,6 +31,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,6 +101,9 @@ public final class TestcontainersTarget implements Target
 
     /** The services. */
     private final Services services;
+
+    /** The stages' Vault token, which can't create a key. */
+    private final String vaultToken;
 
     /** Each stage's settings, by stage. */
     private final Map<String, Map<String, String>> settings =
@@ -169,6 +176,8 @@ public final class TestcontainersTarget implements Target
         secrets.addAll(services.databasePasswords.values());
         secrets.add(services.s3Secret);
         secrets.add(services.vaultToken);
+        vaultToken = services.stagesToken();
+        secrets.add(vaultToken);
         secrets.addAll(services.kafkaPasswords.values());
         try (S3Client s3 = services.s3())
         {
@@ -422,7 +431,7 @@ public final class TestcontainersTarget implements Target
         each.put("sdh.crypto.wrap-provider", "vault-transit");
         each.put("sdh.crypto.sign-provider", "vault-transit");
         each.put("sdh.crypto.vault.address", services.vaultAddress());
-        each.put("sdh.crypto.vault.token", services.vaultToken);
+        each.put("sdh.crypto.vault.token", vaultToken);
         each.put("sdh.telemetry.otlp.endpoint", services.otlpEndpoint());
         each.put("sdh.telemetry.pipeline", PIPELINE);
         // Maintenance carries out re-keys, purges and retention.
@@ -707,6 +716,52 @@ public final class TestcontainersTarget implements Target
     @Override
     public void restoreDatabase(String backup) throws Exception
     {
+        replaceDatabase(backup);
+        for (String stage : stages())
+        {
+            start(stage, true);
+        }
+    }
+
+    /**
+     * Each control API that didn't start must have stopped on a KEK it
+     * can't use, its log says.
+     */
+    @Override
+    public List<String> restoreDatabaseKeysGone(String backup)
+            throws Exception
+    {
+        replaceDatabase(backup);
+        List<String> wrong = new ArrayList<>();
+        for (String stage : stages())
+        {
+            Path log = work.resolve("logs").resolve(stage + "-control.log");
+            try
+            {
+                start(stage, true);
+                wrong.add(stage + " (started)");
+            }
+            catch (IllegalStateException refused)
+            {
+                if (!Files.readString(log, UTF_8).contains(" is not usable"))
+                {
+                    wrong.add(stage + " (stopped, not on its KEK: " + log
+                            + ")");
+                }
+            }
+        }
+        return wrong;
+    }
+
+    /**
+     * Stops the control APIs, then drops the database and restores it from
+     * a backup.
+     *
+     * @param backup the backup
+     * @throws Exception if it can't be restored
+     */
+    private void replaceDatabase(String backup) throws Exception
+    {
         for (String stage : stages())
         {
             StageProcess control = processes.remove(stage + "-control");
@@ -723,10 +778,6 @@ public final class TestcontainersTarget implements Target
         inDatabase("The restore", "pg_restore", "-U", "harness", "-d",
                 "postgres", "--create", "--exit-on-error", backup);
         Harness.say("Restored the database from " + backup);
-        for (String stage : stages())
-        {
-            start(stage, true);
-        }
     }
 
     @Override
@@ -746,6 +797,24 @@ public final class TestcontainersTarget implements Target
                 : "records");
     }
 
+    /** The pipeline's Vault is the run's own, gone with it. */
+    @Override
+    public boolean destroysKeys()
+    {
+        return true;
+    }
+
+    @Override
+    public void destroyKeys(Collection<String> keks) throws Exception
+    {
+        for (String kek : keks)
+        {
+            HarnessFailure.check(kek.startsWith(PIPELINE + "-"),
+                    "Not the pipeline's own key: " + kek);
+            services.destroyTransitKey(kek);
+        }
+    }
+
     @Override
     public String otherKek(String stage)
     {
@@ -762,13 +831,8 @@ public final class TestcontainersTarget implements Target
     @Override
     public List<String> stored(String stage)
     {
-        String bucket = stage.equals(LANDING) ? BRONZE : SILVER;
-        String prefix = switch (stage)
-        {
-            case LANDING -> "warehouse/" + PIPELINE + "_landing/";
-            case SPLIT -> "warehouse/" + PIPELINE + "/split_records";
-            default -> "warehouse/" + PIPELINE + "/records";
-        };
+        String bucket = bucket(stage);
+        String prefix = prefix(stage);
         List<String> keys = new ArrayList<>();
         try (S3Client s3 = services.s3())
         {
@@ -778,6 +842,33 @@ public final class TestcontainersTarget implements Target
                     .forEach(keys::add);
         }
         return keys;
+    }
+
+    /**
+     * The bucket a stage's tables are in.
+     *
+     * @param stage the stage
+     * @return it
+     */
+    private static String bucket(String stage)
+    {
+        return stage.equals(LANDING) ? BRONZE : SILVER;
+    }
+
+    /**
+     * The prefix of a stage's tables in their bucket.
+     *
+     * @param stage the stage
+     * @return it
+     */
+    private static String prefix(String stage)
+    {
+        return switch (stage)
+        {
+            case LANDING -> "warehouse/" + PIPELINE + "_landing/";
+            case SPLIT -> "warehouse/" + PIPELINE + "/split_records";
+            default -> "warehouse/" + PIPELINE + "/records";
+        };
     }
 
     /** Stops the stages, then the services. */
