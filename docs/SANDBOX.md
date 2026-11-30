@@ -188,6 +188,8 @@ scripts/sandbox.sh scale-demo [count]   # push count copies of the samples (300)
 scripts/sandbox.sh status    # nodes, pods, topic counts, scaling
 scripts/sandbox.sh harness-up     # stop the demo pipeline, deploy the control harness's pipeline (scripts/harness.sh does this)
 scripts/sandbox.sh harness-down   # remove the harness pipeline and all it stored, start the demo pipeline again
+scripts/sandbox.sh images-before 4be6a88   # build the same images from an earlier commit, as the release before
+scripts/sandbox.sh going-back   # current release, then the release before over its tables, then current again
 scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its control API behind Envoy Gateway
 scripts/sandbox.sh gateway-check  # try the control API through the gateway
 scripts/sandbox.sh gateway-down   # remove the gateway and the control API, let the transform stage scale again
@@ -288,6 +290,16 @@ whose `Location` is under the prefix and is followed as it is until the operatio
 in the gateway's log. Run `deploy` before `gateway-up`, not while the gateway is up: `deploy` waits for a
 transform pod to start, and `gateway-up` holds them at none. The gateway holds no state; `gateway-down` removes it
 whole, Envoy Gateway and its CRDs included.
+
+**Going back** (`images-before`, `going-back`; UPGRADES.md §4): `images-before <commit> [<transformer commit>]`
+builds the four customer images from earlier commits, as `git archive` gives them (neither working folder is
+touched), in `$SDH_SANDBOX/sdh-demo/before` with a Maven local repository of its own that falls back to `~/.m2`,
+so the older SNAPSHOT libraries never replace the current ones; the transformer's commit is by default its last
+before the connectors' one. Their digests go to `state/images-before.env` beside `images.env`, and
+`SDH_IMAGES=images-before.env scripts/sandbox.sh deploy` deploys them. `going-back` deploys and checks the current
+release, then the release before over the tables the current one made, then the current one again, and shows how
+each stage pod let its release in. It doesn't pause the landing node, as UPGRADES.md §4 has an operator do:
+`deploy` replaces the landing node first and `check` runs only between deploys, so nothing is part way.
 
 **Network policies:** each pipeline's namespace denies everything but DNS, the shared services' ports and, for the
 landing node, pushes from `sdh-producers`. The shared services accept only namespaces labelled
@@ -688,3 +700,14 @@ Checked again since: see the end of this section.
   no other name is new. The share of time in GC is `rate(jvm_gc_pause_seconds_sum[5m])`, and what the heap
   needs is `jvm_gc_live_data_size_bytes`. The first deploy found the splitter's image without
   `opentelemetry-proto` (fixed). `check` passed.
+- **Going back across table changes (2026-11-30, DESIGN.md (gw); UPGRADES.md §4, §7).** The release before was
+  built from connectors 4be6a88 and transformer 7556ef7 (2026-11-28, before the HIPAA vendor gaps A1 to A12), and
+  run over the tables the current images (as committed in 133ca61) had made and used: since 4be6a88 each stage's
+  schema has gained a table (`sdh_settings_seen`, the settings ledger) and the purge requests two columns
+  (`pipeline`, defaulting to false, and `origin`), which the older code doesn't know, and no Iceberg table changed
+  in that span. Each of the three rounds passed `check` alike: 12 documents landed, split, converted and
+  transformed, 7 bundles to gold and 5 records kept in the fail store, each time. The release before was let in
+  `drained` at each stage (the split, convert and transform stages' release digests changed), the current one
+  `previous` on coming forward again. No pod restarted. Not tried here: going back with items part way (the drain
+  check holds a release it doesn't know until nothing is), an Iceberg column added by the newer release, the
+  stages' own database roles (A7; the sandbox's stages all act as one owner), and more than a day's gap.

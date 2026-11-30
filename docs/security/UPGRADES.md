@@ -326,8 +326,13 @@ carries the fix. How quickly the vendor releases a fix is D11's.
 - **No release notes.** Nothing yet tells a customer what a release changes: a contract major version, a table, a
   compliance check, a setting. The product needs a release-notes document with those headings, kept with each
   release (§2).
-- **Going back across a table change is untested.** The tables only gain columns, and `UpgradeGuideTest` holds the
-  code to that, but no test runs the release before against tables a newer release made.
+- **Going back across a table change was untested** until 2026-11-30 (DESIGN.md (gw)): the tables only gain
+  columns, and `UpgradeGuideTest` holds the code to that, but nothing ran the release before against tables a
+  newer release made. On the sandbox (`scripts/sandbox.sh images-before` and `going-back`; SANDBOX.md, "Going
+  back"), the release of 2026-11-28 before the vendor gaps A1 to A12 ran over the current release's tables, a
+  Postgres table and two columns newer than it, and processed the samples as the current one did; it was let in
+  `drained`, and the current one `previous` after. Still untried: an Iceberg column added by a newer release, going
+  back with items part way, and the stages' own database roles.
 - **A whole-pipeline upgrade has not been timed at size.** The sandbox shows a held release let in within a
   minute; no run at the AWS PoC's size has timed a pause, empty, deploy and resume (PERFORMANCE.md §8 saw only
   a release held after an outage).

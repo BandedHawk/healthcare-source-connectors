@@ -6,6 +6,12 @@
 #   scripts/sandbox.sh up          create or start the cluster, and the services every pipeline uses
 #   scripts/sandbox.sh images      build the landing node's and the three stages' customer images (in the sdh-it
 #                                  VM, with the cluster stopped meanwhile) and push them to the cluster's registry
+#   scripts/sandbox.sh images-before <commit> [<transformer commit>]
+#                                  build the same images from earlier commits (the transformer's by default its last
+#                                  before the connectors' commit), as the release before, for going-back
+#   scripts/sandbox.sh going-back  deploy and check the current release, then the release before over the tables
+#                                  the current one made, then the current one again (SDH_IMAGES=images-before.env
+#                                  deploy deploys the release before alone)
 #   scripts/sandbox.sh deploy      deploy each pipeline's landing node, split, convert and transform stages
 #                                  (after up and images); restarts a stage whose image or settings changed
 #   scripts/sandbox.sh push <pipeline> <file>...
@@ -247,7 +253,14 @@ SCRIPT
 # then can't start on a node that hasn't the image yet. Pushed again from the first node's Docker, which keeps
 # them on its disk; each must come back under the digest it is deployed by.
 restore_registry() {
-  [[ -s "$STATE/images.env" ]] || return 0
+  local list
+  for list in images.env images-before.env; do
+    [[ -s "$STATE/$list" ]] && restore_registry_list "$STATE/$list"
+  done
+  return 0
+}
+
+restore_registry_list() {
   local line ref repo digest tag
   # Read on its own descriptor: minikube ssh reads stdin.
   while IFS= read -r line <&3; do
@@ -268,7 +281,7 @@ restore_registry() {
         http://localhost:5000/v2/${repo#*/}/manifests/$digest" \
       && say "  Pushed $tag to the registry again" \
       || say "  $tag pushed again under another digest than $digest: run images again"
-  done 3< "$STATE/images.env"
+  done 3< "$1"
 }
 
 # keep_control_plane: keeps the control-plane node for the services whose volumes are there (Kafka's first
@@ -643,8 +656,19 @@ issue() {
 # --- Images ----------------------------------------------------------------------------------------------------
 
 build_images() {
+  build_image_set "$ROOT" "$TRANSFORMER" "" images.env
+}
+
+# build_image_set <connectors> <transformer> <tag> <list> [Maven option...]: builds the four customer images from
+# the two projects' folders, tagged <tag> (by default each project's version), pushes them to the cluster's
+# registry and writes their digests to $STATE/<list>, which deploy reads (SDH_IMAGES). The current sources' set
+# (images.env) also gives the WSTL set; another set (images-before.env) is deployed with that same WSTL set.
+build_image_set() {
+  local src="$1" tsrc="$2" tag="$3" list="$4"
+  shift 4
+  local mvn=("$@")
   local version
-  version="$(cd "$ROOT" && ./mvnw -q -N help:evaluate -Dexpression=project.version -DforceStdout)"
+  version="$(cd "$src" && ./mvnw -q "${mvn[@]}" -N help:evaluate -Dexpression=project.version -DforceStdout)"
   # The sdh-it VM and the cluster don't both fit in the host's memory (docs/SANDBOX.md "Memory"): the images are
   # built with the cluster stopped, saved to the sandbox disk, and loaded once sdh-it is stopped again.
   local state archive="$SDH_SANDBOX/sdh-demo/images.tar"
@@ -653,32 +677,35 @@ build_images() {
     say "Stopping the cluster while sdh-it builds (everything on it is kept)"
     minikube stop -p "$PROFILE" >/dev/null
   fi
-  [[ -f "$TRANSFORMER/transform-stage/pom.xml" ]] || { echo "No transform stage at $TRANSFORMER: set" \
+  [[ -f "$tsrc/transform-stage/pom.xml" ]] || { echo "No transform stage at $tsrc: set" \
     "SDH_TRANSFORMER to the healthcare-data-transformer folder" >&2; exit 1; }
   local transform_version
-  transform_version="$(cd "$TRANSFORMER" && ./mvnw -q -N help:evaluate -Dexpression=project.version \
+  transform_version="$(cd "$tsrc" && ./mvnw -q "${mvn[@]}" -N help:evaluate -Dexpression=project.version \
     -DforceStdout)"
-  say "Building the customer images ($version, the transform stage $transform_version) in the sdh-it VM"
+  local stage_tag="${tag:-$version}" transform_tag="${tag:-$transform_version}"
+  say "Building the customer images ($stage_tag, the transform stage $transform_tag) in the sdh-it VM"
   # Installed, not only packaged: the transformer is built on this repository's libraries and build kit from the
   # local Maven repository, so it is built on them as they are here. Its set is mapping's, from the same
   # repository (mapping installed); its build copies it to target/test-sets.
-  (cd "$ROOT" && ./mvnw -q install -DskipTests)
-  (cd "$TRANSFORMER" && ./mvnw -q package -DskipTests)
-  cp "$TRANSFORMER/transform-stage/target/test-sets/us-core.tar.gz" "$STATE/wstl-us-core.tar.gz.tmp"
-  mv "$STATE/wstl-us-core.tar.gz.tmp" "$STATE/wstl-us-core.tar.gz"
-  wstl_digest "$STATE/wstl-us-core.tar.gz" >/dev/null
-  # module=image: the split stage kept its module's name, file-connector. The transform stage is a folder of
-  # another project, which build-image.sh takes as it is.
+  (cd "$src" && ./mvnw -q "${mvn[@]}" install -DskipTests)
+  (cd "$tsrc" && ./mvnw -q "${mvn[@]}" package -DskipTests)
+  if [[ "$list" == "images.env" ]]; then
+    cp "$tsrc/transform-stage/target/test-sets/us-core.tar.gz" "$STATE/wstl-us-core.tar.gz.tmp"
+    mv "$STATE/wstl-us-core.tar.gz.tmp" "$STATE/wstl-us-core.tar.gz"
+    wstl_digest "$STATE/wstl-us-core.tar.gz" >/dev/null
+  fi
+  # module=image: the split stage kept its module's name, file-connector. Each is built from its module's folder,
+  # in its project, with this script's Docker files and pinned bases.
   local apps=(landing-connector=landing-connector file-connector=split-stage convert-stage=convert-stage) app
   for app in "${apps[@]}"; do
-    SDH_IT_STOP=0 SDH_SKIP_MAVEN=1 SDH_IMAGE="sdh/${app#*=}:$version" "$ROOT/scripts/build-image.sh" \
-      "${app%%=*}" customer
+    SDH_IT_STOP=0 SDH_SKIP_MAVEN=1 SDH_IMAGE="sdh/${app#*=}:$stage_tag" "$ROOT/scripts/build-image.sh" \
+      "$src/${app%%=*}" customer
   done
-  SDH_IT_STOP=0 SDH_SKIP_MAVEN=1 SDH_IMAGE="sdh/transform-stage:$transform_version" \
-    "$ROOT/scripts/build-image.sh" "$TRANSFORMER/transform-stage" customer
+  SDH_IT_STOP=0 SDH_SKIP_MAVEN=1 SDH_IMAGE="sdh/transform-stage:$transform_tag" \
+    "$ROOT/scripts/build-image.sh" "$tsrc/transform-stage" customer
   (source "$ROOT/scripts/minikube-env.sh" >/dev/null
-   docker save "sdh/landing-connector:$version" "sdh/split-stage:$version" "sdh/convert-stage:$version" \
-     "sdh/transform-stage:$transform_version") > "$archive.part"
+   docker save "sdh/landing-connector:$stage_tag" "sdh/split-stage:$stage_tag" "sdh/convert-stage:$stage_tag" \
+     "sdh/transform-stage:$transform_tag") > "$archive.part"
   mv "$archive.part" "$archive"
   say "Stopping the sdh-it VM"
   MINIKUBE_HOME="$MINIKUBE_HOME" minikube stop -p "${SDH_IT_PROFILE:-sdh-it}" >/dev/null
@@ -688,21 +715,82 @@ build_images() {
   # every node, and the VMs' networks can't reach each other.
   minikube -p "$PROFILE" ssh --native-ssh=false -- docker load < "$archive" >/dev/null
   rm -f "$archive"
-  : > "$STATE/images.env.tmp"
-  for app in "${apps[@]}" transform-stage="transform-stage:$transform_version"; do
+  : > "$STATE/$list.tmp"
+  for app in "${apps[@]}" transform-stage="transform-stage:$transform_tag"; do
     app="${app#*=}"
-    [[ "$app" == *:* ]] || app="$app:$version"
+    [[ "$app" == *:* ]] || app="$app:$stage_tag"
     minikube -p "$PROFILE" ssh -- "docker tag sdh/$app $REGISTRY/sdh/$app \
       && docker push -q $REGISTRY/sdh/$app >/dev/null"
-    # Deployed by digest, so a rebuild under the same SNAPSHOT version is a new image to Kubernetes.
+    # Deployed by digest, so a rebuild under the same SNAPSHOT version is a new image to Kubernetes. The image's
+    # own digest in this repository: another tag of it (images-before.env) has its own.
     local digest
     digest="$(minikube -p "$PROFILE" ssh -- docker inspect --format "'{{index .RepoDigests 0}}'" \
       "$REGISTRY/sdh/$app" | tr -d '\r')"
     app="${app%%:*}"
-    echo "${app//-/_}=$digest" >> "$STATE/images.env.tmp"
+    echo "${app//-/_}=$digest" >> "$STATE/$list.tmp"
     say "  $digest"
   done
-  mv "$STATE/images.env.tmp" "$STATE/images.env"
+  mv "$STATE/$list.tmp" "$STATE/$list"
+}
+
+# build_before_images <connectors revision> [<transformer revision>]: the release before (docs/SANDBOX.md, "Going
+# back"), built from the two repositories' commits as `git archive` gives them, so neither working folder is
+# touched, into $SDH_SANDBOX/sdh-demo/before. The transformer's commit is by default its last before the
+# connectors' one. Its own local Maven repository, falling back to ~/.m2 for what it hasn't, so the older
+# SNAPSHOT libraries never replace the current ones there. Online, as `images` is: only an online build makes the
+# SBOM the customer images carry.
+build_before_images() {
+  local rev="$1" trev="${2:-}" sha tsha
+  sha="$(git -C "$ROOT" rev-parse --verify --quiet "$rev^{commit}")" || { echo "No commit $rev in $ROOT" >&2
+    exit 2; }
+  if [[ -z "$trev" ]]; then
+    tsha="$(git -C "$TRANSFORMER" rev-list -1 --before="$(git -C "$ROOT" show -s --format=%cI "$sha")" HEAD)"
+  else
+    tsha="$(git -C "$TRANSFORMER" rev-parse --verify --quiet "$trev^{commit}")" || { echo "No commit $trev in" \
+      "$TRANSFORMER" >&2; exit 2; }
+  fi
+  local dir="$SDH_SANDBOX/sdh-demo/before"
+  say "The release before: connectors ${sha:0:7}, transformer ${tsha:0:7} (in $dir)"
+  rm -rf "$dir/connectors" "$dir/transformer"
+  mkdir -p "$dir/connectors" "$dir/transformer" "$dir/m2"
+  git -C "$ROOT" archive "$sha" | tar -x -C "$dir/connectors"
+  git -C "$TRANSFORMER" archive "$tsha" | tar -x -C "$dir/transformer"
+  build_image_set "$dir/connectors" "$dir/transformer" "before-${sha:0:7}" images-before.env \
+    "-Dmaven.repo.local=$dir/m2" "-Dmaven.repo.local.tail=$HOME/.m2/repository"
+  echo "connectors=$sha transformer=$tsha" > "$STATE/images-before.rev"
+}
+
+# going_back: the current release deployed and checked, then the release before (images-before) deployed over the
+# tables the current one made and checked, then the current one again and checked (docs/SANDBOX.md, "Going back";
+# UPGRADES.md §4). Each stage's audit of letting a release in is shown after each deploy.
+going_back() {
+  [[ -s "$STATE/images-before.env" ]] || { echo "No release before yet: run scripts/sandbox.sh images-before" \
+    "<commit>" >&2; exit 1; }
+  say "The current release"
+  deploy_pipelines
+  check
+  releases_let_in
+  say "Going back to the release before ($(cat "$STATE/images-before.rev"))"
+  (SDH_IMAGES=images-before.env; deploy_pipelines)
+  check
+  releases_let_in
+  say "Forward to the current release again"
+  deploy_pipelines
+  check
+  releases_let_in
+}
+
+# releases_let_in: each stage pod's last log of the release it let in (and how) or held.
+releases_let_in() {
+  local p ns pod
+  for p in $PIPELINES; do
+    for ns in "$(ns "$p")" sdh-fhir; do
+      for pod in $(kc -n "$ns" get pods -o name 2>/dev/null | grep -E "split|convert|transform-$p" || true); do
+        echo "  $ns/${pod#pod/}: $(kc -n "$ns" logs "$pod" 2>/dev/null \
+          | grep -oE 'stage\.version_(let_in|blocked)[^"]*' | tail -n 1 || true)"
+      done
+    done
+  done
 }
 
 # --- Pipelines -------------------------------------------------------------------------------------------------
@@ -737,11 +825,15 @@ wstl_digest() {
   cat "$set.digest"
 }
 
-# need_images: the images' digests, from the last `images`, and the WSTL set.
+# need_images: the images' digests, from the last `images` (or, with SDH_IMAGES=images-before.env, the last
+# `images-before`), and the WSTL set.
 need_images() {
-  [[ -s "$STATE/images.env" ]] || { echo "No images yet: run scripts/sandbox.sh images" >&2; exit 1; }
+  local list="${SDH_IMAGES:-images.env}"
+  [[ "$list" == "images.env" || "$list" == "images-before.env" ]] || { echo "SDH_IMAGES is images.env or" \
+    "images-before.env" >&2; exit 1; }
+  [[ -s "$STATE/$list" ]] || { echo "No images yet: run scripts/sandbox.sh images" >&2; exit 1; }
   # shellcheck source=/dev/null
-  source "$STATE/images.env"
+  source "$STATE/$list"
   [[ -n "${split_stage:-}" && -n "${convert_stage:-}" && -n "${transform_stage:-}" ]] || { echo "No split," \
     "convert and transform stage images (made before the stages): run scripts/sandbox.sh images" >&2; exit 1; }
   [[ -s "$STATE/wstl-us-core.tar.gz" ]] || { echo "No WSTL set: run scripts/sandbox.sh images" >&2; exit 1; }
@@ -1582,6 +1674,15 @@ case "${1:-}" in
     fi
     ;;
   images) build_images ;;
+  images-before)
+    [[ $# -ge 2 ]] || { echo "usage: $0 images-before <connectors commit> [<transformer commit>]" >&2; exit 2; }
+    build_before_images "$2" "${3:-}"
+    ;;
+  going-back)
+    start_cluster
+    start_services
+    going_back
+    ;;
   deploy)
     start_cluster
     start_services
