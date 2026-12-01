@@ -90,8 +90,28 @@ run's journal hold the whole state, so a fresh session (any account) carries on 
 
 **Before it starts (the user):** the member account made, and its cost approved (§0.4: about $1.66 an hour while
 up); an AWS Budgets alarm on the account at $150, actual and forecast, emailing the user, made first, before
-anything else is applied; `aws login` done by the user (Claude never handles credentials); the workstation set
-not to sleep for the day.
+anything else is applied; the workstation's tools (§0.1) installed; the workstation set not to sleep for the day.
+Done 2026-12-01: a new Organization, whose management account is the PoC account; the member account
+`sdh-install-test`; IAM Identity Center in us-east-2 with MFA always, and the permission sets `sdh-platform-admin`
+(AdministratorAccess) and `sdh-key-custodians` (AWSKeyManagementServicePowerUser), 12 hours each; the CLI profiles
+`sdh-test-platform` and `sdh-test-custodians` on the SSO session `sdh-test`; the budget `sdh-install-test-150`;
+the tools; and an EC2 vCPU quota increase to 16, pending as a support case. The accounts' IDs are in the journal.
+
+**Signing in (the user, each day, on the workstation):** before the session starts, in a terminal on the
+workstation itself:
+
+```sh
+aws sso login --sso-session sdh-test
+aws sts get-caller-identity --profile sdh-test-platform   # the member account, AWSReservedSSO_sdh-platform-admin_…
+```
+
+It opens a browser for the Identity Center sign-in and MFA; Claude never handles credentials, and never runs it.
+The sign-in lasts 12 hours, for both profiles. When it lapses, AWS commands fail with an expired-token error: the
+session stops, journals where, and asks the user to run `aws sso login --sso-session sdh-test` again. Every AWS
+command names its profile (`--profile sdh-test-platform`, or `sdh-test-custodians` for the key ceremony, §4.3), or
+`export AWS_PROFILE=sdh-test-platform` is set in the command; the AWS MCP connector, where a session has one, is
+signed in to another account and isn't used. §1.1's organisation trail and SCP are made in the management account,
+by the user in its console, or with a profile for it the user makes then.
 
 **The phases, in order:** §1 to §7 steps 1 to 5 (the install itself and its acceptance), then §7 steps 6 to 8
 (the patient lookup at size, what a document costs, and the alerts, all on the same load), kept apart: their
@@ -129,7 +149,8 @@ they were; only the step in flight stops. By step:
 - `patients-index`: run again over the same span. Rows written twice are counted once, and the index's
   "every record from" moves only when a run finishes.
 - The key ceremony (§4.3), the database passwords (§3.2), the ACLs (§3.3): as above, look first.
-- Logins that lapsed: `aws login` (the user), and `aws eks update-kubeconfig` for the cluster.
+- Logins that lapsed: `aws sso login --sso-session sdh-test` (the user), and `aws eks update-kubeconfig` for the
+  cluster.
 
 **Each day's end:** decide, and journal, whether the account stays up overnight (about $13 for 8 hours) or is torn
 down (§7, below the steps). A stopped session is not a stopped account.
@@ -138,8 +159,15 @@ down (§7, below the steps). A stopped session is not a stopped account.
 
 > Run part 2 of docs/security/INSTALL-AWS.md (the AWS install guide) in the healthcare-source-connectors repo,
 > as its §0.5 says: read §0.5 first, then out/run/JOURNAL.md if it exists, and carry on from the first step not
-> done. The cost is approved up to the $150 budget alarm. Never commit, branch or push; give commit messages in
-> the chat. Never print or log document content, object keys or secrets.
+> done. The cost is approved up to the $150 budget alarm, which is already set up (`sdh-install-test-150`). The
+> member account is `sdh-install-test` (its ID is in the journal). Use the AWS CLI profiles `sdh-test-platform`
+> (the platform administrator) and `sdh-test-custodians` (the key custodians) on every AWS command, not the AWS
+> MCP connector, which is signed in to another account. I have run `aws sso login --sso-session sdh-test`; if a
+> command fails with an expired token, stop and ask me to run it again. The management account (the PoC
+> account) is for §1.1's trail and SCP only, and I do those. The EC2 vCPU quota increase to 16 may still be
+> pending: check it before §1.3's apply. Pulling the public images §3.4 names, and building our images with
+> ./mvnw, are approved. Never commit, branch or push; give commit messages in the chat. Never print or log
+> document content, object keys or secrets.
 
 ## 1. Accounts, network and guards
 
