@@ -93,9 +93,9 @@ up); an AWS Budgets alarm on the account at $150, actual and forecast, emailing 
 anything else is applied; `aws login` done by the user (Claude never handles credentials); the workstation set
 not to sleep for the day.
 
-**The phases, in order:** §1 to §7 steps 1 to 5 (the install itself and its acceptance), then §7 step 6 (the
-patient lookup at size), kept apart: its findings go to KNOWN-GAPS.md §5 and PERFORMANCE.md, not into this
-guide's corrections. Then the end of the session (§7, below the steps).
+**The phases, in order:** §1 to §7 steps 1 to 5 (the install itself and its acceptance), then §7 steps 6 and 7
+(the patient lookup at size, and what a document costs, measured on the same load), kept apart: their findings go
+to KNOWN-GAPS.md §5, PERFORMANCE.md and COST-OF-OWNERSHIP.md, not into this guide's corrections. Then the end of the session (§7, below the steps).
 
 **The journal:** `out/run/JOURNAL.md` (`out/` is ignored by git), one line per step as it starts and ends: the
 section, the time, what was made (names and ARNs, never secrets), what was decided and why, and the cost so far
@@ -841,6 +841,41 @@ D17 §7's steps, on AWS:
    - Record in PERFORMANCE.md (a new section: the conditions, the counts and times, extrapolated to 15M records a
      year) and the KNOWN-GAPS.md §5 lookup row; if the lookup or the backfill won't meet the 15-day deadline at a
      year's records, say what would.
+7. **What a document costs** ([COST-OF-OWNERSHIP.md](../COST-OF-OWNERSHIP.md) §8, "Still to measure"), measured
+   on step 6's load, so it adds no load of its own. It needs one setting made **before step 6's first slice**:
+   - Turn on S3's request metrics for the intake, bronze, silver and gold buckets (CloudWatch metrics, about $20
+     a month while kept, prorated: under a dollar a day; removed at the end of the session):
+
+     ```bash
+     # not yet run
+     for b in intake bronze silver gold; do
+       aws s3api put-bucket-metrics-configuration --bucket <org>-sdh-claims-$b --id EntireBucket \
+         --metrics-configuration Id=EntireBucket
+     done
+     ```
+
+   Then, with the load's window from the journal (its first slice copied to its last item in gold):
+   - **S3 requests a document:** each bucket's `AllRequests`, `PutRequests`, `GetRequests` and `ListRequests`
+     (`AWS/S3`, dimensions `BucketName` and `FilterId=EntireBucket`), summed over the window
+     (`aws cloudwatch get-metric-statistics --statistics Sum --period 3600`), divided by the documents landed.
+     The metrics appear about 15 minutes after the setting; a slice copied before then isn't counted.
+   - **KMS requests a document:** the KMS calls in CloudTrail's event history over the window, by name
+     (`aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventSource,AttributeValue=kms.amazonaws.com
+     --start-time … --end-time …`, paged; count `Encrypt`, `Decrypt`, `GenerateDataKey` and `Sign`), divided by
+     the documents. Event history keeps 90 days and is free; it allows 2 lookups a second, so page slowly.
+   - **The reference platform's rate:** documents a second from first landed to last in gold, with
+     `kubectl top nodes` and `kubectl top pods` every few minutes while the slices are worked, the stages' pod
+     counts (KEDA's), and whether any pod stayed `Pending` for want of room on the three nodes.
+   - **Storage a document:** each bucket's size before and after (`aws s3 ls --recursive --summarize`, or the
+     daily `BucketSizeBytes`), and the database's (`select pg_database_size('sdh_claims')`) and each topic's
+     (`kafka-log-dirs.sh --describe`), divided by the documents.
+   - **Cross-check:** a day after the load, Cost Explorer's usage by usage type for S3 (`Requests-Tier1`,
+     `Requests-Tier2`) and KMS (`KMS-Requests`) on the load's day (`aws ce get-cost-and-usage --granularity DAILY
+     --group-by Type=DIMENSION,Key=USAGE_TYPE`; each call costs $0.01).
+   - Record the figures in the journal, then replace the estimates in COST-OF-OWNERSHIP.md §3 ("What it carries")
+     and §6.1 with them, saying they were measured on 30,000 C-CDA documents on the reference platform, and remove
+     them from its §8 list. Remove the request metrics before the account is torn down:
+     `aws s3api delete-bucket-metrics-configuration --bucket <bucket> --id EntireBucket`.
 
 **At the end of the test account's session** (part 2): `terraform destroy` is refused by `prevent_destroy` and the
 deletion protections, as meant. Tearing it down is: the deletion protections off (RDS, EKS, the firewall, Cognito),
@@ -862,6 +897,9 @@ Found while drafting, before anything was run; each is to be checked on the run:
 - **`postgres.sql` on RDS** needs `createrole_self_grant` for the admin to act as the roles it makes (§3.2).
 - **MSK's ACLs can only be bootstrapped** with `allow.everyone.if.no.acl.found` on, so the broker starts open to
   authenticated users until §3.3 step 6; nothing of the pipeline's runs before then.
+- **The brokers' 100 GiB (`kafka_volume_gib`) is enough for this test,** not for a 30-day retention at a large
+  population's flow: a broker holds about 22 KB a document for 30 days, so 216 GB at 30 million people and 288 GB
+  at 40 million (COST-OF-OWNERSHIP.md §5.3). The default stays for the test; the guide's buyers size it first.
 - **One firewall and NAT gateway in one zone:** if that zone fails, the control APIs can't refresh the issuer's
   keys and the nodes can't pull from outside AWS until it is back; S3, KMS, RDS and MSK go on.
 - **Not covered:** admission of signed images and the CIS check (§3.4), and the control API's ingress on AWS

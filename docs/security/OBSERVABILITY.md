@@ -218,12 +218,11 @@ The stages' own metrics. The names are as they leave the pod; §4 gives Promethe
 | `sdh.intake.up` | gauge (0/1) | landing | whether the source can be read |
 | `sdh.intake.last_poll_age` | gauge (s) | landing | time since the source was last listed |
 | `sdh.intake.outage_seconds` | gauge (s) | landing | how long the source has been unreachable |
-| `sdh.landing.backlog`, `sdh.landing.oldest_waiting_age` | gauge | landing | items seen and not yet landed, and the oldest's age |
+| `sdh.landing.backlog`, `sdh.landing.oldest_waiting_age` | gauge | landing | items seen and not yet landed, and the oldest's age (the age for an intake that lists its source; an HTTP push intake has the backlog only) |
 | `sdh.landing.items` | counter | landing | items landed and announced |
-| `sdh.inbound.oldest_file_age` | gauge (s) | split | the oldest file waiting |
 | `sdh.items.in_progress`, `sdh.item.progress_ratio` | gauge | split | files being split, and how far |
 | `sdh.items.completed`, `sdh.items.failed` | counter | split | files done; failed by error code and stage |
-| `sdh.records.stored`, `sdh.records.published`, `sdh.records.failed` | counter | all | records committed, sent on, and kept in their original form after failing |
+| `sdh.records.stored`, `sdh.records.published`, `sdh.records.failed` | counter | split; `stored` also convert and transform | records committed, sent on, and kept in their original form after failing |
 | `sdh.stage.failures`, `sdh.stage.failures_open`, `sdh.stage.failures_oldest_age` | counter, gauges | all | failures recorded; open now; the oldest open one's age |
 | `sdh.stage.version_differs`, `sdh.stage.superseded_on_arrival`, `sdh.stage.reprocessed` | counter | record stages | records seen again under another version, stored after a newer one, or reprocessed |
 | `sdh.commit.duration`, `sdh.publish.duration`, `sdh.stage.phase_duration` | histogram (s) | all | time per commit, per send, and per phase of an item |
@@ -239,7 +238,7 @@ Tune the thresholds to your feeds after a few weeks; these are starting points.
 |---|---|---|
 | Source unreachable | `sdh.intake.up` = 0 for 5 min, or `sdh.intake.outage_seconds` > 600 | data isn't arriving |
 | Landing stalled | `sdh.intake.last_poll_age` > 5 × the poll interval | the landing node has stopped |
-| Backlog growing | `sdh.landing.oldest_waiting_age` or `sdh.inbound.oldest_file_age` above your latency target (minutes) | the pipeline is falling behind |
+| Backlog growing | `sdh.landing.oldest_waiting_age` above your latency target (minutes); for the stages after landing, their input topics' consumer lag, from the broker's own metrics | the pipeline is falling behind |
 | Failures open | `sdh.stage.failures_open` > 0 for an hour, or `sdh.stage.failures_oldest_age` > 1 day | records waiting for someone to correct them (HIPAA-OPERATIONS.md, failures) |
 | Failures rising | rate of `sdh.stage.failures` or `sdh.items.failed` above its usual | a source or mapping problem |
 | No progress | rate of `sdh.records.stored` = 0 for 15 min on a stage while the one before it stores | a stage is stuck |

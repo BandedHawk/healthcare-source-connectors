@@ -602,6 +602,17 @@ public final class Telemetry
     }
 
     /**
+     * Counts records a record stage committed and registered, which have no
+     * file format of their own.
+     *
+     * @param records how many were committed
+     */
+    public void recordsStored(long records)
+    {
+        recordsStored.add(records);
+    }
+
+    /**
      * Counts {@code record.stored} messages the broker acknowledged.
      *
      * @param messages how many were acknowledged

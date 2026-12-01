@@ -801,3 +801,11 @@ Checked again since: see the end of this section.
   the convert stage's duties lease left expired. `restore` restarted the stages' workers landing first, convert
   last, the order the erasure scenario had stopped using that day for the same reason (above). With every
   scenario restarting convert's workers first (`Steps.RESTART_ORDER`), `restore` and `erasure` passed.
+- **The reference alert rules and dashboard (2026-11-30, DESIGN.md (hg)).** `deploy/reference/prometheus-rules.yaml`
+  copied into the `lgtm` pod, named in its Prometheus's `rule_files` and loaded by a `SIGHUP` (both undone when the
+  pod restarts); `grafana-dashboard.json` imported through Grafana's API. During `scripts/sandbox.sh check`: all
+  nine rules evaluate, `SdhFailuresOpen` fired for the check's failed items and `SdhTelemetryMissing` for the
+  harness pipeline removed within the hour; every panel's query runs, and those with data showed it. Found: a
+  gauge the rules and dashboard used that no stage has had since the inbox (dropped), and no `sdh.records.stored`
+  from the convert and transform stages (added; not yet in the sandbox's images). `sdh.process.cpu_wait` is absent
+  here: the minikube kernel has no PSI.

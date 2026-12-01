@@ -261,7 +261,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "max(sdh_landing_oldest_waiting_age_seconds{service_namespace=~\"$pipeline\"}) or max(sdh_inbound_oldest_file_age_seconds{service_namespace=~\"$pipeline\"})"
+          "expr": "max(sdh_landing_oldest_waiting_age_seconds{service_namespace=~\"$pipeline\"})"
         }
       ],
       "id": 5
@@ -452,15 +452,6 @@
           "refId": "A",
           "expr": "max by (sdh_intake) (sdh_landing_oldest_waiting_age_seconds{service_namespace=~\"$pipeline\"})",
           "legendFormat": "{{sdh_intake}}"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "refId": "B",
-          "expr": "max by (job) (sdh_inbound_oldest_file_age_seconds{service_namespace=~\"$pipeline\"})",
-          "legendFormat": "{{job}} inbound"
         }
       ],
       "id": 10

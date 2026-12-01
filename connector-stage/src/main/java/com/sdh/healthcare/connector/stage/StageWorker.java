@@ -1046,10 +1046,12 @@ public final class StageWorker<O> implements BatchHandler,
             long storing = System.nanoTime();
             Set<StageRegistry.Key> marked = registry.store(entries);
             timed("register", storing);
+            long stored = 0;
             for (StageRegistry.Entry entry : entries)
             {
                 if (marked.contains(entry.key()))
                 {
+                    stored++;
                     if (entry.message() != null)
                     {
                         sends.add(entry.message());
@@ -1065,6 +1067,7 @@ public final class StageWorker<O> implements BatchHandler,
                                     .with(Attr.ITEM_ID, entry.itemId()));
                 }
             }
+            Telemetry.get().recordsStored(stored);
         }
         send(output, sends);
         registry.markSent(sent);

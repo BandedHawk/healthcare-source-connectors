@@ -523,8 +523,8 @@ class StageWorkerTest
     }
 
     /**
-     * A batch is processed, committed once, sent, and its item completed
-     * with its counts.
+     * A batch is processed, committed once, sent, counted as stored, and
+     * its item completed with its counts.
      *
      * @throws InterruptedException if interrupted
      */
@@ -544,6 +544,7 @@ class StageWorkerTest
             assertThat(done.failedRecordCount()).isZero();
         });
         assertThat(sentProgress()).isEmpty();
+        assertThat(audit.counter("sdh.records.stored")).isEqualTo(4);
         assertThat(audit.names()).containsExactly("stage.item_completed");
         assertThat(audit.attributes("stage.item_completed"))
                 .containsEntry("sdh.stage", "convert")
@@ -627,8 +628,9 @@ class StageWorkerTest
 
     /**
      * A batch delivered again to another worker of the same version is
-     * recognised without processing it again: nothing is committed or sent
-     * again, each record is audited as a duplicate, and nothing is flushed.
+     * recognised without processing it again: nothing is committed, sent or
+     * counted as stored again, each record is audited as a duplicate, and
+     * nothing is flushed.
      *
      * @throws InterruptedException if interrupted
      */
@@ -643,6 +645,7 @@ class StageWorkerTest
         assertThat(again.processed).hasValue(0);
         assertThat(committed).hasSize(3);
         assertThat(output.sent).hasSize(sent);
+        assertThat(audit.counter("sdh.records.stored")).isEqualTo(3);
         assertThat(audit.names()).containsExactly("stage.item_completed",
                 "record.duplicate", "record.duplicate", "record.duplicate");
         assertThat(audit.flushes()).isZero();

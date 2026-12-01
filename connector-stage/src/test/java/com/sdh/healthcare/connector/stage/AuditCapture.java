@@ -12,7 +12,11 @@ import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
 import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.LongPointData;
+import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.testing.exporter.InMemoryLogRecordExporter;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,8 +26,8 @@ import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
 /**
- * Captures the audit events of one test at a time; public for the tests
- * of the control API's package.
+ * Captures the audit events, and the counters, of one test at a time;
+ * public for the tests of the control API's package.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -36,6 +40,9 @@ public final class AuditCapture implements BeforeEachCallback, AfterEachCallback
 
     /** Keeps the events. */
     private InMemoryLogRecordExporter events;
+
+    /** Reads the counters. */
+    private InMemoryMetricReader metrics;
 
     /** The SDK installed for the test. */
     private OpenTelemetrySdk sdk;
@@ -57,11 +64,14 @@ public final class AuditCapture implements BeforeEachCallback, AfterEachCallback
     public void beforeEach(ExtensionContext context)
     {
         events = InMemoryLogRecordExporter.create();
+        metrics = InMemoryMetricReader.create();
         sdk = OpenTelemetrySdk.builder()
                 .setLoggerProvider(SdkLoggerProvider.builder()
                         .addLogRecordProcessor(
                                 SimpleLogRecordProcessor.create(events))
                         .build())
+                .setMeterProvider(SdkMeterProvider.builder()
+                        .registerMetricReader(metrics).build())
                 .build();
         flushes.set(0);
         Telemetry.install(sdk, flushes::incrementAndGet);
@@ -77,6 +87,29 @@ public final class AuditCapture implements BeforeEachCallback, AfterEachCallback
     {
         Telemetry.install(OpenTelemetry.noop());
         sdk.close();
+    }
+
+    /**
+     * A counter's total so far, over all its attributes.
+     *
+     * @param name the counter's name, such as {@code sdh.records.stored}
+     * @return its total; 0 if it was never added to
+     */
+    public long counter(String name)
+    {
+        long total = 0;
+        for (MetricData metric : metrics.collectAllMetrics())
+        {
+            if (name.equals(metric.getName()))
+            {
+                for (LongPointData point : metric.getLongSumData()
+                        .getPoints())
+                {
+                    total += point.getValue();
+                }
+            }
+        }
+        return total;
     }
 
     /**

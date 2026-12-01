@@ -318,7 +318,7 @@ product's HIPAA capabilities rest on ([HIPAA.md](HIPAA.md)).
   organization.
 - Other clouds: the pipeline runs elsewhere ([DEPLOYMENT.md](DEPLOYMENT.md)), but only AWS is priced here.
 
-**Still to measure:**
+**Still to measure** (the first two planned for the AWS installation's test, INSTALL-AWS.md §7 step 7):
 - S3 and KMS requests a document (§6.1). Both are estimates here.
 - The reference platform's own rate on its three nodes (§3).
 - Postgres and S3 per record for formats other than C-CDA ([DEPLOYMENT.md](DEPLOYMENT.md), "Formats: what has

@@ -50,18 +50,18 @@ groups:
   - name: sdh-progress
     rules:
       - alert: SdhBacklogGrowing
-        # Set to yours: the pipeline's latency target, in seconds.
-        expr: >
-          sdh_landing_oldest_waiting_age_seconds > 900
-          or sdh_inbound_oldest_file_age_seconds > 900
+        # Set to yours: the pipeline's latency target, in seconds. An intake
+        # that lists its source only (not HTTP push or a queue); the stages
+        # after landing read topics, whose lag the broker's metrics give.
+        expr: sdh_landing_oldest_waiting_age_seconds > 900
         for: 5m
         labels:
           severity: warn
         annotations:
           summary: "The pipeline is falling behind"
           description: >
-            {{ $labels.job }} of {{ $labels.service_namespace }} has an item
-            waiting {{ $value | humanizeDuration }}.
+            Intake {{ $labels.sdh_intake }} of {{ $labels.service_namespace }}
+            has an item waiting {{ $value | humanizeDuration }}.
 
       - alert: SdhNoProgress
         # A stage stores nothing for 15 minutes while another stage of the
