@@ -460,16 +460,25 @@ issuer (CONTROL-API-DESIGN.md §14). They don't check the customer's ingress or 
   a sealing key's registration and revocation asked through one were seen through the other; the audit named each
   caller with its `sdh.auth`; the compliance checks raised no `control-revocation`. The principal of a certificate
   is its canonical subject, lower-cased (`cn=harness-automation,o=sdh sandbox`), which a sealing key registered for
-  it must name. Revoking a sealing key needs `keys.admin`, even one's own. Untried: OCSP against a CA's responder,
-  a CRL replaced while the pod runs, and both kinds behind one ingress.
+  it must name. Revoking a sealing key needs `keys.admin`, even one's own. Both kinds behind one gateway: below.
+  Untried: OCSP against a CA's responder, and a CRL replaced while the pod runs.
 - **One gateway has been tried, with tokens (§2.2):** Envoy Gateway 1.10 on the sandbox (2026-11-30), with this
   document's HTTPRoute and BackendTLSPolicy for the transform stage. The prefix was stripped, the token passed
   through and never logged, the pod's own refusals (401, 403) came back as they were, a path outside the prefix
   wasn't routed, and a drain's `Location`, under `public-base-path`, was followed through the gateway as it was.
   The gateway verified the pod's certificate: with the policy's hostname changed, every call failed (`503`) rather
-  than reaching the pod. Changes to a route or policy took up to 30 seconds to reach Envoy. Untried: client
-  certificates through TLS passthrough (§2.3), a sealed result's stream at size, rate and body limits, and every
-  other gateway and ingress controller. The harness itself still reaches the control pods by port-forward.
+  than reaching the pod. Changes to a route or policy took up to 30 seconds to reach Envoy.
+- **Client certificates through TLS passthrough (§2.3) have been tried on the same gateway** (2026-11-30): a second
+  control Deployment for the transform stage in `mtls` mode, with a host name of its own
+  (`sdh-control-transform-<pipeline>-mtls.sdh-fhir.svc`, its certificate's name), behind a `Passthrough` listener
+  and a TLSRoute for that name only. The certificate served through the gateway was the pod's own, and the same 21
+  checks as for the two Deployments side by side (above) passed with the token Deployment reached through the
+  HTTPRoute: callers kept to their kind, a revoked or unlisted certificate refused in the handshake, state, keys
+  and audit shared, the certificate's subject audited as the principal. Envoy Gateway's Service keeps external
+  traffic on the node it reached (`externalTrafficPolicy: Local`): a load balancer in front of it must send it to
+  the nodes running Envoy's pods. A client must send the host name as SNI, since the gateway routes on nothing
+  else. Untried: a sealed result's stream at size, rate and body limits, and every other gateway and ingress
+  controller. The harness itself still reaches the control pods by port-forward.
 - **CONTROL-API-DESIGN.md §2's example is out of date:** it has an `mtls.principal` setting that wasn't built (the
   principal is always the canonical subject), and permission names without the brackets the kits' READMEs use.
 

@@ -16,8 +16,10 @@ spec:
           resources:
             requests: { cpu: 50m, memory: 256Mi }
             limits: { memory: 256Mi }
-      # Reached by port-forward; a customer's is an internal load balancer.
-      envoyService: { type: ClusterIP }
+      # Reached from the host at a node's address (a port-forward ends at the first connection the gateway resets,
+      # as a passthrough listener does for every handshake a control API refuses); a customer's is an internal load
+      # balancer.
+      envoyService: { type: NodePort }
   # Envoy's access log names the method, path, status and timings, never a header or a body (§2.2): the control
   # API puts no PHI in a path.
 ---
@@ -56,3 +58,16 @@ spec:
         namespaces:
           from: Selector
           selector: { matchExpressions: [{ key: sdh.smiledigitalhealth.com/pipeline, operator: Exists }] }
+    # Automation's way to a control API in mtls mode (CONTROL-API-DEPLOYMENT.md §2.3): TLS passes through, by the
+    # control Service's name, to the pod, which checks the client's certificate itself; nothing here ends TLS or
+    # sees the certificate. Routes only from the namespaces that hold control APIs.
+    - name: control-mtls
+      protocol: TLS
+      port: 9443
+      tls: { mode: Passthrough }
+      allowedRoutes:
+        kinds: [{ kind: TLSRoute }]
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions: [{ key: kubernetes.io/metadata.name, operator: In, values: [sdh-fhir] }]

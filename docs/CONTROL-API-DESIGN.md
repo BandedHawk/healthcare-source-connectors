@@ -990,6 +990,10 @@ depends on neither of the others.
     old KEK; a failure stored before still exports and opens.
   - `outages`: Postgres, Kafka, the store and Vault each paused for 30 s with an item on its way; every item then
     completes (one not complete is reprocessed through the API); none stuck.
+  - `retention` (since 2026-11-30): an item completed at convert, its silver rows copied, as they are, into a day
+    before the shortest period (`AgedRows`, where the target reaches the stages' tables: Testcontainers); the period
+    set to its shortest, then the stage's own maintenance must delete that day whole, keep today's rows, and audit
+    the run (`maintenance.retention`); the period in force set back after.
   - `erasure`: retention set within bounds and refused below its floor; an item purged at each stage (four eyes, a
     ticket) and listed in `/purges`; every stage paused, split and convert drained, then each erased (four eyes, a
     ticket), answering its certificate, with nothing left of it in the store and its workers refusing to start.

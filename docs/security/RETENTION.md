@@ -304,9 +304,11 @@ sealed results, and any removable media an export was written to, are the custom
   rotations and re-keys, and 2026-11-29 for a KEK changed by redeploying its setting, kept at the next start): a
   KEK a stage used before it kept these isn't named, unless a rotation or re-key moved from it, so for stages that
   ran before then the key register stays the full list (§4).
-- **Retention deleting old days is tested only below the harness:** `TableMaintenanceTest` deletes whole days and
-  their files; the control harness's `erasure` scenario sets retention within its bounds, purges an item at
-  three stages and erases every stage, but no scenario waits for a retention run to delete rows.
+- **Retention deleting old days is tested by the control harness since 2026-11-30**, as well as below it
+  (`TableMaintenanceTest`): the `retention` scenario copies an item's silver rows, as they are, into a day before
+  the convert stage's shortest period, sets that period, and waits for the stage's own maintenance to delete the
+  day whole, keep today's rows, and audit the run. It passed on Testcontainers; the sandbox and AWS targets don't
+  reach the stages' tables from the harness, so there it is skipped, saying so.
 - **A cryptographic erase was rehearsed on 2026-11-30** (control harness, `erasure` scenario, on Testcontainers and
   the sandbox): an item read, the database backed up, every stage erased, the KEKs the certificates name destroyed
   in Vault, then the database restored from the backup. No stage's control API or workers started, each on its KEK.

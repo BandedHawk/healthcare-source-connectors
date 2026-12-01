@@ -39,7 +39,7 @@ public final class Scenarios
                 new BreakGlassScenario(), new PauseScenario(),
                 new KeysScenario(), new OutagesScenario(),
                 new FailoverScenario(), new RestoreScenario(),
-                new RetentionScenario());
+                new RetentionRunScenario(), new RetentionScenario());
     }
 
     /**

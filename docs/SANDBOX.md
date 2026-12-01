@@ -185,12 +185,14 @@ stage, whose workers it holds at none (KEDA's `paused-replicas: "0"`) until `gat
 | In place of the two transform pods (2 × 1,920) | MiB |
 |---|---|
 | The transform stage's control API, one pod (its README says two) | 1,024 |
+| Its second control API, in `mtls` mode, one pod | 1,024 |
 | Envoy Gateway's controller (it asks for 256 and may grow to 1,024: held to 384) | 384 |
 | The gateway's Envoy pod: Envoy, and its shutdown manager (which asks for 32 and sets no limit) | 256 + 32 |
 | The test issuer's key set | 16 |
-| Total, of 3,840 | 1,712 |
+| Total, of 3,840 | 2,736 |
 
-The control pod takes one transform pod's place on one worker; the gateway's two pods the other's.
+A control pod takes one transform pod's place on one worker; the gateway's two pods and the other control pod the
+other's (672 + 1,024 of 1,920).
 
 ## Using it
 
@@ -309,7 +311,15 @@ in the gateway's log. The same gateway has a second listener, `push` (8443), tha
 pipeline's landing node, and `gateway-check` then pushes through it: the certificate served is the landing node's
 own, a push without a client certificate is refused, another name reaches nothing, and the producer's push is
 landed with a receipt. All passed on 2026-11-30. kubectl's port-forward ends after a connection the gateway resets,
-so each of those probes opens its own. Run `deploy` before `gateway-up`, not while the gateway is up: `deploy` waits for a
+so each of those probes opens its own. A third listener, `control-mtls` (9443), passes TLS through by its name (a
+TLSRoute, `deploy/sandbox/gateway/control-transform-mtls.yaml`) to a second control API for the same stage,
+`sdh-control-transform-<pipeline>-mtls`, made from the same README Deployment in `mtls` mode as `control-modes-check`
+makes the split stage's (below), its clients' CA and revocation list made afresh by `gateway-up`. `gateway-check`
+then runs `scripts/control-modes-check.py` across the two through the gateway: the token one through the HTTPS
+route, the mtls one by its Service's name (`--mtls-name`), at the node port of the node running the Envoy pod
+(Envoy Gateway's Service keeps external traffic on the node it reached, `externalTrafficPolicy: Local`, and a
+port-forward would end at the first handshake refused). The certificate served must be the control pod's own; all
+21 checks passed on 2026-11-30. Run `deploy` before `gateway-up`, not while the gateway is up: `deploy` waits for a
 transform pod to start, and `gateway-up` holds them at none. The gateway holds no state; `gateway-down` removes it
 whole, Envoy Gateway and its CRDs included.
 
@@ -777,3 +787,10 @@ Checked again since: see the end of this section.
   `harness-up` makes them again. **Found:** after the restore the three control pods came back while every worker
   was stopped, and filled the only worker the convert pod may go on (it keeps off the collector's and producer's),
   so a convert pod started last stayed `Pending`; the scenario now starts the convert stage's first.
+- **Client certificates through the gateway's TLS passthrough (2026-11-30, DESIGN.md (he)).** `gateway-up`, then
+  `gateway-check`: the 21 checks of two control Deployments passed across the transform stage's token API (through
+  the HTTPS route) and its mtls one (through the `control-mtls` listener by its name), the certificate served being
+  the pod's own. **Found:** the transform stage's control pods, in either mode, ran out of heap after about 13
+  minutes and were restarted, each minute's release check having loaded the WSTL set again and kept it; fixed in
+  the transform stage, its pods then ran 19 minutes through 19 checks without a restart. Also, Envoy Gateway's
+  Service answers its node port only on the node running Envoy (`externalTrafficPolicy: Local`).

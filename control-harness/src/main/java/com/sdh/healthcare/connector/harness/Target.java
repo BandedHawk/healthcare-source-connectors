@@ -7,6 +7,8 @@
 package com.sdh.healthcare.connector.harness;
 
 import java.net.URI;
+import java.time.Duration;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -210,6 +212,46 @@ public interface Target extends AutoCloseable
     default boolean restores()
     {
         return false;
+    }
+
+    /**
+     * Whether the harness can reach the convert stage's silver table, to
+     * age an item's rows for the retention scenario ({@link AgedRows}).
+     *
+     * @return false unless it can
+     */
+    default boolean agesRows()
+    {
+        return false;
+    }
+
+    /**
+     * Copies an item's rows in the convert stage's silver table into an
+     * earlier day ({@link AgedRows#copyBack}).
+     *
+     * @param itemId the item
+     * @param back   how far back
+     * @return how many rows were copied
+     * @throws Exception if the table can't be reached
+     */
+    default int ageRows(String itemId, Duration back) throws Exception
+    {
+        throw new UnsupportedOperationException(name() + " can't reach"
+                + " the stages' tables");
+    }
+
+    /**
+     * An item's rows in the convert stage's silver table, counted by the
+     * UTC day they were written ({@link AgedRows#days}).
+     *
+     * @param itemId the item
+     * @return the counts, by day
+     * @throws Exception if the table can't be reached
+     */
+    default Map<LocalDate, Integer> rowDays(String itemId) throws Exception
+    {
+        throw new UnsupportedOperationException(name() + " can't reach"
+                + " the stages' tables");
     }
 
     /**

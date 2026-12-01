@@ -8,6 +8,8 @@ package com.sdh.healthcare.connector.harness.testcontainers;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import com.sdh.healthcare.connector.contract.table.RecordsTable;
+import com.sdh.healthcare.connector.harness.AgedRows;
 import com.sdh.healthcare.connector.harness.Harness;
 import com.sdh.healthcare.connector.harness.HarnessFailure;
 import com.sdh.healthcare.connector.harness.Reply;
@@ -25,17 +27,20 @@ import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.net.ssl.SSLContext;
+import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.jdbc.JdbcCatalog;
 import org.testcontainers.containers.Container;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.BucketVersioningStatus;
@@ -101,6 +106,10 @@ public final class TestcontainersTarget implements Target
 
     /** The services. */
     private final Services services;
+
+    /** The convert stage's silver table. */
+    private static final TableIdentifier RECORDS = TableIdentifier.of(
+            PIPELINE, RecordsTable.DEFAULT_NAME);
 
     /** The stages' Vault token, which can't create a key. */
     private final String vaultToken;
@@ -695,6 +704,46 @@ public final class TestcontainersTarget implements Target
         {
             throw new IllegalStateException(stage + " didn't start again");
         }
+    }
+
+    @Override
+    public boolean agesRows()
+    {
+        return true;
+    }
+
+    @Override
+    public int ageRows(String itemId, Duration back) throws Exception
+    {
+        try (JdbcCatalog catalog = silver())
+        {
+            return AgedRows.copyBack(catalog, RECORDS, itemId, back);
+        }
+    }
+
+    @Override
+    public Map<LocalDate, Integer> rowDays(String itemId) throws Exception
+    {
+        try (JdbcCatalog catalog = silver())
+        {
+            return AgedRows.days(catalog, RECORDS, itemId);
+        }
+    }
+
+    /**
+     * The convert stage's sink catalog, as the stage itself has it, with
+     * its database role.
+     *
+     * @return the catalog, to close
+     */
+    private JdbcCatalog silver()
+    {
+        Map<String, String> properties = new LinkedHashMap<>();
+        services.catalog("c", SILVER, CONVERT).forEach((key, value) ->
+                properties.put(key.substring(2, key.length() - 1), value));
+        JdbcCatalog catalog = new JdbcCatalog();
+        catalog.initialize("sdh", properties);
+        return catalog;
     }
 
     @Override

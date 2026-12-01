@@ -1,0 +1,14 @@
+# A pipeline's transform stage's second control API, for automation, behind the gateway (scripts/sandbox.sh
+# gateway-up; CONTROL-API-DEPLOYMENT.md §2.3). Its Deployment, Service and network policy come from the transform
+# stage's README ("Control API"), renamed sdh-control-transform-${PIPELINE}-mtls, in mtls mode
+# (deploy/sandbox/harness/control-mtls-application.yml); this is its route: TLS passes through, by the Service's
+# name, to the pod, which checks the client's certificate against the clients' CA and revocation list. The README's
+# network policy lets in the gateway's namespace. ${PIPELINE} is filled in by scripts/sandbox.sh.
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata: { name: sdh-control-transform-${PIPELINE}-mtls, namespace: sdh-fhir }
+spec:
+  parentRefs: [{ name: sdh-control, namespace: envoy-gateway-system, sectionName: control-mtls }]
+  hostnames: [sdh-control-transform-${PIPELINE}-mtls.sdh-fhir.svc]
+  rules:
+    - backendRefs: [{ name: sdh-control-transform-${PIPELINE}-mtls, port: 8443 }]

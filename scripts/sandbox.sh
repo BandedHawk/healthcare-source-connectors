@@ -1296,6 +1296,7 @@ transform_held() { [[ -z "$(kc -n sdh-fhir get pods -l "app=transform-$1" -o nam
 
 gateway_up() {
   local p="$GATEWAY_PIPELINE" manifest work wstl_sha control="sdh-control-transform-$GATEWAY_PIPELINE"
+  local mtls="sdh-control-transform-$GATEWAY_PIPELINE-mtls" clients="$STATE/pki/control-clients"
   start_cluster
   start_services
   need_images
@@ -1320,6 +1321,8 @@ gateway_up() {
 subjectAltName=DNS:localhost,IP:127.0.0.1"
   issue "$STATE/pki/$control" "/O=SDH Sandbox/CN=$control.sdh-fhir.svc" "extendedKeyUsage=serverAuth
 subjectAltName=DNS:$control.sdh-fhir.svc"
+  issue "$STATE/pki/$mtls" "/O=SDH Sandbox/CN=$mtls.sdh-fhir.svc" "extendedKeyUsage=serverAuth
+subjectAltName=DNS:$mtls.sdh-fhir.svc"
   kc -n envoy-gateway-system create secret tls sdh-control-gateway-tls --cert="$STATE/pki/control-gateway.crt" \
     --key="$STATE/pki/control-gateway.key" --dry-run=client -o yaml | kc apply -f - >/dev/null
   kc apply -f "$DEPLOY/gateway/gateway.yaml" >/dev/null
@@ -1359,24 +1362,51 @@ subjectAltName=DNS:$control.sdh-fhir.svc"
     || { echo "The transform stage README's control Deployment isn't as gateway-up expects" >&2; exit 1; }
   kc -n sdh-fhir apply -f "$work/control.yaml" >/dev/null
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" | kc apply -f - >/dev/null
+
+  # A second control API for the stage, for automation, in mtls mode, as control-modes-check makes for the harness's
+  # split stage: the same README, image, Secret and keys, a CA for its clients alone and a revocation list (made
+  # afresh), and the gateway passing TLS through to it by its name (CONTROL-API-DEPLOYMENT.md §2.3).
+  python3 -I "$ROOT/scripts/control-modes-check.py" pki --dir "$clients" >/dev/null
+  kc -n sdh-fhir create secret generic "$mtls-clients" --from-file=ca.crt="$clients/ca.crt" \
+    --from-file=ca.crl="$clients/ca.crl" --dry-run=client -o yaml | kc apply -f - >/dev/null
+  kc -n sdh-fhir create secret tls "$mtls-tls" --cert="$STATE/pki/$mtls.crt" --key="$STATE/pki/$mtls.key" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+  kc -n sdh-fhir create configmap "$mtls" \
+    --from-file=application.yml="$DEPLOY/harness/control-mtls-application.yml" --dry-run=client -o yaml \
+    | kc apply -f - >/dev/null
+  local mount="            - { name: clients, mountPath: /run/control-clients, readOnly: true }"
+  local volume="        - { name: clients, secret: { secretName: $mtls-clients, defaultMode: 0440 } }"
+  sed -e "s/$control/$mtls/g" -e "/name: tls, mountPath: \/run\/control,/a\\$mount" \
+      -e "/secretName: $mtls-tls,/a\\$volume" "$work/control.yaml" > "$work/mtls.yaml"
+  grep -q "name: clients, secret" "$work/mtls.yaml" || { echo "The clients' CA wasn't mounted" >&2; exit 1; }
+  # A new CA each run: a Deployment from an earlier run is deleted, not restarted (no room for a second pod).
+  kc -n sdh-fhir delete "deploy/$mtls" --ignore-not-found --wait=true --timeout=120s >/dev/null
+  kc -n sdh-fhir wait --for=delete pod -l "app=$mtls" --timeout=120s >/dev/null 2>&1 || true
+  kc -n sdh-fhir apply -f "$work/mtls.yaml" >/dev/null
+  PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform-mtls.yaml" | kc apply -f - >/dev/null
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/push.yaml" | kc apply -f - >/dev/null
   rm -rf "$work"
   kc -n sdh-fhir rollout status deploy/jwks --timeout=120s >/dev/null || { kc -n sdh-fhir get pods -o wide; exit 1; }
   if ! kc -n sdh-fhir rollout status "deploy/$control" --timeout=300s >/dev/null; then
     kc -n sdh-fhir get pods -o wide; kc -n sdh-fhir logs "deploy/$control" --tail=60; exit 1
   fi
+  if ! kc -n sdh-fhir rollout status "deploy/$mtls" --timeout=300s >/dev/null; then
+    kc -n sdh-fhir get pods -o wide; kc -n sdh-fhir logs "deploy/$mtls" --tail=60; exit 1
+  fi
   wait_for 300 gateway_ready || { kc -n envoy-gateway-system get pods -o wide; exit 1; }
   say "The transform stage's control API is at https://localhost:<port>/pipelines/$p/stages/transform/ through" \
-    "the gateway: scripts/sandbox.sh gateway-check tries it"
+    "the gateway, and its mtls one at $mtls.sdh-fhir.svc:9443: scripts/sandbox.sh gateway-check tries them"
 }
 
-# gateway_ready: the gateway's Envoy pod is ready, and the route is accepted.
+# gateway_ready: the gateway's Envoy pod is ready, and its routes are accepted.
 gateway_ready() {
   kc -n envoy-gateway-system wait pod -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
     --for=condition=Ready --timeout=5s && \
   [[ "$(kc -n sdh-fhir get httproute "sdh-control-transform-$GATEWAY_PIPELINE" \
        -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]] && \
   [[ "$(kc -n "$(ns "$GATEWAY_PIPELINE")" get tlsroute landing-push \
+       -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]] && \
+  [[ "$(kc -n sdh-fhir get tlsroute "sdh-control-transform-$GATEWAY_PIPELINE-mtls" \
        -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]]
 }
 
@@ -1395,6 +1425,7 @@ gateway_check() {
     --kid "$HARNESS-issuer" || status=$?
   kill "$forward" 2>/dev/null || true
   gateway_push_check || status=1
+  gateway_mtls_check || status=1
   # The gateway logs no token (§2.2): its access log has the paths and statuses only.
   if kc -n envoy-gateway-system logs -l gateway.envoyproxy.io/owning-gateway-name=sdh-control -c envoy \
        --tail=-1 2>/dev/null | grep -qE 'Bearer|eyJ[A-Za-z0-9_-]{10,}\.'; then
@@ -1461,11 +1492,62 @@ gateway_push_check() {
   return "$status"
 }
 
+# gateway_mtls_check: the stage's two control APIs tried side by side through the gateway, as control-modes-check
+# tries the harness's split stage's (scripts/control-modes-check.py): the token one through the HTTPS listener's
+# route, the mtls one through the passthrough listener by its Service's name, so that the client's certificate
+# reaches the pod and its own certificate comes back. The passthrough listener is reached at the gateway's node
+# port, not a port-forward, which the first refused handshake would end, on the node its Envoy pod runs on: Envoy
+# Gateway's Service keeps external traffic to the node it reached (externalTrafficPolicy: Local).
+gateway_mtls_check() {
+  local p="$GATEWAY_PIPELINE" svc node nodeport port=18445 status=0 served own forward
+  local mtls="sdh-control-transform-$GATEWAY_PIPELINE-mtls"
+  svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].metadata.name}')"
+  nodeport="$(kc -n envoy-gateway-system get svc "$svc" -o jsonpath='{.spec.ports[?(@.port==9443)].nodePort}')"
+  node="$(kc -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].status.hostIP}')"
+  [[ -n "$nodeport" && -n "$node" ]] || { echo "  FAIL the gateway has no node port for 9443"; return 1; }
+  echo "The transform stage's mtls control API through the gateway's passthrough listener as $mtls.sdh-fhir.svc"
+  served="$(openssl s_client -connect "$node:$nodeport" -servername "$mtls.sdh-fhir.svc" </dev/null 2>/dev/null \
+    | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true)"
+  own="$(openssl x509 -noout -fingerprint -sha256 -in "$STATE/pki/$mtls.crt")"
+  if [[ -n "$served" && "$served" == "$own" ]]
+  then echo "  ok   the certificate served is the control pod's own: TLS passes through"
+  else echo "  FAIL the certificate served isn't the control pod's"; status=1
+  fi
+  # A forward is a kubectl under minikube's wrapper, which killing the wrapper leaves running: ended by its command
+  # line, before and after.
+  forward="kubectl.* port-forward svc/$svc $port:443"
+  pkill -f "$forward" 2>/dev/null || true
+  kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
+  local tries=0
+  until (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
+    (( ++tries < 60 )) || { echo "  FAIL the forward on port $port didn't open"; pkill -f "$forward"; return 1; }
+    sleep 0.5
+  done
+  python3 -I "$ROOT/scripts/control-modes-check.py" check --mtls "https://$node:$nodeport" \
+    --mtls-name "$mtls.sdh-fhir.svc" --jwt "https://localhost:$port/pipelines/$p/stages/transform" \
+    --server-ca "$STATE/pki/ca.crt" --clients "$STATE/pki/control-clients" \
+    --other-cert "$STATE/pki/producer.crt" --other-key "$STATE/pki/producer.key" \
+    --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" || status=$?
+  pkill -f "$forward" 2>/dev/null || true
+  if kc -n sdh-fhir logs "deploy/$mtls" --tail=-1 2>/dev/null | grep -qE 'Bearer|eyJ[A-Za-z0-9_-]{10,}\.|PRIVATE KEY'
+  then echo "  FAIL the mtls pod's log holds a token or a key"; status=1
+  else echo "  ok   the mtls pod's log holds no token or key"
+  fi
+  return "$status"
+}
+
 # gateway_down: removes the gateway, Envoy Gateway and the control API it served, and lets the transform stage
 # scale again.
 gateway_down() {
   local p="$GATEWAY_PIPELINE" control="sdh-control-transform-$GATEWAY_PIPELINE" manifest
+  local mtls="sdh-control-transform-$GATEWAY_PIPELINE-mtls"
   start_cluster
+  PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform-mtls.yaml" \
+    | kc delete --ignore-not-found -f - >/dev/null
+  kc -n sdh-fhir delete --ignore-not-found deploy/"$mtls" svc/"$mtls" networkpolicy/"$mtls" configmap/"$mtls" \
+    secret/"$mtls-tls" secret/"$mtls-clients" >/dev/null
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" \
     | kc delete --ignore-not-found -f - >/dev/null
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/push.yaml" | kc delete --ignore-not-found -f - >/dev/null

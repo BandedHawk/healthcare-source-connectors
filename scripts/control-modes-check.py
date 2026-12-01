@@ -8,11 +8,14 @@ Secret and keys, with a CA of its own for the clients and a revocation list. Thi
 own kind of caller, that the mtls one lets in only the listed, unrevoked subjects of its CA with their roles, and
 that the two share the stage's state: an operation asked through one is seen through the other, the stage paused
 through one is resumed through the other, a sealing key registered through one is listed and revoked through the
-other, and the audit names the certificate's subject as its principal.
+other, and the audit names the certificate's subject as its principal. scripts/sandbox.sh gateway-check runs the
+same checks on the first pipeline's transform stage through the control gateway: the token one through its HTTPS
+route (the URL's path is the route's prefix), the mtls one through its TLS passthrough by the Service's name
+(--mtls-name, sent as SNI and checked against the pod's certificate).
 
   control-modes-check.py pki --dir DIR          makes the clients' CA, its certificates and its revocation list
   control-modes-check.py check --mtls URL --jwt URL --server-ca FILE --clients DIR --other-cert FILE
-      --other-key FILE --key FILE --kid KID      runs the checks
+      --other-key FILE --key FILE --kid KID [--mtls-name NAME]      runs the checks
 
 Synthetic: it reads no record. Needs the cryptography package. Run with python3 -I.
 """
@@ -121,11 +124,15 @@ def token(key, kid, sub, roles):
 
 
 class Api:
-    """Calls a control API through its port-forward, checking its certificate against the sandbox CA."""
+    """Calls a control API, checking its certificate against the sandbox CA: at a URL, whose path is the
+    prefix a gateway routes on, and by a name of its own when given (sent as SNI and checked against the
+    certificate), as a gateway passing TLS through routes on it."""
 
-    def __init__(self, url, server_ca):
-        self.host, port = url.split("://", 1)[1].rsplit(":", 1)
-        self.port = int(port)
+    def __init__(self, url, server_ca, name=None):
+        parsed = urllib.parse.urlsplit(url)
+        self.host, self.port = parsed.hostname, parsed.port or 443
+        self.prefix = parsed.path.rstrip("/")
+        self.name = name or self.host
         self.server_ca = server_ca
 
     def call(self, method, path, bearer=None, cert=None, body=None, idempotent=False):
@@ -142,9 +149,11 @@ class Api:
             headers["Content-Type"] = "application/json"
         if idempotent:
             headers["Idempotency-Key"] = str(uuid.uuid4())
-        connection = http.client.HTTPSConnection(self.host, self.port, context=context, timeout=60)
+        connection = http.client.HTTPConnection(self.name, self.port, timeout=60)
         try:
-            connection.request(method, "/api/v1" + path, body=data, headers=headers)
+            raw = socket.create_connection((self.host, self.port), timeout=60)
+            connection.sock = context.wrap_socket(raw, server_hostname=self.name)
+            connection.request(method, self.prefix + "/api/v1" + path, body=data, headers=headers)
             response = connection.getresponse()
             return response.status, response.read()
         except (ssl.SSLError, ConnectionError, socket.timeout, http.client.HTTPException, OSError) as refused:
@@ -179,7 +188,7 @@ def field(body, name):
 
 
 def check(args):
-    mtls = Api(args.mtls, args.server_ca)
+    mtls = Api(args.mtls, args.server_ca, args.mtls_name)
     jwt = Api(args.jwt, args.server_ca)
     with open(args.key, "rb") as pem:
         issuer_key = serialization.load_pem_private_key(pem.read(), password=None)
@@ -204,7 +213,7 @@ def check(args):
         # Turned away in the handshake, or by the API: not a connection that never opened, which proves nothing.
         return answer[0] in (401, 403) or (answer[0] is None and answer[1] != "ConnectionRefusedError")
 
-    print(f"The split stage's mtls control Deployment ({args.mtls}) and its token one ({args.jwt})")
+    print(f"The stage's mtls control Deployment ({args.mtls}) and its token one ({args.jwt})")
     # First, that it answers at all, so that the refusals after are its own.
     status, body = mtls.call("GET", "/status", cert=watcher)
     ok("mtls: a listed subject is let in (GET /status 200)", status == 200, f"{status} {body[:200]!r}")
@@ -301,6 +310,7 @@ def main():
     run = commands.add_parser("check")
     for name in ("--mtls", "--jwt", "--server-ca", "--clients", "--other-cert", "--other-key", "--key", "--kid"):
         run.add_argument(name, required=True)
+    run.add_argument("--mtls-name", help="the mtls one's name, when reached through a gateway passing TLS through")
     args = parser.parse_args()
     if args.command == "pki":
         pki(args.dir)
