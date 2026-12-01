@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks the reference alert rules and dashboard against a running Prometheus (OBSERVABILITY.md §6.3).
 
-For each metric the rules and the dashboard name, whether the Prometheus has it; then each rule's and each panel's
+For each metric the rules and the dashboard name, whether the Prometheus has it for the pipeline, in the past hour;
+then each rule's and each panel's
 expression, whether it evaluates and how many series it gives; then each loaded rule's health and state, if the
 rules are loaded. A metric missing here is one no stage has sent yet, or one under another name: the rules can't
 fire on it. Run it while documents flow, since some series appear only once a stage has work.
@@ -17,6 +18,7 @@ import json
 import pathlib
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -43,14 +45,16 @@ def main():
     panels = [(panel.get("title"), target["expr"].replace("$pipeline", args.pipeline))
               for panel in dashboard["panels"] for target in panel.get("targets", []) if target.get("expr")]
 
-    names = set(api("/api/v1/label/__name__/values")["data"])
     labels = set(api("/api/v1/labels")["data"])
     used = set()
     for _, expression in rules + panels:
         for token in re.findall(r"\b((?:sdh|jvm)_[a-z0-9_]+|target_info)\b", expression):
             if token not in labels:
                 used.add(token)
-    print("== Metrics the rules and dashboard name")
+    selector = '{__name__=~"%s",service_namespace=~"%s"}' % ("|".join(sorted(used)), args.pipeline)
+    names = {series["__name__"] for series in api("/api/v1/series", **{"match[]": selector},
+                                                    start=str(time.time() - 3600))["data"]}
+    print("== Metrics the rules and dashboard name, for the pipeline")
     for name in sorted(used):
         print(f"  {'present' if name in names else 'MISSING'}  {name}")
 
