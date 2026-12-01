@@ -244,10 +244,7 @@ public final class RetentionScenario implements Scenario
                 + " their KEK: " + started);
         // The journal went back with the database.
         harness.forgetCalls();
-        // The convert stage's first: on the sandbox its pod may go on one
-        // worker only, which the others' pods could fill first.
-        for (String stage : List.of(Target.CONVERT, Target.SPLIT,
-                Target.LANDING))
+        for (String stage : Steps.RESTART_ORDER)
         {
             HarnessFailure.check(!target.restartWorkers(stage),
                     stage + ": its workers started without their KEKs");

@@ -110,15 +110,13 @@ public final class RestoreScenario implements Scenario
         catch (Exception failure)
         {
             // So the scenarios after this one have a pipeline to run on.
-            for (String stage : List.of(Target.LANDING, Target.SPLIT,
-                    Target.CONVERT))
+            for (String stage : Steps.RESTART_ORDER)
             {
                 target.restartWorkers(stage);
             }
             throw failure;
         }
-        for (String stage : List.of(Target.LANDING, Target.SPLIT,
-                Target.CONVERT))
+        for (String stage : Steps.RESTART_ORDER)
         {
             HarnessFailure.check(target.restartWorkers(stage),
                     stage + ": its workers didn't start after the repair");

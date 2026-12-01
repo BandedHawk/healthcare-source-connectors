@@ -794,3 +794,10 @@ Checked again since: see the end of this section.
   minutes and were restarted, each minute's release check having loaded the WSTL set again and kept it; fixed in
   the transform stage, its pods then ran 19 minutes through 19 checks without a restart. Also, Envoy Gateway's
   Service answers its node port only on the node running Envoy (`externalTrafficPolicy: Local`).
+- **The full harness on the day's images (2026-11-30, DESIGN.md (hf)).** `control-modes-check` after `harness-up`
+  passed again (21 checks) with the check's reworked connections. `scripts/harness.sh sandbox`: ten scenarios
+  passed (`retention` passing as skipped: the sandbox target doesn't reach the stages' tables); `restore` failed,
+  its convert workers neither ready nor stopped in 5 minutes after the database restore, and `erasure` after it,
+  the convert stage's duties lease left expired. `restore` restarted the stages' workers landing first, convert
+  last, the order the erasure scenario had stopped using that day for the same reason (above). With every
+  scenario restarting convert's workers first (`Steps.RESTART_ORDER`), `restore` and `erasure` passed.

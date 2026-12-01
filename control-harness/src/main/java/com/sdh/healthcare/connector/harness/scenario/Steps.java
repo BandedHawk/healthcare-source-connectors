@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.harness.Harness;
 import com.sdh.healthcare.connector.harness.HarnessFailure;
 import com.sdh.healthcare.connector.harness.Operator;
 import com.sdh.healthcare.connector.harness.Reply;
+import com.sdh.healthcare.connector.harness.Target;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -30,6 +31,15 @@ final class Steps
 
     /** How long an item may take to pass a stage. */
     static final Duration ITEM = Duration.ofMinutes(3);
+
+    /**
+     * The order a scenario starts stopped workers in: the convert stage's
+     * first, since on the sandbox its pod may go on one worker only, which
+     * the other stages' pods, and control pods started after a restore,
+     * could fill first.
+     */
+    static final List<String> RESTART_ORDER = List.of(Target.CONVERT,
+            Target.SPLIT, Target.LANDING);
 
     /** Not instantiated. */
     private Steps()
