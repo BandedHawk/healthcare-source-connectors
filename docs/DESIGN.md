@@ -888,7 +888,8 @@ years, about a fifth of that), and the daily flow reads by location, so a larger
 40-million population averages about 5 documents a second (perhaps 15 to 25 at a weekday peak); one pipeline
 sustains about 60 to 70 (PERFORMANCE.md §1). The initial load of a population's history is the large flow: 10
 years for 40 million is about 1.6 billion documents, several pipelines or intake shards (§5.3.5, PERFORMANCE.md
-§3.4) at once.
+§3.4) at once. What all of it costs a buyer, Postgres included (on Multi-AZ storage it overtakes S3 within the
+first year), is in [COST-OF-OWNERSHIP.md](COST-OF-OWNERSHIP.md).
 
 **What grows with retention, and must not stay as it is** (open, to decide before such a term):
 - **The stage registries** keep a row per record per stage as long as the records (it is how duplicates are

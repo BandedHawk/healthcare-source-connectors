@@ -121,7 +121,8 @@ What changes it:
   window after each item completes.
 - **The landing node's ledger index** takes 36 to 72 bytes an item, kept for good (in the figures above).
 - **The object store** (bronze, silver, gold) is not covered here; it grows with the documents' own size, several
-  times over across the layers.
+  times over across the layers. [COST-OF-OWNERSHIP.md](COST-OF-OWNERSHIP.md) sizes and prices every store over the
+  years, with the infrastructure that bills whether or not documents arrive.
 
 ## Postgres under load: when it could set the pace, and what to do
 
