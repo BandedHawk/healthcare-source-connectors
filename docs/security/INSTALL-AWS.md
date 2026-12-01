@@ -93,9 +93,10 @@ up); an AWS Budgets alarm on the account at $150, actual and forecast, emailing 
 anything else is applied; `aws login` done by the user (Claude never handles credentials); the workstation set
 not to sleep for the day.
 
-**The phases, in order:** §1 to §7 steps 1 to 5 (the install itself and its acceptance), then §7 steps 6 and 7
-(the patient lookup at size, and what a document costs, measured on the same load), kept apart: their findings go
-to KNOWN-GAPS.md §5, PERFORMANCE.md and COST-OF-OWNERSHIP.md, not into this guide's corrections. Then the end of the session (§7, below the steps).
+**The phases, in order:** §1 to §7 steps 1 to 5 (the install itself and its acceptance), then §7 steps 6 to 8
+(the patient lookup at size, what a document costs, and the alerts, all on the same load), kept apart: their
+findings go to KNOWN-GAPS.md §5, PERFORMANCE.md, COST-OF-OWNERSHIP.md and DESIGN.md, not into this guide's
+corrections. Then the end of the session (§7, below the steps).
 
 **The journal:** `out/run/JOURNAL.md` (`out/` is ignored by git), one line per step as it starts and ends: the
 section, the time, what was made (names and ARNs, never secrets), what was decided and why, and the cost so far
@@ -497,7 +498,8 @@ aws ecr get-login-password | crane auth login "$ecr" -u AWS --password-stdin
 cosign verify --key cosign.pub registry.example.org/sdh/landing-connector@sha256:<digest>
 crane copy registry.example.org/sdh/landing-connector@sha256:<digest> "$ecr/sdh/landing-connector"
 #   ... split-stage, convert-stage, transform-stage; and into sdh/mirror/: postgres:18.4, apache/kafka:4.2.2, KEDA's
-#   three images, cert-manager's four, otel/opentelemetry-collector-contrib:0.162.0, each by its digest
+#   three images, cert-manager's four, otel/opentelemetry-collector-contrib:0.162.0 and, for the test only,
+#   prom/prometheus:v3.5.0, each by its digest
 ```
 
 The digests go in `values.env` (`LANDING_IMAGE` and the others) with the ECR names. The WSTL set kit's image
@@ -523,6 +525,63 @@ only to add to it (`iam-cloudwatch.json`); the group's name is `terraform output
 the collector as `SDH_AUDIT_LOG_GROUP` with `AWS_REGION` (the Secret `otel-collector-audit`).
 `sdh-infra` is labelled `sdh.smiledigitalhealth.com/infra-client` for the pipeline's namespace to reach it
 (`network-policies.yaml`, `to-platform`).
+
+**A Prometheus, for this test only.** `collector-base.yaml` sends metrics to `prometheus.sdh-monitoring.svc`, which
+a buyer's monitoring provides (OBSERVABILITY.md §4, §5); nothing in this guide makes one, so without it the metrics
+are dropped. For §7 step 8, run one in `sdh-monitoring` before the pipeline starts: `prom/prometheus:v3.5.0` (an
+LTS release), copied by digest into `sdh/mirror/` with the others above. It takes the collector's OTLP, holds the
+reference rules and their tests, and keeps a week in an `emptyDir`:
+
+```sh
+# not yet run
+kubectl create namespace sdh-monitoring
+kubectl label namespace sdh-monitoring pod-security.kubernetes.io/enforce=restricted
+cat > out/run/prometheus.yml <<'EOF'
+global: { evaluation_interval: 1m }
+otlp:
+  promote_resource_attributes: [service.namespace, service.instance.id, k8s.pod.name]
+rule_files: [/etc/prometheus/rules/prometheus-rules.yaml]
+EOF
+kubectl -n sdh-monitoring create configmap prometheus --from-file=out/run/prometheus.yml
+kubectl -n sdh-monitoring create configmap prometheus-rules \
+  --from-file=deploy/reference/prometheus-rules.yaml --from-file=deploy/reference/prometheus-rules.test.yaml
+kubectl -n sdh-monitoring apply -f - <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: prometheus }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: prometheus } }
+  template:
+    metadata: { labels: { app: prometheus } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65534, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: prometheus
+          image: $ecr/sdh/mirror/prometheus@sha256:<digest>
+          args: [--config.file=/etc/prometheus/prometheus.yml, --web.enable-otlp-receiver,
+                 --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d]
+          ports: [{ containerPort: 9090 }]
+          resources: { requests: { cpu: 200m, memory: 1Gi }, limits: { memory: 1Gi } }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: config, mountPath: /etc/prometheus/prometheus.yml, subPath: prometheus.yml }
+            - { name: rules, mountPath: /etc/prometheus/rules }
+            - { name: data, mountPath: /prometheus }
+      volumes:
+        - { name: config, configMap: { name: prometheus } }
+        - { name: rules, configMap: { name: prometheus-rules } }
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: prometheus }
+spec: { selector: { app: prometheus }, ports: [{ port: 9090 }] }
+EOF
+kubectl -n sdh-monitoring rollout status deploy/prometheus
+```
+
+It is the test's, not the reference's: a buyer's monitoring replaces it, and it goes with the cluster at the end.
 
 **Not here, and still owed** (HARDENING.md §6): admission of signed images by digest only (a policy controller,
 or Kyverno, with `cosign.pub`), and a CIS benchmark run on the nodes. D17 gate 3 needs both.
@@ -876,6 +935,33 @@ D17 §7's steps, on AWS:
      and §6.1 with them, saying they were measured on 30,000 C-CDA documents on the reference platform, and remove
      them from its §8 list. Remove the request metrics before the account is torn down:
      `aws s3api delete-bucket-metrics-configuration --bucket <bucket> --id EntireBucket`.
+8. **The alerts on AWS** (DESIGN.md (hg); SANDBOX.md, "Checked"), with §3.4's test Prometheus, on step 6's load.
+   The sandbox couldn't show three things: a listed intake's gauges (its intake is HTTP push; this one lists S3),
+   `sdh.process.cpu_wait` (it needs the kernel's PSI, which minikube lacks), and an alert firing on a real outage.
+   With `kubectl -n sdh-monitoring port-forward svc/prometheus 9090` running:
+   - **The rules' own tests,** in the image's `promtool`:
+     `kubectl -n sdh-monitoring exec deploy/prometheus -- promtool test rules
+     /etc/prometheus/rules/prometheus-rules.test.yaml` must print `SUCCESS`.
+   - **While the slices are worked,** a few times: `python3 -I scripts/alert-rules-check.py http://localhost:9090
+     --pipeline claims`, with its output in the journal. Expected:
+     - Every metric `present` except, with no failures, the failure counters. In particular
+       `sdh_intake_up_ratio`, `sdh_intake_last_poll_age_seconds`, `sdh_intake_outage_seconds` and
+       `sdh_landing_oldest_waiting_age_seconds` (the S3 intake's), and `sdh_process_cpu_wait_seconds_total` for
+       each stage. If `cpu_wait` is missing, the nodes' kernel has PSI off: say so in KNOWN-GAPS.md §5 (the CPU
+       alert can't fire there) and record the nodes' AMI.
+     - `sdh_records_stored_total` from the split, convert and transform stages alike.
+     - Every rule `ok`. `SdhSourceUnreachable`, `SdhLandingStalled`, `SdhTelemetryMissing` and `SdhHeapNearFull`
+       `inactive`. Record what `SdhBacklogGrowing` and `SdhCpuThrottled` did: a slice waiting past 15 minutes, or a
+       stage waiting for CPU over a quarter of its run time, fires them, which is the alert working, not a fault.
+       Note the CPU ratio itself (`rate(sdh_process_cpu_wait_seconds_total[10m]) /
+       rate(sdh_process_cpu_time_seconds_total[10m])`) per stage for PERFORMANCE.md.
+   - **A real outage, after step 7's measurements** (it stops a stage): hold the convert stage at no pods with
+     `kubectl -n sdh-claims annotate scaledobject convert autoscaling.keda.sh/paused-replicas=0`, copy in one
+     small slice, and wait. Within about 11 minutes `SdhTelemetryMissing` must fire for the convert stage
+     (`curl -s localhost:9090/api/v1/alerts`); `SdhNoProgress` must not, since a stage with no pod sends no series
+     (it is for a stage that runs and stores nothing). Then remove the annotation
+     (`kubectl -n sdh-claims annotate scaledobject convert autoscaling.keda.sh/paused-replicas-`), and check that
+     the slice's items reach gold, none lost or twice, and the alert clears within 10 minutes. Journal the times.
 
 **At the end of the test account's session** (part 2): `terraform destroy` is refused by `prevent_destroy` and the
 deletion protections, as meant. Tearing it down is: the deletion protections off (RDS, EKS, the firewall, Cognito),
@@ -900,6 +986,8 @@ Found while drafting, before anything was run; each is to be checked on the run:
 - **The brokers' 100 GiB (`kafka_volume_gib`) is enough for this test,** not for a 30-day retention at a large
   population's flow: a broker holds about 22 KB a document for 30 days, so 216 GB at 30 million people and 288 GB
   at 40 million (COST-OF-OWNERSHIP.md §5.3). The default stays for the test; the guide's buyers size it first.
+- **No Prometheus for the collector's metrics:** `collector-base.yaml` sends them to `prometheus.sdh-monitoring.svc`,
+  the buyer's monitoring; the guide makes none, so they would be dropped. §3.4 adds one for the test only.
 - **One firewall and NAT gateway in one zone:** if that zone fails, the control APIs can't refresh the issuer's
   keys and the nodes can't pull from outside AWS until it is back; S3, KMS, RDS and MSK go on.
 - **Not covered:** admission of signed images and the CIS check (§3.4), and the control API's ingress on AWS
