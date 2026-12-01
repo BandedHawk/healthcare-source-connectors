@@ -117,26 +117,17 @@ groups:
 
       - alert: SdhFailuresRising
         # Above three times the past week's rate, and more than one a
-        # minute.
+        # minute. Both counters in one selector, so a stage that has only one
+        # of them (the record stages count no failed items) is still summed.
         expr: >
-          (
-            sum by (service_namespace, job)
-              (rate(sdh_stage_failures_total[30m]))
-            + sum by (service_namespace, job)
-              (rate(sdh_items_failed_total[30m]))
-          ) > 3 * (
-            sum by (service_namespace, job)
-              (rate(sdh_stage_failures_total[7d]))
-            + sum by (service_namespace, job)
-              (rate(sdh_items_failed_total[7d]))
-          )
+          sum by (service_namespace, job) (rate(
+            {__name__=~"sdh_stage_failures_total|sdh_items_failed_total"}[30m]))
+          > 3 * sum by (service_namespace, job) (rate(
+            {__name__=~"sdh_stage_failures_total|sdh_items_failed_total"}[7d]))
           and
-          (
-            sum by (service_namespace, job)
-              (rate(sdh_stage_failures_total[30m]))
-            + sum by (service_namespace, job)
-              (rate(sdh_items_failed_total[30m]))
-          ) > 1 / 60
+          sum by (service_namespace, job) (rate(
+            {__name__=~"sdh_stage_failures_total|sdh_items_failed_total"}[30m]))
+          > 1 / 60
         labels:
           severity: warn
         annotations:

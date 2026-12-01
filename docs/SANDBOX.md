@@ -807,5 +807,8 @@ Checked again since: see the end of this section.
   nine rules evaluate, `SdhFailuresOpen` fired for the check's failed items and `SdhTelemetryMissing` for the
   harness pipeline removed within the hour; every panel's query runs, and those with data showed it. Found: a
   gauge the rules and dashboard used that no stage has had since the inbox (dropped), and no `sdh.records.stored`
-  from the convert and transform stages (added; not yet in the sandbox's images). `sdh.process.cpu_wait` is absent
-  here: the minikube kernel has no PSI.
+  from the convert and transform stages (added). Then, on images with that counter: `check` passed, and convert and
+  transform each reported 12 records stored, as split did; the gauges the sandbox doesn't send (a listed intake's,
+  and `sdh.process.cpu_wait`, which needs PSI, absent from the minikube kernel) were pushed once each to the `lgtm`
+  pod's OTLP receiver and arrived under the rules' names; `promtool test rules` (3.15.0, in the `lgtm` pod) passed
+  `prometheus-rules.test.yaml` for all nine alerts.

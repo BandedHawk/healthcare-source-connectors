@@ -268,6 +268,8 @@ check them against your Prometheus, and translate them for another back end (§5
 pipeline's to set: the landing poll's (5 × the poll interval), the backlog's (the latency target), and how long a
 job may stop on purpose before "telemetry missing" fires. "No progress" fires for a stage that stores nothing while
 another stage of its pipeline stores; "failures rising" compares the last half hour with the past week.
+`deploy/reference/prometheus-rules.test.yaml` tests each alert with `promtool test rules`: when it fires and when it
+stays quiet. Change a threshold there with the rule.
 
 ## 7. Checking it works
 

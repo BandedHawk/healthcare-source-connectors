@@ -1,0 +1,279 @@
+# Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+#
+# Proprietary and confidential. Use is subject to the terms in the LICENSE
+# file in the root of this project.
+#
+# Unit tests of prometheus-rules.yaml: each alert fires on made-up series
+# shaped as the stages send them, and stays quiet where it should.
+#
+#   promtool test rules deploy/reference/prometheus-rules.test.yaml
+#
+# Run them again after changing a rule or a threshold.
+
+rule_files:
+  - prometheus-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # The source answers nothing for 5 minutes; another intake's source answers.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_intake_up_ratio{service_namespace="claims",job="claims/landing-connector",sdh_intake="claims"}'
+        values: '1 0x10'
+      - series: 'sdh_intake_up_ratio{service_namespace="labs",job="labs/landing-connector",sdh_intake="labs"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SdhSourceUnreachable
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SdhSourceUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/landing-connector
+              sdh_intake: claims
+            exp_annotations:
+              summary: "An intake's source isn't answering"
+              description: "Intake claims of claims has had no answer from its source for over 5 minutes: data isn't arriving.\n"
+
+  # An outage past 10 minutes fires on its own.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_intake_outage_seconds{service_namespace="claims",job="claims/landing-connector",sdh_intake="claims"}'
+        values: '0 60+60x11'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SdhSourceUnreachable
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: SdhSourceUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/landing-connector
+              sdh_intake: claims
+            exp_annotations:
+              summary: "An intake's source isn't answering"
+              description: "Intake claims of claims has had no answer from its source for over 5 minutes: data isn't arriving.\n"
+
+  # The landing node last polled over 5 minutes ago.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_intake_last_poll_age_seconds{service_namespace="claims",job="claims/landing-connector",sdh_intake="claims"}'
+        values: '0+60x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SdhLandingStalled
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: SdhLandingStalled
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/landing-connector
+              sdh_intake: claims
+            exp_annotations:
+              summary: "The landing node has stopped polling"
+              description: "Intake claims of claims last polled 6m 0s ago.\n"
+
+  # An item has waited past the latency target for 5 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_landing_oldest_waiting_age_seconds{service_namespace="claims",job="claims/landing-connector",sdh_intake="claims"}'
+        values: '1000+60x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SdhBacklogGrowing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: SdhBacklogGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/landing-connector
+              sdh_intake: claims
+            exp_annotations:
+              summary: "The pipeline is falling behind"
+              description: "Intake claims of claims has an item waiting 22m 40s.\n"
+
+  # The convert stage stops storing at 20 minutes while split and transform
+  # go on; it fires after the 15-minute window and the 15 minutes' wait. A
+  # pipeline with no work at all doesn't fire.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_records_stored_total{service_namespace="claims",job="claims/file-connector",format="ccda"}'
+        values: '0+10x70'
+      - series: 'sdh_records_stored_total{service_namespace="claims",job="claims/convert-stage"}'
+        values: '0+10x20 200x50'
+      - series: 'sdh_records_stored_total{service_namespace="claims",job="claims/transform-stage"}'
+        values: '0+10x70'
+      - series: 'sdh_records_stored_total{service_namespace="idle",job="idle/file-connector",format="ccda"}'
+        values: '50x70'
+      - series: 'sdh_records_stored_total{service_namespace="idle",job="idle/convert-stage"}'
+        values: '50x70'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: SdhNoProgress
+        exp_alerts: []
+      - eval_time: 52m
+        alertname: SdhNoProgress
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "A stage is stuck"
+              description: "claims/convert-stage of claims has stored no records for 15 minutes while the pipeline's other stages store.\n"
+
+  # A stage's telemetry stops at 20 minutes; another's goes on. It fires
+  # from 10 minutes after the last series until an hour after it.
+  - interval: 1m
+    input_series:
+      - series: 'target_info{service_namespace="claims",job="claims/convert-stage",instance="pod-a"}'
+        values: '1x20'
+      - series: 'target_info{service_namespace="claims",job="claims/transform-stage",instance="pod-b"}'
+        values: '1x100'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SdhTelemetryMissing
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: SdhTelemetryMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "No metrics are arriving from a stage"
+              description: "claims/convert-stage of claims: the export or the collector is down; audit events are waiting in the journal.\n"
+      - eval_time: 90m
+        alertname: SdhTelemetryMissing
+        exp_alerts: []
+
+  # Failures open from 30 minutes on fire an hour later; a stage with none
+  # open stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_stage_failures_open{service_namespace="claims",job="claims/convert-stage"}'
+        values: '0x30 2x70'
+      - series: 'sdh_stage_failures_open{service_namespace="claims",job="claims/transform-stage"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: SdhFailuresOpen
+        exp_alerts: []
+      - eval_time: 95m
+        alertname: SdhFailuresOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "Records are waiting for someone to correct them"
+              description: "claims/convert-stage of claims has failures open (HIPAA-OPERATIONS.md, failures).\n"
+
+  # A failure open for over a day fires on its own.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_stage_failures_oldest_age_seconds{service_namespace="claims",job="claims/convert-stage"}'
+        values: '90000x5'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SdhFailuresOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "Records are waiting for someone to correct them"
+              description: "claims/convert-stage of claims has failures open (HIPAA-OPERATIONS.md, failures).\n"
+
+  # A week of a failure an hour at the convert stage (which counts no failed
+  # items), then 6 a minute for half an hour: three times the week's rate
+  # and more than one a minute. The split stage's failed items stay at the
+  # week's rate.
+  - interval: 5m
+    input_series:
+      - series: 'sdh_stage_failures_total{service_namespace="claims",job="claims/convert-stage"}'
+        values: '0+0.0833333x2016 168+30x6'
+      - series: 'sdh_items_failed_total{service_namespace="claims",job="claims/file-connector",sdh_error_code="X"}'
+        values: '0+0.0833333x2022'
+    alert_rule_test:
+      - eval_time: 10080m
+        alertname: SdhFailuresRising
+        exp_alerts: []
+      - eval_time: 10110m
+        alertname: SdhFailuresRising
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "Failures are above their usual rate"
+              description: "claims/convert-stage of claims: a source or mapping problem is likely.\n"
+
+  # A pod waits for a CPU half the time it runs, for 15 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_process_cpu_time_seconds_total{service_namespace="claims",job="claims/transform-stage",instance="pod-a"}'
+        values: '0+60x40'
+      - series: 'sdh_process_cpu_wait_seconds_total{service_namespace="claims",job="claims/transform-stage",instance="pod-a"}'
+        values: '0+30x40'
+      - series: 'sdh_process_cpu_time_seconds_total{service_namespace="claims",job="claims/transform-stage",instance="pod-b"}'
+        values: '0+60x40'
+      - series: 'sdh_process_cpu_wait_seconds_total{service_namespace="claims",job="claims/transform-stage",instance="pod-b"}'
+        values: '0+6x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SdhCpuThrottled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SdhCpuThrottled
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+              instance: pod-a
+            exp_annotations:
+              summary: "A stage's pod waits for CPU"
+              description: "pod-a (claims/transform-stage) waits for a CPU 50% of the time it runs: raise its CPU limit.\n"
+
+  # A pod keeps 90% of its heap live after collection, its heap in two
+  # pools; memory outside the heap isn't counted.
+  - interval: 1m
+    input_series:
+      - series: 'jvm_gc_live_data_size_bytes{service_namespace="claims",job="claims/transform-stage",instance="pod-a"}'
+        values: '900x30'
+      - series: 'jvm_memory_max_bytes{service_namespace="claims",job="claims/transform-stage",instance="pod-a",area="heap",jvm_memory_pool_name="G1 Old Gen"}'
+        values: '800x30'
+      - series: 'jvm_memory_max_bytes{service_namespace="claims",job="claims/transform-stage",instance="pod-a",area="heap",jvm_memory_pool_name="G1 Eden Space"}'
+        values: '200x30'
+      - series: 'jvm_memory_max_bytes{service_namespace="claims",job="claims/transform-stage",instance="pod-a",area="nonheap",jvm_memory_pool_name="Metaspace"}'
+        values: '100000x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SdhHeapNearFull
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SdhHeapNearFull
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+              instance: pod-a
+            exp_annotations:
+              summary: "A stage's heap is nearly full after collection"
+              description: "pod-a (claims/transform-stage) keeps 90% of its heap live: raise its memory before it fails.\n"

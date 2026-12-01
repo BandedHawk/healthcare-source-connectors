@@ -43,7 +43,8 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
 - `prometheus-rules.yaml`: the alerts of security/OBSERVABILITY.md §6.1 as Prometheus rules, and
   `grafana-dashboard.json`, a dashboard of the same metrics with a pipeline picker, both for a Prometheus that takes
   the stages' OTLP metrics directly (OBSERVABILITY.md §4, §6.3). The thresholds marked "set to yours" depend on the
-  pipeline's settings.
+  pipeline's settings. `prometheus-rules.test.yaml` tests each alert on made-up series
+  (`promtool test rules deploy/reference/prometheus-rules.test.yaml`); run it again after changing a rule.
 
 - `k8s/`: the pipeline on Kubernetes, below.
 - `collector/`: the operator's collector for the audit events, metrics and traces, and its audit store, below.
