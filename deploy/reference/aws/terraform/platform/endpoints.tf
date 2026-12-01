@@ -20,7 +20,7 @@ locals {
 
 resource "aws_security_group" "endpoints" {
   name        = "${local.name}-endpoints"
-  description = "HTTPS from the pipeline's VPC to the interface endpoints"
+  description = "HTTPS from the VPC to the interface endpoints"
   vpc_id      = aws_vpc.this.id
   ingress {
     description = "HTTPS from the VPC"

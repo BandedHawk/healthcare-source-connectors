@@ -169,7 +169,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 settings -> new AuditTarget(settings.lease(),
                         settings.crypto(),
                         new AuditTables(settings.stage().registrySchema()),
-                        messages.stage() + "/" + settings.connectorId())),
+                        messages.stage() + "/" + settings.connectorId(),
+                        StageTables.sinkKek(settings))),
                 commands());
     }
 
@@ -217,7 +218,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         if (keys == null)
         {
             keys = KeyMaterial.forStage(settings.crypto(),
-                    KeyMaterial.Providers.DEFAULT);
+                    KeyMaterial.Providers.DEFAULT, settingKek());
         }
         return keys;
     }

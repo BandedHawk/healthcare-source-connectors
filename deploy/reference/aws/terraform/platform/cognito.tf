@@ -24,6 +24,9 @@ resource "aws_cognito_user_pool" "control" {
 
   admin_create_user_config { allow_admin_create_user_only = true }
 
+  # A break-glass member's sign-in alerts (break-glass.tf).
+  lambda_config { post_authentication = aws_lambda_function.break_glass_sign_in.arn }
+
   password_policy {
     minimum_length                   = 14
     require_lowercase                = true
@@ -81,4 +84,12 @@ resource "aws_cognito_user_pool_client" "operators" {
     id_token      = "minutes"
     refresh_token = "hours"
   }
+}
+
+# Managed login (version 2) shows its pages only for a client with a branding style; without one each sign-in
+# gets "Login pages unavailable" (found 2026-12-01). Cognito's own look.
+resource "aws_cognito_managed_login_branding" "operators" {
+  user_pool_id                = aws_cognito_user_pool.control.id
+  client_id                   = aws_cognito_user_pool_client.operators.id
+  use_cognito_provided_values = true
 }

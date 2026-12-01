@@ -77,3 +77,13 @@ output "network_policy_values" {
     VPC_CIDR     = var.vpc_cidr
   }
 }
+
+output "platform_key_arn" {
+  description = "For ../../storageclass-gp3.yaml (PLATFORM_KEY_ARN): the platform key the cluster's volumes are under."
+  value       = aws_kms_key.platform.arn
+}
+
+output "security_alerts_topic_arn" {
+  description = "Break-glass sign-ins and RDS master secret reads (break-glass.tf), for the SIEM or pager to subscribe"
+  value       = aws_sns_topic.security_alerts.arn
+}

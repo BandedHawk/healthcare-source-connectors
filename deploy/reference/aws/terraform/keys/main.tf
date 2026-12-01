@@ -21,14 +21,14 @@ terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
   }
-  # A state of its own, which the platform's administrators can't write. Fill in and uncomment:
-  # backend "s3" {
+  # A state of its own, which the platform's administrators can't write: a partial backend, its values in a file
+  # kept with terraform.tfvars, passed as terraform init -backend-config=<file> (INSTALL-AWS.md §4.3, step 1):
   #   bucket       = "<custodians-state-bucket>"
   #   key          = "sdh-<pipeline>/keys.tfstate"
   #   region       = "us-east-2"
   #   use_lockfile = true
   #   encrypt      = true
-  # }
+  backend "s3" {}
 }
 
 provider "aws" {
@@ -39,13 +39,9 @@ provider "aws" {
   }
 }
 
-data "aws_iam_role" "stage" {
-  for_each = toset(["landing", "splitter", "convert", "transform"])
-  name     = "sdh-${var.pipeline}-${each.key}"
-}
-
 locals {
-  role = { for k, r in data.aws_iam_role.stage : k => r.arn }
+  # From ../platform's output stage_role_arns, not looked up: the custodians' role can't read IAM.
+  role = var.stage_role_arns
 
   # Who wraps and unwraps (Encrypt and Decrypt), and who only unwraps (Decrypt), each KEK (KEYS.md §4.1).
   keks = {

@@ -21,6 +21,17 @@ variable "key_custodians_role_arn" {
   type        = string
 }
 
+variable "stage_role_arns" {
+  description = "The stages' roles, ../platform's output stage_role_arns: landing, splitter, convert, transform."
+  type        = map(string)
+  validation {
+    condition = length(var.stage_role_arns) == 4 && alltrue([
+      for s in ["landing", "splitter", "convert", "transform"] : contains(keys(var.stage_role_arns), s)
+    ])
+    error_message = "One role for each of landing, splitter, convert and transform."
+  }
+}
+
 variable "gold_reader_role_arns" {
   description = <<-EOT
     Approved gold readers' roles, given Decrypt on the FHIR KEK (KEYS.md §4.1); the privacy official approves each.

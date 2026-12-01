@@ -5,6 +5,10 @@
 #   deploy/aws/build-images.sh                 # Maven (offline), then the images, then push
 #   SDH_SKIP_MAVEN=1 deploy/aws/build-images.sh   # reuse what target/ already holds
 #
+# For another account's ECR (INSTALL-AWS.md §3.4, the install test): AWS_PROFILE, SDH_ECR_REGISTRY
+# (<account>.dkr.ecr.<region>.amazonaws.com), SDH_ECR_PREFIX (the repositories' prefix, sdh there) and
+# SDH_POC_STATE (where images.env goes).
+#
 # What it does:
 #   1. Maven, offline (./mvnw -o): installs this repository, so the transformer builds on it as it is here, then
 #      packages the transformer. As scripts/sandbox.sh does.
@@ -23,7 +27,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 TRANSFORMER="${SDH_TRANSFORMER:-$(cd "$ROOT/.." && pwd)/healthcare-data-transformer}"
 STATE="${SDH_POC_STATE:-$HOME/.local/state/sdh-poc}"
 export AWS_PROFILE="${AWS_PROFILE:-claude-poc}" AWS_REGION=us-east-2 AWS_PAGER=""
-REGISTRY="493469777520.dkr.ecr.us-east-2.amazonaws.com"
+REGISTRY="${SDH_ECR_REGISTRY:-493469777520.dkr.ecr.us-east-2.amazonaws.com}"
+PREFIX="${SDH_ECR_PREFIX:-sdh-poc}"
 PLATFORM=linux/arm64
 STAMP="$(date -u +%Y%m%dT%H%MZ)"
 
@@ -54,7 +59,7 @@ images=("landing-connector=landing-connector:$version" "file-connector=split-sta
 for i in "${images[@]}"; do
   module="${i%%=*}"; ref="${i#*=}"
   say "Building $ref for $PLATFORM"
-  SDH_IT_STOP=0 SDH_SKIP_MAVEN=1 SDH_PLATFORM="$PLATFORM" SDH_IMAGE="$REGISTRY/sdh-poc/$ref-$STAMP" \
+  SDH_IT_STOP=0 SDH_SKIP_MAVEN=1 SDH_PLATFORM="$PLATFORM" SDH_IMAGE="$REGISTRY/$PREFIX/$ref-$STAMP" \
     "$ROOT/scripts/build-image.sh" "$module" customer
 done
 
@@ -65,12 +70,12 @@ aws ecr get-login-password | docker login --username AWS --password-stdin "$REGI
 mkdir -p "$STATE"; chmod 700 "$STATE"
 : > "$STATE/images.env.tmp"
 for i in "${images[@]}"; do
-  ref="${i#*=}"; name="${ref%%:*}"; image="$REGISTRY/sdh-poc/$ref-$STAMP"
+  ref="${i#*=}"; name="${ref%%:*}"; image="$REGISTRY/$PREFIX/$ref-$STAMP"
   arch="$(docker image inspect "$image" --format '{{.Architecture}}')"
   [[ "$arch" == "arm64" ]] || die "$image is $arch, not arm64"
   say "Pushing $image"
   docker push -q "$image" >/dev/null
-  digest="$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$REGISTRY/sdh-poc/$name@" | head -n 1)"
+  digest="$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$REGISTRY/$PREFIX/$name@" | head -n 1)"
   [[ -n "$digest" ]] || die "no digest for $image after the push"
   echo "${name//-/_}=$digest" >> "$STATE/images.env.tmp"
   say "  $digest"

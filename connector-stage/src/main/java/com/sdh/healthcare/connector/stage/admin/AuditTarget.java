@@ -44,6 +44,12 @@ public final class AuditTarget implements AutoCloseable
     /** The journal's tables. */
     private final AuditTables tables;
 
+    /**
+     * The stage's own KEK, which it wraps new data with, if another than
+     * its records KEK: a record stage's sink KEK. Null for the records KEK.
+     */
+    private final String ownKek;
+
     /** What the stage's chains are of, such as {@code convert/<id>}. */
     private final String source;
 
@@ -65,10 +71,30 @@ public final class AuditTarget implements AutoCloseable
     public AuditTarget(CommonSettings.Lease lease,
             CommonSettings.Crypto crypto, AuditTables tables, String source)
     {
+        this(lease, crypto, tables, source, null);
+    }
+
+    /**
+     * Describes a stage's journal, for a stage whose own KEK may be another
+     * than its records KEK, as the transform stage's sink KEK is
+     * (KEYS.md §1).
+     *
+     * @param lease  the lease database's settings
+     * @param crypto the key settings; null for none, when seals can't be
+     *               checked
+     * @param tables the journal's tables
+     * @param source what the stage's chains are of
+     * @param ownKek the stage's own KEK; null or blank for its records KEK
+     */
+    public AuditTarget(CommonSettings.Lease lease,
+            CommonSettings.Crypto crypto, AuditTables tables, String source,
+            String ownKek)
+    {
         this.lease = lease;
         this.crypto = crypto;
         this.tables = tables;
         this.source = source;
+        this.ownKek = ownKek == null || ownKek.isBlank() ? null : ownKek;
         this.reading = new AdminDatabase(lease);
         this.writing = new AdminDatabase(lease, true);
     }
@@ -187,18 +213,24 @@ public final class AuditTarget implements AutoCloseable
 
     /**
      * The KEK the control API wraps a break-glass result's data key with
-     * (CONTROL-API-DESIGN.md §6): the stage's records KEK, or, on a
-     * landing node, which has none, its {@code landed_items} KEK.
+     * (CONTROL-API-DESIGN.md §6): the stage's own (KEYS.md §1), its sink's
+     * if it was given one, else its records KEK, or, on a landing node,
+     * which has none, its {@code landed_items} KEK. The transform stage's is
+     * the FHIR KEK: it may only unwrap with the records KEK.
      *
      * @return its reference; empty if no key settings were given
      */
-    public Optional<String> recordsKek()
+    public Optional<String> ownKek()
     {
         if (crypto == null)
         {
             return Optional.empty();
         }
-        return Optional.ofNullable(landing() ? crypto.keys().landedItemsKek()
+        if (landing())
+        {
+            return Optional.ofNullable(crypto.keys().landedItemsKek());
+        }
+        return Optional.ofNullable(ownKek != null ? ownKek
                 : crypto.keys().recordsKek());
     }
 
@@ -231,7 +263,8 @@ public final class AuditTarget implements AutoCloseable
         }
         return landing()
                 ? KeyMaterial.forLanding(crypto, KeyMaterial.Providers.DEFAULT)
-                : KeyMaterial.forStage(crypto, KeyMaterial.Providers.DEFAULT);
+                : KeyMaterial.forStage(crypto, KeyMaterial.Providers.DEFAULT,
+                        ownKek);
     }
 
     @Override

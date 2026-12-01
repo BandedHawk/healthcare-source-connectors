@@ -48,6 +48,16 @@ resource "aws_kms_key" "platform" {
         }
       },
       {
+        # The security alerts' topic (break-glass.tf): its alarm and its EventBridge rule publish to it, and SNS
+        # encrypts each message under this key on their behalf.
+        Sid       = "SecurityAlertsPublishers"
+        Effect    = "Allow"
+        Principal = { Service = ["cloudwatch.amazonaws.com", "events.amazonaws.com"] }
+        Action    = ["kms:GenerateDataKey*", "kms:Decrypt"]
+        Resource  = "*"
+        Condition = { StringEquals = { "kms:EncryptionContext:aws:sns:topicArn" = local.security_alerts_topic_arn } }
+      },
+      {
         # The managed node group's disks: Auto Scaling launches the nodes, as its service-linked role, which must
         # exist first (INSTALL-AWS.md §1.2: aws iam create-service-linked-role --aws-service-name
         # autoscaling.amazonaws.com).

@@ -13,7 +13,7 @@ resource "aws_db_subnet_group" "this" {
 
 resource "aws_security_group" "db" {
   name        = "${local.name}-db"
-  description = "Postgres from the cluster's nodes"
+  description = "Postgres from the EKS nodes and pods"
   vpc_id      = aws_vpc.this.id
 }
 
@@ -31,13 +31,17 @@ resource "aws_db_parameter_group" "this" {
   family = "postgres${var.postgres_version}"
 
   # TLS only, 1.2 at least: RDS's pg_hba then refuses a connection without it (the hostssl rule of postgres.sql).
+  # pending-reboot, as RDS reports them: with immediate, every plan shows a change (2026-12-01). The group is made
+  # before the instance, so they hold from its first start.
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot"
   }
   parameter {
-    name  = "ssl_min_protocol_version"
-    value = "TLSv1.2"
+    name         = "ssl_min_protocol_version"
+    value        = "TLSv1.2"
+    apply_method = "pending-reboot"
   }
   parameter {
     name  = "password_encryption"
@@ -50,9 +54,10 @@ resource "aws_db_parameter_group" "this" {
   }
   # Connection logging and role and DDL changes (HARDENING.md §4.1), to CloudWatch with the postgresql log; never
   # all or mod statements, whose parameters aren't reviewed for PHI.
+  # PostgreSQL 18 takes a list here, not a boolean: what "on" was before 18.
   parameter {
     name  = "log_connections"
-    value = "1"
+    value = "receipt,authentication,authorization"
   }
   parameter {
     name  = "log_disconnections"

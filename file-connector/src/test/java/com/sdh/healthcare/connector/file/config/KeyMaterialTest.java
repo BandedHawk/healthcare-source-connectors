@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.security.interfaces.ECPrivateKey;
 import java.util.ArrayList;
 import java.util.List;
@@ -270,6 +271,66 @@ class KeyMaterialTest
                 .isInstanceOf(GeneralSecurityException.class)
                 .hasMessageContaining("403");
         assertThat(pauses).isEmpty();
+    }
+
+    /**
+     * A stage whose own KEK is its sink's, as the transform stage's FHIR KEK
+     * (KEYS.md §1), has that one probed and starts when its key policy lets
+     * it only unwrap with the records KEK; without its own KEK named, the
+     * records KEK is probed and the same policy stops it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void probesTheStagesOwnKekNotTheRecordsKekItOnlyReads() throws Exception
+    {
+        TestKeys keys = new TestKeys(dir);
+        String pin = KeyMaterial.fingerprint(keys.recipient.getPublic());
+        CommonSettings.Crypto crypto = crypto(keys, pin, keys.signingPem,
+                "fake-kms", "local", null);
+        String fhir = "fhir-kek/1";
+        KeyGenerator aes = KeyGenerator.getInstance("AES");
+        aes.init(256);
+        AesKeyWrapProvider kek = new AesKeyWrapProvider(Map.of(
+                TestKeys.RECORDS, aes.generateKey(), fhir,
+                aes.generateKey()));
+        // The transform stage's policy: Decrypt only on the records KEK.
+        KeyProvider decryptOnly = new KeyProvider()
+        {
+            @Override
+            public WrappedKey wrap(String keyRef, byte[] dataKey)
+            {
+                if (TestKeys.RECORDS.equals(keyRef))
+                {
+                    throw new IllegalStateException("KMS Encrypt refused:"
+                            + " 403");
+                }
+                return kek.wrap(keyRef, dataKey);
+            }
+
+            @Override
+            public byte[] unwrap(WrappedKey wrapped)
+            {
+                return kek.unwrap(wrapped);
+            }
+        };
+
+        byte[] dek = new byte[32];
+        new SecureRandom().nextBytes(dek);
+        try (KeyMaterial material = KeyMaterial.forStage(crypto,
+                (name, settings) -> decryptOnly, fhir))
+        {
+            assertThat(material.wrap().unwrap(
+                    material.wrap().wrap(fhir, dek))).isEqualTo(dek);
+            // The source's data keys, wrapped by the stage before it.
+            assertThat(material.wrap().unwrap(
+                    kek.wrap(TestKeys.RECORDS, dek))).isEqualTo(dek);
+        }
+
+        assertThatThrownBy(() -> KeyMaterial.forStage(crypto,
+                (name, settings) -> decryptOnly))
+                .isInstanceOf(GeneralSecurityException.class)
+                .hasMessageContaining(TestKeys.RECORDS + " is not usable");
     }
 
     /**

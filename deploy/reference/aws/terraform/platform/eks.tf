@@ -153,6 +153,14 @@ resource "aws_eks_addon" "pod_identity" {
 }
 
 # The VPC CNI enforces the pipeline's NetworkPolicies (network-policies.yaml).
+# The resource metrics API, for kubectl top and the capacity checks (INSTALL-AWS.md §7; found missing 2026-12-01).
+resource "aws_eks_addon" "metrics_server" {
+  cluster_name                = aws_eks_cluster.this.name
+  addon_name                  = "metrics-server"
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+}
+
 resource "aws_eks_addon" "vpc_cni" {
   cluster_name                = aws_eks_cluster.this.name
   addon_name                  = "vpc-cni"

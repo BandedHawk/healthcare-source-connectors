@@ -9,7 +9,8 @@
 #     lets out only the names it allows: so 443 to any address but the VPC's, for the control pods alone.
 #
 # Fill in ${PIPELINE}, ${PRIVATE_CIDR} (the three private subnets: 10.0.0.0/18 holds them, with the endpoints'
-# /20 beside it, as network.tf carves them) and ${VPC_CIDR}, with envsubst. Not yet applied to a cluster.
+# /20 beside it, as network.tf carves them) and ${VPC_CIDR}, with envsubst. collector-to-pod-identity, at the end,
+# is applied on its own with the collector (§3.4).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: { name: to-database-and-broker, namespace: "sdh-${PIPELINE}" }
@@ -31,3 +32,16 @@ spec:
   egress:
     - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: ["${VPC_CIDR}"] } }]
       ports: [{ port: 443 }]
+---
+# The collector's credentials for CloudWatch Logs come from the Pod Identity agent, on each node at
+# 169.254.170.23:80; collector.yaml's own policy allows no such egress. Apply with the collector (INSTALL-AWS.md
+# §3.4), in the platform namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: collector-to-pod-identity, namespace: sdh-infra }
+spec:
+  podSelector: { matchLabels: { app: otel-collector } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ ipBlock: { cidr: 169.254.170.23/32 } }]
+      ports: [{ port: 80 }]

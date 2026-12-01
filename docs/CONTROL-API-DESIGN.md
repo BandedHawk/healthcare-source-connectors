@@ -685,8 +685,10 @@ depends on neither of the others.
     resubmit, and their records follow them.
 - **Break-glass result** (`ControlResults`, `sdh_control_results` and `sdh_control_result_parts`):
   - The restore hands its plaintext to the runner in 1 MiB parts (`Invocation.Sink.plaintext`, which no other
-    sink takes). Each result has its own AES-256 data key, wrapped with the stage's records KEK through the keys
-    the control API's journal holds. Each part is AES-GCM, bound to its operation and place.
+    sink takes). Each result has its own AES-256 data key, wrapped with the stage's own KEK (KEYS.md §1: the
+    landing node's landed-items KEK, a record stage's sink KEK, so the FHIR KEK for transform) through the keys
+    the control API's journal holds. Until 2026-12-01 it was the records KEK for every stage after landing,
+    which the transform stage may only unwrap with (INSTALL-AWS.md §5.2). Each part is AES-GCM, bound to its operation and place.
   - It is held for the break-glass TTL from when it finishes, and the record's `result` gives `resultParts`,
     `resultBytes`, `resultUntil` and `resultAt`. A failed run deletes what it held.
   - `GET /operations/{id}/result` needs `phi.break-glass` and the requester. It claims the result atomically, so

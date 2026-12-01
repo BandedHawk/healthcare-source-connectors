@@ -326,10 +326,45 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
             Providers providers)
             throws IOException, GeneralSecurityException, JOSEException
     {
+        return forStage(crypto, providers, null);
+    }
+
+    /**
+     * The keys of a stage after the splitter whose own KEK, the one it
+     * wraps new data with, may be another than the records KEK: the
+     * transform stage's is its sink's, the FHIR KEK (KEYS.md §1). That one
+     * is probed with a wrap and unwrap; the records KEK, which such a stage
+     * only reads its source with, is unwrapped with and not probed, so a
+     * stage the key policy lets only decrypt with it starts.
+     *
+     * @param crypto    the key settings
+     * @param providers builds KMS providers
+     * @param own       the stage's own KEK; null or blank for the records
+     *                  KEK
+     * @return the keys
+     * @throws IOException              if a key file can't be read
+     * @throws GeneralSecurityException if a key is wrong or unusable
+     * @throws JOSEException            if the KMS signing probe fails
+     */
+    public static KeyMaterial forStage(CommonSettings.Crypto crypto,
+            Providers providers, String own)
+            throws IOException, GeneralSecurityException, JOSEException
+    {
         String records = require(crypto.keys().recordsKek(),
                 "sdh.crypto.keys.records-kek");
-        return waitingFor(crypto, providers, List.of(records),
-                others(crypto.keys(), records), true, Pause.SLEEP);
+        String wraps = own == null || own.isBlank() ? records : own;
+        List<String> unwrapOnly = new ArrayList<>();
+        if (wraps.equals(records))
+        {
+            unwrapOnly.addAll(others(crypto.keys(), records));
+        }
+        else
+        {
+            unwrapOnly.add(records);
+            unwrapOnly.addAll(others(crypto.keys(), wraps, records));
+        }
+        return waitingFor(crypto, providers, List.of(wraps), unwrapOnly,
+                true, Pause.SLEEP);
     }
 
     /**

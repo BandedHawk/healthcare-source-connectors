@@ -1,0 +1,17 @@
+# The cluster's default StorageClass on the reference AWS platform (docs/security/INSTALL-AWS.md §3.4): gp3 under
+# the platform key, by the EBS CSI driver (terraform/platform/ebs-csi.tf). Retain: deleting a claim keeps its
+# volume, so the collector's audit queue is never removed by a mistake; delete a released volume by hand.
+# Fill in ${PLATFORM_KEY_ARN} (terraform output -raw platform_key_arn) with envsubst.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3-platform
+  annotations: { storageclass.kubernetes.io/is-default-class: "true" }
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+  kmsKeyId: "${PLATFORM_KEY_ARN}"
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true

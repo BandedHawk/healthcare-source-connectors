@@ -1,4 +1,4 @@
-# The broker (ENVIRONMENT-SETUP.md §3 step 3; DEPLOYMENT.md "Broker rights"): MSK, three kafka.t3.small brokers,
+# The broker (ENVIRONMENT-SETUP.md §3 step 3; DEPLOYMENT.md "Broker rights"): MSK, three kafka.m7g.large brokers,
 # one a zone, SASL/SCRAM over TLS on port 9096 and no other listener, encrypted under the platform key, reachable
 # from the cluster's nodes only. Topics are made by kafka-topics.sh, never automatically, and rights by
 # kafka-acls.sh, with nothing allowed where no ACL says so once kafka_acls_enforced is set (INSTALL-AWS.md §3.3).
@@ -17,7 +17,7 @@ locals {
 
 resource "aws_security_group" "kafka" {
   name        = "${local.name}-kafka"
-  description = "Kafka SASL_SSL from the cluster's nodes"
+  description = "Kafka SASL_SSL from the EKS nodes and pods"
   vpc_id      = aws_vpc.this.id
 }
 

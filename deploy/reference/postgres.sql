@@ -31,13 +31,22 @@
 \set fhir fhir_:pipeline
 
 CREATE ROLE :"catalog" NOLOGIN;
-CREATE DATABASE :"database" OWNER :"catalog";
-REVOKE ALL ON DATABASE :"database" FROM PUBLIC;
-
 CREATE ROLE :"landing" LOGIN;
 CREATE ROLE :"splitter" LOGIN;
 CREATE ROLE :"convert" LOGIN;
 CREATE ROLE :"fhir" LOGIN;
+
+-- Giving the database, schemas and tables to these roles takes SET on each. A superuser has it; a managed
+-- service's administrator may not: on RDS for PostgreSQL (18.3, 2026-12-01) CREATE ROLE grants the new role to
+-- its maker not at all, so createrole_self_grant has nothing to act on, but the administrator may grant itself
+-- SET (INSTALL-AWS.md §3.2).
+SELECT NOT rolsuper AS not_superuser FROM pg_roles WHERE rolname = current_user \gset
+\if :not_superuser
+GRANT :"catalog", :"landing", :"splitter", :"convert", :"fhir" TO CURRENT_USER WITH SET TRUE, INHERIT FALSE;
+\endif
+
+CREATE DATABASE :"database" OWNER :"catalog";
+REVOKE ALL ON DATABASE :"database" FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"database" TO :"landing", :"splitter", :"convert", :"fhir";
 -- Unqualified names (the Iceberg catalog's) are public's alone, never a schema named as the role.
 ALTER ROLE :"landing" IN DATABASE :"database" SET search_path = public;

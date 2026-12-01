@@ -69,13 +69,13 @@ public final class ControlJournal implements AutoCloseable
 
     /**
      * The KEK a break-glass result's data key is wrapped with: the stage's
-     * records KEK, which its keys hold.
+     * own, which its keys hold and probed at startup.
      *
      * @return its reference; null if the stage has no key settings
      */
     String resultKek()
     {
-        return keys == null ? null : target.recordsKek().orElse(null);
+        return keys == null ? null : target.ownKek().orElse(null);
     }
 
     /**

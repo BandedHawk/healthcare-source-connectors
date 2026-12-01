@@ -231,8 +231,10 @@ public final class RecordStageRuntime implements AutoCloseable
         retentionPolicy.check(retentionPolicy.setting());
         String sinkKek = StageTables.sinkKek(settings);
         long memory = memoryBytes(settings);
+        // The sink's KEK is probed, not the records KEK: the transform stage
+        // may only unwrap with that (KEYS.md §1).
         KeyMaterial keys = KeyMaterial.forStage(settings.crypto(),
-                KeyMaterial.Providers.DEFAULT);
+                KeyMaterial.Providers.DEFAULT, sinkKek);
 
         List<AutoCloseable> opened = new ArrayList<>();
         opened.add(keys);

@@ -13,17 +13,18 @@
 terraform {
   required_version = ">= 1.10"
   required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 6.0" }
+    aws     = { source = "hashicorp/aws", version = "~> 6.0" }
+    archive = { source = "hashicorp/archive", version = "~> 2.7" } # break-glass.tf's trigger
   }
   # Keep the state in a versioned, encrypted bucket of the account, never on a workstation. It holds no password
-  # (nothing here makes one), but it names every resource. Fill in and uncomment:
-  # backend "s3" {
+  # (nothing here makes one), but it names every resource. A partial backend: the deployment's values go in a file
+  # kept with terraform.tfvars, passed as terraform init -backend-config=<file> (INSTALL-AWS.md §1.3):
   #   bucket       = "<state-bucket>"
   #   key          = "sdh-<pipeline>/platform.tfstate"
   #   region       = "us-east-2"
   #   use_lockfile = true
   #   encrypt      = true
-  # }
+  backend "s3" {}
 }
 
 provider "aws" {

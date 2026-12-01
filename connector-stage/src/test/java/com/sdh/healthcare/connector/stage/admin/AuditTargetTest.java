@@ -49,16 +49,33 @@ class AuditTargetTest
     @Test
     void stageWrapsWithItsRecordsKek()
     {
-        assertThat(target("records", "landed").recordsKek())
+        assertThat(target("records", "landed").ownKek())
                 .hasValue("records");
-        assertThat(target("records", null).recordsKek()).hasValue("records");
+        assertThat(target("records", null).ownKek()).hasValue("records");
+    }
+
+    /**
+     * A stage whose sink has a KEK of its own, as the transform stage's FHIR
+     * KEK, wraps with that, not the records KEK it only unwraps with.
+     */
+    @Test
+    void stageWithASinkKekWrapsWithIt()
+    {
+        CommonSettings.Crypto crypto = new CommonSettings.Crypto("vault",
+                "vault", null, new CommonSettings.Keys("records", null, null,
+                        null, null, null, null, null), null, null, null, null,
+                null);
+        assertThat(new AuditTarget(null, crypto, new AuditTables("test"),
+                "test/stage", "fhir").ownKek()).hasValue("fhir");
+        assertThat(new AuditTarget(null, crypto, new AuditTables("test"),
+                "test/stage", " ").ownKek()).hasValue("records");
     }
 
     /** A landing node, which has no records KEK, wraps with its own. */
     @Test
     void landingWrapsWithItsLandedItemsKek()
     {
-        assertThat(target(null, "landed").recordsKek()).hasValue("landed");
+        assertThat(target(null, "landed").ownKek()).hasValue("landed");
     }
 
     /** Without key settings there is no KEK. */
@@ -66,6 +83,6 @@ class AuditTargetTest
     void noKeysNoKek()
     {
         assertThat(new AuditTarget(null, null, new AuditTables("test"),
-                "test/stage").recordsKek()).isEmpty();
+                "test/stage").ownKek()).isEmpty();
     }
 }

@@ -92,6 +92,13 @@ for stage in $CONTROLS; do
   apply tls "sdh-control-$stage-tls" "--cert=$dir/control/$stage.crt" "--key=$dir/control/$stage.key"
   printf 'secrets.sh: sdh-control-%s-tls\n' "$stage"
 done
-apply generic keda-kafka "--from-env-file=$dir/keda.env" --from-literal=sasl=scram_sha512 \
-  --from-literal=tls=enable "--from-file=ca=$dir/ca/kafka-ca.crt"
+# kubectl takes --from-env-file alone, with no --from-file or --from-literal beside it (found on EKS 2026-12-01),
+# so the login's two values become files in a folder only this user can read, gone when the script ends; the
+# password never goes on a command line.
+keda="$(mktemp -d)"
+trap 'rm -rf "$keda"' EXIT
+sed -n 's/^username=//p' "$dir/keda.env" | tr -d '\n' > "$keda/username"
+sed -n 's/^password=//p' "$dir/keda.env" | tr -d '\n' > "$keda/password"
+apply generic keda-kafka "--from-file=username=$keda/username" "--from-file=password=$keda/password" \
+  --from-literal=sasl=scram_sha512 --from-literal=tls=enable "--from-file=ca=$dir/ca/kafka-ca.crt"
 printf 'secrets.sh: keda-kafka\n'

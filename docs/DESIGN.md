@@ -245,7 +245,7 @@ Revision 2026-11-21 (em), built: [CONTROL-API-DESIGN.md](CONTROL-API-DESIGN.md) 
 - Asked through the API (`POST /audit/prune`, `POST /items/{itemId}/restore/plaintext` with a ticket), either is recorded as `awaiting-approval` and answered `202`.
 - Another principal holding the same permissions approves or rejects it (`/operations/{id}/approve`, `/reject`); never the requester, who may `/cancel` it. One undecided past 24 h (1 h for break-glass) expires.
 - A control pod's `ControlRunner` takes an approved operation's lease, runs it as the requester, audited with the approver, and finishes its record with the result.
-- A break-glass restore's plaintext is held encrypted (`ControlResults`: a data key per result, wrapped with the stage's records KEK; AES-GCM parts). The requester fetches it once within an hour from `/operations/{id}/result`, and it is then deleted.
+- A break-glass restore's plaintext is held encrypted (`ControlResults`: a data key per result, wrapped with the stage's own KEK, KEYS.md §1; AES-GCM parts). The requester fetches it once within an hour from `/operations/{id}/result`, and it is then deleted.
 - Under the `hipaa` profile, the CLI refuses both unless the new check `cli-four-eyes` is waived; the waiver is shown and audited at startup.
 
 Revision 2026-11-22 (es), built: [CONTROL-API-DESIGN.md](CONTROL-API-DESIGN.md) §15.11, step H2 of the control API, asked for by the user ("Build H2"). **The control API's scenarios run against the customer images in the sandbox, and pass.**

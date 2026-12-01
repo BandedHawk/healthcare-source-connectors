@@ -18,3 +18,7 @@ target/
 
 # The AWS install run's values, journal and logs (docs/security/INSTALL-AWS.md §0.5)
 /out/
+
+# Terraform's working folders, and the break-glass trigger's zip (deploy/reference/aws/terraform/platform)
+.terraform/
+.build/

@@ -68,7 +68,8 @@ topic() {
   local configs="retention.ms=$retention_ms,min.insync.replicas=$MIN_ISR,cleanup.policy=delete"
   configs+=",unclean.leader.election.enable=false"
   local have
-  have="$(kt --describe --topic "$name" 2>/dev/null | sed -n 's/.*PartitionCount: *\([0-9]*\).*/\1/p' | head -1)"
+  # --describe exits 1 for a topic not there yet; with pipefail that would end the script, silently.
+  have="$({ kt --describe --topic "$name" 2>/dev/null || true; } | sed -n 's/.*PartitionCount: *\([0-9]*\).*/\1/p' | head -1)"
   if [[ -z "$have" ]]; then
     kt --create --topic "$name" --partitions "$want" --replication-factor "$REPLICATION" \
       --config "retention.ms=$retention_ms" --config "min.insync.replicas=$MIN_ISR" \

@@ -214,8 +214,11 @@ variable "kafka_version" {
 }
 
 variable "kafka_instance_type" {
-  type    = string
-  default = "kafka.t3.small"
+  description = <<-EOT
+    MSK's standard brokers with Kafka 4.x (KRaft) are m5, m7g and m8g: kafka.t3.small is refused (2026-12-01).
+  EOT
+  type        = string
+  default     = "kafka.m7g.large"
 }
 
 variable "kafka_volume_gib" {
@@ -275,4 +278,13 @@ variable "operator_callback_urls" {
   EOT
   type        = list(string)
   default     = ["http://localhost:8400/callback"]
+}
+
+variable "security_alert_emails" {
+  description = <<-EOT
+    Who is told at once of a break-glass sign-in or a read of the RDS master secret (break-glass.tf), by email; each
+    confirms the subscription. Usually empty, with the customer's SIEM or pager subscribing to the topic itself.
+  EOT
+  type        = list(string)
+  default     = []
 }

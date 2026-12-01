@@ -55,6 +55,11 @@ object_lock_mode        = "GOVERNANCE"   # test account only; COMPLIANCE in prod
 EOF
 ```
 
+The roles' ARNs are IAM's, with their path: for Identity Center's permission sets,
+`arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_<set>_<suffix>`
+(`aws iam list-roles --path-prefix /aws-reserved/`). Add `kafka_version`, the newest 4.x that
+`aws kafka list-kafka-versions` lists (`"4.2.x.kraft"` on 2026-12-01).
+
 `egress_domains` is the firewall's whole allow-list. With the images copied into the account's ECR (§3.4), the
 issuer is all the cluster needs outside AWS; add the vendor's registry only if the nodes are to pull from it.
 
@@ -76,8 +81,9 @@ version; nothing here has been tried on AWS's managed services.
 
 ### 0.4 What the test environment costs
 
-About **$1.66 an hour** while it runs, about $85 for the session planned (part 2): EKS's control plane, three
-m7g.xlarge nodes, RDS db.t4g.medium Multi-AZ, three kafka.t3.small brokers, the firewall's endpoint, the NAT
+About **$2.14 an hour** while it runs, about $110 for the session planned (part 2): EKS's control plane, three
+m7g.xlarge nodes, RDS db.t4g.medium Multi-AZ, three kafka.m7g.large brokers ($0.204 a broker-hour; MSK refuses
+kafka.t3.small with Kafka 4.x, 2026-12-01), the firewall's endpoint, the NAT
 gateway, ten interface endpoints in three zones, and the keys. The firewall endpoint, the NAT gateway and the
 interface endpoints charge by the hour whatever the load. `platform/` keeps the buckets, keys, database and broker
 with `prevent_destroy` and deletion protection: tearing the test account down takes a deliberate edit (§7.7).
@@ -88,7 +94,7 @@ Planned for the end of the week of 2026-11-30, as one long working session (or a
 Claude account. Nothing below relies on a Claude session's memory: this guide, its `# not yet run` markers and the
 run's journal hold the whole state, so a fresh session (any account) carries on where the last one stopped.
 
-**Before it starts (the user):** the member account made, and its cost approved (§0.4: about $1.66 an hour while
+**Before it starts (the user):** the member account made, and its cost approved (§0.4: about $2.14 an hour while
 up); an AWS Budgets alarm on the account at $150, actual and forecast, emailing the user, made first, before
 anything else is applied; the workstation's tools (§0.1) installed; the workstation set not to sleep for the day.
 Done 2026-12-01: a new Organization, whose management account is the PoC account; the member account
@@ -101,12 +107,12 @@ the tools; and an EC2 vCPU quota increase to 16, pending as a support case. The 
 workstation itself:
 
 ```sh
-aws sso login --sso-session sdh-test
+aws sso login --sso-session sdh-test     # add --use-device-code when the browser is on another machine than the terminal
 aws sts get-caller-identity --profile sdh-test-platform   # the member account, AWSReservedSSO_sdh-platform-admin_…
 ```
 
 It opens a browser for the Identity Center sign-in and MFA; Claude never handles credentials, and never runs it.
-The sign-in lasts 12 hours, for both profiles. When it lapses, AWS commands fail with an expired-token error: the
+The sign-in lasts as long as Identity Center's session (8 hours by default; its settings, "Authentication", can make it up to 90 days), for both profiles, whatever the permission sets' 12-hour session; the CLI may go on working from its cached role credentials after Terraform, which renews the token, has stopped. When it lapses, AWS commands fail with an expired-token error: the
 session stops, journals where, and asks the user to run `aws sso login --sso-session sdh-test` again. Every AWS
 command names its profile (`--profile sdh-test-platform`, or `sdh-test-custodians` for the key ceremony, §4.3), or
 `export AWS_PROFILE=sdh-test-platform` is set in the command; the AWS MCP connector, where a session has one, is
@@ -124,7 +130,7 @@ section, the time, what was made (names and ARNs, never secrets), what was decid
 `# not yet run`, and corrected where it was wrong; the corrections are the deliverable.
 
 **If the Claude session stops** (the app closes, the session ends, the account changes):
-- AWS goes on charging whether or not anyone is connected: about $40 a day with everything up. The budget alarm is
+- AWS goes on charging whether or not anyone is connected: about $51 a day with everything up. The budget alarm is
   the backstop.
 - Steps that take long (`terraform apply`, the load of §7 step 6, `patients-index`) are run detached, so they
   outlive the session: `setsid nohup <command> > out/run/<step>.log 2>&1 < /dev/null &`, their process ID in the
@@ -152,7 +158,7 @@ they were; only the step in flight stops. By step:
 - Logins that lapsed: `aws sso login --sso-session sdh-test` (the user), and `aws eks update-kubeconfig` for the
   cluster.
 
-**Each day's end:** decide, and journal, whether the account stays up overnight (about $13 for 8 hours) or is torn
+**Each day's end:** decide, and journal, whether the account stays up overnight (about $17 for 8 hours) or is torn
 down (§7, below the steps). A stopped session is not a stopped account.
 
 **To start it in a new session,** whichever account, paste:
@@ -175,10 +181,71 @@ down (§7, below the steps). A stopped session is not a stopped account.
 
 Not in `platform/`: the organisation's. In the management or security account, an organisation trail to the log
 archive account, an SCP denying the regions and services the pipeline doesn't use and denying
-`cloudtrail:StopLogging` and `cloudtrail:DeleteTrail`; then, in the member account:
+`cloudtrail:StopLogging` and `cloudtrail:DeleteTrail`; then, in the member account (below).
+
+**The trail** (run 2026-12-01, in the console, as the management account; the test account's log bucket is in
+the management account, standing in for a log archive): CloudTrail, in the pipeline's region, **Trails → Create
+trail** (not the dashboard's quick create, which has no organisation option). Tick **Enable for all accounts in
+my organization**; log file validation on; CloudWatch Logs (an optional section) as the SIEM needs. On **Choose
+log events**: management events, read and write; data events, S3, custom selector `resources.ARN` `StartsWith`
+`arn:aws:s3:::<org>-sdh-claims-`. **Configure event aggregation**: none (it summarises data events; the trail
+keeps them all either way, and it costs extra). The member account sees the trail about two minutes later:
 
 ```sh
-# not yet run
+# run 2026-12-01, as the platform administrator, in the member account
+aws cloudtrail describe-trails --query 'trailList[].[Name,IsOrganizationTrail,IsMultiRegionTrail,LogFileValidationEnabled]'
+aws cloudtrail get-event-selectors --trail-name <trail ARN>
+```
+
+**The SCP** (run 2026-12-01, by the CLI as the management account: the console's SCP page offered no box for a
+whole policy). It denies every region but the pipeline's, except the global services, and turning the trail off;
+a deny-list of services is the organisation's to add. Attach it to the member account, not the root; leave
+`FullAWSAccess` attached beside it.
+
+```sh
+# run 2026-12-01, as the management account
+cat > sdh-guardrails.json <<'EOF'
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyOtherRegions",
+      "Effect": "Deny",
+      "NotAction": [
+        "account:*", "aws-portal:*", "billing:*", "budgets:*", "ce:*", "cur:*", "freetier:*", "pricing:*",
+        "tax:*", "cost-optimization-hub:*", "notifications:*", "health:*", "support:*", "trustedadvisor:*",
+        "iam:*", "organizations:*", "sts:*", "sso:*", "sso-directory:*", "identitystore:*",
+        "route53:*", "route53domains:*", "cloudfront:*", "globalaccelerator:*", "networkmanager:*",
+        "shield:*", "waf:*",
+        "s3:GetAccountPublicAccessBlock", "s3:PutAccountPublicAccessBlock", "s3:ListAllMyBuckets",
+        "ec2:DescribeRegions", "ec2:DescribeAvailabilityZones"
+      ],
+      "Resource": "*",
+      "Condition": { "StringNotEquals": { "aws:RequestedRegion": ["us-east-2"] } }
+    },
+    {
+      "Sid": "ProtectTheTrail",
+      "Effect": "Deny",
+      "Action": ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail"],
+      "Resource": "*"
+    }
+  ]
+}
+EOF
+id=$(aws organizations create-policy --type SERVICE_CONTROL_POLICY --name sdh-guardrails \
+       --description "us-east-2 only; the trail can't be stopped or deleted" \
+       --content file://sdh-guardrails.json --query Policy.PolicySummary.Id --output text)
+aws organizations attach-policy --policy-id "$id" --target-id <account>
+```
+
+Check it from the member account: a call in another region fails with "explicit deny in a service control
+policy"; the pipeline's region, IAM and Cost Explorer work; `aws cloudtrail stop-logging --name <trail ARN>` is
+refused.
+
+Then, in the member account:
+
+```sh
+# run 2026-12-01, as the platform administrator (export AWS_PROFILE=… for every block of this guide)
 aws s3control put-public-access-block --account-id <account> --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws ec2 enable-ebs-encryption-by-default --region us-east-2
@@ -186,6 +253,10 @@ aws guardduty create-detector --enable --region us-east-2 \
   --features '[{"Name":"EKS_AUDIT_LOGS","Status":"ENABLED"},{"Name":"S3_DATA_EVENTS","Status":"ENABLED"},
                {"Name":"RDS_LOGIN_EVENTS","Status":"ENABLED"},{"Name":"RUNTIME_MONITORING","Status":"ENABLED"}]'
 ```
+
+GuardDuty also turns on, by default, EBS malware protection and Lambda network logs. `RUNTIME_MONITORING` on its
+own deploys no agent: the EKS agent comes with the feature's `EKS_ADDON_MANAGEMENT` configuration, or the
+`aws-guardduty-agent` add-on (not set here; a decision for the customer's security team).
 
 CloudTrail data events on the pipeline's buckets (HARDENING.md §4.3) go on the organisation trail, with an
 advanced selector for `arn:aws:s3:::<org>-sdh-claims-*`.
@@ -196,25 +267,39 @@ The platform key's policy names Auto Scaling's service-linked role (the nodes' d
 have yet; the others are made by their services:
 
 ```sh
-# not yet run
+# run 2026-12-01
 aws iam create-service-linked-role --aws-service-name autoscaling.amazonaws.com
-aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A   # on-demand standard vCPUs: 16 needed
-aws service-quotas get-service-quota --service-code vpc --quota-code L-29B6F2EB   # interface endpoints a VPC: 10 needed
+aws service-quotas get-service-quota --region us-east-2 --service-code ec2 --quota-code L-1216C47A   # on-demand standard vCPUs: 32 (3 nodes x 4 + the bastion 2 = 14, plus room for a replacement node and an update's surge; 16 was too few)
+aws service-quotas get-service-quota --region us-east-2 --service-code vpc --quota-code L-29B6F2EB   # interface endpoints a VPC: 10 needed
 ```
 
 ### 1.3 The platform (D17 §1 steps 3, 4 and 6; §3; §4 step 1)
 
 `platform/` makes the network, the firewall, the endpoints and the network logs, and with them the cluster, the
 database server, the broker, the buckets, ECR, the platform key, the stages' roles and Cognito, so that gate 1 is
-checked on the whole network. Its comments say why each setting is as it is. Fill in the backend block first, so
-the state is in the account, not the workstation:
+checked on the whole network. Its comments say why each setting is as it is. The state goes in a bucket of the
+account, not on the workstation: make it first. The backend's values (a partial backend, `versions.tf`) and the
+values of §0.2 go in files kept with the change record (`<record>`), outside the repository:
 
 ```sh
-# not yet run: as the platform administrator's role
+# run 2026-12-01: as the platform administrator's role
+state=<org>-sdh-terraform-state
+aws s3api create-bucket --bucket "$state" --region us-east-2 --create-bucket-configuration LocationConstraint=us-east-2
+aws s3api put-bucket-versioning --bucket "$state" --versioning-configuration Status=Enabled
+aws s3api put-bucket-encryption --bucket "$state" --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"},"BucketKeyEnabled":true}]}'
+aws s3api put-public-access-block --bucket "$state" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-policy --bucket "$state" --policy '{"Version":"2012-10-17","Statement":[{"Sid":"TLSOnly",
+  "Effect":"Deny","Principal":"*","Action":"s3:*","Resource":["arn:aws:s3:::'"$state"'","arn:aws:s3:::'"$state"'/*"],
+  "Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}'
+printf '%s\n' "bucket = \"$state\"" 'key = "sdh-claims/platform.tfstate"' 'region = "us-east-2"' \
+  'use_lockfile = true' 'encrypt = true' > <record>/platform.backend.hcl
+
 cd deploy/reference/aws/terraform/platform
-terraform init
-terraform plan -out platform.plan      # read it: nothing outside the pipeline's names, no public address
-terraform apply platform.plan
+terraform init -backend-config=<record>/platform.backend.hcl
+terraform plan -var-file=<record>/terraform.tfvars -out <record>/platform.plan   # read it: nothing outside the pipeline's names, no public address
+terraform apply <record>/platform.plan     # detached (§0.5): about 40 minutes
 terraform output -raw values_env > ../../../../../out/claims-platform.env
 ```
 
@@ -230,7 +315,7 @@ the S3 gateway endpoint, whose policy reaches only the pipeline's buckets and EC
 From a pod with the restricted profile, in a namespace of its own, once the cluster is up (§1.6):
 
 ```sh
-# not yet run
+# run 2026-12-01: Cognito 400 (it answers); both refused; firewall-alert has "blocked" for each
 kubectl create namespace sdh-check
 image=<account>.dkr.ecr.us-east-2.amazonaws.com/sdh/mirror/<an image with curl>@sha256:<digest>
 ctx='{"runAsNonRoot":true,"runAsUser":70,"seccompProfile":{"type":"RuntimeDefault"}}'
@@ -260,21 +345,28 @@ The cluster's API has no public endpoint. Without a VPN or Direct Connect into t
 bastion, by Session Manager port forwarding; the bastion has no public address, no key pair and no inbound rule.
 
 ```sh
-# not yet run
+# run 2026-12-01
 api="$(aws eks describe-cluster --name sdh-claims --query cluster.endpoint --output text)"
-aws ssm start-session --target "$(terraform output -raw bastion_instance_id)" \
+setsid nohup aws ssm start-session --target "$(terraform output -raw bastion_instance_id)" \
   --document-name AWS-StartPortForwardingSessionToRemoteHost \
-  --parameters "host=${api#https://},portNumber=443,localPortNumber=8443" &
-aws eks update-kubeconfig --name sdh-claims --alias sdh-claims
+  --parameters "host=${api#https://},portNumber=443,localPortNumber=8443" > out/run/bastion-tunnel.log 2>&1 < /dev/null &
+export KUBECONFIG="$PWD/out/run/kubeconfig"    # a file of its own: update-kubeconfig also switches the current context
+aws eks update-kubeconfig --name sdh-claims --alias sdh-claims --kubeconfig "$KUBECONFIG"
 kubectl config set-cluster "$(kubectl config view -o jsonpath='{.contexts[?(@.name=="sdh-claims")].context.cluster}')" \
   --server https://127.0.0.1:8443 --tls-server-name "${api#https://}"
 kubectl get nodes -L topology.kubernetes.io/zone     # three nodes, one a zone
 ```
 
+The tunnel ends with the Session Manager session (20 minutes idle by default) or the sign-in: start it again
+when `kubectl` is refused on 127.0.0.1:8443. On 2026-12-01 us-east-2b had no m7g.xlarge capacity
+(`InsufficientInstanceCapacity`), so the nodes came up two in 2a and one in 2c; with one instance type, the node
+group can't put a node in a zone short of it. A second type in `eks.tf`'s `instance_types` (m6g.xlarge or
+m8g.xlarge) would.
+
 ### 1.7 Gate 1's checks
 
 ```sh
-# not yet run
+# run 2026-12-01: all as expected
 aws ec2 describe-instances --filters Name=vpc-id,Values=<vpc> \
   --query 'Reservations[].Instances[].PublicIpAddress' --output text        # empty
 aws rds describe-db-instances --db-instance-identifier sdh-claims --query 'DBInstances[0].PubliclyAccessible'  # false
@@ -295,7 +387,8 @@ inside the instance's own network; RDS and MSK keep their own time. Check a node
 from the CloudWatch agent's or the collector's host metrics:
 
 ```sh
-# not yet run
+# run 2026-12-01 (as a Run Command instead: aws ssm send-command --document-name AWS-RunShellScript): node and bastion
+# both on 169.254.169.123, within a microsecond
 aws ssm start-session --target <node-instance-id> --document-name AWS-StartInteractiveCommand \
   --parameters command='chronyc tracking'
 ```
@@ -322,7 +415,7 @@ EKS encrypts Secrets with the platform key (`eks.tf`, `encryption_config`); chec
 ConfigMap holds a secret (D17 gate 2):
 
 ```sh
-# not yet run
+# run 2026-12-01: resources ["secrets"], the platform key
 aws eks describe-cluster --name sdh-claims --query 'cluster.encryptionConfig'
 ```
 
@@ -354,7 +447,7 @@ be emptied at the end uses `GOVERNANCE`, which a role with `s3:BypassGovernanceR
 hasn't been tried with the product (HARDENING.md §6).
 
 ```sh
-# not yet run
+# run 2026-12-01: all versioned, aws:kms with a bucket key; bronze and backups locked 35 days; plain HTTP refused
 for b in intake bronze silver gold backups; do
   n="<org>-sdh-claims-$b"
   aws s3api get-bucket-versioning --bucket "$n" --query Status --output text
@@ -392,17 +485,16 @@ the platform key. It is used to run `postgres.sql` and for break-glass only; the
 
 **Running `postgres.sql`.** It must run as a role that may make roles and act as each one it makes (it makes the
 database owned by the catalog role, and each schema owned by its stage's role). On RDS, `sdh_admin` has
-`CREATEROLE` but isn't a superuser, and since PostgreSQL 16 a role it makes is granted to it with `ADMIN` only,
-not `SET`, so `CREATE DATABASE … OWNER` and `CREATE SCHEMA … AUTHORIZATION` would be refused. The session's
-`createrole_self_grant = 'set, inherit'` grants it `SET` on the roles it makes. **Not tried on RDS:**
-`StageRolesIT` runs the file as a superuser.
+`CREATEROLE` but isn't a superuser, so `CREATE DATABASE … OWNER` and `CREATE SCHEMA … AUTHORIZATION` need it to
+have `SET` on each role. On RDS for PostgreSQL 18.3 (2026-12-01), `CREATE ROLE` grants the new role to its maker
+not at all, so `createrole_self_grant` has nothing to act on and the first run stopped at `CREATE DATABASE` ("must
+be able to SET ROLE"); `sdh_admin` may grant itself `SET`, and `postgres.sql` now does so when it isn't run as a
+superuser. `StageRolesIT` runs the file as a superuser, which skips that grant.
 
 From a pod in the platform namespace, `sdh-infra`, with the mirrored `postgres` image (its `psql`, by digest):
 
 ```sh
-# not yet run
-kubectl create namespace sdh-infra
-kubectl label namespace sdh-infra pod-security.kubernetes.io/enforce=restricted
+# run 2026-12-01 (sdh-infra made already, §3.4)
 kubectl -n sdh-infra apply -f - <<EOF
 apiVersion: v1
 kind: Pod
@@ -426,16 +518,20 @@ aws secretsmanager get-secret-value --query SecretString --output text \
   --secret-id "$(terraform -chdir=deploy/reference/aws/terraform/platform output -raw db_master_secret_arn)" \
   | jq -r .password \
   | kubectl -n sdh-infra exec -i sdh-tools-pg -- sh -c "read -r PGPASSWORD; export PGPASSWORD
-      PGOPTIONS='-c createrole_self_grant=set,inherit' psql \
-        'host=$db dbname=postgres user=sdh_admin sslmode=verify-full sslrootcert=/tmp/postgres-ca.crt' \
+      psql -X 'host=$db dbname=postgres user=sdh_admin sslmode=verify-full sslrootcert=/tmp/postgres-ca.crt' \
         -v pipeline=claims -f /tmp/postgres.sql"
 ```
 
 Then give each stage's login role its password, the one the key ceremony put in the secret store and in
 `<stage>.env` (§4.3, step 5), typed at `\password`'s prompt, never on a command line:
 
+In the install test the four passwords were set without a terminal (`kubectl exec -i`): as `\password` does,
+the SCRAM-SHA-256 verifier was computed on the workstation from the password in the secret store, and only
+`ALTER ROLE … PASSWORD '<verifier>'` sent (`out/run/scram.py`); with `log_statement = ddl` the verifier, not the
+password, is in the `postgresql` log, as it is with `\password`.
+
 ```sh
-# not yet run
+# not yet run in this form (the test used the verifiers above)
 kubectl -n sdh-infra exec -it sdh-tools-pg -- bash -c "read -rs -p 'sdh_admin password: ' PGPASSWORD; export PGPASSWORD
   psql 'host=$db dbname=sdh_claims user=sdh_admin sslmode=verify-full sslrootcert=/tmp/postgres-ca.crt'"
 #   \password landing_claims
@@ -445,15 +541,17 @@ kubectl -n sdh-infra exec -it sdh-tools-pg -- bash -c "read -rs -p 'sdh_admin pa
 ```
 
 Check: a connection without TLS is refused (`sslmode=disable` gives `no pg_hba.conf entry … no encryption`); each
-stage's role can connect to `sdh_claims` and not to `postgres`; `\dn+` shows each schema owned by its stage's role.
+stage's role can connect to `sdh_claims`; `\dn+` shows each schema owned by its stage's role. **Found 2026-12-01:**
+each stage's role can connect to `postgres` (and `template1`) too, by PostgreSQL's default CONNECT for PUBLIC,
+which `postgres.sql` revokes on the pipeline's database only; not changed (a finding for KNOWN-GAPS.md).
 Delete the pod when done: `kubectl -n sdh-infra delete pod sdh-tools-pg`.
 
 ### 3.3 Kafka: users, topics and rights
 
-`platform/msk.tf` makes the broker: three kafka.t3.small brokers, one a zone, SASL/SCRAM over TLS on 9096 and no
+`platform/msk.tf` makes the broker: three kafka.m7g.large brokers, one a zone, SASL/SCRAM over TLS on 9096 and no
 other listener, TLS between brokers, encrypted under the platform key, `auto.create.topics.enable=false`,
-`default.replication.factor=3`, `min.insync.replicas=2`, no unclean leader election. kafka.t3.small is for the
-test: DEPLOYMENT.md's sizing for 15 million documents is at least 370 GiB of disk a copy with 30 days' retention.
+`default.replication.factor=3`, `min.insync.replicas=2`, no unclean leader election. kafka.m7g.large is the
+smallest MSK offers with Kafka 4.x (kafka.t3.small is refused): DEPLOYMENT.md's sizing for 15 million documents is at least 370 GiB of disk a copy with 30 days' retention.
 
 On MSK a Kafka user is a Secrets Manager secret, `AmazonMSK_sdh-claims_<user>`, holding
 `{"username": "<user>-claims", "password": "…"}`. `platform/` makes them empty, for `admin`, `landing`,
@@ -463,18 +561,24 @@ On MSK a Kafka user is a Secrets Manager secret, `AmazonMSK_sdh-claims_<user>`, 
    history:
 
    ```sh
-   # not yet run: for each user
+   # run 2026-12-01 in this form, the secret store being Secrets Manager (§4.3):
+   #   aws secretsmanager get-secret-value --secret-id sdh-claims/ceremony/$u-kafka-password --query SecretString \
+   #     --output text | jq -Rc --arg u "$u-claims" '{username: $u, password: .}' \
+   #     | aws secretsmanager put-secret-value --secret-id AmazonMSK_sdh-claims_$u --secret-string file:///dev/stdin
    jq -n --arg u landing-claims --rawfile p /dev/stdin '{username: $u, password: ($p | rtrimstr("\n"))}' \
      < <(<read the password from the secret store>) \
      | aws secretsmanager put-secret-value --secret-id AmazonMSK_sdh-claims_landing --secret-string file:///dev/stdin
    ```
 
 2. **Associate them:** `kafka_scram_associated = true` in `terraform.tfvars`, then `terraform apply` (MSK refuses a
-   secret without a value).
+   secret without a value). Run 2026-12-01: one resource, two seconds.
 3. **The admin's own rights.** `allow.everyone.if.no.acl.found` is still `true` (`kafka_acls_enforced = false`), so
    the admin user can give itself rights before ACLs are enforced. From a pod in `sdh-infra` with the mirrored
    `apache/kafka` image (as the `psql` pod above, `runAsUser: 1000`, its Kafka at `/opt/kafka`), with the admin's
-   login in `/tmp/admin.properties`, written from standard input:
+   login in `/tmp/admin.properties`, written from standard input. Copy files into this pod with a command after
+   `cat` (`sh -c 'cat > /tmp/f; wc -c < /tmp/f'`) and check the size: in the Alpine-based `apache/kafka` image,
+   `kubectl exec -i … -- sh -c 'cat > /tmp/f'` alone left the file empty (2026-12-01), which surfaces later as
+   "No matching CERTIFICATE entries in PEM file". The broker list is `KAFKA_BROKERS` in `values.env`.
 
    ```properties
    security.protocol=SASL_SSL
@@ -485,7 +589,7 @@ On MSK a Kafka user is a Secrets Manager secret, `AmazonMSK_sdh-claims_<user>`, 
    ```
 
    ```sh
-   # not yet run: inside the pod
+   # run 2026-12-01: inside the pod
    A="/opt/kafka/bin/kafka-acls.sh --bootstrap-server $KAFKA_BOOTSTRAP --command-config /tmp/admin.properties"
    $A --add --allow-principal User:admin-claims --operation All --cluster
    $A --add --allow-principal User:admin-claims --operation All --topic '*' --group '*'
@@ -496,19 +600,35 @@ On MSK a Kafka user is a Secrets Manager secret, `AmazonMSK_sdh-claims_<user>`, 
    replication factor 3, `min.insync.replicas` 2, 30 days' retention.
 
    ```sh
-   # not yet run: inside the pod
+   # run 2026-12-01: inside the pod (bash, not sh)
    PIPELINE=claims KAFKA_BOOTSTRAP="$KAFKA_BOOTSTRAP" KAFKA_ADMIN_CONFIG=/tmp/admin.properties bash /tmp/kafka-topics.sh
    ```
 
-5. **The stages' rights:** `deploy/reference/kafka-acls.sh` the same way, with `GOLD_READERS` for each approved
-   reader.
-6. **Enforce:** `kafka_acls_enforced = true`, then `terraform apply` (a new configuration revision, applied to the
-   brokers one at a time).
+   Its first run on an empty broker ended at once with no output and exit 1: under `set -euo pipefail`, the
+   `--describe` of a topic not there yet (exit 1) ended the script before the first `--create`. Fixed
+   2026-12-01; a second run reports each topic "there".
 
-Check, from the same pod with a stage's login: `convert-claims` may describe `claims.split` and not `claims.landed`;
-an unauthenticated client on 9092 or 9094 gets no answer (no such listener); `kafka-topics.sh --describe` shows
-`ReplicationFactor: 3` and `min.insync.replicas=2` for each topic. Broker logs, with the authorizer's denials, are
-in `/sdh/claims/msk-brokers` (HARDENING.md §4.2).
+5. **The stages' rights:** `deploy/reference/kafka-acls.sh` the same way, with `GOLD_READERS` for each approved
+   reader. Run 2026-12-01, no gold reader yet.
+6. **Enforce:** `kafka_acls_enforced = true`, then `terraform apply` (a new configuration revision, applied to the
+   brokers one at a time). Run 2026-12-01: 29 minutes 37 seconds for three brokers.
+
+Check, from the same pod with a stage's login (its `SDH_KAFKA_JAAS` line as `sasl.jaas.config` in a properties file
+copied in as above): `convert-claims` may describe `claims.split` and not `claims.landed`. Use
+`kafka-get-offsets.sh --topic claims.split`, which needs DESCRIBE only; `kafka-topics.sh --describe` also reads the
+topic's settings, which takes DESCRIBE_CONFIGS, so it is refused ("Topic authorization failed") for every stage,
+rightly. For `claims.landed` the stage is told no such topic exists: a topic it may not describe is hidden.
+`kafka-topics.sh --list` with its login shows its three topics only. An unauthenticated client on 9092, 9094 or
+9098 gets no answer (no such listener); as the administrator, `kafka-topics.sh --describe` shows
+`ReplicationFactor: 3` for each topic and `kafka-configs.sh --describe --entity-type topics` shows
+`min.insync.replicas=2` (with `=1` among the synonyms: Kafka's built-in default, overridden at every level).
+Run 2026-12-01, all as said.
+
+Broker logs are in `/sdh/claims/msk-brokers` (HARDENING.md §4.2), but **not the authorizer's denials**
+(2026-12-01): after the refusals above, the group held some 10,000 lines in 15 minutes and none from the
+authorizer, nor any "Denied". Kafka writes its authorizer's decisions to a logger of its own, which MSK's broker
+log delivery doesn't seem to include. A refused stage is seen in its own logs, and in the MSK metrics; a finding for
+HARDENING.md §4.2.
 
 **`queue-retention` must match.** The reference settings set each record stage's
 `sdh.stage.retention.queue-retention` to `30d`, as the topics keep (since 2026-11-30); a stage checks its registry
@@ -520,14 +640,31 @@ retention against it. Change both together.
 received"), then copy it by digest into the account's ECR, so the nodes pull through the ECR endpoints:
 
 ```sh
-# not yet run
+# run 2026-12-01 (the test's own images, built and signed as below; the mirror as here)
 ecr=<account>.dkr.ecr.us-east-2.amazonaws.com
 aws ecr get-login-password | crane auth login "$ecr" -u AWS --password-stdin
-cosign verify --key cosign.pub registry.example.org/sdh/landing-connector@sha256:<digest>
+cosign verify --key cosign.pub --insecure-ignore-tlog=true registry.example.org/sdh/landing-connector@sha256:<digest>
 crane copy registry.example.org/sdh/landing-connector@sha256:<digest> "$ecr/sdh/landing-connector"
 #   ... split-stage, convert-stage, transform-stage; and into sdh/mirror/: postgres:18.4, apache/kafka:4.2.2, KEDA's
-#   three images, cert-manager's four, otel/opentelemetry-collector-contrib:0.162.0 and, for the test only,
-#   prom/prometheus:v3.5.0, each by its digest
+#   three images, cert-manager's four (only with cert-manager, §2.2), otel/opentelemetry-collector-contrib:0.162.0
+#   and, for the test only, prom/prometheus:v3.5.0 and an image with curl (§1.4), each by its digest. The nodes are
+#   arm64: copy that image alone, its digest the source's own arm64 manifest's, a fraction of the whole index:
+#     crane copy --platform linux/arm64 docker.io/library/postgres:18.4@sha256:<index> "$ecr/sdh/mirror/postgres:18.4"
+```
+
+`--insecure-ignore-tlog=true`: the vendor's signatures aren't in Sigstore's public log (scripts/sign-release.sh).
+`ecr.tf` has no repository for the test's Prometheus or the curl image: make them as the others are (immutable,
+under the platform key), with a tag saying they are the test's.
+
+**In the install test** (2026-12-01) the images were this repository's, built for arm64 and pushed with
+`SDH_ECR_REGISTRY=$ecr SDH_ECR_PREFIX=sdh SDH_POC_STATE=out/run/images deploy/aws/build-images.sh`, then signed with
+a throwaway key standing in for the vendor's. cosign 3 signs without the public log only with
+`--use-signing-config=false --tlog-upload=false`; a verify with another key is refused, as it should be:
+
+```sh
+# run 2026-12-01
+COSIGN_PASSWORD= cosign generate-key-pair
+COSIGN_PASSWORD= cosign sign --yes --key cosign.key --use-signing-config=false --tlog-upload=false "$ecr/sdh/landing-connector@sha256:<digest>"
 ```
 
 The digests go in `values.env` (`LANDING_IMAGE` and the others) with the ECR names. The WSTL set kit's image
@@ -537,7 +674,7 @@ machines (the kit's guide, `wstl-set guide`).
 **KEDA** 2.21.0, from its chart, with its images from the mirror:
 
 ```sh
-# not yet run
+# run 2026-12-01
 helm repo add kedacore https://kedacore.github.io/charts
 helm install keda kedacore/keda --version 2.21.0 --namespace keda --create-namespace \
   --set image.keda.registry="$ecr" --set image.keda.repository=sdh/mirror/keda \
@@ -545,14 +682,46 @@ helm install keda kedacore/keda --version 2.21.0 --namespace keda --create-names
   --set image.webhooks.registry="$ecr" --set image.webhooks.repository=sdh/mirror/keda-admission-webhooks
 ```
 
-**The collector** in `sdh-infra`, from `deploy/reference/collector/` (its README): `collector.yaml` with
+**Storage.** EKS's own StorageClass, `gp2`, is the in-tree provisioner, which since Kubernetes 1.27 works only
+with the EBS CSI driver; `platform/ebs-csi.tf` adds the driver (its role by Pod Identity, the platform key through
+EC2 only). Make the default StorageClass, gp3 under the platform key, before anything claims a volume:
+
+```sh
+# run 2026-12-01
+PLATFORM_KEY_ARN="$(terraform -chdir=deploy/reference/aws/terraform/platform output -raw platform_key_arn)" \
+  envsubst '$PLATFORM_KEY_ARN' < deploy/reference/aws/storageclass-gp3.yaml | kubectl apply -f -
+```
+
+**The collector** in `sdh-infra`, from `deploy/reference/collector/` (`collector.yaml`'s header): `collector.yaml` with
 `collector-base.yaml` and `audit-cloudwatch.yaml`, at `otel-collector.sdh-infra.svc:4318`, where the reference
 settings send to. `platform/collector.tf` makes the audit events' log group under the platform key, kept
 `audit_log_retention_days` (2192, six years: counsel's period), and the collector's role by Pod Identity, allowed
 only to add to it (`iam-cloudwatch.json`); the group's name is `terraform output -raw audit_log_group`, given to
 the collector as `SDH_AUDIT_LOG_GROUP` with `AWS_REGION` (the Secret `otel-collector-audit`).
 `sdh-infra` is labelled `sdh.smiledigitalhealth.com/infra-client` for the pipeline's namespace to reach it
-(`network-policies.yaml`, `to-platform`).
+(`network-policies.yaml`, `to-platform`). On AWS the collector also needs the Pod Identity agent, which its own
+policy doesn't allow: `collector-to-pod-identity`, the last policy of `network-policies-aws.yaml`.
+
+```sh
+# run 2026-12-01
+T="terraform -chdir=deploy/reference/aws/terraform/platform"; C=deploy/reference/collector
+kubectl create namespace sdh-infra
+kubectl label namespace sdh-infra pod-security.kubernetes.io/enforce=restricted sdh.smiledigitalhealth.com/infra-client=true
+kubectl -n sdh-infra create configmap otel-collector --from-file=$C/collector-base.yaml --from-file=audit.yaml=$C/audit-cloudwatch.yaml
+kubectl -n sdh-infra create secret generic otel-collector-audit \
+  --from-literal=SDH_AUDIT_LOG_GROUP="$($T output -raw audit_log_group)" --from-literal=AWS_REGION=us-east-2
+sed -n '/^# The collector.s credentials for CloudWatch/,$p' deploy/reference/aws/network-policies-aws.yaml | kubectl apply -f -
+PLATFORM_NAMESPACE=sdh-infra MONITORING_NAMESPACE=sdh-monitoring \
+AUDIT_STORE_CIDR="$($T output -raw values_env | sed -n 's/^ENDPOINT_CIDR=//p')" \
+  envsubst '$PLATFORM_NAMESPACE $AUDIT_STORE_CIDR $MONITORING_NAMESPACE' < $C/collector.yaml \
+  | sed "s|image: otel/opentelemetry-collector-contrib:0.162.0 .*|image: $ecr/sdh/mirror/opentelemetry-collector-contrib@sha256:<digest>|" \
+  | kubectl apply -f -
+kubectl -n sdh-infra rollout status statefulset/otel-collector
+```
+
+Check: an OTLP log posted to `otel-collector.sdh-infra.svc:4318/v1/logs` from a namespace with the label reaches
+the audit group. The exporter writes the record's body, attributes and resource, not OTLP's event name; the
+stages put the event's name in the body too.
 
 **A Prometheus, for this test only.** `collector-base.yaml` sends metrics to `prometheus.sdh-monitoring.svc`, which
 a buyer's monitoring provides (OBSERVABILITY.md §4, §5); nothing in this guide makes one, so without it the metrics
@@ -561,7 +730,7 @@ LTS release), copied by digest into `sdh/mirror/` with the others above. It take
 reference rules and their tests, and keeps a week in an `emptyDir`:
 
 ```sh
-# not yet run
+# run 2026-12-01: 4 groups, 9 rules loaded; promtool test rules passes in the pod
 kubectl create namespace sdh-monitoring
 kubectl label namespace sdh-monitoring pod-security.kubernetes.io/enforce=restricted
 cat > out/run/prometheus.yml <<'EOF'
@@ -625,7 +794,7 @@ namespace and that service account. Each role reaches its own buckets (`stages.t
 through S3 alone; its rights on the KEKs and signing keys are in those keys' policies (§4.3).
 
 ```sh
-# not yet run
+# run 2026-12-01: landing, splitter, convert, transform (and, outside sdh-claims, otel-collector and the EBS driver)
 aws eks list-pod-identity-associations --cluster-name sdh-claims --namespace sdh-claims \
   --query 'associations[].[serviceAccount,associationArn]' --output text
 ```
@@ -638,7 +807,8 @@ self-sign-up, recovery by an administrator only, 14-character passwords, a group
 operators' tool, by authorization code with PKCE, its access tokens valid an hour.
 
 ```sh
-# not yet run: by the security official's delegate, not the user
+# run 2026-12-01 (the test's own operator; the pool signs in by email, so the user's name is a UUID): by the
+# security official's delegate, not the user
 pool="$(terraform output -raw cognito_user_pool_id)"
 aws cognito-idp admin-create-user --user-pool-id "$pool" --username alex@example.org \
   --user-attributes Name=email,Value=alex@example.org Name=email_verified,Value=true --desired-delivery-mediums EMAIL
@@ -679,26 +849,73 @@ or password) goes with the change record. KEYS.md §2 lists every key; §4 the p
 rotation yearly) and the four stages' signing keys (`ECC_NIST_P256`, sign only), with policies that name the
 stages' roles (they must exist: `platform/` first) and leave out the account root:
 
+The custodians' role reads no IAM and has no S3 of its own (on the test account, the permission set
+`AWSKeyManagementServicePowerUser`): `keys/` takes the stages' roles from `platform/`'s output, and its state is in
+a bucket of its own whose policy lets the custodians' role alone write it, made first by the platform
+administrator (`<cust>` is the custodians' role ARN, with its path):
+
 ```sh
-# not yet run: as the key custodians' role
+# run 2026-12-01: as the platform administrator's role
+b=<org>-sdh-keys-state
+aws s3api create-bucket --bucket "$b" --create-bucket-configuration LocationConstraint=us-east-2
+aws s3api put-bucket-versioning --bucket "$b" --versioning-configuration Status=Enabled
+aws s3api put-public-access-block --bucket "$b" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-policy --bucket "$b" --policy '{"Version":"2012-10-17","Statement":[
+  {"Sid":"TLSOnly","Effect":"Deny","Principal":"*","Action":"s3:*","Resource":["arn:aws:s3:::'"$b"'","arn:aws:s3:::'"$b"'/*"],
+   "Condition":{"Bool":{"aws:SecureTransport":"false"}}},
+  {"Sid":"CustodiansList","Effect":"Allow","Principal":{"AWS":"<cust>"},"Action":["s3:ListBucket","s3:GetBucketVersioning"],
+   "Resource":"arn:aws:s3:::'"$b"'"},
+  {"Sid":"CustodiansState","Effect":"Allow","Principal":{"AWS":"<cust>"},"Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],
+   "Resource":"arn:aws:s3:::'"$b"'/*"},
+  {"Sid":"OnlyCustodiansWriteState","Effect":"Deny","Principal":"*","Action":["s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],
+   "Resource":"arn:aws:s3:::'"$b"'/*","Condition":{"ArnNotEquals":{"aws:PrincipalArn":"<cust>"}}}]}'
+terraform -chdir=deploy/reference/aws/terraform/platform output -json stage_role_arns   # for keys' tfvars
+```
+
+An administrator with `s3:PutBucketPolicy` can still change that policy: the separation is as good as the
+platform administrator's own rights allow.
+
+```sh
+# run 2026-12-01: as the key custodians' role
 cd deploy/reference/aws/terraform/keys
-cat > terraform.tfvars <<'EOF'
+cat > <record>/keys.tfvars <<'EOF'
 pipeline                = "claims"
 account_id              = "<account>"
-key_custodians_role_arn = "arn:aws:iam::<account>:role/<key-custodians>"
+key_custodians_role_arn = "arn:aws:iam::<account>:role/<path>/<key-custodians>"
 gold_reader_role_arns   = []
+stage_role_arns = {
+  landing   = "arn:aws:iam::<account>:role/sdh-claims-landing"
+  splitter  = "arn:aws:iam::<account>:role/sdh-claims-splitter"
+  convert   = "arn:aws:iam::<account>:role/sdh-claims-convert"
+  transform = "arn:aws:iam::<account>:role/sdh-claims-transform"
+}
 EOF
-terraform init && terraform plan -out keys.plan && terraform apply keys.plan
+printf '%s\n' 'bucket = "<org>-sdh-keys-state"' 'key = "sdh-claims/keys.tfstate"' 'region = "us-east-2"' \
+  'use_lockfile = true' 'encrypt = true' > <record>/keys.backend.hcl
+terraform init -backend-config=<record>/keys.backend.hcl
+terraform plan -var-file=<record>/keys.tfvars -out <record>/keys.plan && terraform apply <record>/keys.plan
 aws kms list-aliases --query "Aliases[?starts_with(AliasName, 'alias/sdh-claims-')].AliasName" --output text
 ```
+
+Check: the platform administrator is refused `kms:DescribeKey` on a KEK (no root statement), and the custodians
+`kms:Encrypt`.
 
 Seven aliases: `alias/sdh-claims-landed-items`, `-records`, `-fhir`, and `alias/sdh-claims-<stage>-signing` for
 `landing`, `splitter`, `convert` and `transform`.
 
+**Steps 2 to 8 in the install test** (2026-12-01) ran as one script, `out/run/ceremony.sh` (not in the repository):
+each password and passphrase from `aws secretsmanager get-random-password --exclude-punctuation` (no quote or
+backslash to break the JAAS line) straight into its secret, `sdh-claims/ceremony/<name>` under the platform key,
+and its file, never printed; the private keys (inbox keys, control keys, the test CA's) kept as secrets too, so
+the folder can be made again from them; the folder under `out/run/secure/`, git-ignored. It refused to start if
+the folder or any of those secrets existed. 22 secrets; 28 files, as step 8 counts. The commands below are as
+run there.
+
 **Step 2, the folder:**
 
 ```sh
-# not yet run
+# run 2026-12-01
 umask 077
 d=/secure/claims
 mkdir -p "$d"/{ca,control,landing,splitter,convert,transform}
@@ -708,7 +925,7 @@ mkdir -p "$d"/{ca,control,landing,splitter,convert,transform}
 stage reads another's), each into the next stage's keys:
 
 ```sh
-# not yet run: as the key custodians' role
+# run 2026-12-01: as the key custodians' role
 pub() {  # <signing alias stage> <file>
   aws kms get-public-key --key-id "alias/sdh-claims-$1-signing" --query PublicKey --output text \
     | base64 -d | openssl pkey -pubin -inform DER -out "$2"
@@ -723,10 +940,10 @@ given to the data consumer owner.
 
 **Step 4, the inbox key pairs** of the split, convert and transform stages (EC P-256, the private half encrypted
 PKCS#8 under a passphrase), and the gold readers' public key from the data consumer owner, who keeps its private
-half. Each passphrase is new, from the secret store's generator, kept there, and put in the stage's `.env`:
+half (in the test, a key pair made at the ceremony stands in, its private half kept as a secret for §7). Each passphrase is new, from the secret store's generator, kept there, and put in the stage's `.env`:
 
 ```sh
-# not yet run
+# run 2026-12-01
 inbox() {  # <stage>: reads the passphrase on standard input
   local pass; read -rs pass
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
@@ -753,7 +970,7 @@ new from the secret store's generator and kept there. Each goes three places: th
 MSK's secret (§3.3), and the stage's `.env`:
 
 ```sh
-# not yet run: for each stage, with its database role and Kafka user
+# run 2026-12-01: for each stage, with its database role and Kafka user
 #   landing:   landing_claims,  landing-claims
 #   splitter:  splitter_claims, splitter-claims
 #   convert:   convert_claims,  convert-claims
@@ -772,7 +989,10 @@ printf 'username=keda-claims\npassword=%s\n' "$(<read keda's Kafka password from
 Each stage's `.env` then holds exactly what `secrets.sh` checks for: `SDH_LEASE_JDBC_PASSWORD` and `SDH_KAFKA_JAAS`,
 and for the three stages with an inbox, `SDH_CRYPTO_KEYS_INBOX_PASSPHRASE`.
 
-**Step 6, the CAs:** RDS's bundle as `ca/postgres-ca.crt`, Amazon's roots as `ca/kafka-ca.crt` (§2.2).
+**Step 6, the CAs:** RDS's bundle as `ca/postgres-ca.crt`, Amazon's roots as `ca/kafka-ca.crt` (§2.2). AWS
+publishes no fingerprint file for either; Amazon's roots were checked against the workstation's own trust store
+(`/etc/ssl/certs/Amazon_Root_CA_<n>.pem`, `openssl x509 -noout -fingerprint -sha256`), and RDS's bundle (three CAs on
+2026-12-01) by `verify-full` against the server (§3.2).
 
 **Step 7, the control APIs' certificates,** one a control API, `control/landing`, `split`, `convert` and
 `transform` (`.crt`, `.key`), each for its Service's name, `sdh-control-<stage>.sdh-claims.svc`, and the name the
@@ -780,7 +1000,7 @@ ingress reaches it by. From the customer's internal CA; on the test account, fro
 to the secret store and whose certificate the operators' tool trusts:
 
 ```sh
-# not yet run: test account only
+# run 2026-12-01: test account only
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
   -subj "/O=<org> test/CN=sdh-claims test CA" -keyout /secure/claims-ca.key -out /secure/claims-ca.crt
 for s in landing split convert transform; do
@@ -802,7 +1022,7 @@ again before it applies anything. Afterwards, the folder is wiped: every secret 
 `secrets.sh` can be run again from a new folder filled from there.
 
 ```sh
-# not yet run
+# run 2026-12-01
 find "$d" -type f ! -perm 600 -exec chmod 600 {} +
 find "$d" -type f | sort     # as secrets.sh's header lists: 2 CAs, 13 key files, 4 .env, 8 control files, keda.env
 ```
@@ -814,8 +1034,39 @@ checklist, KNOWN-GAPS.md §8).
 ### 4.4 Break-glass
 
 The break-glass users of IDENTITY.md §6: a Cognito user in `sdh-break-glass`, its password and authenticator seed
-sealed, its sign-in alerting in the SIEM (Cognito's events in CloudTrail); and the RDS master secret, whose reads
-alert likewise. Try each once, then reseal it.
+sealed, its sign-in alerting; and the RDS master secret, whose reads alert likewise. Try each once, then reseal it.
+
+`platform/break-glass.tf` makes the alerts, both to the SNS topic `security_alerts_topic_arn`, which the SIEM or
+pager subscribes to (or `security_alert_emails`):
+
+- **A sign-in by a member of `sdh-break-glass`:** Cognito's post-authentication trigger looks up the user's groups and
+  logs the member's sub to `/sdh/<pipeline>/break-glass-sign-ins`, where a metric filter and alarm publish it. Not
+  from CloudTrail: Cognito's managed login events there (`login_POST`, `mfa_totp_POST`, `Token_POST`) don't name the
+  user (found 2026-12-01). A failed lookup alerts too and lets the sign-in through, as every sign-in runs the trigger.
+- **A read of the RDS master secret:** an EventBridge rule on CloudTrail's `GetSecretValue` for it. EventBridge
+  passes read-only events only to a rule in state `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`, and a new rule
+  may miss the first minute or two.
+
+```sh
+# run 2026-12-01: by the security official's delegate; the holder signs in once, then seals what they set
+pool="$(terraform output -raw cognito_user_pool_id)"
+aws cognito-idp admin-create-user --user-pool-id "$pool" --username break-glass@example.org \
+  --user-attributes Name=email,Value=break-glass@example.org Name=email_verified,Value=true --desired-delivery-mediums EMAIL
+aws cognito-idp admin-add-user-to-group --user-pool-id "$pool" --username break-glass@example.org --group-name sdh-break-glass
+```
+
+The holder's first sign-in sets the password and enrols the authenticator (by its key, typed in, so no copy stays in
+a phone's backup); both are then sealed, and the authenticator entry deleted. Sign in with `prompt=login` on the
+authorize request (the test's `out/run/gate5.sh` does): otherwise a browser holding someone's Cognito session signs
+that person in again without asking, and no trigger runs.
+
+**Run 2026-12-01: both alerted.** The break-glass user's sign-ins (20:21 and 20:24 UTC) were each logged by sub; the
+alarm went to ALARM 97 seconds after the first and published to the topic. Its control API calls were refused
+(`control.compliance … permission=pipeline.view decision=denied`: it holds `phi.break-glass` only). The operator's
+fresh sign-in ran the trigger too and logged nothing. A read of the master secret: matched, published, no failure.
+Limits, for the change record: the alarm publishes once per ALARM state, so a second sign-in while it is in ALARM
+(the 20:24 one) sends nothing new, though both are in the log; and a sign-in by an existing Cognito session (an
+hour by default) runs no trigger, so only the session's first sign-in alerts.
 
 ## 5. The pipeline
 
@@ -831,19 +1082,43 @@ the signature at every start. The rest stays as the reference has it, except, ea
 - **`network-policies.yaml`'s `to-platform`** keeps its ports: the collector in `sdh-infra` is the only platform
   service in the cluster here, and §5.3 adds what RDS, MSK and S3 need.
 
+`control-application.yml` is filled in by `render.sh` like the rest, so the Cognito lines of §4.2 go into the
+rendered copy (`out/claims/control-application.yml`) before the apply, and that copy is the change record's.
+
+**In the install test** (2026-12-01) the values were made from those sources (30 names, the same as `values.env`'s),
+with these the test's own: retention 2190d for each stage and as the maximum (the reference's example; the test has
+no records policy); the transformer's US Core test set (`transform-stage/target/test-sets/us-core.tar.gz`) as
+`WSTL_SET` with its `set-digest`, unsigned, so pinned by digest only; `INGRESS_NAMESPACE` the reference's
+`ingress-internal`, since the guide makes no ingress ("Findings while writing", "Not covered").
+
 ### 5.2 Render, the Secrets, apply
 
 As `deploy/reference/README.md`, "Deploying", steps 2 to 7:
 
 ```sh
-# not yet run
+# run 2026-12-01
 deploy/reference/k8s/render.sh claims.env out/claims
 kubectl apply -f out/claims/namespace.yaml
 deploy/reference/k8s/secrets.sh claims /secure/claims
 kubectl apply -k out/claims
 ```
 
-Step 5 there, associating the service accounts, was done by `platform/` (§4.1).
+Step 5 there, associating the service accounts, was done by `platform/` (§4.1). Apply §5.3 straight after: until
+then the stages can't reach RDS, MSK or S3.
+
+Found in the install test (2026-12-01), both fixed:
+
+- **`secrets.sh` stopped at KEDA's Secret:** `kubectl create secret` takes `--from-env-file` alone, with no
+  `--from-file` or `--from-literal` beside it. It now writes the login's two values to files in a private temporary
+  folder.
+- **The transform stage and its control API didn't start:** "KEK alias/sdh-claims-records is not usable: AWS KMS
+  Encrypt failed". `keys/` gives the transform role Decrypt only on the records KEK, as KEYS.md §1 says, but every
+  record stage probed the records KEK with a wrap at startup, and the control API wrapped break-glass results with
+  it. Each now uses the stage's own KEK, the sink's (the FHIR KEK for transform), and only unwraps with the records
+  KEK. The AWS PoC never met this: its transform role may Encrypt with both KEKs.
+
+With both fixed, the four images rebuilt and applied: landing's two pods (active and standby), one pod of each scaled
+stage, two of each control API, all ready with no restarts, and the three ScaledObjects ready.
 
 ### 5.3 The network policies on AWS
 
@@ -854,7 +1129,7 @@ firewall. `deploy/reference/aws/network-policies-aws.yaml` adds the first and th
 prefix list in the region, as the AWS PoC's harness does:
 
 ```sh
-# not yet run
+# run 2026-12-01
 eval "$(terraform -chdir=deploy/reference/aws/terraform/platform output -json network_policy_values \
   | jq -r 'to_entries[] | "export \(.key)=\(.value)"')"
 PIPELINE=claims envsubst '$PIPELINE $PRIVATE_CIDR $VPC_CIDR' < deploy/reference/aws/network-policies-aws.yaml \
@@ -876,12 +1151,25 @@ S3's prefix list can change; recheck it at each review of the network map.
 D17 §5's: `GET /api/v1/compliance` on each stage shows no finding and no waiver. Through a port-forward to each
 control Service, with a token from Cognito (IDENTITY-PROVIDER.md §6):
 
+Cognito has no device authorization grant (IDENTITY-PROVIDER.md §6.1's way): the token comes by the operators'
+client's code flow with PKCE, to its loopback callback (`http://localhost:8400/callback`). With the browser on
+another machine than the shell, the callback page fails to load but its address holds the code, which the shell
+takes, pasted, once, within minutes. In the install test `out/run/gate5.sh` did that, kept the token in memory, and
+made each call below with and without it.
+
 ```sh
-# not yet run
+# run 2026-12-01 (by gate5.sh, for each of the four stages)
 kubectl -n sdh-claims port-forward svc/sdh-control-landing 9443:8443 &
 curl -sS --cacert /secure/claims-ca.crt --resolve sdh-control-landing.sdh-claims.svc:9443:127.0.0.1 \
   -H "Authorization: Bearer $TOKEN" https://sdh-control-landing.sdh-claims.svc:9443/api/v1/compliance | jq
 ```
+
+**Run 2026-12-01: passed.** Each stage's startup log says "Compliance profile hipaa: passed, 0 waived". Each
+control API answered the operator's call (`control.compliance … permission=pipeline.view decision=allowed
+result=ok`) and refused the call without a token (`control.unauthenticated … reason=no-credential`), both in its
+audit. The first sign-in got "Login pages unavailable" until the client had a managed login branding style (fixed
+in `cognito.tf`). `admin-get-user` then lists no MFA setting for the user, though the pool requires an authenticator
+and the control APIs, which require `amr` `mfa`, took the token.
 
 ## 6. Observability and the audit trail
 
@@ -895,11 +1183,27 @@ CloudWatch (§1.5); the SIEM takes those too. An export to a collector over `htt
 
 D17 §7's steps, on AWS:
 
-1. **Land synthetic documents** into the intake bucket: `aws s3 cp <sample> s3://<org>-sdh-claims-intake/`, then
-   follow each to gold (`sdh-admin status` in a stage's pod, the stages' metrics).
+1. **Land synthetic documents** into the intake bucket: `aws s3 cp <sample> s3://<org>-sdh-claims-intake/claims/`
+   (the intake's `path`, `/${PIPELINE}`), then follow each to gold (`sdh-admin status` in a stage's pod, the
+   stages' metrics). A file is landed once unchanged for `settle` (2 minutes by default).
+
+   **Run 2026-12-01** with `load-inputs.py … smoke1 1 1 …` (the 33 test documents once, one of each error input:
+   38 files). All 38 landed within 4 minutes; split 36 complete and 2 failed (the truncated batch, the UTF-16
+   document); convert 1 record failed (the bad-doc batch); transform 19 failed records (the 15 test documents with
+   an error in mapping's baseline, the 3-document batch, one of the bad-doc batch's two), the rest complete. An item
+   with an open failure shows "in progress" in `status` until an operator acts on it.
 2. **Operations, resilience and capacity** as D17 §7 steps 3, 4 and 6: delete a stage's pod, then drain and
    terminate a node (`aws ec2 terminate-instances`: the node group replaces it), while documents land; nothing is
-   lost or duplicated.
+   lost or duplicated. Delete §3.2's and §3.3's tools pods first (or drain with `--force`): a bare pod stops
+   `kubectl drain`.
+
+   **Run 2026-12-01** with 670 files (`load-inputs.py … resil1 20 2 …`): a transform pod deleted while they landed;
+   then the us-east-2c node, whose drain was refused by the Kafka tools pod, terminated undrained with convert,
+   splitter, a landing pod and two control pods on it, a harder loss than a drain. The replacement node was ready in
+   3 minutes 15 seconds, every pod running a minute later. All 708 items (with step 1's) reached every stage, once,
+   with exactly the failures the inputs make. **Capacity:** KEDA asked for 3 split, 3 convert and 4 transform pods
+   (1.6 CPU each) and 3 transform pods stayed `Pending`: three m7g.xlarge don't hold the KEDA maxima, there is no
+   node autoscaler, and a new account's 16 vCPUs (§1.2) allow no fourth node.
 3. **The restore drill** (HIPAA-OPERATIONS.md §7): restore RDS to a point in time into a new instance
    (`aws rds restore-db-instance-to-point-in-time --source-db-instance-identifier sdh-claims
    --target-db-instance-identifier sdh-claims-restore --use-latest-restorable-time`, into the same subnet group and
@@ -907,13 +1211,26 @@ D17 §7's steps, on AWS:
    against the RTO.
 4. **An identity's reach:** from a debug pod as the convert stage's service account, its role can't read bronze,
    can't use the landed-items or FHIR KEK, and can't sign with another stage's key (D17 gate 4).
+
+   **Run 2026-12-01: passed,** from an AWS CLI pod (`public.ecr.aws/aws-cli/aws-cli`, arm64, mirrored to a test
+   repository) with `serviceAccountName: convert`, the namespace's restricted profile, and a script that prints
+   only allowed or refused: allowed to encrypt with the records KEK (only with its `sdh:purpose` context), sign
+   with convert's key and reach silver; refused the landed-items and FHIR KEKs, the other three stages' signing keys,
+   and listing, reading or writing bronze and gold.
 5. **The egress guard** with the stages running: the firewall's alert log shows no drop for the stages' own traffic
    (only the tests' of §1.4).
+
+   **Run 2026-12-01: none from the stages.** Two other kinds are logged: UDP 123 from every node to public NTP
+   servers (the AMI's chrony asks public pools beside Amazon Time Sync, which is link-local and keeps the clocks),
+   and one TCP 443 packet to `cognito-idp` with no TLS name for each control API pod at each sign-in's first call,
+   though every token check succeeded (most likely a kept-alive JWKS connection outliving the firewall's flow, and
+   the client reconnecting). Both are noise to tell the SIEM's rule about, or to quiet.
 6. **The patient lookup at size** (DESIGN.md (ha); KNOWN-GAPS.md §5), its own phase after the steps above. On the
    sandbox it was measured over 10,767 records only (SANDBOX.md, Checked).
-   - Make 30,000 documents with no PHI: `python3 -I deploy/aws/k8s/pipeline/load-inputs.py out/run/load <run>
-     1000 0 <transformer>/transform-stage/target/test-documents <samples>` (mapping's 30 test documents, 1,000
-     copies each, each made unique; read its usage line for `<samples>`). Copy them into the intake bucket in
+   - Make 33,000 documents with no PHI: `python3 -I deploy/aws/k8s/pipeline/load-inputs.py out/run/load <run>
+     1000 0 <transformer>/transform-stage/target/test-documents/documents connector-core/src/test/resources/ccda`
+     (mapping's 33 test documents, 1,000 copies each, each made unique). The `documents` folder, not the one above
+     it, which also holds `baseline/`: given that, the script fails (`ZeroDivisionError`, 2026-12-01). Copy them into the intake bucket in
      slices (`aws s3 cp --recursive`), detached (§0.5), a journal line before and after each slice, and check
      each slice's count with `aws s3 ls` after: the
      CLI has said it wrote objects it hadn't (PERFORMANCE.md §10, runs 55 to 59). Wait for every item to end at every stage.
@@ -951,7 +1268,8 @@ D17 §7's steps, on AWS:
      --start-time … --end-time …`, paged; count `Encrypt`, `Decrypt`, `GenerateDataKey` and `Sign`), divided by
      the documents. Event history keeps 90 days and is free; it allows 2 lookups a second, so page slowly.
    - **The reference platform's rate:** documents a second from first landed to last in gold, with
-     `kubectl top nodes` and `kubectl top pods` every few minutes while the slices are worked, the stages' pod
+     `kubectl top nodes` and `kubectl top pods` (the metrics-server add-on, `platform/eks.tf` since 2026-12-01:
+     the cluster had none) every few minutes while the slices are worked, the stages' pod
      counts (KEDA's), and whether any pod stayed `Pending` for want of room on the three nodes.
    - **Storage a document:** each bucket's size before and after (`aws s3 ls --recursive --summarize`, or the
      daily `BucketSizeBytes`), and the database's (`select pg_database_size('sdh_claims')`) and each topic's
