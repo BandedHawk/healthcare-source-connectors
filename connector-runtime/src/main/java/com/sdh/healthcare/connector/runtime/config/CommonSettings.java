@@ -551,6 +551,23 @@ public final class CommonSettings
     }
 
     /**
+     * How long the files compaction replaced stay in storage after the
+     * snapshots naming them expire (DESIGN.md (hk)), so a stage that was
+     * down reads each waiting record at its position, not by a scan.
+     *
+     * @param hold    the least a file is held; where no stage follows
+     *                (gold) or the stage after's registry isn't named, the
+     *                whole hold. Raise it to the longest a gold reader, or
+     *                a split stage reading bronze, may be down.
+     * @param maxHold the most: the queue's retention, after which no
+     *                message names the file
+     */
+    public record Replaced(@DefaultValue("24h") Duration hold,
+            @DefaultValue("30d") Duration maxHold)
+    {
+    }
+
+    /**
      * The bounds an operator may set a stage's retention within, through
      * the control API (CONTROL-API-DESIGN.md §11), so a mistake can't
      * remove what a law or a contract says to keep, or keep what it says

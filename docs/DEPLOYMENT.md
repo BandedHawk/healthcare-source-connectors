@@ -335,6 +335,39 @@ it has just made (STAGES.md §18). Retention applies to the convert and transfor
   choice is the customer's records-management decision, not a HIPAA one; keep it at least as long as the
   customer's own policy for operational records of processing. Deletion is audited.
 
+## Outages: a stage down, or the pipeline shut down
+
+A message waiting in the queue names the data file its record was written to, and the next stage reads the record
+at its place there. Compaction replaces small files with larger ones, and snapshots are kept only an hour
+(DESIGN.md (hk)), so the files compaction replaced are **held** until the stage after has read every record in
+them: a stage down for days, or a whole pipeline shut down, catches up reading by position, as fast as it
+normally runs. A record whose file has gone is still read, by a scan of its day's files, which is correct but far
+slower: each such read plans the day's files and reads those its item could be in, where a read by position
+fetches only the record's pages. Not yet measured at size.
+
+| Setting (each stage's) | Default | What it does |
+|---|---|---|
+| `sdh.maintenance.replaced.hold` | `24h` | The least a replaced file is held. Where no stage follows, or its registry isn't named, the whole hold |
+| `sdh.maintenance.replaced.max-hold` | `30d` | The most: once held this long a file goes, read or not. Set it to the topics' retention: after that no message names the file, and the reconcilers rebuild lost messages from the tables as they are |
+
+**What it holds through, and what to plan for:**
+- **The convert or transform stage down** (the split or convert stage keeps writing): held until the stage after
+  has taken up every record, up to `max-hold`. This needs `sdh.stage.next-registry-schema` on the stage before,
+  as the reference settings have; without it the hold is `hold` alone.
+- **The split stage down** (the landing node keeps landing): the landing node doesn't read the split stage's
+  registry, so bronze's replaced files are held `hold` alone. Raise the landing node's `replaced.hold` to the
+  longest split outage you plan for. It costs storage only for the bronze files compacted meanwhile, which are few.
+- **Gold readers down:** no stage follows the transform stage in the pipeline, so gold's replaced files are held
+  `hold` alone. Raise the transform stage's `replaced.hold` to the longest your gold readers may be down.
+- **Longer than the topics' retention** (30 days in the reference): the messages are gone. The reconcilers rebuild
+  them from the tables (STAGES.md §9, §13), more slowly than the queue would have delivered them. Plan the topics'
+  retention for the longest outage you must ride out.
+- **Storage during an outage** grows by about what the stage before wrote meanwhile (the replaced files kept as
+  current objects), and falls back once the stage after has caught up. After that the noncurrent-version
+  lifecycle rule applies to them as to any deleted file.
+- **Erasure doesn't wait for the hold:** a purge, a re-key and retention delete the held files they concern in
+  the same run (RETENTION.md §2.7).
+
 ## Object store versions: needed for a restore
 
 Turn on versioning for every bucket of a pipeline, and keep noncurrent versions at least as long as the database's

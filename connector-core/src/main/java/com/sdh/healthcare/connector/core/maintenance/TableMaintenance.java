@@ -16,6 +16,7 @@ import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.nio.ByteBuffer;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -54,6 +56,7 @@ import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.data.parquet.GenericParquetReaders;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.expressions.Expression;
@@ -80,9 +83,11 @@ import org.slf4j.LoggerFactory;
  * Every commit goes through the {@link TableCommitter} except snapshot
  * expiry, which must use Iceberg's own commit path to delete files
  * physically. Iceberg deletes a removed file once the snapshot that removed
- * it expires, so files replaced by compaction disappear when the compaction
- * snapshot ages out ({@code snapshotRetention}); retention purges at once
- * (see {@link #run}). It runs straight after
+ * it expires; retention purges at once (see {@link #run}). Files compaction
+ * replaced are the exception (DESIGN.md (hk)): expiry leaves them in
+ * storage, held in {@link ReplacedFiles} until the stage after has read
+ * every record in them, so snapshots can be kept an hour, not a day, and
+ * the metadata file every commit writes stays small. It runs straight after
  * {@link TableCommitter#verifyCurrent}; the worst a stale instance could
  * do with it is expire snapshots that are already past retention.
  *
@@ -97,6 +102,12 @@ public final class TableMaintenance
      * audit.
      */
     public static final String PURGE_MARKER = "sdh.purge-marker";
+
+    /** The item ID column, where a table has one. */
+    static final String ITEM_ID = "item_id";
+
+    /** The record ID column, where a table has one. */
+    static final String RECORD_ID = "record_id";
 
     /** Logs what each run did, without PHI. */
     private static final Logger LOG = LoggerFactory.getLogger(
@@ -125,11 +136,14 @@ public final class TableMaintenance
      * @param orphansDeleted        unreferenced files deleted
      * @param rewrittenManifests    small manifests rewritten, clustered
      *                              by partition
+     * @param releasedFiles         replaced files held until now, deleted
+     *                              (DESIGN.md (hk)): taken up by the stage
+     *                              after, or erased with what replaced them
      */
     public record Report(String table, int retentionDeletedFiles,
             int purgedFiles, int compactedFiles, int compactedInto,
             long compactedBytes, int expiredSnapshots, int orphansDeleted,
-            int rewrittenManifests)
+            int rewrittenManifests, int releasedFiles)
     {
     }
 
@@ -175,8 +189,12 @@ public final class TableMaintenance
     /** Tells the time, for retention and ages. */
     private final Clock clock;
 
+    /** The files compaction replaced, held for the stage after. */
+    private final ReplacedFiles replaced;
+
     /**
-     * Creates the maintenance.
+     * Creates the maintenance, holding no replaced file: expiry deletes
+     * what it frees at once.
      *
      * @param committer commits under the lease
      * @param settings  the maintenance settings
@@ -185,9 +203,26 @@ public final class TableMaintenance
     public TableMaintenance(TableCommitter committer,
             MaintenanceSettings settings, Clock clock)
     {
+        this(committer, settings, clock, ReplacedFiles.NONE);
+    }
+
+    /**
+     * Creates the maintenance.
+     *
+     * @param committer commits under the lease
+     * @param settings  the maintenance settings
+     * @param clock     tells the time
+     * @param replaced  the files compaction replaced, held for the stage
+     *                  after (DESIGN.md (hk))
+     */
+    public TableMaintenance(TableCommitter committer,
+            MaintenanceSettings settings, Clock clock,
+            ReplacedFiles replaced)
+    {
         this.committer = committer;
         this.settings = settings;
         this.clock = clock;
+        this.replaced = Objects.requireNonNull(replaced, "replaced");
     }
 
     /**
@@ -290,13 +325,23 @@ public final class TableMaintenance
         Instant now = clock.instant();
 
         int retentionDeleted = 0;
+        int released = 0;
         Long purgeBefore = null;
         if (retention.isPresent())
         {
-            retentionDeleted = applyRetention(table, timeColumn,
-                    retention.get(), now, keepFrom);
+            Instant cutoff = retentionCutoff(retention.get(), now, keepFrom);
+            retentionDeleted = applyRetention(table, timeColumn, cutoff);
+            // Held copies of the days deleted go with them.
+            released += deleteHeld(table, replaced.before(table.name(),
+                    cutoff.atOffset(ZoneOffset.UTC).toLocalDate()));
         }
         int purged = purge.purge(table, now);
+        if (purged > 0)
+        {
+            // A purge or a re-key leaves no copy of what it replaced: any
+            // held file may hold the item, or a key wrapped by the old KEK.
+            released += deleteHeld(table, replaced.all(table.name()));
+        }
         if (retentionDeleted + purged > 0)
         {
             // Iceberg's expiry deletes a file only once the snapshot that
@@ -315,20 +360,114 @@ public final class TableMaintenance
                 ? compact(table) : new long[3];
         int manifests = rewriteSmallManifests(table);
         int expired = expire(table, now, purgeBefore);
+        released += releaseHeld(table);
         int orphansDeleted = orphans ? deleteOrphans(table, now) : 0;
 
         Report report = new Report(table.name(), retentionDeleted, purged,
                 (int) compaction[0], (int) compaction[1], compaction[2],
-                expired, orphansDeleted, manifests);
+                expired, orphansDeleted, manifests, released);
         LOG.info("maintenance.done table={} retentionDeletedFiles={}"
                 + " purgedFiles={} compactedFiles={} into={}"
                 + " expiredSnapshots={} orphansDeleted={}"
-                + " rewrittenManifests={}", table.name(),
+                + " rewrittenManifests={} releasedFiles={}", table.name(),
                 report.retentionDeletedFiles(), report.purgedFiles(),
                 report.compactedFiles(),
                 report.compactedInto(), report.expiredSnapshots(),
-                report.orphansDeleted(), report.rewrittenManifests());
+                report.orphansDeleted(), report.rewrittenManifests(),
+                report.releasedFiles());
         return report;
+    }
+
+    /**
+     * Expires snapshots past the retention, between full runs
+     * (DESIGN.md (hk)): at a commit every second or so, an hour's
+     * retention checked only hourly would let the metadata file grow to
+     * two hours of snapshots. Held replaced files stay, and those taken up
+     * by the stage after go.
+     *
+     * @param table the table
+     * @return how many snapshots were expired
+     */
+    public int expireSnapshots(Table table)
+    {
+        int expired = expire(table, clock.instant(), null);
+        releaseHeld(table);
+        return expired;
+    }
+
+    // ---- replaced files ----
+
+    /**
+     * Deletes the held files that can go now (DESIGN.md (hk)), unless the
+     * table was restored and its orphans are kept: messages may still name
+     * them, as they may the orphans.
+     *
+     * @param table the table
+     * @return how many were deleted
+     */
+    private int releaseHeld(Table table)
+    {
+        if (table.properties().containsKey(TableRestore.KEEP_ORPHANS))
+        {
+            return 0;
+        }
+        return deleteHeld(table, replaced.releasable(table.name()));
+    }
+
+    /**
+     * Deletes held files from storage, then forgets them. A file already
+     * gone (a restore's store, or a run that stopped between the two) is
+     * forgotten too.
+     *
+     * @param table     the table
+     * @param locations the files
+     * @return how many were deleted
+     */
+    private int deleteHeld(Table table, List<String> locations)
+    {
+        if (locations.isEmpty())
+        {
+            return 0;
+        }
+        for (String location : locations)
+        {
+            try
+            {
+                table.io().deleteFile(location);
+            }
+            catch (NotFoundException gone)
+            {
+                // Forgotten below all the same.
+            }
+        }
+        replaced.released(table.name(), locations);
+        return locations.size();
+    }
+
+    /**
+     * The UTC day of a data file's partition, if its table is partitioned
+     * by day.
+     *
+     * @param table the table
+     * @param file  the file
+     * @return the day; null if none
+     */
+    static LocalDate partitionDay(Table table, DataFile file)
+    {
+        PartitionSpec spec = table.specs().get(file.specId());
+        if (spec == null)
+        {
+            return null;
+        }
+        for (int index = 0; index < spec.fields().size(); index++)
+        {
+            if ("day".equals(spec.fields().get(index).transform().toString()))
+            {
+                Integer days = file.partition().get(index, Integer.class);
+                return days == null ? null : LocalDate.ofEpochDay(days);
+            }
+        }
+        return null;
     }
 
     // ---- manifests ----
@@ -414,24 +553,35 @@ public final class TableMaintenance
     // ---- retention ----
 
     /**
-     * Deletes whole UTC days older than {@code now - retention}, or than
-     * where {@code keepFrom} says rows must be kept from, if that is
-     * earlier.
+     * The start of the first UTC day retention keeps: {@code now -
+     * retention}, or where {@code keepFrom} says rows must be kept from, if
+     * that is earlier.
      *
-     * @param table      the table
-     * @param timeColumn the partition source column
-     * @param retention  how long rows are kept
-     * @param now        the time now
-     * @param keepFrom   where rows must be kept from instead
-     * @return the number of data files removed
+     * @param retention how long rows are kept
+     * @param now       the time now
+     * @param keepFrom  where rows must be kept from instead
+     * @return the cutoff
      */
-    private int applyRetention(Table table, String timeColumn,
-            Duration retention, Instant now, UnaryOperator<Instant> keepFrom)
+    private static Instant retentionCutoff(Duration retention, Instant now,
+            UnaryOperator<Instant> keepFrom)
     {
         Instant byAge = now.minus(retention).truncatedTo(ChronoUnit.DAYS);
         Instant held = keepFrom.apply(byAge);
-        Instant cutoff = held.isBefore(byAge)
+        return held.isBefore(byAge)
                 ? held.truncatedTo(ChronoUnit.DAYS) : byAge;
+    }
+
+    /**
+     * Deletes the whole UTC days before a cutoff.
+     *
+     * @param table      the table
+     * @param timeColumn the partition source column
+     * @param cutoff     the start of the first day kept
+     * @return the number of data files removed
+     */
+    private int applyRetention(Table table, String timeColumn,
+            Instant cutoff)
+    {
         Expression older = Expressions.lessThan(timeColumn,
                 TimeUnit.MILLISECONDS.toMicros(cutoff.toEpochMilli()));
         int matching = 0;
@@ -662,7 +812,9 @@ public final class TableMaintenance
         {
             expectedRows += file.recordCount();
         }
-        Sorted sorted = copySorted(table, bin, target, "compact");
+        Map<String, Set<ReplacedFiles.RecordKey>> records =
+                replaced.wantsRecords() ? new LinkedHashMap<>() : null;
+        Sorted sorted = copySorted(table, bin, target, "compact", records);
         long written = sorted.files().stream()
                 .mapToLong(DataFile::recordCount).sum();
         if (sorted.files().isEmpty() || written != expectedRows
@@ -681,7 +833,45 @@ public final class TableMaintenance
             sorted.files().forEach(rewriteFiles::addFile);
             rewriteFiles.commit();
         });
+        hold(table, bin, records);
         return sorted.files().size();
+    }
+
+    /**
+     * Holds the files a compaction replaced (DESIGN.md (hk)). Its commit
+     * has succeeded, so a failure here isn't one of the compaction's: the
+     * files are then deleted when their snapshots expire, as before, and a
+     * message naming one is read by a scan of its day.
+     *
+     * @param table   the table
+     * @param bin     the files replaced
+     * @param records the records in each, by location; null if not wanted
+     */
+    private void hold(Table table, List<DataFile> bin,
+            Map<String, Set<ReplacedFiles.RecordKey>> records)
+    {
+        if (replaced == ReplacedFiles.NONE)
+        {
+            return;
+        }
+        List<ReplacedFiles.Replaced> files = new ArrayList<>();
+        for (DataFile file : bin)
+        {
+            files.add(new ReplacedFiles.Replaced(file.location(),
+                    partitionDay(table, file), records == null ? Set.of()
+                            : records.getOrDefault(file.location(),
+                                    Set.of())));
+        }
+        try
+        {
+            replaced.hold(table.name(), files);
+        }
+        catch (RuntimeException failure)
+        {
+            LOG.warn("maintenance.replaced_not_held table={} files={}"
+                    + " error={}", table.name(), files.size(),
+                    failure.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -714,6 +904,29 @@ public final class TableMaintenance
     static Sorted copySorted(Table table, List<DataFile> files, long runBytes,
             String prefix)
     {
+        return copySorted(table, files, runBytes, prefix, null);
+    }
+
+    /**
+     * Copies the rows of data files as {@link #copySorted(Table, List, long,
+     * String)} does, noting the records in each file as it reads them.
+     *
+     * @param table    the table
+     * @param files    the files, all in one partition
+     * @param runBytes the most rows' bytes one new file holds
+     * @param prefix   the start of the new files' names
+     * @param records  filled with the records in each file, by location,
+     *                 if the table has item IDs; null to note none
+     * @return the new files and how many rows were read
+     * @throws UncheckedIOException if a file can't be read or written
+     */
+    static Sorted copySorted(Table table, List<DataFile> files, long runBytes,
+            String prefix, Map<String, Set<ReplacedFiles.RecordKey>> records)
+    {
+        boolean items = records != null
+                && table.schema().findField(ITEM_ID) != null;
+        boolean recordIds = items
+                && table.schema().findField(RECORD_ID) != null;
         SortOrder order = table.sortOrder();
         Comparator<StructLike> comparator = order.isUnsorted() ? null
                 : SortOrderComparators.forSchema(table.schema(), order);
@@ -732,9 +945,20 @@ public final class TableMaintenance
                                 .buildReader(table.schema(), fileSchema))
                         .build())
                 {
+                    Set<ReplacedFiles.RecordKey> inFile = items
+                            ? records.computeIfAbsent(file.location(),
+                                    location -> new HashSet<>())
+                            : null;
                     for (Record row : rows)
                     {
                         read++;
+                        if (inFile != null)
+                        {
+                            inFile.add(new ReplacedFiles.RecordKey(
+                                    (UUID) row.getField(ITEM_ID),
+                                    recordIds ? (String) row.getField(
+                                            RECORD_ID) : null));
+                        }
                         long size = rowBytes(row);
                         if (!run.isEmpty() && runSize + size > runBytes)
                         {
@@ -990,6 +1214,8 @@ public final class TableMaintenance
      * Expires snapshots older than the retention window, keeping at least
      * {@code minSnapshots}. After a retention delete, every snapshot before
      * that delete is expired too, so the deleted PHI files are removed now.
+     * A file it frees that compaction replaced and {@link ReplacedFiles}
+     * holds stays in storage (DESIGN.md (hk)).
      *
      * @param table       the table
      * @param now         the time now
@@ -1015,7 +1241,24 @@ public final class TableMaintenance
             expire.expireOlderThan(olderThan)
                     .retainLast(settings.minSnapshots());
         }
+        List<String> freed = new ArrayList<>();
+        if (replaced != ReplacedFiles.NONE)
+        {
+            // Iceberg calls this for each file it frees, after its commit.
+            expire.deleteWith(freed::add);
+        }
         expire.commit();
+        if (!freed.isEmpty())
+        {
+            Set<String> held = replaced.held(table.name(), freed);
+            for (String location : freed)
+            {
+                if (!held.contains(location))
+                {
+                    deleteQuietly(table, location);
+                }
+            }
+        }
         table.refresh();
         return before - size(table.snapshots());
     }
@@ -1096,6 +1339,9 @@ public final class TableMaintenance
                 orphans.add(location);
             }
         }
+        // A held replaced file is unreferenced but not an orphan: the
+        // stage after may still read it (DESIGN.md (hk)).
+        orphans.removeAll(replaced.held(table.name(), orphans));
         // A second line of defence: most of a table looking orphaned means
         // something is wrong, not a crash leftover.
         if (orphans.size() > 20 && orphans.size() * 2 > listed)

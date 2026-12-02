@@ -592,7 +592,7 @@ check after it.
 | Exported audit events | Your audit store (§2.7) | Yours | Six years |
 
 Not backed up: Kafka's messages, which the stages rebuild from the tables. Iceberg snapshots are not a backup: they
-expire after `snapshot-retention` (24 h), in the same bucket.
+expire after `snapshot-retention` (an hour), in the same bucket.
 
 **Versioning, once on, can't be fully turned off on S3:** a bucket can only be suspended. Its versions are kept,
 and from then on an overwrite or a delete replaces the single "null" version, so nothing written later can be

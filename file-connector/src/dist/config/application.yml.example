@@ -97,8 +97,9 @@ sdh:
   maintenance:                    # run by the pod that holds the duties lease
     enabled: true
     interval: 1h
-    snapshot-retention: 7d
-    min-snapshots: 10
+    snapshot-retention: 1h            # checked every manifests interval (5m); with min-snapshots, whichever keeps more
+    min-snapshots: 100
+    replaced: { hold: 24h, max-hold: 30d }   # files compaction replaced, kept for the stage after; until the stage after has read them (next-registry-schema), at least hold; max-hold = the topics' retention
     compaction: { enabled: true, small-file-fraction: 0.75, min-input-files: 5, max-bytes-per-run: 8GB }
     orphans: { enabled: true, interval: 24h, min-age: 3d }
     retention: { records: 30d }   # split_records; unset = keep forever, which the hipaa profile refuses

@@ -62,6 +62,11 @@ An Iceberg commit writes a new `metadata.json` listing every snapshot still kept
 commit and each refresh moves a metadata file of hundreds of MB. The per-item commit is the real problem;
 retention only sets how bad it gets.
 
+**Since:** commits are grouped (§3.7), and retention was 24 hours or 2,000 snapshots from 2026-11-13. That was
+still the problem at a commit a second: the AWS install test's silver wrote 17.9 GB for 3.7 GB of data, almost
+all of it metadata files (§14). Since 2026-12-02 snapshots are kept an hour or 100, checked every 5 minutes, so a
+metadata file holds about an hour of commits at most (DESIGN.md (hk)).
+
 ### 2.3 Every message costs a KMS call
 
 `KmsJwsSigner` signs each message with a KMS `Sign` call: 5–15 ms of network per message, and **a quota**.
@@ -160,9 +165,11 @@ tail, the small columns' pages, the record's page; `DataFileRowsTest`). Not yet 
 With the hot path no longer planning, planning is only for the fallback, the reconcilers, maintenance and
 analytic readers. These keep it bounded:
 
-- **Snapshot retention** by count and age in the hot tables: keep **24 hours or 2,000 snapshots**, whichever
-  keeps more. With group commit that's about a day of history. A message's snapshot is then only a hint; the
-  `file` is what's read.
+- **Snapshot retention** by count and age in the hot tables: keep **an hour or 100 snapshots**, whichever keeps
+  more, checked every 5 minutes (DESIGN.md (hk); 24 hours or 2,000 until 2026-12-02, which at a commit a second
+  made each metadata file about a megabyte, §14). A message's snapshot is then only a hint; the `file` is what's
+  read, and the files compaction replaces are held for the stage after until it has read them, so a read by
+  position still finds them after an outage.
 - **Manifest rewrite** every few minutes (`RewriteManifests`), clustered by partition (the day), so a lookup
   by item opens a few manifests per day, not one per commit. Built: once a table has 48 small manifests.
 - ~~**Partition by day and `bucket(16, item_id)`** for new tables, so the fallback prunes by item too.~~
@@ -2004,7 +2011,12 @@ kafka.m7g.large × 3), the hipaa profile on. Inputs: mapping's 33 test documents
   mid-load (the Auto Scaling group's own) cost a splitter for the rest of the run. CPU waited about 4% of CPU used.
 - **S3 reads:** bronze served 193 GB of GETs (1.2 MB each, 5.8 MB a document) for 0.7 GB written, and silver 57 GB
   for 3.7 GB current: tables' files read whole for lookups again and again, as on the PoC (§10). The next lever
-  for the rate. Silver also wrote 17.9 GB for 3.6 GB of input, and keeps 441 KB a document of replaced files.
+  for the rate. Silver also wrote 17.9 GB for 3.6 GB of input, and kept 441 KB a document of noncurrent
+  versions: not compaction's, as first thought, but Iceberg's metadata file, which each commit writes whole and
+  which listed every snapshot of the last 24 hours, so it grew with each commit and the bytes with the square of
+  the commits. Snapshots are kept an hour since 2026-12-02, and the files compaction replaces held for the stage
+  after (DESIGN.md (hk)); in a test of 600 commits the metadata written fell from 16.4 to 7.0 MB, the last file
+  from 50 KB, still growing, to 12 KB, flat.
 - **The patient lookup at size,** in a transform pod (2 GiB, no heap option), over the 33,711 records of the day
   (18,383 FHIR, 15,328 failures stored as plain JSON), one test patient with 1,023 records:
   | Command | Records | Time | Pod memory, at most |

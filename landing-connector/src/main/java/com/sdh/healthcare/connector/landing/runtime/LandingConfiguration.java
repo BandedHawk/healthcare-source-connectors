@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.core.landing.LandedItems;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
+import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
@@ -28,6 +29,7 @@ import com.sdh.healthcare.connector.landing.route.IntakeRoute;
 import com.sdh.healthcare.connector.landing.route.RemoteIntakeRoute;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
+import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
 import com.sdh.healthcare.connector.runtime.telemetry.TelemetryConfiguration;
 import com.sdh.healthcare.connector.stage.PurgePass;
@@ -43,6 +45,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Map;
 import java.util.function.UnaryOperator;
+import javax.sql.DataSource;
 import org.apache.camel.CamelContext;
 import org.apache.camel.builder.RouteBuilder;
 import org.slf4j.Logger;
@@ -254,7 +257,33 @@ public class LandingConfiguration
                                 tables.database(), null, "landing",
                                 ItemPurge.BUDGET,
                                 Map.of(tables.ledger().name(),
-                                        LandingTables.ITEM_SHA256))));
+                                        LandingTables.ITEM_SHA256))),
+                // The files compaction replaces, held for the split stage
+                // (DESIGN.md (hk)). Its registry isn't named here, so the
+                // hold is the setting's alone; none without a lease table.
+                replacedFiles(tables.database(),
+                        properties.lease().jdbc().table(),
+                        settings.replaced()));
+    }
+
+    /**
+     * The landing node's held replaced files, in its lease table's schema.
+     *
+     * @param database   the node's database; null if it has none
+     * @param leaseTable the lease table's name; null if unset
+     * @param hold       how long the files are held
+     * @return the store; none held without a database or lease table
+     */
+    static ReplacedFiles replacedFiles(DataSource database,
+            String leaseTable, CommonSettings.Replaced hold)
+    {
+        if (database == null || leaseTable == null || leaseTable.isBlank())
+        {
+            return ReplacedFiles.NONE;
+        }
+        return MaintenanceScheduler.replacedFiles(database,
+                AuditTables.besideLeaseTable(leaseTable).schema(), null,
+                "landing", hold, Duration.ofSeconds(10));
     }
 
     /**

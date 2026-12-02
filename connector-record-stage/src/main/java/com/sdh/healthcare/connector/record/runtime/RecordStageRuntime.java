@@ -22,6 +22,7 @@ import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
+import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.pipeline.QueuedCommits;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
@@ -388,6 +389,12 @@ public final class RecordStageRuntime implements AutoCloseable
                     : new RegistryPruner(dataSource, stage.registrySchema(),
                             stageName, stage.retention(), clock,
                             DATABASE_WAIT);
+            // The files compaction replaces, held until the stage after has
+            // read them (DESIGN.md (hk)).
+            ReplacedFiles replaced = MaintenanceScheduler.replacedFiles(
+                    dataSource,
+                    stage.registrySchema(), stage.nextRegistrySchema(),
+                    stageName, maintenance.replaced(), DATABASE_WAIT);
             CommonSettings.Lease lease = settings.lease();
             StageDuties duties = new StageDuties(leases, stageName,
                     settings.connectorId(),
@@ -427,7 +434,8 @@ public final class RecordStageRuntime implements AutoCloseable
                                                     stage.registrySchema()),
                                             stageName, ItemPurge.BUDGET)
                                             .adopting(maintenance
-                                                    .purgesFrom()))),
+                                                    .purgesFrom())),
+                            replaced),
                     fatal).placed(stage.duties());
             opened.add(duties);
             PauseWatch watch = PauseWatch.of(control,

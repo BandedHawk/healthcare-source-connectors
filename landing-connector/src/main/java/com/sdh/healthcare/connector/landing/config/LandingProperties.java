@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.runtime.config.CommonSettings.Crypto;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Lease;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Orphans;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Queue;
+import com.sdh.healthcare.connector.runtime.config.CommonSettings.Replaced;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Results;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.RetentionBounds;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Retry;
@@ -496,24 +497,28 @@ public record LandingProperties(
      * @param enabled           whether it runs
      * @param interval          how often to try; a run is skipped while an
      *                          item is being landed
-     * @param snapshotRetention how long old snapshots are kept
+     * @param snapshotRetention how long old snapshots are kept, checked
+     *                          every {@code manifests} (DESIGN.md (hk))
      * @param minSnapshots      the fewest snapshots kept; retention and
      *                          this keep whichever is more
      * @param manifests         how often small manifests are rewritten
      *                          between runs (docs/PERFORMANCE.md §3.3)
      * @param compaction        compaction of small files
      * @param orphans           removal of unreferenced files
+     * @param replaced          how long the files compaction replaced are
+     *                          held for the stage after (DESIGN.md (hk))
      * @param retention         how long landed items are kept
      * @param retentionBounds   the bounds the control API may set the
      *                          retention within
      */
     public record Maintenance(@DefaultValue("true") boolean enabled,
             @DefaultValue("1h") Duration interval,
-            @DefaultValue("24h") Duration snapshotRetention,
-            @DefaultValue("2000") int minSnapshots,
+            @DefaultValue("1h") Duration snapshotRetention,
+            @DefaultValue("100") int minSnapshots,
             @DefaultValue("5m") Duration manifests,
             @DefaultValue Compaction compaction,
             @DefaultValue Orphans orphans,
+            @DefaultValue Replaced replaced,
             @DefaultValue Retention retention,
             @DefaultValue RetentionBounds retentionBounds)
     {

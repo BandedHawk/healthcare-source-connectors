@@ -59,8 +59,8 @@ class RetentionGuideTest
     /** The settings of maintenance's own removals, by their defaults. */
     private static final Map<String, String> MAINTENANCE = Map.of(
             "sdh.maintenance.retention.given-up", "7d",
-            "sdh.maintenance.snapshot-retention", "24h",
-            "sdh.maintenance.min-snapshots", "2000",
+            "sdh.maintenance.snapshot-retention", "1h",
+            "sdh.maintenance.min-snapshots", "100",
             "sdh.maintenance.orphans.min-age", "3d");
 
     /** Creates the tests; JUnit runs each test on a new instance. */
@@ -96,6 +96,8 @@ class RetentionGuideTest
                 "sdh.maintenance.retention-bounds", settings);
         defaults(StageProperties.Retention.class,
                 StageProperties.PREFIX + ".retention", settings);
+        defaults(CommonSettings.Replaced.class,
+                "sdh.maintenance.replaced", settings);
         String guide = guide();
         Set<String> missing = new TreeSet<>();
         settings.forEach((setting, value) ->

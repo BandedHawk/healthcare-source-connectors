@@ -1387,19 +1387,22 @@ D17 §7's steps, on AWS:
      silver 3.27 PUT, 12.61 GET, 1.14 HEAD, 0.63 DELETE; gold 0.82 PUT, 1.26 GET, 0.52 HEAD, 0.21 DELETE. In all 5.2
      of the PUT/LIST kind and 23.4 of the GET/HEAD kind: about **$35 a million documents** at us-east-2's prices.
      Bronze served 193 GB of GETs (5.8 MB a document, 1.2 MB a GET) for the 0.7 GB it was given, and silver took
-     17.9 GB of PUTs for 3.6 GB of input: whole files read again for lookups, and files rewritten by compaction.
-     Free within the region (the gateway endpoint), but time and CPU. Since 2026-12-02 (DESIGN.md (hj)) pages are
-     64 KiB, not Parquet's 1 MiB, which a read by position fetched whole: in a test a 22 KB record's read fell
-     from 1.36 MB to 263 KB (PERFORMANCE.md §3.2); to measure on the next run. Silver's PUTs are compaction's,
-     not changed.
+     17.9 GB of PUTs for 3.6 GB of input. Free within the region (the gateway endpoint), but time and CPU. Since
+     2026-12-02 (DESIGN.md (hj)) pages are 64 KiB, not Parquet's 1 MiB, which a read by position fetched whole: in
+     a test a 22 KB record's read fell from 1.36 MB to 263 KB (PERFORMANCE.md §3.2). Silver's PUTs were Iceberg's
+     metadata files, not compaction (corrected 2026-12-02, DESIGN.md (hk)): each commit wrote one listing every
+     snapshot of the last 24 hours, so it grew with each commit. Snapshots are now kept an hour. Both to measure on
+     the next run: bronze's GET bytes a document, and silver's PUT bytes against its data.
    - **KMS requests a document** (CloudTrail's event history, 10-minute chunks, adaptive retry: it throttles at its
      limit): 1.75 Decrypt, 1.25 Encrypt, 0.21 GenerateDataKey, 0.003 Sign; 3.2 in all (85% by the pods, the rest by
      AWS services for them), about **$9.60 a million documents**.
    - **Storage a document,** current: bronze 22 KB, silver 113 KB, gold 87 KB; noncurrent versions kept besides:
-     silver **441 KB** (14.6 GB, the files compaction replaced), gold 31 KB; the topics about 20 KB a copy, three
+     silver **441 KB** (14.6 GB, old metadata files, about 560 KB each, which each commit deletes once a table
+     has 100; DESIGN.md (hk)), gold 31 KB; the topics about 20 KB a copy, three
      copies, for their retention (each broker's `KafkaDataLogsDiskUsed` from 0.02% to 0.66% of 100 GB:
      `kafka-log-dirs.sh` needs the admin's login, CloudWatch doesn't); the database about 15 KB (its free space
-     down 509 MB). Silver's noncurrent versions are the largest part: their expiry is the lifecycle rule's.
+     down 509 MB). Silver's noncurrent versions are the largest part: their expiry is the lifecycle rule's. With
+     an hour's snapshots they should shrink to a fraction; to measure on the next run.
    - **Rate:** above (step 6). CPU waited about 4% of the CPU used (`sdh_process_cpu_wait_seconds_total`).
    - **Cross-check:** a day after, still to do.
 8. **The alerts on AWS** (DESIGN.md (hg); SANDBOX.md, "Checked"), with §3.4's test Prometheus, on step 6's load.

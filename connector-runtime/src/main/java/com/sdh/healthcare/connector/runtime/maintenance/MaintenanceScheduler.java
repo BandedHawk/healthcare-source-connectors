@@ -6,10 +6,13 @@
  */
 package com.sdh.healthcare.connector.runtime.maintenance;
 
+import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.core.checkpoint.CheckpointTamperedException;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseLostException;
 import com.sdh.healthcare.connector.core.checkpoint.TableCommitter;
+import com.sdh.healthcare.connector.core.maintenance.JdbcReplacedFiles;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
+import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.maintenance.TableMaintenance;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
@@ -30,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import javax.sql.DataSource;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.slf4j.Logger;
@@ -361,12 +365,38 @@ public final class MaintenanceScheduler implements AutoCloseable
             Supplier<List<Target>> targets, ReentrantLock writer,
             FatalExit fatal, Clock clock, Pass pass)
     {
+        this(committer, settings, schedule, targets, writer, fatal, clock,
+                pass, ReplacedFiles.NONE);
+    }
+
+    /**
+     * Creates a scheduler that holds the files compaction replaced for the
+     * stage after (DESIGN.md (hk)); {@link #start} starts it.
+     *
+     * @param committer fences the commits with the lease
+     * @param settings  what each run does
+     * @param schedule  when it runs
+     * @param targets   the tables, asked for at each run
+     * @param writer    held by whatever writes the tables
+     * @param fatal     stops the process on a fatal error
+     * @param clock     the time
+     * @param pass      asked at every tick for work to run at once
+     * @param replaced  the replaced files held
+     * @throws IllegalArgumentException if orphan cleanup could delete files
+     *                                  less than an hour old
+     */
+    public MaintenanceScheduler(TableCommitter committer,
+            MaintenanceSettings settings, Schedule schedule,
+            Supplier<List<Target>> targets, ReentrantLock writer,
+            FatalExit fatal, Clock clock, Pass pass, ReplacedFiles replaced)
+    {
         if (settings.orphanMinAge().compareTo(Duration.ofHours(1)) < 0)
         {
             throw new IllegalArgumentException(
                     "sdh.maintenance.orphans.min-age must be at least 1 hour");
         }
-        this.maintenance = new TableMaintenance(committer, settings, clock);
+        this.maintenance = new TableMaintenance(committer, settings, clock,
+                replaced);
         this.schedule = schedule;
         this.targets = targets;
         this.writer = writer;
@@ -392,6 +422,40 @@ public final class MaintenanceScheduler implements AutoCloseable
                 compaction.enabled(), compaction.smallFileFraction(),
                 compaction.minInputFiles(),
                 compaction.maxBytesPerRun().toBytes(), orphans.minAge());
+    }
+
+    /**
+     * The store of a stage's replaced files (DESIGN.md (hk)), its tables
+     * made: held until the stage after has taken up their records, if its
+     * registry is named, or for the hold alone.
+     *
+     * @param dataSource   connections to the database
+     * @param schema       this stage's registry schema
+     * @param nextSchema   the stage after's registry schema; null or blank
+     *                     where none is named
+     * @param stageName    this stage's name
+     * @param hold         how long the files are held
+     * @param queryTimeout how long a statement may run
+     * @return the store; none held without a schema
+     */
+    public static ReplacedFiles replacedFiles(DataSource dataSource,
+            String schema, String nextSchema, String stageName,
+            CommonSettings.Replaced hold, Duration queryTimeout)
+    {
+        if (dataSource == null || schema == null || schema.isBlank())
+        {
+            // No schema of the stage's own to note them in.
+            return ReplacedFiles.NONE;
+        }
+        JdbcReplacedFiles.TakenUp next = nextSchema == null
+                || nextSchema.isBlank()
+                ? JdbcReplacedFiles.TakenUp.none()
+                : StageMessages.after(stageName)
+                        .map(after -> JdbcReplacedFiles.TakenUp.records(
+                                nextSchema, after))
+                        .orElse(JdbcReplacedFiles.TakenUp.none());
+        return new JdbcReplacedFiles(dataSource, schema, next, hold.hold(),
+                hold.maxHold(), queryTimeout).createTablesIfMissing();
     }
 
     /**
@@ -472,6 +536,7 @@ public final class MaintenanceScheduler implements AutoCloseable
             else
             {
                 rewriteManifests();
+                expireSnapshots();
             }
         }
         catch (LeaseLostException | CommitStateUnknownException
@@ -568,6 +633,23 @@ public final class MaintenanceScheduler implements AutoCloseable
             rewritten.add(maintenance.rewriteManifests(target.table()));
         }
         return rewritten;
+    }
+
+    /**
+     * Expires every table's snapshots past the retention, between full
+     * runs (DESIGN.md (hk)). The caller must hold the writer lock, or know
+     * nothing is writing.
+     *
+     * @return how many snapshots were expired in each table, in order
+     */
+    public List<Integer> expireSnapshots()
+    {
+        List<Integer> expired = new ArrayList<>();
+        for (Target target : targets.get())
+        {
+            expired.add(maintenance.expireSnapshots(target.table()));
+        }
+        return expired;
     }
 
     /** Stops the ticks, waiting up to a minute for a run to finish. */

@@ -26,6 +26,7 @@ import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
+import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.pipeline.IngestPipeline;
 import com.sdh.healthcare.connector.core.pipeline.ItemProcessor;
 import com.sdh.healthcare.connector.core.pipeline.PipelineSettings;
@@ -518,6 +519,12 @@ public final class ConnectorRuntime implements AutoCloseable
                     stage.nextRegistrySchema(), "split", splitter::resendEnd,
                     Duration.ofSeconds(10));
             HikariDataSource database = dataSource;
+            // The files compaction replaces, held until the convert stage
+            // has read them (DESIGN.md (hk)).
+            ReplacedFiles replaced = MaintenanceScheduler.replacedFiles(
+                    dataSource, stage.registrySchema(),
+                    stage.nextRegistrySchema(), "split",
+                    maintenance.replaced(), Duration.ofSeconds(10));
             StageDuties duties = new StageDuties(leases, "split",
                     properties.connectorId(), leaseSettings,
                     StageDuties.Reconciler.both(
@@ -549,7 +556,8 @@ public final class ConnectorRuntime implements AutoCloseable
                                             ItemProcessor.STAGE,
                                             ItemPurge.BUDGET).adopting(
                                                     maintenance
-                                                            .purgesFrom()))),
+                                                            .purgesFrom())),
+                            replaced),
                     fatal).placed(stage.duties());
             PauseWatch watch = PauseWatch.of(control,
                     List.of(receiver, correcting));

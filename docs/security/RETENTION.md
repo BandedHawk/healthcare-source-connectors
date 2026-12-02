@@ -21,7 +21,8 @@ Out of the box nothing is removed at all: every retention is unset, and so kept 
 | Bronze `landing_ledger` | per item: keyed hashes, sizes, times, `item_sha256`; no content | erasure only: it is how a read-only source's files are recognised (DESIGN.md §5.3.2) | backups |
 | Bronze `split_records`, silver `records`, gold `fhir` | each record, encrypted | retention, purge, erasure | noncurrent object versions; backups; copies delivered out of the pipeline (§3) |
 | Gold's patient index (`<gold>_patients`) | per gold record naming a patient: keyed hashes of its patients' identifiers, its item, seq and record ID, the time it was written; no identifier | with gold: retention (the same days), purge, erasure (DESIGN.md §11.4) | noncurrent object versions; backups |
-| Old snapshots and unreferenced files | files compaction replaced; files a failed commit wrote | snapshot expiry and orphan removal (§2.7) | noncurrent object versions |
+| Old snapshots and unreferenced files | files compaction replaced, held for the stage after (§2.7); files a failed commit wrote | snapshot expiry, the held files' release and orphan removal (§2.7); a purge, a re-key and retention at once | noncurrent object versions |
+| Held replaced files (`replaced_file`, `replaced_record`, in each stage's registry schema) | each held file's location, day and the IDs of the records in it; no PHI | the file's release (§2.7) | backups |
 | Registries (`stage_item`, `stage_record`, the split stage's) | IDs, states, positions; no PHI | registry retention, convert and transform only (§2.3); the schema's deletion (§6) | backups |
 | The fail store and corrections (`stage_failure` and its events, `stage_correction`) | failures' codes and positions; operators' reasons and corrected content, encrypted | a purge deletes the item's corrections; erasure deletes both | backups |
 | Control tables (`sdh_control_state`, `_operations`, `_purges`, `_requests`, `sdh_operator_keys`) | who asked what, under which ticket; operators' public keys | idempotency keys after their window; operator keys by revocation; otherwise the schema's deletion | backups |
@@ -178,13 +179,17 @@ What it leaves: the export, and the events the stages sent to the customer's aud
 
 | Setting | Default | What it removes |
 |---|---|---|
-| `sdh.maintenance.snapshot-retention` | 24h | snapshots older than this, and the files only they referenced: files compaction replaced, holding the same rows as the current ones |
-| `sdh.maintenance.min-snapshots` | 2000 | nothing: the fewest snapshots kept; it and `snapshot-retention` keep whichever is more |
+| `sdh.maintenance.snapshot-retention` | 1h | snapshots older than this, checked every `sdh.maintenance.manifests` (5m), and the files only they referenced, but those compaction replaced, which are held |
+| `sdh.maintenance.min-snapshots` | 100 | nothing: the fewest snapshots kept; it and `snapshot-retention` keep whichever is more |
+| `sdh.maintenance.replaced.hold` | 24h | nothing: the least a file compaction replaced is held, holding the same rows as the current ones. Where no stage follows (gold) or its registry isn't named (bronze), the whole hold |
+| `sdh.maintenance.replaced.max-hold` | 30d | a held file, once held this long, taken up or not: the topics' retention, after which no message names it. Before then, once held `hold` and every record in it taken up by the stage after |
 | `sdh.maintenance.orphans.min-age` | 3d | files no snapshot refers to (a commit that failed after writing), once older than this; at least 1 hour; run every `sdh.maintenance.orphans.interval` (24h); audited `maintenance.orphans_deleted` |
 
-The kits' example settings keep snapshots 7 days and at least 10. Old snapshots never hold a row that retention,
-a purge or a re-key removed: those runs expire every snapshot before them at once. While a database restore is
-under way, unreferenced files are kept until `restore-release` (§5).
+Old snapshots and held files never hold a row that retention, a purge or a re-key removed: those runs expire
+every snapshot before them at once and delete the held files they concern (a purge's and a re-key's: all of the
+table's; retention's: those of the days it deletes). While a database restore is under way, unreferenced and held
+files are kept until `restore-release` (§5). During an outage of the stage after, its held files stay until it
+has caught up, so storage grows by about what the stage wrote meanwhile (DESIGN.md (hk)).
 
 The control API removes its own short-lived rows: a held result at fetch or expiry, and the idempotency keys of
 its requests after their window (CONTROL-API-DESIGN.md).
