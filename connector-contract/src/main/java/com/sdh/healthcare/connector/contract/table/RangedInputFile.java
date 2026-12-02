@@ -47,8 +47,13 @@ final class RangedInputFile implements InputFile
      */
     static final int TAIL = 128 * 1024;
 
-    /** How much is read at once before the tail. */
-    static final int READ_AHEAD = 256 * 1024;
+    /**
+     * How much is read at once before the tail: a page
+     * (IngestTables.PAGE_BYTES), so the small columns' pages near each other
+     * come in one request, and a record's page isn't padded out to more.
+     * It was 256 KiB, four pages, until 2026-12-02.
+     */
+    static final int READ_AHEAD = 64 * 1024;
 
     /** The file. */
     private final org.apache.iceberg.io.InputFile file;

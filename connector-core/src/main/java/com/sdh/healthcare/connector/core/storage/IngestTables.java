@@ -61,6 +61,18 @@ public final class IngestTables
     public static final long TARGET_FILE_BYTES = 64L << 20;
 
     /**
+     * The largest Parquet page written, in bytes: 64 KiB, not Parquet's
+     * 1 MiB. A read by position (PERFORMANCE.md §3.2) fetches each page
+     * holding its rows whole, so at 1 MiB a 22 KB document cost a 1 MiB
+     * read: the AWS install test's bronze served 1.2 MB a GET, 5.8 MB a
+     * document (2026-12-01). The ciphertext, which fills the pages, is
+     * encrypted and doesn't compress, so smaller pages cost it nothing;
+     * each page adds a header and an offset index entry, about 128 to an
+     * 8 MiB row group. A value larger than a page still makes one page.
+     */
+    public static final long PAGE_BYTES = 64L << 10;
+
+    /**
      * Table properties for every ingest table (design §8.2, §16.5).
      * <p>
      * Iceberg sets the Parquet codec per table, not per column, so ciphertext
@@ -87,6 +99,8 @@ public final class IngestTables
             TableProperties.PARQUET_COMPRESSION_LEVEL, "1",
             TableProperties.PARQUET_ROW_GROUP_SIZE_BYTES,
             Long.toString(ROW_GROUP_BYTES),
+            TableProperties.PARQUET_PAGE_SIZE_BYTES,
+            Long.toString(PAGE_BYTES),
             TableProperties.WRITE_TARGET_FILE_SIZE_BYTES,
             Long.toString(TARGET_FILE_BYTES),
             TableProperties.METADATA_DELETE_AFTER_COMMIT_ENABLED, "true",
@@ -107,12 +121,17 @@ public final class IngestTables
      * due from the average row size, so small rows are still checked rarely.
      * <p>
      * The row-group size too ({@link #ROW_GROUP_BYTES}), since tables made
-     * before 2026-11-11 have 128 MiB in their properties.
+     * before 2026-11-11 have 128 MiB in their properties, and the page size
+     * ({@link #PAGE_BYTES}), since tables made before 2026-12-02 have
+     * none, and so Parquet's 1 MiB: their new files, and the files
+     * compaction writes, get it.
      */
     public static final Map<String, String> WRITE_OVERRIDES = Map.of(
             TableProperties.PARQUET_ROW_GROUP_CHECK_MIN_RECORD_COUNT, "1",
             TableProperties.PARQUET_ROW_GROUP_SIZE_BYTES,
-            Long.toString(ROW_GROUP_BYTES));
+            Long.toString(ROW_GROUP_BYTES),
+            TableProperties.PARQUET_PAGE_SIZE_BYTES,
+            Long.toString(PAGE_BYTES));
 
     /** The split stage's table of records as cut (STAGES.md §3). */
     public static final String SPLIT_RECORDS = "split_records";

@@ -1388,7 +1388,10 @@ D17 §7's steps, on AWS:
      of the PUT/LIST kind and 23.4 of the GET/HEAD kind: about **$35 a million documents** at us-east-2's prices.
      Bronze served 193 GB of GETs (5.8 MB a document, 1.2 MB a GET) for the 0.7 GB it was given, and silver took
      17.9 GB of PUTs for 3.6 GB of input: whole files read again for lookups, and files rewritten by compaction.
-     Free within the region (the gateway endpoint), but time and CPU; to look into (PERFORMANCE.md).
+     Free within the region (the gateway endpoint), but time and CPU. Since 2026-12-02 (DESIGN.md (hj)) pages are
+     64 KiB, not Parquet's 1 MiB, which a read by position fetched whole: in a test a 22 KB record's read fell
+     from 1.36 MB to 263 KB (PERFORMANCE.md §3.2); to measure on the next run. Silver's PUTs are compaction's,
+     not changed.
    - **KMS requests a document** (CloudTrail's event history, 10-minute chunks, adaptive retry: it throttles at its
      limit): 1.75 Decrypt, 1.25 Encrypt, 0.21 GenerateDataKey, 0.003 Sign; 3.2 in all (85% by the pods, the rest by
      AWS services for them), about **$9.60 a million documents**.

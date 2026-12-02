@@ -137,8 +137,13 @@ per file, since a batch's records share them.
 Row groups are 8 MiB (`ROW_GROUP_BYTES`), so reading a whole row group would fetch up to 8 MiB for a 50 KB
 record; reading by page is what keeps a read near the record's size. Iceberg's generic reader doesn't read
 by page, so this reader is parquet-java's, with row ranges, under the table's `FileIO`: still the same on
-every store. Pages are 1 MiB by default; step 1 measures whether a smaller page (256 KiB) is worth its cost
-to compression.
+every store. Pages were Parquet's 1 MiB until 2026-12-02 (DESIGN.md (hj)), so a 22 KB document cost a 1 MiB
+read: the AWS install test's bronze served 1.2 MB a GET, 5.8 MB a document. They are now 64 KiB
+(`IngestTables.PAGE_BYTES`, set at write time, so old tables' new and compacted files get it too), and the
+reader's read-ahead is a page (`RangedInputFile.READ_AHEAD`, from 256 KiB). The ciphertext that fills the pages
+is encrypted and doesn't compress, so the smaller page costs it nothing: a 6.6 MB file of 300 such records grew
+0.26%. One such record read by position: 3 requests and 1,363,124 bytes before, 3 and 262,773 after (the 128 KiB
+tail, the small columns' pages, the record's page; `DataFileRowsTest`). Not yet measured on S3.
 
 - The day and snapshot stay in the message, so a reader can still find the record by scan when `file` is
   missing. That happens only when the data file is gone: compaction rewrote it and the old file has since

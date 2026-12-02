@@ -236,6 +236,98 @@ class DataFileRowsTest
     }
 
     /**
+     * With the writers' own settings, a record the size of a landed C-CDA
+     * document (22 KB, about the AWS install test's average) among a few
+     * hundred others is read near its own size: the file's tail and the
+     * pages holding it, not a default page of 1 MiB (PERFORMANCE.md §3.2;
+     * the AWS install test's bronze served 1.2 MB a GET).
+     *
+     * @throws Exception if the file can't be written or read
+     */
+    @Test
+    void readsADocumentSizedRecordNearItsSize() throws Exception
+    {
+        Table own = IngestTables.records(TestCatalogs.jdbc().newClient(),
+                "ns_" + UUID.randomUUID().toString().replace("-", ""));
+        FencedCommitter committer = new FencedCommitter(new LeaseToken()
+        {
+            @Override
+            public long epoch()
+            {
+                return 1;
+            }
+
+            @Override
+            public void checkHeld()
+            {
+            }
+        });
+        committer.establish(own);
+        KeyGenerator generator = KeyGenerator.getInstance("AES");
+        generator.init(256);
+        AesKeyWrapProvider keys = new AesKeyWrapProvider(
+                Map.of("kek-1", generator.generateKey()));
+        Random random = new Random(11);
+        Map<Long, Long> first = new HashMap<>();
+        DataFile written;
+        try (RecordBatchWriter writer = new RecordBatchWriter(own, keys,
+                "kek-1", new RecordIds(new byte[32]), Instant.now()))
+        {
+            for (long seq = 0; seq < 300; seq++)
+            {
+                byte[] plaintext = new byte[22_000];
+                random.nextBytes(plaintext);
+                first.put(seq, writer.firstRow(writer.add(
+                        new RecordBatchWriter.RecordInput(itemId, seq, 0,
+                                "ccda", plaintext))));
+            }
+            written = writer.finish();
+        }
+        byte[] bytes;
+        try (SeekableInputStream in = own.io()
+                .newInputFile(written.location()).newStream())
+        {
+            bytes = in.readAllBytes();
+        }
+        List<long[]> requests = new ArrayList<>();
+        FileIO ranged = new FileIO()
+        {
+            @Override
+            public InputFile newInputFile(String path)
+            {
+                return file(bytes, requests);
+            }
+
+            @Override
+            public OutputFile newOutputFile(String path)
+            {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void deleteFile(String path)
+            {
+                throw new UnsupportedOperationException();
+            }
+        };
+        List<Record> read = DataFileRows.read(ranged, own.schema(),
+                written.location(), written.fileSizeInBytes(),
+                first.get(150L), 1, COLUMNS);
+        long fetched = requests.stream().mapToLong(range -> range[1]).sum();
+        String seen = requests.size() + " requests, " + fetched
+                + " bytes, of a file of " + bytes.length + ": "
+                + requests.stream().map(range -> range[0] + "+" + range[1])
+                        .toList();
+        assertThat(read).hasSize(1);
+        assertThat(read.get(0).getField(RecordsTable.SEQ)).isEqualTo(150L);
+        // 2026-12-02, before: 3 requests, 1,363,124 bytes (a 1 MiB page,
+        // read ahead 256 KiB); after: 3 requests, 262,773 (the 128 KiB tail,
+        // the small columns' pages, the record's 64 KiB page).
+        assertThat(requests).as(seen).hasSizeLessThanOrEqualTo(3);
+        assertThat(fetched).as(seen).isLessThanOrEqualTo(320 * 1024);
+    }
+
+    /**
      * A file in memory read by range only, noting each request.
      *
      * @param bytes    the file's bytes
