@@ -89,7 +89,10 @@ class ConvertAdminTest
                 "--sdh.lease.jdbc.url="
                         + postgres.getJdbcUrl("postgres", "postgres"),
                 "--sdh.lease.jdbc.username=postgres",
-                "--sdh.lease.jdbc.password=postgres"),
+                "--sdh.lease.jdbc.password=postgres",
+                // The audit target needs the sink's KEK named, as every
+                // deployment names it; status never uses it.
+                "--sdh.stage.sink.kek=test-kek"),
                 new PrintStream(out, true, UTF_8),
                 new PrintStream(err, true, UTF_8),
                 Map.of(AdminCli.OPERATOR_ENV, "alice"));

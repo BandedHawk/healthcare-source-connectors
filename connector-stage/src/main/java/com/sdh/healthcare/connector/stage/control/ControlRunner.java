@@ -14,6 +14,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,6 +25,9 @@ import org.slf4j.LoggerFactory;
  * renews it while the operation runs, and finishes the record; if the pod
  * stops, the lease runs out and another pod runs the operation again,
  * which each such operation is made to bear. One runs at a time per pod.
+ * A pod held out for its release ({@link ControlReleaseCheck}) takes up
+ * none; one it was running when held is let finish, so a repair isn't
+ * cut short.
  *
  * <p>It looks for work every {@link #EVERY}, and at once when an
  * operation is approved. It also deletes the break-glass results fetched
@@ -77,6 +81,9 @@ final class ControlRunner implements AutoCloseable
     /** Carries out an operation. */
     private final Work work;
 
+    /** Whether this pod serves: it takes up no work while held. */
+    private final BooleanSupplier serving;
+
     /** This pod, as a lease's holder: unique to this process. */
     private final String holder = "control-" + UUID.randomUUID();
 
@@ -108,14 +115,16 @@ final class ControlRunner implements AutoCloseable
      * @param results the break-glass results
      * @param scope   the stage's scope
      * @param work    carries out an operation
+     * @param serving whether this pod serves
      */
     ControlRunner(ControlStore store, ControlResults results, String scope,
-            Work work)
+            Work work, BooleanSupplier serving)
     {
         this.store = store;
         this.results = results;
         this.scope = scope;
         this.work = work;
+        this.serving = serving;
     }
 
     /** Starts looking for work. */
@@ -143,7 +152,7 @@ final class ControlRunner implements AutoCloseable
         try
         {
             results.sweep();
-            if (busy.get())
+            if (busy.get() || !serving.getAsBoolean())
             {
                 return;
             }

@@ -2026,6 +2026,7 @@ kafka.m7g.large × 3), the hipaa profile on. Inputs: mapping's 33 test documents
 
   The check and the repair walk every file a table references, at 30–45 ms a file, so they grow with the
   tables: with a year's data, plan hours, not minutes, run the stages side by side, and give the control APIs the
-  memory (split's was killed at 768Mi in the second drill, and finished at 2Gi using at most 652 MiB).
+  memory (split's was killed at 768Mi in the second drill, and finished at 2Gi using at most 652 MiB; at the
+  reference's new 1.5 GiB its full check over 72,011 files took 37 minutes and at most 642 MiB).
 - **The landing node's maintenance at size:** at about 36,000 items a landing pod was killed at its 1Gi in its
   orphan removal; the other ran it to the end at 828 MiB (2026-12-02, KNOWN-GAPS.md §5).

@@ -22,15 +22,24 @@ import org.slf4j.LoggerFactory;
  * Keeps a control pod out of service while its release isn't its
  * workers' (UPGRADES.md §3, step 5): its {@code /readyz} answers
  * {@code 503} until its release is the stage's current one, or the one
- * before, which the workers are leaving during a rollout. A stage that
- * has let in no release yet, or keeps no releases (the landing node), is
- * never held. It looks again every minute, so a pod left behind by a
- * second upgrade is taken out of service too.
+ * before, which the workers are leaving during a rollout, or one an
+ * operator accepted ({@code version --accept}) since the current one was
+ * let in. That acceptance is what serves the current release's control
+ * pods on a database restored to a time before it was let in
+ * (HIPAA-OPERATIONS.md §7 step 4): the restored database never let it in,
+ * and its workers are stopped. An acceptance older than the current
+ * release's letting in counts for nothing, so a release accepted once
+ * isn't served again two releases on. A stage that has let in no release
+ * yet, or keeps no releases (the landing node), is never held. It looks
+ * again every minute, so a pod left behind by a second upgrade is taken
+ * out of service too.
  *
- * <p>Held, it audits {@code control.version_held}; let back in,
- * {@code control.version_matched}. A look that fails, such as when the
- * database can't be reached, keeps what was last found, and a pod that has
- * never looked is held.
+ * <p>Held, its control API answers {@code 503} to all but the probes and
+ * the release listing, and it takes up no approved operation (one already
+ * running is let finish); it audits {@code control.version_held}; let
+ * back in, {@code control.version_matched}, with how. A look that fails,
+ * such as when the database can't be reached, keeps what was last found,
+ * and a pod that has never looked is held.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -55,6 +64,12 @@ final class ControlReleaseCheck implements AutoCloseable
         /** It is the one before: a rollout is under way. */
         PREVIOUS,
 
+        /**
+         * An operator accepted it since the current one was let in: an
+         * upgrade forced, or a restore to a time before it.
+         */
+        ACCEPTED,
+
         /** The stage has let in no release, or keeps none. */
         NOT_CHECKED,
 
@@ -69,6 +84,17 @@ final class ControlReleaseCheck implements AutoCloseable
         boolean serves()
         {
             return this != HELD;
+        }
+
+        /**
+         * The name audited.
+         *
+         * @return the name, in lower case
+         */
+        String wireName()
+        {
+            return name().toLowerCase(java.util.Locale.ROOT).replace('_',
+                    '-');
         }
     }
 
@@ -112,10 +138,13 @@ final class ControlReleaseCheck implements AutoCloseable
      * @param mine     this pod's release
      * @param current  the stage's current release; null if none was let in
      * @param previous the one before it; null if none
+     * @param accepted the newest acceptance of this pod's release; null if
+     *                 none
      * @return the verdict
      */
     static Verdict judge(StageReleases.Release mine,
-            StageReleases.LetIn current, StageReleases.LetIn previous)
+            StageReleases.LetIn current, StageReleases.LetIn previous,
+            StageReleases.Accepted accepted)
     {
         if (current == null)
         {
@@ -129,6 +158,12 @@ final class ControlReleaseCheck implements AutoCloseable
                 && previous.release().digest().equals(mine.digest()))
         {
             return Verdict.PREVIOUS;
+        }
+        if (accepted != null
+                && accepted.release().digest().equals(mine.digest())
+                && accepted.at().isAfter(current.at()))
+        {
+            return Verdict.ACCEPTED;
         }
         return Verdict.HELD;
     }
@@ -189,7 +224,8 @@ final class ControlReleaseCheck implements AutoCloseable
         {
             Telemetry.get().audit("control.version_matched", Fields
                     .of(Attr.STAGE, stage)
-                    .with(Attr.RELEASE, found.release()));
+                    .with(Attr.RELEASE, found.release())
+                    .with(Attr.LET_IN_BY, found.verdict().wireName()));
         }
     }
 

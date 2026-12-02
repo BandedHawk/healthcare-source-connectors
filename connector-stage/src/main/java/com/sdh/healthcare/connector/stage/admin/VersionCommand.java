@@ -113,11 +113,13 @@ public final class VersionCommand<C extends DrainAdmin>
                 version [--accept < reason.txt]
                     Lists the releases let in at the stage, newest first,
                     and this one. --accept lets this release in although
-                    items are part way under versions it wouldn't stamp:
-                    a held pod of it starts within its check interval. The
-                    reason is read from standard input and kept encrypted.
-                    Run it where the held pod's settings are, as in the
-                    held pod itself.""";
+                    items are part way under versions it wouldn't stamp,
+                    or on a database restored to before it was let in: a
+                    held worker of it starts within its check interval, and
+                    a held control pod serves within a minute. The reason
+                    is read from standard input and kept encrypted. Run it
+                    where the held pod's settings are, as in the held pod
+                    itself.""";
     }
 
     @Override

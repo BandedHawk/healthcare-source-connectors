@@ -648,15 +648,19 @@ the time T restored to; every step below is audited under it.
 3. **Check that versioning is still on** for every bucket of the pipeline, and its noncurrent versions kept, and
    leave the store as it is. Under the hipaa profile a stage won't start on a bucket without versioning
    (`store-versioning`); the lifecycle rule is yours to check.
-4. **Restart the control APIs** on the restored database, of the release that ran at T, then, on each stage, with
-   `data.admin`, the check below. **If a stage was upgraded since T,** its current release is one the restored
-   database never let in: its control pods answer `/readyz` with `503`, audit `control.version_held`, and take no
-   calls, and with the workers stopped nothing lets it in (`version --accept` lets in a worker, not a control pod;
-   the AWS drill of 2026-12-02, INSTALL-AWS.md §7 step 3). So deploy the control Deployments, and at step 8 the
-   workers, from the release that ran at T (`version`, run in a control pod, lists the releases the restored
-   database let in, newest first, each with its time; under the hipaa profile with `--break-glass <ticket>`,
-   since the held pod's control API can't be reached), and upgrade again (UPGRADES.md §3) once the pipeline has caught up. A release
-   from before 2026-12-02 doesn't bring back a table's metadata file itself (below). The check:
+4. **Restart the control APIs** on the restored database, then, on each stage, with `data.admin`, the check
+   below. **If a stage was upgraded since T,** its current release is one the restored database never let in: its
+   control pods answer `/readyz` with `503`, audit `control.version_held`, and refuse every call but
+   `GET /version` (the AWS drill of 2026-12-02, INSTALL-AWS.md §7 step 3). Accept the current release on the
+   restored database, once per stage, with the ticket as the reason: `version --accept`, run by the CLI in one of
+   the stage's control pods (under the hipaa profile with `--break-glass <ticket>`, since the held pod's API
+   can't be reached; `version` without it lists the releases the restored database let in, newest first). It is
+   audited `stage.version_forced`; within a minute each control pod audits `control.version_matched`
+   (`let_in_by` `accepted`) and serves, and at step 8 the same acceptance lets in the stage's workers. Since
+   2026-12-02 (DESIGN.md (hi)); with a release before that, a control pod ignores an acceptance: deploy the
+   control Deployments, and at step 8 the workers, from the release that ran at T, and upgrade again
+   (UPGRADES.md §3) once the pipeline has caught up. A release from before 2026-12-02 doesn't bring back a
+   table's metadata file itself either (below). The check:
 
    ```
    GET  /api/v1/restore/check

@@ -1150,9 +1150,11 @@ deploy_controls() {
     kc -n "$n" create secret tls "sdh-control-$stage-tls" --cert="$STATE/pki/control-$p.crt" \
       --key="$STATE/pki/control-$p.key" --dry-run=client -o yaml | kc apply -f - >/dev/null
   done
-  # One replica each, not the README's two (docs/SANDBOX.md "Memory"); no ingress here: the harness reaches
+  # One replica each, not the README's two, and 768 MiB, not the README's 1,536 (room for a restore repair of a
+  # production table; the harness's are small): docs/SANDBOX.md "Memory". No ingress here: the harness reaches
   # them through port-forwards, which no network policy applies to.
-  local common=(-e 's/replicas: 2 /replicas: 1 /' -e 's/<ingress-namespace>/sdh-ingress/' -e "s/<pipeline>/$p/g")
+  local common=(-e 's/replicas: 2 /replicas: 1 /' -e 's/memory: 1536Mi/memory: 768Mi/g'
+    -e 's/<ingress-namespace>/sdh-ingress/' -e "s/<pipeline>/$p/g")
   {
     readme_control_yaml "$ROOT/landing-connector/src/dist/README.md" \
       | sed "${common[@]}" -e "s#<registry>/landing-connector:<version>#$landing_connector#" \

@@ -65,7 +65,8 @@ The whole pipeline, with nothing part way anywhere:
    `drain-check` in it says what holds it.
 5. **Deploy each stage's control Deployment** with its workers, from the same release. The control pods take no
    work, and the drain check doesn't hold them; but a control pod of a release its workers haven't let in, or have
-   moved two releases past, isn't ready until they match (§7).
+   moved two releases past, isn't ready, refuses its API's calls and runs no approved operation until they match,
+   or until an operator accepts its release (`version --accept`, which lets in its workers too) (§7).
 6. **Resume the landing node.**
 
 How each stage takes a new release:
@@ -350,7 +351,11 @@ carries the fix. How quickly the vendor releases a fix is D11's.
 - **The control Deployments are checked for version** since 2026-11-29 (DESIGN.md (ge)): a control pod whose
   release is neither its workers' current release nor the one before answers `/readyz` with `503`, so it takes no
   calls, and audits `control.version_held`, looking again each minute. The landing node keeps no releases, so its
-  control pods aren't checked.
+  control pods aren't checked. **Since 2026-12-02 (DESIGN.md (hi))** the hold is the API's too, not the Service's
+  alone: a held pod reached another way (a port-forward) answers every call but `GET /version` with `503 held`,
+  and takes up no approved operation (one running when it is held finishes). And a release an operator accepted
+  after the current one was let in serves, so the current release's control pods can check a database restored
+  to before it (HIPAA-OPERATIONS.md §7 step 4); an older acceptance counts for nothing.
 - **The documents said to drain a stage before changing its version.** HIPAA-OPERATIONS.md §7.1 told operators to
   drain the stage itself before an upgrade, which at the convert and transform stages leaves its new pods held
   while it is paused (§3). Corrected there.

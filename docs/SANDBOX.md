@@ -167,7 +167,7 @@ stages (`autoscaling.keda.sh/paused-replicas: "0"`); their items wait in Kafka a
 |---|---|
 | Kafka (two brokers) | 2 × 768 |
 | Landing node, split stage, convert stage (one pod each, as above) | 1,024 + 1,536 + 1,024 |
-| Control APIs, one pod a stage (the READMEs say two; half of each is heap) | 3 × 768 |
+| Control APIs, one pod a stage (the READMEs say two, of 1,536 each since 2026-12-02; `deploy_controls` sets 768, half of it heap) | 3 × 768 |
 | The harness issuer's key set (busybox `httpd`) | 16 |
 | OpenTelemetry collector and producer | 256 + 64 |
 | Total, of 9,506 | 7,760 |
@@ -812,3 +812,18 @@ Checked again since: see the end of this section.
   and `sdh.process.cpu_wait`, which needs PSI, absent from the minikube kernel) were pushed once each to the `lgtm`
   pod's OTLP receiver and arrived under the rules' names; `promtool test rules` (3.15.0, in the `lgtm` pod) passed
   `prometheus-rules.test.yaml` for all nine alerts.
+- **A restore to before an upgrade, checked by the current release (2026-12-02, DESIGN.md (hi)).** By hand on the
+  harness pipeline: `images-before e6b156e` and `images`; `harness-up` on the release before (split let in
+  `4419ff60…`, `first`), two samples complete, the database backed up as T; the current release deployed (split
+  `f1cd2907…`, convert `027d18b5…`, both `drained`); the workers and control pods stopped, the database dropped and
+  restored from T, the control pods started. The split and convert control pods were held (`0/1`,
+  `control.version_held`; landing, keeping no releases, served), and through a port-forward `GET /stuck` and
+  `GET /restore/check` answered `503 held`, `GET /version` `200` with T's history. `version --accept` by the CLI in
+  each held pod (the ticket as the reason; the harness isn't under the hipaa profile, so no `--break-glass`); about
+  10 seconds later each audited `control.version_matched` `let_in_by=accepted` and was ready. `restore/check` on all
+  three `whole: true`; each repair, with four eyes, `done`, `whole: true`; the workers started (convert, split,
+  landing), let in `drained` (nothing was in flight at T, so the acceptance wasn't what let them in); a third sample
+  complete, 3 of 3 done once, none failed, no restart. **Found:** `harness-up` failed with the convert control pod
+  `Pending`: the READMEs' control pods went to 1,536 MiB that morning and the harness took them as they are;
+  `deploy_controls` now sets 768 (the harness's tables are small). Not tried here: the hipaa profile's
+  `--break-glass`, and workers let in by the acceptance itself (items in flight at T).

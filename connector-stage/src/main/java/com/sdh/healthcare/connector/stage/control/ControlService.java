@@ -317,7 +317,7 @@ public final class ControlService implements AutoCloseable
         releaseCheck = check;
         check.start();
         ControlRunner started = new ControlRunner(store, results, scope,
-                this::execute);
+                this::execute, this::serves);
         runner = started;
         started.start();
     }
@@ -332,6 +332,35 @@ public final class ControlService implements AutoCloseable
     {
         ControlReleaseCheck check = releaseCheck;
         return check == null || check.serves();
+    }
+
+    /**
+     * Refuses, with {@code 503}, and audits a call to a pod held out for
+     * its release: the Service doesn't route to it, and this keeps a call
+     * that reaches it another way (a port-forward) from being served by a
+     * release its workers haven't let in.
+     *
+     * @param event     the call's audit event
+     * @param audit     its record
+     * @param requestId its ID
+     * @param response  where the refusal goes
+     * @return true if refused
+     * @throws IOException if the refusal can't be written
+     */
+    private boolean heldOut(String event, AuditRecord audit, String requestId,
+            HttpServletResponse response) throws IOException
+    {
+        if (serves())
+        {
+            return false;
+        }
+        refuse(event, audit, "held");
+        send(response, problem(503, "held", "This pod's release isn't its"
+                + " workers'. It serves once they match, or once an operator"
+                + " accepts its release (version --accept); GET "
+                + ControlRoute.PREFIX + "/version lists the releases",
+                requestId), requestId);
+        return true;
     }
 
     /**
@@ -356,7 +385,8 @@ public final class ControlService implements AutoCloseable
             StageReleases.LetIn[] both =
                     drain.stageReleases().currentAndPrevious();
             return new ControlReleaseCheck.Look(ControlReleaseCheck.judge(
-                    mine, both[0], both[1]), mine.digest());
+                    mine, both[0], both[1], drain.stageReleases()
+                            .accepted(mine).orElse(null)), mine.digest());
         }
     }
 
@@ -450,6 +480,12 @@ public final class ControlService implements AutoCloseable
         audit.add(Attr.AUTH, auth.name().toLowerCase(Locale.ROOT));
         audit.add(Attr.REQUEST_ID, requestId);
         String event = "control." + route.operation().replace('-', '_');
+        boolean listing = "version".equals(route.operation())
+                && "GET".equals(route.method());
+        if (!listing && heldOut(event, audit, requestId, response))
+        {
+            return;
+        }
         Optional<CliOperation<?, ?, ?>> found = route.own()
                 ? Optional.ofNullable(own.get(route.operation()))
                 : cli.operation(route.operation());
@@ -722,6 +758,10 @@ public final class ControlService implements AutoCloseable
         audit.add(Attr.REQUEST_ID, requestId);
         audit.add(Attr.PERMISSION, Permission.PIPELINE_VIEW.key());
         String event = "control.operations";
+        if (heldOut(event, audit, requestId, response))
+        {
+            return;
+        }
         if (!granted(caller).contains(Permission.PIPELINE_VIEW))
         {
             refuse(event, audit, "denied");
@@ -859,6 +899,10 @@ public final class ControlService implements AutoCloseable
         audit.add(Attr.AUTH, auth.name().toLowerCase(Locale.ROOT));
         audit.add(Attr.REQUEST_ID, requestId);
         String event = "control.operation_" + decision.wire();
+        if (heldOut(event, audit, requestId, response))
+        {
+            return;
+        }
         try
         {
             String reason = reasonOnly(body);
@@ -973,6 +1017,10 @@ public final class ControlService implements AutoCloseable
         audit.add(Attr.REQUEST_ID, requestId);
         audit.add(Attr.PERMISSION, Permission.PHI_BREAK_GLASS.key());
         String event = "control.operation_result";
+        if (heldOut(event, audit, requestId, response))
+        {
+            return;
+        }
         boolean started = false;
         try
         {

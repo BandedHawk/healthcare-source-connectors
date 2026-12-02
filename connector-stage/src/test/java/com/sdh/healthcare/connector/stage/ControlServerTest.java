@@ -20,9 +20,17 @@ import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
+import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
+import com.sdh.healthcare.connector.core.failure.FailureReason;
+import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
+import com.sdh.healthcare.connector.stage.admin.AuditRecord;
+import com.sdh.healthcare.connector.stage.admin.DrainAdmin;
+import com.sdh.healthcare.connector.stage.admin.StageAdmin;
 import com.sdh.healthcare.connector.stage.admin.StageStatusCommand;
 import com.sdh.healthcare.connector.stage.admin.StuckCommand;
+import com.sdh.healthcare.connector.stage.admin.VersionCommand;
 import com.sdh.healthcare.connector.stage.control.ControlServer;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -35,8 +43,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
@@ -49,6 +57,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -206,6 +215,266 @@ class ControlServerTest
             server.close();
         }
         keys.stop(0);
+    }
+
+    /**
+     * A control pod whose release its workers haven't let in is held: its
+     * readiness answers 503, and so does its API, to all but the release
+     * listing, though it is reached directly. Once an operator accepts its
+     * release, as after a restore to a time before it was let in
+     * (HIPAA-OPERATIONS.md §7 step 4), it serves.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void holdsAPodOfAReleaseNotLetInUntilItIsAccepted() throws Exception
+    {
+        StageReleases releases = new StageReleases(StageTestSupport.database(),
+                schema, "convert", Duration.ofSeconds(10));
+        releases.createTablesIfMissing();
+        releases.letIn(StageReleases.Release.of(List.of("v1")), "drained");
+        String viewer = token("alice", "viewers");
+        int heldPort = freePort();
+        int heldProbe = freePort();
+        try (ConfigurableApplicationContext held = ControlServer.start(
+                heldCli(), jwt(settings(heldPort, heldProbe))))
+        {
+            HttpClient plain = HttpClient.newHttpClient();
+            assertThat(plain.send(HttpRequest.newBuilder(URI.create(
+                    "http://127.0.0.1:" + heldProbe + "/readyz")).build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode())
+                    .isEqualTo(503);
+            HttpResponse<String> stuck = get(heldPort, "/api/v1/stuck",
+                    viewer);
+            assertThat(stuck.statusCode()).isEqualTo(503);
+            assertThat(stuck.body()).contains("urn:sdh:control:held");
+            assertThat(audit.attributes("control.stuck"))
+                    .containsEntry("sdh.decision", "held")
+                    .containsEntry("sdh.result", "refused");
+            assertThat(get(heldPort, "/api/v1/operations", viewer)
+                    .statusCode()).isEqualTo(503);
+            HttpResponse<String> version = get(heldPort, "/api/v1/version",
+                    viewer);
+            assertThat(version.statusCode()).as(version.body())
+                    .isEqualTo(200);
+        }
+
+        releases.accept(StageReleases.Release.of(List.of("v2")), "ops",
+                id -> FailureReason.seal(StageTestSupport.CORRECTION_KEYS,
+                        StageTestSupport.CORRECTION_KEK, id, 0, 1,
+                        "INC-1 restore to T"));
+        int acceptedPort = freePort();
+        int acceptedProbe = freePort();
+        try (ConfigurableApplicationContext accepted = ControlServer.start(
+                heldCli(), jwt(settings(acceptedPort, acceptedProbe))))
+        {
+            assertThat(HttpClient.newHttpClient().send(HttpRequest
+                    .newBuilder(URI.create("http://127.0.0.1:"
+                            + acceptedProbe + "/readyz")).build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode())
+                    .isEqualTo(200);
+            HttpResponse<String> stuck = get(acceptedPort, "/api/v1/stuck",
+                    viewer);
+            assertThat(stuck.statusCode()).as(stuck.body()).isEqualTo(200);
+        }
+    }
+
+    /**
+     * The token settings, added to a server's.
+     *
+     * @param args the server's settings
+     * @return them, with the issuer's
+     */
+    static List<String> jwt(List<String> args)
+    {
+        args.add("--sdh.control.auth.jwt.jwk-set-uri=http://127.0.0.1:"
+                + keys.getAddress().getPort() + "/jwks");
+        args.add("--sdh.control.auth.jwt.issuer-uri=" + ISSUER);
+        args.add("--sdh.control.auth.jwt.audience=" + AUDIENCE);
+        return args;
+    }
+
+    /**
+     * The commands of a test stage that keeps releases, with the release
+     * listing; its pods run release v2.
+     *
+     * @return them
+     */
+    static AdminCli<StageAdminTest.TestSettings, ReleasedContext> heldCli()
+    {
+        return new AdminCli<>(new AdminCli.Stage<>("test-stage.jar",
+                "test-stage", StageAdminTest.Configuration.class,
+                StageAdminTest.TestSettings.class,
+                StageAdminTest.TestSettings::telemetry,
+                ReleasedContext::new, StageAdminTest::audit),
+                List.of(new StuckCommand<ReleasedContext>(),
+                        new VersionCommand<ReleasedContext>()));
+    }
+
+    /**
+     * A test stage's context that keeps releases (its pods' is v2); what
+     * the release check and the listing don't use isn't there.
+     */
+    static final class ReleasedContext
+            implements StageAdmin, DrainAdmin, AutoCloseable
+    {
+
+        /** The plain stage's context. */
+        private final StageAdminTest.Context plain;
+
+        /** The stage's releases. */
+        private final StageReleases releases;
+
+        /**
+         * Creates the context.
+         *
+         * @param settings the settings
+         */
+        ReleasedContext(StageAdminTest.TestSettings settings)
+        {
+            plain = new StageAdminTest.Context(settings);
+            releases = new StageReleases(StageTestSupport.database(),
+                    settings.registrySchema(), "convert",
+                    Duration.ofSeconds(10));
+        }
+
+        @Override
+        public String stage()
+        {
+            return plain.stage();
+        }
+
+        @Override
+        public String connectorId()
+        {
+            return plain.connectorId();
+        }
+
+        @Override
+        public JdbcLeaseStore leases()
+        {
+            return plain.leases();
+        }
+
+        @Override
+        public RegistryReport registry()
+        {
+            return plain.registry();
+        }
+
+        @Override
+        public Collection<String> releaseVersions()
+        {
+            return List.of("v2");
+        }
+
+        @Override
+        public StageReleases stageReleases()
+        {
+            return releases;
+        }
+
+        @Override
+        public StageReleases stageReleasesToChange()
+        {
+            return releases;
+        }
+
+        @Override
+        public PartWay partWay()
+        {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ControlState controlState(boolean change)
+        {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public long liveClaims()
+        {
+            return 0;
+        }
+
+        @Override
+        public ReprocessStore reprocessRuns()
+        {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ReprocessStore reprocessRunsToChange()
+        {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ReprocessInputs reprocessInputs()
+        {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String version()
+        {
+            return "v2";
+        }
+
+        @Override
+        public FailureStore failures()
+        {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public FailureStore failuresToChange()
+        {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public KeyProvider reasonKeys()
+        {
+            return StageTestSupport.CORRECTION_KEYS;
+        }
+
+        @Override
+        public String reasonKek()
+        {
+            return StageTestSupport.CORRECTION_KEK;
+        }
+
+        @Override
+        public String changed(UUID itemId, AuditRecord record)
+        {
+            return null;
+        }
+
+        @Override
+        public void close()
+        {
+            plain.close();
+        }
+    }
+
+    /**
+     * A GET of the API on a port.
+     *
+     * @param apiPort the API's port
+     * @param path    the path
+     * @param token   the bearer token
+     * @return the answer
+     * @throws Exception if it can't be sent
+     */
+    static HttpResponse<String> get(int apiPort, String path, String token)
+            throws Exception
+    {
+        return client().send(HttpRequest.newBuilder(URI.create(
+                "https://localhost:" + apiPort + path))
+                .header("Authorization", "Bearer " + token).build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     /**

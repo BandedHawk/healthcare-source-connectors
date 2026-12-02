@@ -1256,6 +1256,8 @@ D17 §7's steps, on AWS:
      procedure stops the workers first; `version --accept` lets in a worker, not a control pod. HIPAA-OPERATIONS.md
      §7 step 4 now says to run the control APIs of the release that ran at T (`version`, in a control pod, lists
      them; under hipaa with `--break-glass`, since a held pod's API can't be reached), and to upgrade again after.
+     Fixed since (DESIGN.md (hi), not tried on AWS): an acceptance made on the restored database serves the
+     current release's control pods, and §7 step 4 now says to accept it.
    - So restored again, to T 04:07:01 UTC, after the release was let in, with 1,980 test documents fed after T so
      that T's metadata files were deleted: split's and convert's were (landing's and gold's weren't). RDS 9 min.
    - `GET /restore/check`: split's and convert's tables `metadata-missing`, the one file `missing` each, in 3 s;
@@ -1277,7 +1279,10 @@ D17 §7's steps, on AWS:
      The other pod ran the next maintenance to the end at 828 MiB (KNOWN-GAPS.md §5).
    - After the drill (06:40 UTC) the reference's memory was raised and applied here: each control API pod 1.5 GiB
      (from 768 MiB, transform's from 1 GiB), the landing node 2 GiB (from 1 GiB); every pod ready, none held; the
-     control pods' heap 768 MiB. Not yet tried in a restore at that size.
+     control pods' heap 768 MiB. Then measured: split's full `restore-check` (by the CLI, `--break-glass`, in a one-shot
+     pod of the scratch copy's spec at 1536Mi, on a database restored to 06:52 UTC) over 72,011 files in 37 min 11 s,
+     resident memory at most 642 MiB; a second pod with `MALLOC_ARENA_MAX=2` beside it, 600 MiB. Landing's next
+     maintenance at 2 GiB finished with its heap at 240 MiB (a light run).
 4. **An identity's reach:** from a debug pod as the convert stage's service account, its role can't read bronze,
    can't use the landed-items or FHIR KEK, and can't sign with another stage's key (D17 gate 4).
 
@@ -1440,11 +1445,36 @@ D17 §7's steps, on AWS:
    that fail mapping's baseline), and the alert cleared within about 2 minutes.
 
 **At the end of the test account's session** (part 2): `terraform destroy` is refused by `prevent_destroy` and the
-deletion protections, as meant. Tearing it down is: the deletion protections off (RDS, EKS, the firewall, Cognito),
-`prevent_destroy` removed in a working copy, the buckets emptied (possible under `GOVERNANCE` only, by a role with
-`s3:BypassGovernanceRetention`), then `terraform destroy` for `platform/` and `keys/`, and the KMS keys left to
-their 30-day deletion window. Synthetic data only, so nothing here needs HIPAA-OPERATIONS.md §7.3's care, but read
-it before doing the same to anything that held PHI.
+deletion protections, as meant. Tearing it down, as done 2026-12-02 (about 1 h 15 min, most of it emptying buckets):
+
+1. **The cluster's namespaces first,** while the cluster is up. KEDA's operator goes with its namespace, so its
+   `ScaledObject` and `TriggerAuthentication` finalizers are never cleared and the namespaces hang in
+   `Terminating`; clear them by hand, then delete the dead `v1beta1.external.metrics.k8s.io` APIService, which
+   holds every namespace in `Terminating` until it goes. The collector's two volumes are `Retain`: delete the PVs,
+   then their EBS volumes, or they outlive the cluster.
+2. **A working copy of `platform/` and `keys/`** with `prevent_destroy` false, the deletion protections off (RDS
+   false with no final snapshot and its automated backups deleted, EKS, the firewall's delete and subnet-change
+   protections, Cognito `INACTIVE`), ECR `force_delete`, and the Kafka secrets' recovery window 0. Its plan should be
+   only those attributes changed in place (24 here); apply it.
+3. **The five buckets emptied** of every version and delete marker, 1,000 at a time. Pass
+   `--bypass-governance-retention` (with `s3:BypassGovernanceRetention`) only to the Object Lock buckets, bronze and
+   backups: S3 refuses the header on a bucket without Object Lock. At this test's size (33,708 items, three drills)
+   that was 252,440 deletions, about 30 minutes.
+4. **`terraform destroy` for `platform/`** as the platform administrator (188 resources, about 15 minutes), **then
+   `keys/`** as the custodians. The key policy gives the custodians no `kms:DeleteAlias`, as meant (§4.3), so the
+   destroy fails on the aliases: `terraform state rm` them and destroy again; `ScheduleKeyDeletion` is allowed,
+   and KMS deletes a key's aliases with it at the end of its 30-day window.
+5. **What Terraform doesn't hold:** the ECR repositories pushed in §3.4 (`sdh/mirror/*`, `--force`), the ceremony's
+   secrets (`sdh-claims/ceremony/*`, `--force-delete-without-recovery`), the GuardDuty detector from §1.1, and the
+   log group of any restored RDS instance (`/aws/rds/instance/<restore>/postgresql`). The account's public access
+   block and default EBS encryption can stay.
+6. **The state buckets last.** The platform's empties like any other. The keys' policy allows nobody to list or
+   delete its versions (the custodians have `s3:ListBucket` and `s3:DeleteObject` only, and everyone else is
+   denied `s3:DeleteObjectVersion`), so the platform administrator has to remove that policy first: a deliberate
+   step, the separation's known limit (§4.3); done 2026-12-02 on the owner's approval (20 versions).
+
+The tagging API lists deleted resources for some time after; check each kind directly. Synthetic data only, so
+nothing here needs HIPAA-OPERATIONS.md §7.3's care, but read it before doing the same to anything that held PHI.
 
 ## Findings while writing
 

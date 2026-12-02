@@ -48,6 +48,13 @@ info:
     in the clear at rest, for its requester to fetch once, within the
     break-glass TTL, from `/operations/{id}/result`; it is then deleted.
 
+    A pod whose release its stage's workers haven't let in, and an
+    operator hasn't accepted (`/version/accept`, or `version --accept` by
+    the CLI), is held: its `/readyz` answers `503`, and every call but
+    `GET /version` is answered `503 held` and audited as refused
+    (`decision` `held`); it takes up no approved operation. It looks
+    again each minute.
+
     A pause (`/pause`) stops the stage's pods taking new work within
     seconds, whatever pods start or stop, until `/resume`; work already
     taken finishes, and nothing is dropped. `/drain` pauses, then is
