@@ -115,7 +115,8 @@ that format's items.
 
 If a new pod is held and the change can't wait, an operator accepts its release in that pod (`version --accept`,
 with the reason on standard input, kept encrypted): audited `stage.version_forced`, and the pod is let in
-(`forced`) at its next check. An item then made under two versions is recorded as such: the convert stage audits
+(`forced`) at its next check. An acceptance counts only until another release is let in (since 2026-12-02,
+DESIGN.md (hi)): to roll back to a release accepted before, accept it again. An item then made under two versions is recorded as such: the convert stage audits
 `record.version_differs`, and the split stage holds an item whose stored records another version made
 (`split.version_held`) until an operator releases it (`release`). Nothing is lost, but the item is no longer made
 under one version: record why in the ticket.

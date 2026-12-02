@@ -1141,7 +1141,8 @@ digest, §14.2), and the stages' images have no shell, so a readiness probe can'
      flight): let in (decided);
    - otherwise, if no item is part way under a version it wouldn't stamp: let in, `drained` (decided: a change of
      one format's mapping waits only on that format's items);
-   - otherwise, if an operator accepted its release (rule 5): let in, `forced`;
+   - otherwise, if an operator accepted its release (rule 5) since the current release was let in (by the
+     database's clock; an older acceptance counts for nothing, since 2026-12-02): let in, `forced`;
    - otherwise it is **blocked**: it takes no work, audits `stage.version_blocked` (its release, how many items
      are part way and under how many versions, no item IDs), and checks again every
      `sdh.stage.version-check-interval` (a minute), auditing again only when that changes.

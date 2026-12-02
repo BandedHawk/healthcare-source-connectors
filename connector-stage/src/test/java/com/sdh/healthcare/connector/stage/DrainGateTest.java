@@ -234,6 +234,35 @@ class DrainGateTest
     }
 
     /**
+     * An acceptance made before the current release was let in counts for
+     * nothing: a release accepted once, then moved past twice, isn't let
+     * in again as a rollback no one accepted. A new acceptance lets it in.
+     */
+    @Test
+    void anAcceptanceBeforeTheCurrentReleaseCountsForNothing()
+    {
+        letIn("v1");
+        StageReleases.Release v2 = StageReleases.Release.of(List.of("v2"));
+        releases.accept(v2, "ops", id -> FailureReason.seal(
+                StageTestSupport.CORRECTION_KEYS,
+                StageTestSupport.CORRECTION_KEK, id, 0, 1, "an urgent fix"));
+        assertThat(letIn("v3")).isEqualTo(DrainGate.How.DRAINED);
+        assertThat(letIn("v4")).isEqualTo(DrainGate.How.DRAINED);
+        partWay("v4", 1);
+
+        try (DrainGate gate = gate("v2"))
+        {
+            assertThat(gate.decide().letIn()).isFalse();
+
+            releases.accept(v2, "ops", id -> FailureReason.seal(
+                    StageTestSupport.CORRECTION_KEYS,
+                    StageTestSupport.CORRECTION_KEK, id, 0, 1,
+                    "INC-2 roll back to v2"));
+            assertThat(gate.decide().how()).isEqualTo(DrainGate.How.FORCED);
+        }
+    }
+
+    /**
      * Closing the gate stops the wait, and nothing is let in.
      *
      * @throws Exception if the wait fails

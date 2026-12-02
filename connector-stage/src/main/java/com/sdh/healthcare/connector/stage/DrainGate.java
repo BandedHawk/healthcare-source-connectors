@@ -76,7 +76,10 @@ public final class DrainGate implements AutoCloseable
         /** No item is part way under a version it wouldn't stamp. */
         DRAINED,
 
-        /** An operator accepted it while the stage wasn't drained. */
+        /**
+         * An operator accepted it while the stage wasn't drained, since
+         * the current release was let in.
+         */
         FORCED;
 
         /**
@@ -289,7 +292,9 @@ public final class DrainGate implements AutoCloseable
         {
             return new Decision(How.DRAINED, List.of());
         }
-        if (releases.accepted(release).isPresent())
+        if (releases.accepted(release)
+                .filter(accepted -> accepted.madeSince(current))
+                .isPresent())
         {
             return new Decision(How.FORCED, blocking);
         }

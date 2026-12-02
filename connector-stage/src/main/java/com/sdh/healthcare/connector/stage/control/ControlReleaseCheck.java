@@ -161,7 +161,7 @@ final class ControlReleaseCheck implements AutoCloseable
         }
         if (accepted != null
                 && accepted.release().digest().equals(mine.digest())
-                && accepted.at().isAfter(current.at()))
+                && accepted.madeSince(current))
         {
             return Verdict.ACCEPTED;
         }

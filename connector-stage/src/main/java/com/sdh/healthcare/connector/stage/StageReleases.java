@@ -117,6 +117,20 @@ public final class StageReleases
     public record Accepted(UUID acceptId, Release release, String operator,
             Instant at)
     {
+
+        /**
+         * Whether it was made after a release was let in, both by the
+         * database's clock: only then does it count, so a release
+         * accepted once isn't let in again on it releases later, as a
+         * rollback no one accepted.
+         *
+         * @param current the stage's current release; null if none
+         * @return true if it counts against it
+         */
+        public boolean madeSince(LetIn current)
+        {
+            return current == null || at.isAfter(current.at());
+        }
     }
 
     /** Connections to the database. */
