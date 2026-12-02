@@ -157,7 +157,8 @@ class ReferenceManifestsTest
      * Each Deployment runs as its stage's service account, with no API
      * token, no service links, no root and no writable root file system;
      * asks for the memory it is limited to; is spread over nodes and zones;
-     * has a disruption budget; and refers only to Secrets {@code
+     * has a disruption budget; a control API has the priority class above
+     * the workers; and refers only to Secrets {@code
      * secrets.sh} makes and ConfigMaps the kustomization makes.
      *
      * @throws IOException if a file can't be read
@@ -182,6 +183,21 @@ class ReferenceManifestsTest
 
             assertThat(accounts).as(name)
                     .contains((String) pod.get("serviceAccountName"));
+            // A control API comes before the workers when the nodes are
+            // full (priority-class.yaml); a worker has the default.
+            if (name.startsWith("sdh-control-"))
+            {
+                assertThat(of(docs, "PriorityClass")).as(name)
+                        .anySatisfy(p -> assertThat(name(p)).isEqualTo(
+                                pod.get("priorityClassName")))
+                        .allSatisfy(p -> assertThat(((Number) p.get(
+                                "value")).intValue()).isPositive());
+            }
+            else
+            {
+                assertThat(pod).as(name)
+                        .doesNotContainKey("priorityClassName");
+            }
             assertThat(pod).as(name)
                     .containsEntry("automountServiceAccountToken", false)
                     .containsEntry("enableServiceLinks", false);

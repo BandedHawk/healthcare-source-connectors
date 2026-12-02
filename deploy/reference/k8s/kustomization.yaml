@@ -14,6 +14,7 @@ resources:
   - convert.yaml
   - transform.yaml
   - control.yaml
+  - priority-class.yaml
   - keda.yaml
   - network-policies.yaml
 configMapGenerator:

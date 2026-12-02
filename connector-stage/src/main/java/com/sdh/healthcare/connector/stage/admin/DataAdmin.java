@@ -12,6 +12,7 @@ import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.RetentionPolicy;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -35,24 +36,44 @@ public interface DataAdmin extends KeyAdmin
 {
 
     /**
-     * A table an erase drops, with its data files.
+     * A table an erase drops, with its data files, and a restore checks.
      *
-     * @param catalog the catalog it is in
-     * @param id      its name
+     * @param catalog         the catalog it is in
+     * @param id              its name
+     * @param catalogSettings the settings the catalog was built with, so a
+     *                        restore can read the table's row and reach its
+     *                        store when the table can't be loaded (its
+     *                        metadata file gone); empty if not known
      */
-    record Erasable(Catalog catalog, TableIdentifier id)
+    record Erasable(Catalog catalog, TableIdentifier id,
+            Map<String, String> catalogSettings)
     {
 
         /**
-         * Checks the parts.
+         * Checks the parts, and copies the settings.
          *
-         * @param catalog the catalog
-         * @param id      the name
+         * @param catalog         the catalog
+         * @param id              the name
+         * @param catalogSettings the catalog's settings
          */
         public Erasable
         {
             Objects.requireNonNull(catalog, "catalog");
             Objects.requireNonNull(id, "id");
+            catalogSettings = catalogSettings == null ? Map.of()
+                    : Map.copyOf(catalogSettings);
+        }
+
+        /**
+         * A table whose catalog's settings aren't known: a restore can't
+         * bring back its metadata file.
+         *
+         * @param catalog the catalog
+         * @param id      the name
+         */
+        public Erasable(Catalog catalog, TableIdentifier id)
+        {
+            this(catalog, id, Map.of());
         }
     }
 

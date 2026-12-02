@@ -1984,3 +1984,48 @@ AWS).
   does not need more now.
 - **The pool's default (STAGES.md §18.8, 3):** with gathering, 2 is enough: O's waits came to 0.04 s an item,
   and O ran 2 points of documents a second behind M, within the runs' spread. Not changed without the user.
+
+## 14. The reference platform at size (AWS, 2026-12-01)
+
+INSTALL-AWS.md §7 steps 6 and 7, on the reference platform as installed (three m7g.xlarge nodes, no node
+autoscaler, KEDA at most 3 split, 3 convert and 4 transform pods of 1.6 CPU; RDS db.t4g.medium Multi-AZ; MSK
+kafka.m7g.large × 3), the hipaa profile on. Inputs: mapping's 33 test documents, 1,000 copies each made unique
+(load-inputs.py), 33,000 files, 3.6 GB, copied in 10 slices of 3,300, one every 10 minutes.
+
+- **Rate: 3.8 documents a second** over 145 minutes (first slice 21:09 UTC, last record stored 23:33), every item
+  once, the failures exactly the inputs'. The stages kept up with the feed (5.5 a second) for 50 minutes, then
+  managed 3.5 to 4 a second on two or three splitters. KEDA asked for its maxima, and pods stayed `Pending` on CPU
+  requests (90–98% allocated) while the nodes used 15–58% CPU: requests, not use, bound it. A node's zone rebalance
+  mid-load (the Auto Scaling group's own) cost a splitter for the rest of the run. CPU waited about 4% of CPU used.
+- **S3 reads:** bronze served 193 GB of GETs (1.2 MB each, 5.8 MB a document) for 0.7 GB written, and silver 57 GB
+  for 3.7 GB current: tables' files read whole for lookups again and again, as on the PoC (§10). The next lever
+  for the rate. Silver also wrote 17.9 GB for 3.6 GB of input, and keeps 441 KB a document of replaced files.
+- **The patient lookup at size,** in a transform pod (2 GiB, no heap option), over the 33,711 records of the day
+  (18,383 FHIR, 15,328 failures stored as plain JSON), one test patient with 1,023 records:
+  | Command | Records | Time | Pod memory, at most |
+  |---|---|---|---|
+  | `patients`, one patient, all time (the index) | 1,023 | 177.5 s | 1,515 MiB |
+  | `patients`, one patient, one day (the index) | 1,023 | 169.2 s | 1,514 MiB |
+  | `patients --from --to`, the day's listing (a scan) | 33,711 | 2,201 s (36.7 min) | 1,713 MiB |
+  | `patients-index`, the day (2026-12-02) | 33,711 | 2,222 s (37 min) | 1,819 MiB |
+  | `patients`, one patient, after the index (the index) | 1,024 | 169.4 s | 1,647 MiB |
+
+  No restart. Through the index each record read costs about 0.15 s (the sandbox's 894 took 17 s, about 0.02 s):
+  it reads each record's file from S3 for it. A real patient has a few records a year, so a lookup is seconds; a
+  test patient's thousand is the worst case. **The scan's 15 records a second makes a year's 15 million records
+  about 11.6 days,** inside the 15-day deadline but not by much: a lookup must not need one (the index).
+  **`patients-index`'s backfill goes at the scan's rate:** a year's records in about 11.4 days, so a year's
+  backfill fits the deadline only just, and more than a year doesn't. Its pod reached 89% of its 2 GiB. The lookup
+  after it was no faster: the time is each record's read (its file from S3), the lever for both.
+- **The restore at size** (INSTALL-AWS.md §7 step 3, two drills, each stage's control API alone on a restored
+  database):
+  | Drill | Database restored | Slowest check | Slowest repair | Split's table |
+  |---|---|---|---|---|
+  | 2026-12-01, T in the load | 8 min 13 s | split, about 10 min | split, 9 min 54 s | 11,723 files |
+  | 2026-12-02, T after the load | about 9 min | transform, 15 min 20 s (about 20,000 files) | split, 36 min 27 s | 68,337 files |
+
+  The check and the repair walk every file a table references, at 30–45 ms a file, so they grow with the
+  tables: with a year's data, plan hours, not minutes, run the stages side by side, and give the control APIs the
+  memory (split's was killed at 768Mi in the second drill, and finished at 2Gi using at most 652 MiB).
+- **The landing node's maintenance at size:** at about 36,000 items a landing pod was killed at its 1Gi in its
+  orphan removal; the other ran it to the end at 828 MiB (2026-12-02, KNOWN-GAPS.md §5).

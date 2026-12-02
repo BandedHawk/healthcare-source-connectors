@@ -111,6 +111,12 @@ class RestoreCommandsTest
     /** The stage's table. */
     TableIdentifier id;
 
+    /** The settings the catalog was built with. */
+    Map<String, String> catalogSettings;
+
+    /** The settings the stage gives with its table: none by default. */
+    Map<String, String> erasableSettings = Map.of();
+
     /** Creates the tests; JUnit runs each test on a new instance. */
     RestoreCommandsTest()
     {
@@ -137,16 +143,16 @@ class RestoreCommandsTest
                 + " owner text NOT NULL, epoch bigint NOT NULL, expires_at"
                 + " timestamptz NOT NULL, acquired_at timestamptz NOT NULL,"
                 + " renewed_at timestamptz NOT NULL)");
+        catalogSettings = Map.of(CatalogProperties.URI,
+                StageTestSupport.POSTGRES.getJdbcUrl("postgres", "postgres"),
+                CatalogProperties.WAREHOUSE_LOCATION,
+                "memory://wh-" + UUID.randomUUID(),
+                CatalogProperties.FILE_IO_IMPL,
+                VersionedFileIO.class.getName(),
+                "jdbc.schema-version", "V1");
         catalog = new JdbcCatalog();
         catalog.initialize("jdbc_" + UUID.randomUUID().toString()
-                .replace("-", ""), Map.of(CatalogProperties.URI,
-                        StageTestSupport.POSTGRES.getJdbcUrl("postgres",
-                                "postgres"),
-                        CatalogProperties.WAREHOUSE_LOCATION,
-                        "memory://wh-" + UUID.randomUUID(),
-                        CatalogProperties.FILE_IO_IMPL,
-                        VersionedFileIO.class.getName(),
-                        "jdbc.schema-version", "V1"));
+                .replace("-", ""), catalogSettings);
         catalog.createNamespace(Namespace.of("ns"));
         id = TableIdentifier.of("ns", "records");
     }
@@ -257,6 +263,74 @@ class RestoreCommandsTest
                 .isTrue();
         assertThat(run(context, "restore-check")).contains(SCOPE
                 + ": checked; whole, may start").contains(id + ": checked");
+    }
+
+    /**
+     * A catalog restored to a point whose metadata file the table has
+     * deleted since, as it deletes older ones at each commit (the AWS
+     * restore drill, 2026-12-01: every table so, minutes after T): with
+     * the catalog's settings, the check finds that file by the catalog's
+     * row and names it missing, changing nothing; the repair brings it
+     * back from the store's versions, loads the table, and walks it.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void bringsBackTheMetadataFileTheCatalogNames() throws Exception
+    {
+        Table table = catalog.createTable(id, SCHEMA,
+                PartitionSpec.unpartitioned());
+        append(table, "a");
+        String point = current(table);
+        append(table, "b");
+        restore(point);
+        table.io().deleteFile(point);
+        erasableSettings = catalogSettings;
+        Context context = new Context(false, keys);
+
+        assertThat(run(context, "restore-check"))
+                .contains(SCOPE + ": checked; NOT whole")
+                .contains(id + ": metadata-missing")
+                .contains("missing: " + point);
+        assertThat(table.io().newInputFile(point).exists()).isFalse();
+
+        assertThat(run(context, "restore-repair", "--ticket", "INC-7"))
+                .contains(SCOPE + ": repaired; whole, may start")
+                .contains("1 brought back, 0 missing");
+        assertThat(table.io().newInputFile(point).exists()).isTrue();
+        // At T's state (one append), kept so until the release (the
+        // keep-orphans property is a commit of its own).
+        assertThat(catalog.loadTable(id).snapshots()).hasSize(1);
+        assertThat(catalog.loadTable(id).properties())
+                .containsKey(TableRestore.KEEP_ORPHANS);
+        assertThat(run(context, "restore-check")).contains(SCOPE
+                + ": checked; whole, may start");
+    }
+
+    /**
+     * Without the catalog's settings, or with the file gone from every
+     * version, the table stays as before: unloadable, or its file missing.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void aMetadataFileWithNoVersionStaysMissing() throws Exception
+    {
+        Table table = catalog.createTable(id, SCHEMA,
+                PartitionSpec.unpartitioned());
+        append(table, "a");
+        String point = current(table);
+        append(table, "b");
+        restore(point);
+        table.io().deleteFile(point);
+        VersionedFileIO.expire(point);
+        erasableSettings = catalogSettings;
+        Context context = new Context(false, keys);
+
+        assertThat(run(context, "restore-repair", "--ticket", "INC-8"))
+                .contains(SCOPE + ": repaired; NOT whole")
+                .contains(id + ": metadata-missing")
+                .contains("missing: " + point);
     }
 
     /**
@@ -639,7 +713,8 @@ class RestoreCommandsTest
         @Override
         public List<DataAdmin.Erasable> erasable()
         {
-            return List.of(new DataAdmin.Erasable(catalog, id));
+            return List.of(new DataAdmin.Erasable(catalog, id,
+                    erasableSettings));
         }
 
         @Override

@@ -96,8 +96,11 @@ public final class RestoreCommands
      * @param table      its name
      * @param state      {@code checked}, {@code forward} (pointed at its
      *                   newest metadata), {@code rivals} (newest metadata
-     *                   to choose between), {@code absent} or
-     *                   {@code unloadable}
+     *                   to choose between), {@code absent},
+     *                   {@code metadata-missing} (its current metadata
+     *                   file gone, named in {@code missing}: a repair
+     *                   brings it back from the store's versions), or
+     *                   {@code unloadable} (it can't be loaded otherwise)
      * @param referenced the files its metadata references
      * @param recovered  those brought back from the store's versions
      * @param missing    the first of those missing, by location
@@ -590,6 +593,7 @@ public final class RestoreCommands
     {
         String name = each.id().toString();
         Table table;
+        int metadataRecovered = 0;
         try
         {
             // Asking whether it exists loads it too, so a table whose
@@ -602,9 +606,32 @@ public final class RestoreCommands
         }
         catch (RuntimeException unloadable)
         {
-            // Its current metadata file is gone: bring that back by its
-            // location from the catalog's row, with the store's tools.
-            return TableState.of(name, "unloadable");
+            // Most often its current metadata file is gone: a table deletes
+            // older ones as it commits, so on a busy pipeline T's are gone
+            // minutes after T. Found by the catalog's row, it is missing as
+            // any other file is; a repair brings it back from the store's
+            // versions, then loads the table.
+            Optional<String> gone = goneMetadata(each);
+            if (gone.isEmpty())
+            {
+                return TableState.of(name, "unloadable");
+            }
+            if (!repair || TableRestore.metadataFile(each.catalogSettings(),
+                    gone.get(), true) != TableRestore.MetadataFile.RECOVERED)
+            {
+                return new TableState(name, "metadata-missing", 0, 0,
+                        List.of(gone.get()), 1, false, 0, 0, true,
+                        Optional.empty(), List.of(), 0);
+            }
+            try
+            {
+                table = each.catalog().loadTable(each.id());
+                metadataRecovered = 1;
+            }
+            catch (RuntimeException still)
+            {
+                return TableState.of(name, "unloadable");
+            }
         }
         Optional<String> forwardTo = Optional.empty();
         List<String> rivals = List.of();
@@ -636,12 +663,41 @@ public final class RestoreCommands
             TableRestore.keepOrphans(table, now);
         }
         return new TableState(name, state, walk.referenced(),
-                walk.recovered().size(),
+                walk.recovered().size() + metadataRecovered,
                 walk.missing().subList(0, Math.min(NAMED,
                         walk.missing().size())),
                 walk.missing().size(), walk.complete(),
                 walk.orphans().count(), walk.orphans().bytes(),
                 walk.orphans().listed(), forwardTo, rivals, epoch);
+    }
+
+    /**
+     * The table's current metadata file, by the catalog's row, if it is
+     * gone from the store: why the table can't be loaded.
+     *
+     * @param each the table
+     * @return the file; empty if the catalog's settings aren't known, its
+     *         row can't be read, or the file is there (so the table fails
+     *         to load for another reason)
+     */
+    static Optional<String> goneMetadata(DataAdmin.Erasable each)
+    {
+        if (each.catalogSettings().isEmpty())
+        {
+            return Optional.empty();
+        }
+        try
+        {
+            return TableRestore.catalogMetadata(each.catalog().name(),
+                    each.catalogSettings(), each.id())
+                    .filter(location -> TableRestore.metadataFile(
+                            each.catalogSettings(), location, false)
+                            == TableRestore.MetadataFile.GONE);
+        }
+        catch (SQLException | RuntimeException unread)
+        {
+            return Optional.empty();
+        }
     }
 
     /**

@@ -9,6 +9,11 @@ package com.sdh.healthcare.connector.core.maintenance;
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,9 +21,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestContent;
@@ -70,6 +78,13 @@ public final class TableRestore
      */
     private static final Pattern METADATA = Pattern.compile(
             "(\\d+)-[0-9a-fA-F-]{36}(?:\\.[a-z0-9]+)?\\.metadata\\.json");
+
+    /** The prefix of a JDBC catalog's connection properties. */
+    private static final String JDBC_PREFIX = "jdbc.";
+
+    /** The store Iceberg resolves by scheme, when none is set. */
+    private static final String RESOLVING_FILE_IO =
+            "org.apache.iceberg.io.ResolvingFileIO";
 
     /** Not created: holds the steps. */
     private TableRestore()
@@ -337,6 +352,126 @@ public final class TableRestore
         TableMetadata tip = TableMetadataParser.read(io, newest.get(0));
         return new Forward(table.name(), from, Optional.of(newest.get(0)),
                 List.of(), FencedCommitter.epochOf(tip.properties()));
+    }
+
+    /**
+     * The metadata file a JDBC catalog's row names for a table, read from
+     * the catalog's database without loading the table: for a table that
+     * can't be loaded because that file is gone. A table keeps only its
+     * last metadata files ({@code write.metadata.previous-versions-max})
+     * and deletes older ones as it commits, so a catalog restored to a
+     * point more than a few commits back names one that is gone (the AWS
+     * restore drill, 2026-12-01).
+     *
+     * @param catalogName the catalog's name
+     * @param settings    the catalog's settings, as it was built with:
+     *                    {@code uri}, and {@code jdbc.}-prefixed connection
+     *                    properties
+     * @param id          the table
+     * @return the file; empty if the catalog isn't JDBC or has no row for
+     *         the table
+     * @throws SQLException if the catalog's database can't be read
+     */
+    public static Optional<String> catalogMetadata(String catalogName,
+            Map<String, String> settings, TableIdentifier id)
+            throws SQLException
+    {
+        String uri = settings.get(CatalogProperties.URI);
+        if (uri == null || !uri.startsWith("jdbc:"))
+        {
+            return Optional.empty();
+        }
+        Properties connection = new Properties();
+        settings.forEach((key, value) ->
+        {
+            if (key.startsWith(JDBC_PREFIX))
+            {
+                connection.put(key.substring(JDBC_PREFIX.length()), value);
+            }
+        });
+        // The catalog's own row (Iceberg's JdbcUtil): its namespace's levels
+        // joined by dots. Only read.
+        String select = "SELECT metadata_location FROM iceberg_tables"
+                + " WHERE catalog_name = ? AND table_namespace = ?"
+                + " AND table_name = ?";
+        try (Connection database = DriverManager.getConnection(uri,
+                connection);
+                PreparedStatement statement = database.prepareStatement(
+                        select))
+        {
+            statement.setString(1, catalogName);
+            statement.setString(2, String.join(".",
+                    id.namespace().levels()));
+            statement.setString(3, id.name());
+            try (ResultSet row = statement.executeQuery())
+            {
+                return row.next() ? Optional.ofNullable(row.getString(1))
+                        : Optional.empty();
+            }
+        }
+    }
+
+    /**
+     * Whether a metadata file is gone from the store, and, if asked, brings
+     * it back from the store's versions ({@link SupportsRecoveryOperations}:
+     * S3 with versioning), as {@link #walk} does the files it references.
+     *
+     * @param settings the catalog's settings, for its store
+     *                 ({@code io-impl})
+     * @param location the file
+     * @param recover  whether to bring it back
+     * @return {@code PRESENT}, {@code RECOVERED}, or {@code GONE} (not
+     *         there, and not brought back)
+     */
+    public static MetadataFile metadataFile(Map<String, String> settings,
+            String location, boolean recover)
+    {
+        try (FileIO io = CatalogUtil.loadFileIO(settings.getOrDefault(
+                CatalogProperties.FILE_IO_IMPL, RESOLVING_FILE_IO), settings,
+                null))
+        {
+            if (exists(io, location))
+            {
+                return MetadataFile.PRESENT;
+            }
+            if (recover && io instanceof SupportsRecoveryOperations recovery
+                    && recovery.recoverFile(location) && exists(io, location))
+            {
+                return MetadataFile.RECOVERED;
+            }
+            return MetadataFile.GONE;
+        }
+    }
+
+    /** What {@link #metadataFile} found. */
+    public enum MetadataFile
+    {
+        /** It is there: the table fails to load for another reason. */
+        PRESENT,
+        /** It was gone, and is back. */
+        RECOVERED,
+        /** It is gone. */
+        GONE
+    }
+
+    /**
+     * Whether a store has a file. Some stores answer a missing one by
+     * failing to open it rather than saying it isn't there.
+     *
+     * @param io       the store
+     * @param location the file
+     * @return true if it has
+     */
+    private static boolean exists(FileIO io, String location)
+    {
+        try
+        {
+            return io.newInputFile(location).exists();
+        }
+        catch (NotFoundException missing)
+        {
+            return false;
+        }
     }
 
     /**

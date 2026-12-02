@@ -26,7 +26,7 @@ as a small Deployment beside the stage's workers, named `sdh-control-<stage>`.
 | Input routes, duties lease, claims | yes | none |
 | Inbound port | none (the landing node's push only) | 8443, TLS |
 | Replicas | as tuned | 2, for availability; it keeps no state of its own (§8) |
-| Memory | as tuned | 768 MiB, half of it heap (the image's setting); 250–340 MiB used in the sandbox (§15.11) |
+| Memory | as tuned | 1.5 GiB, half of it heap (the image's setting); 250–340 MiB used in the sandbox (§15.11); 768 MiB until 2026-12-02, when a restore repair at size needed more (CONTROL-API-DEPLOYMENT.md) |
 
 Why a Deployment of its own:
 - **It stays up when the workers don't.** Recovery is needed most when workers crash-loop, are paused or are
@@ -1028,7 +1028,7 @@ depends on neither of the others.
 - **The customer's control Deployment** is in each stage README ("Control API", landing node, split and convert
   stages): the stage's image with `control` as its argument, the workers' Secret, keys and ConfigMap, a ConfigMap
   of control settings mounted at `/control` and read after the workers' (`SPRING_CONFIG_ADDITIONAL_LOCATION`), a
-  TLS Secret, probes on 8081 (`/livez`, `/readyz`), two replicas of 768 MiB; a Service on 8443; a network policy
+  TLS Secret, probes on 8081 (`/livez`, `/readyz`), two replicas of 1.5 GiB; a Service on 8443; a network policy
   letting in only the ingress controller's namespace. The settings block names the permissions in brackets
   (`"[pipeline.view]"`), which keeps each name whole when Spring binds the map. The fence is ```` ```yaml control
   ````, which the sandbox picks up, apart from the workers' ```` ```yaml ````.

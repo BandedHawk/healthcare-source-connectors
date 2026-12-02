@@ -1179,6 +1179,14 @@ pipeline's staff can't change, `prometheus-rules.yaml`'s alerts (or their equiva
 CloudWatch (§1.5); the SIEM takes those too. An export to a collector over `https://` with a private CA is untried
 (KNOWN-GAPS.md §6).
 
+**Run 2026-12-01: `audit-verify` passed** on every stage, through the control API (`GET /api/v1/audit/verify`) by
+the operator signed in with `sdh-auditors` (`audit.read`), during §7 step 6's load: `changed: 0` and seals
+checked on all four, over 31,864 entries (landing, 12 chains), 74,330 (split, 25), 10,748 (convert, 32) and 22,905
+(transform, 22). The warnings were the expected ones (HIPAA-OPERATIONS.md §2.7): `UNSEALED_TAIL` on each running
+pod's chain (entries since its last seal) and on each CLI run's chain, which is unsealed by design (40 of them,
+the load's sampler running `status`), and `UNCLOSED` on the quiet control pods' chains and on the two landing
+pods lost with §7 step 2's terminated node. No tampering kind on any chain.
+
 ## 7. Acceptance, with synthetic data
 
 D17 §7's steps, on AWS:
@@ -1209,6 +1217,67 @@ D17 §7's steps, on AWS:
    --target-db-instance-identifier sdh-claims-restore --use-latest-restorable-time`, into the same subnet group and
    security group), point a scratch copy of the stages at it, run the restore check and repair, and time it
    against the RTO.
+
+   **Run 2026-12-01: passed,** with T 21:25 UTC, in the middle of step 6's load (its slice 01 being worked), on a
+   scratch copy: each stage's control API alone (`sdh-control-<stage>-restore`, one replica, the stage's own service
+   account, Secret and settings with the database host replaced; its own label, Service and a policy to the token
+   issuer, so nothing live selects it; no workers, whose work would land in the live buckets), on the restored
+   instance (single-AZ, deletion protection off). The two data admins were the operator and a second test user.
+   - RDS restored in 8 min 13 s; the scratch control APIs were up 30 s after they were applied.
+   - The first `GET /restore/check` was `whole: false` on every stage: every stage's main table `unloadable` (and
+     its own KEK "not found", read from the table's metadata). The tables keep 100 metadata files and delete the
+     older at each commit (`IngestTables`), so on a pipeline committing every few seconds T's were deleted minutes
+     after T: **on a busy pipeline every table is unloadable for any T more than minutes back.** HIPAA-OPERATIONS.md
+     §7 step 4 treats that as the rare case (an erasure since T), with a step by hand per table: the catalog's
+     `metadata_location` (one `iceberg_tables` in `public`, gold under its own catalog name) read with a stage's
+     login, read-only, from a short-lived psql pod (the mirrored postgres image, the password from the stage's
+     Secret); each object's delete marker removed (`aws s3api delete-object --version-id <marker>`), which brings
+     back the version as it was. Five of six were gone. About 10 minutes by hand. Fixed since (DESIGN.md (hh)): the
+     check reports such a table `metadata-missing` and the repair brings its file back itself: tried in the second
+     drill, below.
+   - The check again: `whole: true` everywhere, nothing missing, every KEK usable, no control changes since T;
+     landing in seconds, transform 47 s, convert 70 s, split about 10 minutes (11,723 files referenced, 59,958
+     orphans: the work since T).
+   - `POST /restore/repair` (ticket `DRILL-20261201`) answered `202` and waited (`awaiting-approval`); the other data
+     admin approved it; the runners ran it 41 s to 9 min 54 s later (split the longest); each report `whole: true`,
+     `repaired: true`, nothing to redo. No `restore-release`: a scratch copy must never release (its catalog doesn't
+     name the live work since T). Step 8 of the procedure, the stages catching up, wasn't run, for the same reason.
+   - So the RTO's parts on this platform at about 34,000 items: the database 8 minutes; the metadata by hand 10; the
+     check and the repair about 10 each (split's), run stage by stage; then the catching up, untimed. Remove the
+     scratch copy and the restored instance after.
+
+   **Run 2026-12-02 again: passed,** to try DESIGN.md (hh) and the control APIs' priority class, both built after
+   the first drill (images rebuilt and signed, rendered again; the render's only change the images and
+   `priority-class.yaml`; the control pods at priority 1000, the workers at 0). The same scratch copy and two data
+   admins.
+   - **A T before the last upgrade can't be checked.** Restored first to 2026-12-01 22:30 UTC, before the new
+     release was let in (03:52): the scratch control APIs, of the new release, were held (`control.version_held`,
+     `/readyz` `503`) and took no calls. A control pod serves only a release its workers have let in, and the
+     procedure stops the workers first; `version --accept` lets in a worker, not a control pod. HIPAA-OPERATIONS.md
+     §7 step 4 now says to run the control APIs of the release that ran at T (`version`, in a control pod, lists
+     them; under hipaa with `--break-glass`, since a held pod's API can't be reached), and to upgrade again after.
+   - So restored again, to T 04:07:01 UTC, after the release was let in, with 1,980 test documents fed after T so
+     that T's metadata files were deleted: split's and convert's were (landing's and gold's weren't). RDS 9 min.
+   - `GET /restore/check`: split's and convert's tables `metadata-missing`, the one file `missing` each, in 3 s;
+     landing `whole: true`, forward; transform `whole: true` in 15 min 20 s (about 20,000 files referenced, 45 ms a
+     file).
+   - `POST /restore/repair` (ticket `DRILL-20261202`), approved by the other data admin. Within 2 minutes both
+     metadata files were back in S3; landing done in 50 s, convert in 7 min (`recovered: 1`, 12,771 files),
+     transform in 10 min 34 s. **Split's control API was killed for memory** (OOMKilled at the reference's 768Mi;
+     the heap there is 384 MiB, half of it) 32 minutes into the repair of its table, now 68,337 files
+     (six times the first drill's). The runner takes the operation up again when its lease runs out, so at that
+     size it would be killed again each time; with the scratch copy given 2Gi, split's repair ran again and was done
+     in 36 min 27 s (at most 652 MiB). Every report `whole: true`, `repaired: true`, nothing to redo. The reference's
+     control pods now have 1.5 GiB (below); check their memory in your own drill (KNOWN-GAPS.md).
+   - The RTO's parts at about 36,000 items: the database 9 minutes; no metadata by hand; split's repair about 36
+     minutes, once it had the memory (its check, with the metadata gone, is seconds, but a check after a repair
+     walks as long).
+   - Not the drill: during it a live landing pod was killed at its 1Gi in its table maintenance's orphan removal
+     (04:52 UTC), the other pod active; nothing was lost, and the drill's 1,980 documents reached every stage.
+     The other pod ran the next maintenance to the end at 828 MiB (KNOWN-GAPS.md §5).
+   - After the drill (06:40 UTC) the reference's memory was raised and applied here: each control API pod 1.5 GiB
+     (from 768 MiB, transform's from 1 GiB), the landing node 2 GiB (from 1 GiB); every pod ready, none held; the
+     control pods' heap 768 MiB. Not yet tried in a restore at that size.
 4. **An identity's reach:** from a debug pod as the convert stage's service account, its role can't read bronze,
    can't use the landed-items or FHIR KEK, and can't sign with another stage's key (D17 gate 4).
 
@@ -1245,13 +1314,38 @@ D17 §7's steps, on AWS:
    - Record in PERFORMANCE.md (a new section: the conditions, the counts and times, extrapolated to 15M records a
      year) and the KNOWN-GAPS.md §5 lookup row; if the lookup or the backfill won't meet the 15-day deadline at a
      year's records, say what would.
+
+   **Run 2026-12-01** (`out/run/load/feed.sh`: 10 slices of 3,300, one every 10 minutes, each counted after; 33,000
+   files, 3.6 GB). Every slice copied, 0 errors. Every item ended at every stage, 33,708 with steps 1 and 2's: the
+   documents landed once; open at the end exactly the failures the inputs make (15,328 at transform: 15 of the 33
+   test documents fail mapping's baseline, times 1,000, and step 2's; 9 at convert). First slice 21:09 UTC, last
+   record stored 23:33: **3.8 documents a second** over 145 minutes. The stages kept up with the feed (5.5 a second)
+   for the first 50 minutes, then didn't: 3.5 to 4 a second on two or three splitters. At 22:18 the node group's Auto
+   Scaling group **rebalanced zones on its own** (step 2's lost 2c node had been replaced in 2a): it launched a node
+   in 2b and terminated one in 2a mid-load. The pods came back, but the nodes' CPU requests were then 90–98%
+   allocated: a splitter, a transform pod and the second replica of three control APIs stayed `Pending` until the
+   load ended. Expect a zone rebalance after a node is lost: the node group's Auto Scaling group is EKS's, which
+   suspends `AZRebalance` itself only during a zonal shift, and a rebalance drains the node first. Since then the
+   reference control APIs run at a priority class above the workers (`priority-class.yaml`, DESIGN.md (hh)), so a
+   full node can't keep them out; not yet tried here.
+   - **The lookup,** with the transform stage's pod and `--break-glass` (under the hipaa profile the CLI can't
+     check `phi.export`; the control API's sealed route needs a sealing key registered by someone else), the key on
+     standard input a throwaway one whose private half was never kept: one test patient through the patient index
+     (it holds every record from the stage's start), all time **1,023 records in 177.5 s**, one day the same in
+     169.2 s (about 0.15 s each record read; the sandbox's 894 took 17 s); the day's listing (a scan) **33,711
+     records** (18,383 FHIR, 15,328 failures stored as plain JSON) **in 36.7 minutes**, about 15 a second. Pod
+     memory at most 1,515, 1,514 and 1,713 MiB of its 2 GiB, no restart. **`patients-index` over the day
+     (2026-12-02): the same 33,711 records in 2,222 s (37 minutes, 15 a second, so a year's 15 million in about 11.4
+     days), the pod at most 1,819 MiB (89% of its limit)**, and the index then holds every record from the day's
+     start. The lookup after it: 1,024 records in 169.4 s, no faster (the stage's log says nothing of the index's
+     compaction, so whether it had run isn't known): the time is in reading each record, not finding it.
 7. **What a document costs** ([COST-OF-OWNERSHIP.md](../COST-OF-OWNERSHIP.md) §8, "Still to measure"), measured
    on step 6's load, so it adds no load of its own. It needs one setting made **before step 6's first slice**:
    - Turn on S3's request metrics for the intake, bronze, silver and gold buckets (CloudWatch metrics, about $20
      a month while kept, prorated: under a dollar a day; removed at the end of the session):
 
      ```bash
-     # not yet run
+     # run 2026-12-01, before step 6's first slice (removed at the end of the session)
      for b in intake bronze silver gold; do
        aws s3api put-bucket-metrics-configuration --bucket <org>-sdh-claims-$b --id EntireBucket \
          --metrics-configuration Id=EntireBucket
@@ -1281,6 +1375,25 @@ D17 §7's steps, on AWS:
      and §6.1 with them, saying they were measured on 30,000 C-CDA documents on the reference platform, and remove
      them from its §8 list. Remove the request metrics before the account is torn down:
      `aws s3api delete-bucket-metrics-configuration --bucket <bucket> --id EntireBucket`.
+
+   **Run 2026-12-01** over 21:09 to 23:34 UTC, divided by 33,000 documents (figures in `out/run/load/big-run/`,
+   ignored; the request metrics were removed at 00:47):
+   - **S3 requests a document:** intake 1.00 PUT, 1.01 GET, 2.00 HEAD, 1.00 DELETE; bronze 0.04 PUT, 4.80 GET;
+     silver 3.27 PUT, 12.61 GET, 1.14 HEAD, 0.63 DELETE; gold 0.82 PUT, 1.26 GET, 0.52 HEAD, 0.21 DELETE. In all 5.2
+     of the PUT/LIST kind and 23.4 of the GET/HEAD kind: about **$35 a million documents** at us-east-2's prices.
+     Bronze served 193 GB of GETs (5.8 MB a document, 1.2 MB a GET) for the 0.7 GB it was given, and silver took
+     17.9 GB of PUTs for 3.6 GB of input: whole files read again for lookups, and files rewritten by compaction.
+     Free within the region (the gateway endpoint), but time and CPU; to look into (PERFORMANCE.md).
+   - **KMS requests a document** (CloudTrail's event history, 10-minute chunks, adaptive retry: it throttles at its
+     limit): 1.75 Decrypt, 1.25 Encrypt, 0.21 GenerateDataKey, 0.003 Sign; 3.2 in all (85% by the pods, the rest by
+     AWS services for them), about **$9.60 a million documents**.
+   - **Storage a document,** current: bronze 22 KB, silver 113 KB, gold 87 KB; noncurrent versions kept besides:
+     silver **441 KB** (14.6 GB, the files compaction replaced), gold 31 KB; the topics about 20 KB a copy, three
+     copies, for their retention (each broker's `KafkaDataLogsDiskUsed` from 0.02% to 0.66% of 100 GB:
+     `kafka-log-dirs.sh` needs the admin's login, CloudWatch doesn't); the database about 15 KB (its free space
+     down 509 MB). Silver's noncurrent versions are the largest part: their expiry is the lifecycle rule's.
+   - **Rate:** above (step 6). CPU waited about 4% of the CPU used (`sdh_process_cpu_wait_seconds_total`).
+   - **Cross-check:** a day after, still to do.
 8. **The alerts on AWS** (DESIGN.md (hg); SANDBOX.md, "Checked"), with §3.4's test Prometheus, on step 6's load.
    The sandbox couldn't show three things: a listed intake's gauges (its intake is HTTP push; this one lists S3),
    `sdh.process.cpu_wait` (it needs the kernel's PSI, which minikube lacks), and an alert firing on a real outage.
@@ -1308,6 +1421,23 @@ D17 §7's steps, on AWS:
      (it is for a stage that runs and stores nothing). Then remove the annotation
      (`kubectl -n sdh-claims annotate scaledobject convert autoscaling.keda.sh/paused-replicas-`), and check that
      the slice's items reach gold, none lost or twice, and the alert clears within 10 minutes. Journal the times.
+
+   **Run 2026-12-01:** `promtool test rules` printed `SUCCESS`. `alert-rules-check.py`, nine times during
+   the load: every metric present, the S3 intake's gauges (`sdh_intake_up_ratio`, `…_last_poll_age_seconds`,
+   `…_outage_seconds`, `sdh_landing_oldest_waiting_age_seconds`) and `sdh_process_cpu_wait_seconds_total` among them
+   (the nodes' kernel has PSI), `sdh_records_stored_total` from split, convert and transform; only `target_info`
+   missing. Every rule `ok`; `SdhFailuresOpen` and `SdhFailuresRising` firing for the failures the inputs make;
+   `SdhSourceUnreachable`, `SdhLandingStalled`, `SdhBacklogGrowing`, `SdhNoProgress`, `SdhTelemetryMissing`,
+   `SdhCpuThrottled` and `SdhHeapNearFull` inactive throughout.
+
+   **The real outage, run 2026-12-02: passed.** Convert held at no pods at 01:02:45 UTC, then 33 new files (the
+   test documents once, `load-inputs.py … outage1 1 0 …`) copied in. `SdhTelemetryMissing` fired for convert between
+   01:12:41 and 01:13:12, about 10.5 minutes after. `SdhNoProgress` was pending for convert (until 01:18, its
+   series gone stale) and for transform (until 01:20) and never fired, transform's by about a minute: it ends once
+   split has stored nothing for 15 minutes. **With documents still arriving, a stage behind the stopped one would page
+   `SdhNoProgress` 15 minutes after the stop:** expect two pages for one outage. Resumed at 01:23:51, convert's pod
+   was ready 13 seconds later; the 33 reached every stage once (33,741 at each, the 15 more open at transform those
+   that fail mapping's baseline), and the alert cleared within about 2 minutes.
 
 **At the end of the test account's session** (part 2): `terraform destroy` is refused by `prevent_destroy` and the
 deletion protections, as meant. Tearing it down is: the deletion protections off (RDS, EKS, the firewall, Cognito),

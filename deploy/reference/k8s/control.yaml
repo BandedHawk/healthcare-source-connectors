@@ -15,6 +15,7 @@ spec:
     metadata: { labels: { app: sdh-control-landing, sdh.smiledigitalhealth.com/stage: landing } }
     spec:
       serviceAccountName: landing
+      priorityClassName: sdh-control-api   # priority-class.yaml: before the workers
       # No SDH_CONTROL_* variables from the sdh-control-* Services, which Spring would read as settings.
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -50,9 +51,9 @@ spec:
             - { name: probes, containerPort: 8081 }   # /livez and /readyz only, no data
           readinessProbe: { httpGet: { path: /readyz, port: probes }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /livez, port: probes }, initialDelaySeconds: 120, periodSeconds: 20 }
-          resources:                   # half of it heap
-            requests: { cpu: 100m, memory: 768Mi }
-            limits: { memory: 768Mi }
+          resources:                   # half of it heap; room for a restore repair (CONTROL-API-DEPLOYMENT.md)
+            requests: { cpu: 100m, memory: 1536Mi }
+            limits: { memory: 1536Mi }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: keys, mountPath: /run/secrets, readOnly: true }
@@ -90,6 +91,7 @@ spec:
     metadata: { labels: { app: sdh-control-split, sdh.smiledigitalhealth.com/stage: splitter } }
     spec:
       serviceAccountName: splitter
+      priorityClassName: sdh-control-api   # priority-class.yaml: before the workers
       # No SDH_CONTROL_* variables from the sdh-control-* Services, which Spring would read as settings.
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -125,9 +127,9 @@ spec:
             - { name: probes, containerPort: 8081 }   # /livez and /readyz only, no data
           readinessProbe: { httpGet: { path: /readyz, port: probes }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /livez, port: probes }, initialDelaySeconds: 120, periodSeconds: 20 }
-          resources:                   # half of it heap
-            requests: { cpu: 100m, memory: 768Mi }
-            limits: { memory: 768Mi }
+          resources:                   # half of it heap; room for a restore repair (CONTROL-API-DEPLOYMENT.md)
+            requests: { cpu: 100m, memory: 1536Mi }
+            limits: { memory: 1536Mi }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: keys, mountPath: /run/secrets, readOnly: true }
@@ -165,6 +167,7 @@ spec:
     metadata: { labels: { app: sdh-control-convert, sdh.smiledigitalhealth.com/stage: convert } }
     spec:
       serviceAccountName: convert
+      priorityClassName: sdh-control-api   # priority-class.yaml: before the workers
       # No SDH_CONTROL_* variables from the sdh-control-* Services, which Spring would read as settings.
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -200,9 +203,9 @@ spec:
             - { name: probes, containerPort: 8081 }   # /livez and /readyz only, no data
           readinessProbe: { httpGet: { path: /readyz, port: probes }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /livez, port: probes }, initialDelaySeconds: 120, periodSeconds: 20 }
-          resources:                   # half of it heap
-            requests: { cpu: 100m, memory: 768Mi }
-            limits: { memory: 768Mi }
+          resources:                   # half of it heap; room for a restore repair (CONTROL-API-DEPLOYMENT.md)
+            requests: { cpu: 100m, memory: 1536Mi }
+            limits: { memory: 1536Mi }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: keys, mountPath: /run/secrets, readOnly: true }
@@ -240,6 +243,7 @@ spec:
     metadata: { labels: { app: sdh-control-transform, sdh.smiledigitalhealth.com/stage: transform } }
     spec:
       serviceAccountName: transform
+      priorityClassName: sdh-control-api   # priority-class.yaml: before the workers
       # No SDH_CONTROL_* variables from the sdh-control-* Services, which Spring would read as settings.
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -278,9 +282,9 @@ spec:
             - { name: probes, containerPort: 8081 }   # /livez and /readyz only, no data
           readinessProbe: { httpGet: { path: /readyz, port: probes }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /livez, port: probes }, initialDelaySeconds: 120, periodSeconds: 20 }
-          resources:                   # half of it heap
-            requests: { cpu: 100m, memory: 1Gi }
-            limits: { memory: 1Gi }
+          resources:                   # half of it heap; room for a restore repair (CONTROL-API-DEPLOYMENT.md)
+            requests: { cpu: 100m, memory: 1536Mi }
+            limits: { memory: 1536Mi }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: keys, mountPath: /run/secrets, readOnly: true }

@@ -25,7 +25,7 @@ A pipeline costs money in three layers:
 |---|---|---|---|
 | **Standing infrastructure** (§3) | The cluster, its nodes, the database and broker instances, the network controls, the keys | **Yes**, by the hour, whether or not documents arrive | **About $1,300 a month** for the reference platform |
 | **Storage kept** (§4, §5) | The documents and records in S3, the registries in Postgres, the broker's 30 days, the audit log | **Yes**, by the GB-month, and it grows with every document kept | Tens of dollars a month in year 1 for a small population; **thousands a month** after 5 to 10 years for a large one, unless managed |
-| **Processing** (§6) | Compute beyond the standing nodes, KMS and S3 requests, audit log intake | No: per document | **About $10 to $30 a million documents** |
+| **Processing** (§6) | Compute beyond the standing nodes, KMS and S3 requests, audit log intake | No: per document | **About $45 to $60 a million documents** (S3 and KMS measured 2026-12-01) |
 
 For a population's daily flow, the standing nodes do the processing, so the first two layers are nearly all of the
 bill. **Postgres, not S3, becomes the largest storage cost over the years** (§5): the stages' registries keep a
@@ -36,12 +36,12 @@ Monthly totals for a population's daily flow, at 4 documents a person a year (§
 
 | Population | Year 1 | Year 5, everything kept as is | Year 5, managed (§5.2) | Year 10, kept as is | Year 10, managed |
 |---|---|---|---|---|---|
-| 5 million | about $1,400 | about $1,850 | about $1,500 | about $2,300 | about $1,650 |
-| 30 million | about $2,200 | about $4,500 | about $2,650 | about $7,350 | about $3,400 |
-| 40 million | about $2,500 | about $5,600 | about $3,100 | about $9,350 | about $4,100 |
+| 5 million | about $1,450 | about $1,900 | about $1,550 | about $2,350 | about $1,700 |
+| 30 million | about $2,450 | about $4,750 | about $2,900 | about $7,600 | about $3,650 |
+| 40 million | about $2,850 | about $5,950 | about $3,450 | about $9,700 | about $4,450 |
 
 Each total is the standing infrastructure (§3, $1,300), the storage at that year (§5; year 1 as kept as is) and
-the year's processing (§6, at $20 a million). It doesn't include a larger database instance, which the "kept as
+the year's processing (§6, at $47 a million, measured; until 2026-12-01 these used an estimate of $20). It doesn't include a larger database instance, which the "kept as
 is" columns would need long before year 5 (§5.3).
 
 ## 2. Prices used
@@ -257,12 +257,12 @@ document adds:
 
 | Item | Per million documents | How it was reached |
 |---|---|---|
-| S3 requests | up to about $15 | Estimated: one PUT a document by the producer into `intake`; the stages write and read their tables in batches of tens of records, assumed at most one PUT and ten GETs a document across all stages. Not measured. |
-| KMS requests | under $3 | Estimated: a data key is wrapped once for each batch a stage commits, and unwrapped once a batch a reading pod (it is cached by batch). Well under one request a document. Signing is once a pod every 30 minutes, whatever the load. Not measured. |
+| S3 requests | about $35 | **Measured** (INSTALL-AWS.md §7 step 7, 2026-12-01: 33,000 C-CDA documents on the reference platform): 5.2 PUT or LIST requests a document ($0.005 a thousand) and 23.4 GET or HEAD ($0.0004 a thousand), across intake, bronze, silver and gold. Silver's are most of them (3.3 PUTs, 12.6 GETs): its files are written in small batches and rewritten by compaction. The estimate before was up to $15. |
+| KMS requests | about $10 | **Measured** the same way: 3.2 requests a document (1.75 `Decrypt`, 1.25 `Encrypt`, 0.21 `GenerateDataKey`; `Sign` 0.003), 85% by the stages' pods, the rest by AWS services on their behalf. The estimate before was under one a document. |
 | Audit events into CloudWatch | about $2 | 13 events a document, about 4.5 KB, at $0.50 a GB. |
-| **Total** | **up to about $20** | |
+| **Total** | **about $47** | |
 
-For a 40-million population (about 13 million documents a month), that is up to about $270 a month.
+For a 40-million population (about 13 million documents a month), that is about $630 a month.
 
 Data leaving AWS costs extra, if gold's readers or the producers are outside it (about $0.09 a GB to the internet).
 In the same region, S3 through the gateway endpoint costs nothing to move.
@@ -282,7 +282,7 @@ So, for **15 million documents** (about 3 days at 60 a second):
 | Item | One-off | Then a month, while kept |
 |---|---|---|
 | Compute | $150 to $200 | |
-| S3 requests, KMS, audit intake (§6.1) | up to $300 | |
+| S3 requests, KMS, audit intake (§6.1) | about $700 | |
 | Storage added: bronze and gold 345 GB, silver 540 GB | | $20 |
 | Postgres added: 220 GB | | $51 (until a registry retention prunes it) |
 | Kafka: 329 GB a broker held 30 days | | $99, for the month after |
@@ -318,10 +318,14 @@ product's HIPAA capabilities rest on ([HIPAA.md](HIPAA.md)).
   organization.
 - Other clouds: the pipeline runs elsewhere ([DEPLOYMENT.md](DEPLOYMENT.md)), but only AWS is priced here.
 
-**Still to measure** (the first two planned for the AWS installation's test, INSTALL-AWS.md §7 step 7):
-- S3 and KMS requests a document (§6.1). Both are estimates here.
-- The reference platform's own rate on its three nodes (§3).
+**Measured 2026-12-01** (INSTALL-AWS.md §7 steps 6 and 7, 33,000 C-CDA documents on the reference platform):
+S3 and KMS requests a document (§6.1, above); the reference platform's own rate, 3.8 documents a second on its
+three nodes, with transform and split pods left `Pending` for want of CPU requests (§3); and the versioned
+buckets' replaced files: silver kept 441 KB a document of noncurrent versions beside its 113 KB current, gold 31 KB
+beside 87 KB (§4.3; their expiry is the lifecycle rule's). A Cost Explorer cross-check of the day is still to do.
+
+**Still to measure:**
 - Postgres and S3 per record for formats other than C-CDA ([DEPLOYMENT.md](DEPLOYMENT.md), "Formats: what has
   been tested").
-- How much the versioned buckets hold in replaced files (§4.3), and RDS backup storage beyond the free allowance.
+- RDS backup storage beyond the free allowance.
 - Real documents' compression, against the sample documents measured.

@@ -1,0 +1,13 @@
+# The control APIs' priority (CONTROL-API-DEPLOYMENT.md §1): above the stages' workers, which have the default (0),
+# so a control API pod that finds no room preempts a worker rather than waiting. The control API is needed most when
+# the workers are in trouble, and KEDA's workers can fill the nodes' CPU requests: on the AWS test (INSTALL-AWS.md
+# §7 step 6, 2026-12-01), after a node was replaced mid-load, three control APIs' second replicas stayed Pending
+# until the load ended. A preempted worker is started again by its Deployment, and its item resumed from its
+# checkpoint. Cluster-wide; every pipeline's kustomization applies the same one.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: { name: sdh-control-api }
+value: 1000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "SDH pipelines' control APIs: above the stages' workers"

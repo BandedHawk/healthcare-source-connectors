@@ -22,7 +22,7 @@ stage's own image, in control mode (`args: [control]`), beside the stage's worke
 | Settings | the workers' settings, then a ConfigMap of its own, `sdh-control-<stage>`, mounted at `/control` and read after them |
 | Ports | 8443, TLS, for the API; 8081, plain, serving only `/livez` and `/readyz` for Kubernetes' probes |
 | Replicas | 2, for availability. It keeps no state of its own: any replica answers any call, and a long operation is run by whichever holds its lease |
-| Memory | 768 MiB a pod, half of it heap; 1 GiB for the transform stage, which loads its WSTL set |
+| Memory | 1.5 GiB a pod, half of it heap, for a restore repair at size (below); 768 MiB, and 1 GiB for the transform stage, until 2026-12-02 |
 | Manifests | the Deployment, Service and NetworkPolicy in each kit's README, "Control API"; the transform stage's also mounts the workers' WSTL set. All four, with their PodDisruptionBudgets and spread, are in `deploy/reference/k8s/control.yaml` |
 
 **Deploy all four, the transform stage's included.** Each stage answers only for its own data:
@@ -39,6 +39,14 @@ least tried of the four (§9).
 **Spread the replicas.** Put the two pods on different nodes and zones (`topologySpreadConstraints`), and give
 each Deployment a PodDisruptionBudget of `minAvailable: 1`. The control API is needed most when the workers are in
 trouble, and that is often when nodes are being replaced.
+
+**Put them before the workers.** Give the control Deployments a priority class above the workers'
+(`deploy/reference/k8s/priority-class.yaml`, `sdh-control-api`), so a control API pod that finds no room preempts
+a worker rather than waiting. KEDA's workers can fill the nodes' CPU requests: on the AWS test, after a node was
+replaced mid-load, three control APIs' second replicas stayed `Pending` until the load ended (INSTALL-AWS.md §7 step
+6). A preempted worker is started again, and its item resumes from its checkpoint.
+
+**Give them room for a restore.** A restore repair walks every file of a table, and its memory grows with the table: on the AWS test, split's control API was killed at the reference's 768Mi repairing a table of 68,337 files, and finished at 2Gi (at most 652 MiB; INSTALL-AWS.md §7 step 3). The runner takes a killed operation up again when its lease runs out, so a pod too small is killed again each time. The reference now gives each control pod 1.5 GiB (`deploy/reference/k8s/control.yaml`); the repair's memory still grows with the table, so check the control pods' memory in each restore drill, and raise it before a restore larger than your last drill's.
 
 **People and automation use separate control Deployments.** A Deployment takes either tokens or client
 certificates (`sdh.control.auth.mode`), not both. To serve both, add a second control Deployment per stage, for

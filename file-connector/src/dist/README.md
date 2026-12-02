@@ -356,7 +356,7 @@ spec:
             - { name: probes, containerPort: 8081 }
           readinessProbe: { httpGet: { path: /readyz, port: probes }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /livez, port: probes }, initialDelaySeconds: 120, periodSeconds: 20 }
-          resources: { limits: { memory: 768Mi } }
+          resources: { limits: { memory: 1536Mi } }   # room for a restore repair
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: keys, mountPath: /run/secrets, readOnly: true }

@@ -49,9 +49,9 @@ spec:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
-          resources:                   # the heap is half the limit
-            requests: { cpu: 500m, memory: 1Gi }
-            limits: { memory: 1Gi }
+          resources:                   # the heap is half the limit; room for table maintenance (KNOWN-GAPS.md §5)
+            requests: { cpu: 500m, memory: 2Gi }
+            limits: { memory: 2Gi }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: keys, mountPath: /run/secrets, readOnly: true }

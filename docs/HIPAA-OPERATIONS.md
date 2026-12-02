@@ -648,7 +648,15 @@ the time T restored to; every step below is audited under it.
 3. **Check that versioning is still on** for every bucket of the pipeline, and its noncurrent versions kept, and
    leave the store as it is. Under the hipaa profile a stage won't start on a bucket without versioning
    (`store-versioning`); the lifecycle rule is yours to check.
-4. **Restart the control APIs** on the restored database, then, on each stage, with `data.admin`:
+4. **Restart the control APIs** on the restored database, of the release that ran at T, then, on each stage, with
+   `data.admin`, the check below. **If a stage was upgraded since T,** its current release is one the restored
+   database never let in: its control pods answer `/readyz` with `503`, audit `control.version_held`, and take no
+   calls, and with the workers stopped nothing lets it in (`version --accept` lets in a worker, not a control pod;
+   the AWS drill of 2026-12-02, INSTALL-AWS.md §7 step 3). So deploy the control Deployments, and at step 8 the
+   workers, from the release that ran at T (`version`, run in a control pod, lists the releases the restored
+   database let in, newest first, each with its time; under the hipaa profile with `--break-glass <ticket>`,
+   since the held pod's control API can't be reached), and upgrade again (UPGRADES.md §3) once the pipeline has caught up. A release
+   from before 2026-12-02 doesn't bring back a table's metadata file itself (below). The check:
 
    ```
    GET  /api/v1/restore/check
@@ -662,7 +670,15 @@ the time T restored to; every step below is audited under it.
    - a table `unloadable`: its current metadata file is gone, as after an erasure made since T (§8). Its location
      is the catalog's row for the table (`metadata_location` in `iceberg_tables`, under the stage's catalog name);
      restore that object to its last version with the store's tools, and check again. The repair brings back the
-     rest;
+     rest. **Expect this for every table, not only after an erasure:** each table keeps its last 100 metadata files
+     and deletes older ones as it commits, so on a busy pipeline T's are gone minutes after T (the AWS drill of
+     2026-12-01, INSTALL-AWS.md §7 step 3: five tables of six). The catalog is one `iceberg_tables` table, gold's
+     under its own catalog name; read it with a stage's login, read-only. On S3 the object's current version is a
+     delete marker over the one kept: deleting that marker (`aws s3api delete-object --version-id <the marker's>`)
+     brings the file back as it was. Since 2026-12-02 (DESIGN.md (hh)) the check reports such a table
+     `metadata-missing`, with that file among its `missing`, and the repair brings it back itself, from the
+     store's versions, as it does the data files; the step by hand is for a release before that, or a file with no
+     version left;
    - files `missing` on GCS or Azure Blob: the product brings back deleted files on S3 only; restore those with
      the store's tools, and check again. A file whose versions have expired can't be brought back: restore to a
      later T, or contact support;

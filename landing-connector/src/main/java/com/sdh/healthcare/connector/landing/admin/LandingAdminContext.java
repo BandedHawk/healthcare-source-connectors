@@ -209,10 +209,11 @@ final class LandingAdminContext implements DataAdmin, AutoCloseable
     public List<DataAdmin.Erasable> erasable()
     {
         String namespace = properties.storage().namespace();
+        Map<String, String> settings = properties.storage().catalog();
         return List.of(new DataAdmin.Erasable(catalog(), TableIdentifier.of(
-                namespace, LandingTables.LANDED_ITEMS)),
+                namespace, LandingTables.LANDED_ITEMS), settings),
                 new DataAdmin.Erasable(catalog(), TableIdentifier.of(
-                        namespace, LandingTables.LEDGER)));
+                        namespace, LandingTables.LEDGER), settings));
     }
 
     @Override

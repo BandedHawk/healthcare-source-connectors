@@ -388,7 +388,8 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
     {
         return List.of(new DataAdmin.Erasable(catalog(), TableIdentifier.of(
                 properties.storage().namespace(),
-                IngestTables.SPLIT_RECORDS)));
+                IngestTables.SPLIT_RECORDS),
+                properties.storage().catalog()));
     }
 
     @Override

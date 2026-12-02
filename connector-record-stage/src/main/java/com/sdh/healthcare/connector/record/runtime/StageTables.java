@@ -64,6 +64,9 @@ public final class StageTables implements AutoCloseable
     /** The sink's settings, its defaults filled in. */
     private final Resolved sink;
 
+    /** The settings the sink's catalog was built with. */
+    private final Map<String, String> sinkCatalogSettings;
+
     /**
      * A table's settings, its defaults filled in.
      *
@@ -99,6 +102,19 @@ public final class StageTables implements AutoCloseable
         this.sinkCatalog = to.catalog().isEmpty() ? sourceCatalog
                 : CatalogUtil.buildIcebergCatalog(sink.catalogName(),
                         to.catalog(), null);
+        this.sinkCatalogSettings = Map.copyOf(to.catalog().isEmpty()
+                ? from.catalog() : to.catalog());
+    }
+
+    /**
+     * The settings the sink's catalog was built with, for a restore's
+     * check and repair (RestoreCommands).
+     *
+     * @return them
+     */
+    public Map<String, String> sinkCatalogSettings()
+    {
+        return sinkCatalogSettings;
     }
 
     /**

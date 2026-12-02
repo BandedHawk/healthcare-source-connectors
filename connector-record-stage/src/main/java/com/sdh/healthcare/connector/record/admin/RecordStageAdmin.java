@@ -452,10 +452,12 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     public List<DataAdmin.Erasable> erasable()
     {
         DataAdmin.Erasable sink = new DataAdmin.Erasable(
-                tables().sinkCatalog(), tables().sinkId());
+                tables().sinkCatalog(), tables().sinkId(),
+                tables().sinkCatalogSettings());
         return messages == StageMessages.TRANSFORM
                 ? List.of(sink, new DataAdmin.Erasable(tables().sinkCatalog(),
-                        tables().patientIndexId()))
+                        tables().patientIndexId(),
+                        tables().sinkCatalogSettings()))
                 : List.of(sink);
     }
 
