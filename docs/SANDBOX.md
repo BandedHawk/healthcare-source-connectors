@@ -827,3 +827,14 @@ Checked again since: see the end of this section.
   `Pending`: the READMEs' control pods went to 1,536 MiB that morning and the harness took them as they are;
   `deploy_controls` now sets 768 (the harness's tables are small). Not tried here: the hipaa profile's
   `--break-glass`, and workers let in by the acceptance itself (items in flight at T).
+- **2026-12-04, a reader never makes its source** (DESIGN.md (hm)): images built and deployed to `ccda-push`;
+  `check` passed (12 documents: all split, converted and transformed, 7 to gold, 5 to the fail store), no pod waited
+  (its tables were there) and none restarted. `harness-up` from an empty database and buckets: every pod ready, no
+  restart; the splitter started 10 s before convert, so this first install didn't need the wait. Then the harness's
+  convert pointed at a table no stage makes (`SDH_STAGE_SOURCE_TABLE=split_records_absent`): it logged "Waiting for
+  table harness.split_records_absent: the stage before makes it when it first starts; this stage only reads it",
+  again a minute later, stayed `0/1` and wasn't restarted, and the catalog still held only `records` and
+  `split_records`. The setting removed, it was ready at once. `harness-down`, then `stop`. **Found:** sdh-it's disk
+  was full (87 GB, 155 dangling images from earlier builds), so `images` failed at `docker save`; `docker image
+  prune` and `docker builder prune` there freed 37 GB (the tagged images, the `before-*` ones too, and the volumes
+  kept).

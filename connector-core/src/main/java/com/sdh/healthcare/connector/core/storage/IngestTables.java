@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
@@ -27,6 +28,8 @@ import org.apache.iceberg.catalog.SupportsNamespaces;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.exceptions.NoSuchNamespaceException;
+import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.types.Types;
 
 /**
@@ -339,6 +342,35 @@ public final class IngestTables
                 properties);
         opened.accept(table);
         return table;
+    }
+
+    /**
+     * Loads a table this stage only reads and another stage owns, such as
+     * a record stage's source: never created or changed here, since its
+     * owner may be the only one allowed to write where it is kept (on AWS
+     * the transform stage may only read silver). Told to the listener, as
+     * an opened table is.
+     *
+     * @param catalog   the Iceberg catalog
+     * @param namespace the namespace the table is in
+     * @param name      the table's name
+     * @return the table; empty if its owner hasn't made it yet
+     */
+    public static Optional<Table> existing(Catalog catalog, String namespace,
+            String name)
+    {
+        Table table;
+        try
+        {
+            table = catalog.loadTable(
+                    TableIdentifier.of(Namespace.of(namespace), name));
+        }
+        catch (NoSuchTableException | NoSuchNamespaceException missing)
+        {
+            return Optional.empty();
+        }
+        opened.accept(table);
+        return Optional.of(table);
     }
 
     /**

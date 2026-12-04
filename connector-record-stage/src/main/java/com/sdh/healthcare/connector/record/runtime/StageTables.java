@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.record.RecordStageProcessor;
 import com.sdh.healthcare.connector.record.RecordTable;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.stage.StageProperties;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +25,8 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.NoSuchTableException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A record stage's source and sink, as {@code sdh.stage.source} and
@@ -42,6 +45,16 @@ public final class StageTables implements AutoCloseable
 
     /** The catalog name, unless set. */
     static final String DEFAULT_CATALOG = "sdh";
+
+    /** How often a table of the stage before is looked for, while missing. */
+    static final Duration POLL = Duration.ofSeconds(2);
+
+    /** How often the wait for it is logged. */
+    static final Duration WAIT_LOGGED = Duration.ofMinutes(1);
+
+    /** Logs a wait for the stage before's tables. */
+    private static final Logger LOG =
+            LoggerFactory.getLogger(StageTables.class);
 
     /** The namespace, unless set. */
     static final String DEFAULT_NAMESPACE = "sdh_ingest";
@@ -182,16 +195,72 @@ public final class StageTables implements AutoCloseable
     }
 
     /**
-     * Opens the source, created if missing (the stage before may not have
-     * run yet), with the same settings the stage before would give it.
+     * Loads the source, waiting while it doesn't exist: the stage before
+     * makes it when it first starts, and this stage only reads it (it may
+     * not be allowed to write where it is kept). The stage isn't ready
+     * until then.
      *
      * @return the source
+     * @throws InterruptedException if stopped while waiting
      */
-    public RecordTable source()
+    public RecordTable source() throws InterruptedException
+    {
+        return source(POLL);
+    }
+
+    /**
+     * {@link #source()}, looking again at the interval given.
+     *
+     * @param poll how often to look
+     * @return the source
+     * @throws InterruptedException if stopped while waiting
+     */
+    RecordTable source(Duration poll) throws InterruptedException
     {
         return new RecordTable(source.catalogName(), source.namespace(),
-                source.table(), IngestTables.shared(sourceCatalog,
-                        source.namespace(), source.table()));
+                source.table(), await(sourceCatalog, source.namespace(),
+                        source.table(), "the stage before", poll));
+    }
+
+    /**
+     * Loads a table another stage makes, waiting while it doesn't exist.
+     *
+     * @param catalog   its catalog
+     * @param namespace its namespace
+     * @param name      its name
+     * @param owner     who makes it, for the log
+     * @param poll      how often to look
+     * @return the table
+     * @throws InterruptedException if stopped while waiting
+     */
+    private static Table await(Catalog catalog, String namespace, String name,
+            String owner, Duration poll) throws InterruptedException
+    {
+        long logged = 0;
+        boolean waited = false;
+        while (true)
+        {
+            Optional<Table> table = IngestTables.existing(catalog, namespace,
+                    name);
+            if (table.isPresent())
+            {
+                if (waited)
+                {
+                    LOG.info("Table {}.{} is there now", namespace, name);
+                }
+                return table.get();
+            }
+            long now = System.nanoTime();
+            if (!waited || now - logged >= WAIT_LOGGED.toNanos())
+            {
+                LOG.info("Waiting for table {}.{}: {} makes it when it first"
+                        + " starts; this stage only reads it", namespace,
+                        name, owner);
+                logged = now;
+                waited = true;
+            }
+            Thread.sleep(poll.toMillis());
+        }
     }
 
     /**
@@ -295,14 +364,16 @@ public final class StageTables implements AutoCloseable
     /**
      * The tables before the source whose failures results report
      * ({@code sdh.results.upstream}, STAGES.md §17.5), each in the
-     * source's catalog, created if missing.
+     * source's catalog, each waited for while missing, as the source is.
      *
      * @param upstream the settings
      * @return the tables, earliest first
      * @throws IllegalArgumentException if one has no stage or table named
+     * @throws InterruptedException     if stopped while waiting
      */
     public List<RecordStageProcessor.Earlier> earlier(
             List<RecordStageSettings.Upstream> upstream)
+            throws InterruptedException
     {
         List<RecordStageProcessor.Earlier> tables = new ArrayList<>();
         for (RecordStageSettings.Upstream table : upstream)
@@ -315,9 +386,9 @@ public final class StageTables implements AutoCloseable
                                 + " table");
             }
             tables.add(new RecordStageProcessor.Earlier(table.stage(),
-                    IngestTables.shared(sourceCatalog, orDefault(
-                            table.namespace(), source.namespace()),
-                            table.table())));
+                    await(sourceCatalog, orDefault(table.namespace(),
+                            source.namespace()), table.table(),
+                            "stage " + table.stage(), POLL)));
         }
         return tables;
     }

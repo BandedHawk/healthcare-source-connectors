@@ -71,6 +71,51 @@ class IngestTablesTest
     }
 
     /**
+     * A table another stage owns is loaded as it is, or not at all: never
+     * created, its namespace neither, and an older table's columns are left
+     * as they are; the listener is told of it.
+     */
+    @Test
+    void anExistingTableIsLoadedAsItIs()
+    {
+        InMemoryCatalog catalog = new InMemoryCatalog();
+        catalog.initialize("prod", Map.of(CatalogProperties.WAREHOUSE_LOCATION,
+                "memory://wh-" + UUID.randomUUID()));
+        List<String> told = new ArrayList<>();
+        try
+        {
+            IngestTables.whenOpened(table -> told.add(table.name()));
+            assertThat(IngestTables.existing(catalog, "sdh_ingest",
+                    RecordsTable.DEFAULT_NAME)).isEmpty();
+            assertThat(catalog.namespaceExists(Namespace.of("sdh_ingest")))
+                    .isFalse();
+
+            catalog.createNamespace(Namespace.of("sdh_ingest"));
+            assertThat(IngestTables.existing(catalog, "sdh_ingest",
+                    RecordsTable.DEFAULT_NAME)).isEmpty();
+            assertThat(catalog.tableExists(TableIdentifier.of("sdh_ingest",
+                    RecordsTable.DEFAULT_NAME))).isFalse();
+            assertThat(told).isEmpty();
+
+            Schema earlier = new Schema(RecordsTable.SCHEMA.columns().stream()
+                    .filter(field -> field.fieldId() <= 17).toList());
+            catalog.createTable(TableIdentifier.of("sdh_ingest",
+                    RecordsTable.DEFAULT_NAME), earlier);
+            Table table = IngestTables.existing(catalog, "sdh_ingest",
+                    RecordsTable.DEFAULT_NAME).orElseThrow();
+            assertThat(table.schema().findField(RecordsTable.SOURCE_LINE))
+                    .isNull();
+            assertThat(told).containsExactly("prod.sdh_ingest.records");
+        }
+        finally
+        {
+            IngestTables.whenOpened(table ->
+            {
+            });
+        }
+    }
+
+    /**
      * The listener is told of each table as it is created or loaded, and a
      * refusal from it reaches the caller.
      */

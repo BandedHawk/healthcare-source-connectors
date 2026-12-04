@@ -10,12 +10,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.contract.message.StageMessages;
+import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.record.RecordTable;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.stage.StageProperties;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -162,6 +169,8 @@ class StageTablesTest
             assertThat(convert.sink().table().name()).endsWith("records");
             assertThatThrownBy(convert::existingSource)
                     .hasMessageContaining("the stage before has never run");
+            // The splitter makes it when it first starts.
+            IngestTables.splitRecords(convert.sourceCatalog(), "sdh_ingest");
             convert.source();
             assertThat(convert.existingSource().name())
                     .isEqualTo("split_records");
@@ -179,6 +188,49 @@ class StageTablesTest
             assertThatThrownBy(transform::existingSink)
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("bundles");
+        }
+    }
+
+    /**
+     * A stage waits for its source and never makes it: the stage before
+     * does, and on AWS the transform stage may only read silver, so its
+     * making the table was refused (INSTALL-AWS.md §5.2, 2026-12-04).
+     *
+     * @throws Exception if the wait fails or a catalog can't be closed
+     */
+    @Test
+    void waitsForTheSourceAndNeverMakesIt() throws Exception
+    {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try (StageTables convert = new StageTables(settings(
+                table(inMemory(), null, null), table(null, null, null),
+                "records-kek/1"), StageMessages.CONVERT))
+        {
+            TableIdentifier id = TableIdentifier.of("sdh_ingest",
+                    "split_records");
+            Future<RecordTable> loaded = pool.submit(
+                    () -> convert.source(Duration.ofMillis(10)));
+            Thread.sleep(200);
+            assertThat(loaded).isNotDone();
+            assertThat(convert.sourceCatalog().tableExists(id)).isFalse();
+
+            IngestTables.splitRecords(convert.sourceCatalog(), "sdh_ingest");
+            assertThat(loaded.get(10, TimeUnit.SECONDS).table().name())
+                    .endsWith("split_records");
+
+            // Stopped while waiting, it stops.
+            convert.sourceCatalog().dropTable(id);
+            Future<RecordTable> stopped = pool.submit(
+                    () -> convert.source(Duration.ofMillis(10)));
+            Thread.sleep(100);
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(stopped).isDone();
+            assertThat(convert.sourceCatalog().tableExists(id)).isFalse();
+        }
+        finally
+        {
+            pool.shutdownNow();
         }
     }
 

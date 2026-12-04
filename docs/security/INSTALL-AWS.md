@@ -1153,10 +1153,11 @@ Found in the install test (2026-12-01), both fixed:
   it. Each now uses the stage's own KEK, the sink's (the FHIR KEK for transform), and only unwraps with the records
   KEK. The AWS PoC never met this: its transform role may Encrypt with both KEKs.
 
-Found 2026-12-04 (part 3), not fixed: **the transform pod failed its first start and restarted once.** It opened
+Found 2026-12-04 (part 3), fixed since (DESIGN.md (hm)): **the transform pod failed its first start and restarted once.** It opened
 its input table in silver before convert had made it, so it tried to create it, and S3 refused the write (transform
 may only read silver). On the restart convert had made it; no error since. A reader shouldn't create a table its
-writer owns (KNOWN-GAPS.md §5). Expect one restart of a reader stage at the first install until then.
+writer owns. Now a reader waits for its input table ("Waiting for table …" in its log) and isn't ready until its
+writer has made it.
 
 With both fixed, the four images rebuilt and applied: landing's two pods (active and standby), one pod of each scaled
 stage, two of each control API, all ready with no restarts, and the three ScaledObjects ready.

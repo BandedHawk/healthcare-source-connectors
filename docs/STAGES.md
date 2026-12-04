@@ -2609,6 +2609,11 @@ sdh:
   as an untrusted message is. So a stage only ever reads where it was told to, whatever a message says.
 - **The sink is created if missing,** shared by every pod, as `records` is now (§9); table maintenance and
   retention of the sink are the stage's duties. The source is read only: its maintenance is its own stage's.
+  **Never made by its reader (2026-12-04, DESIGN.md (hm)):** a stage waits at startup for its source, and the tables
+  `sdh.results.upstream` names, to exist, logging "Waiting for table …" each minute, and isn't ready until then;
+  each is made by its own stage when it first starts. Before, a reader made a missing source itself, which on AWS
+  was refused (the transform stage may only read silver) and restarted the pod. A reader doesn't add a newer
+  release's columns to it either: it reads only the required ones.
 - **Keys:** the stage unwraps the source's KEK to read, and holds the sink's to write, by `KeyMaterial.forStage`.
 - **The convert stage's old names go in the same change (decided 2026-11-10, §17.9):** `sdh.storage.*` and
   `sdh.storage.split-namespace` are replaced by `sdh.stage.sink` and `sdh.stage.source`, with no aliases. The kit's
