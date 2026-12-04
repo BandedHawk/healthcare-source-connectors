@@ -39,6 +39,11 @@ sdh:
     next-registry-schema: convert_${PIPELINE}
   split:
     format: ccda
+    # 4 Kafka consumers a pod, each taking its own batch: with one (the default) a pod splits one batch at a time,
+    # and on the AWS install test (2026-12-04) items waited for split, landed → gold p99 2,292 s; with 4, landed →
+    # split p99 35 s (PERFORMANCE.md §14.1). k8s/keda.yaml's 3 pods × 4 fill the input topic's 12 partitions
+    # (kafka-topics.sh): raise the partitions before either.
+    consumers: 4
   storage:
     catalog-name: sdh
     namespace: ${PIPELINE}

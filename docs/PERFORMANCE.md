@@ -1818,6 +1818,8 @@ check. The images did not yet have registry retention (off by default, so no eff
 
 ### 13.3 Why split is slower than transform: its database pool (2026-11-24)
 
+*On the reference platform (RDS, no PgBouncer) the pool waited 0 ms, and the limit was split's consumers: §14.1.*
+
 **The question (the user's):** transform does far more work a document than split, yet split is the stage that
 sets the pace at 100 a second. Earlier timing of split's reading, splitting and storing found nothing large.
 
@@ -2047,3 +2049,86 @@ kafka.m7g.large × 3), the hipaa profile on. Inputs: mapping's 33 test documents
   reference's new 1.5 GiB its full check over 72,011 files took 37 minutes and at most 642 MiB).
 - **The landing node's maintenance at size:** at about 36,000 items a landing pod was killed at its 1Gi in its
   orphan removal; the other ran it to the end at 828 MiB (2026-12-02, KNOWN-GAPS.md §5).
+
+### 14.1 Again, with (hj) and (hk), and the latency (AWS, 2026-12-04)
+
+Part 3 of the install test, on a platform installed afresh the same way, with the same 33,000 documents fed the same
+way (12:46 to 14:17 UTC), and the restore drill's check and repairs on the same buckets in the middle of it
+(13:49–14:12).
+
+- **Rate: 4.2 documents a second** over about 130 minutes (part 2: 3.8); 4.46 a second from the first landed to the
+  last in gold. Every item reached every stage once; the failures were the inputs', as before. KEDA ran mostly 2
+  splitters (3 at the start and end), 3 convert and 1–2 transform pods. RDS's CPU was 11–15% on average, 38% at most.
+- **S3, after (hj) and (hk)** (request metrics over 12:40–15:00):
+  | | Part 2 | Part 3 |
+  |---|---|---|
+  | Bronze, per GET | 1.2 MB | **538 KB** |
+  | Bronze, per document | 5.8 MB (193 GB) | **2.11 MB** (69.76 GB in 129,552 GETs, 3.9 a document) |
+  | Silver, uploaded | 17.9 GB | **15.83 GB** (104,507 PUTs) |
+  | Silver, downloaded | 57 GB | 45.48 GB |
+  | Silver, noncurrent versions | 14.6 GB (560 KB a metadata file) | **10.65 GB**: 9.63 GB of 18,284 metadata files (527 KB each), 1.02 GB of manifests, no Parquet |
+  | Gold, noncurrent | | 0.31 GB (85 KB a metadata file) |
+
+  Bronze's read is 2.7 times less a document, still about twice the 263 KB a read by position costs: lookups read
+  more. Silver's metadata files are as large as before: at this commit rate an hour holds thousands of snapshots,
+  so (hk)'s hour bounds a metadata file only on a load longer than an hour (over a day, about 500 KB a commit
+  instead of about 10 MB). For a load this size the lever is fewer commits, or less in each snapshot.
+- **The held files** (DESIGN.md (hk)) only rose through the day: at 15:25 landing held 237 files, split 2,585 files
+  (3,688 records), convert 3,470 (387,134), transform 3,820. A held file is deleted once it has been held 24 hours
+  and the next stage has taken up every record in it, so a day's test can't see them fall without lowering
+  `sdh.maintenance.replaced.hold`. No item failed on a missing file.
+- **Latency, first measured on the reference platform** (each stage's registry read with its own login; seconds,
+  p50 / p95 / p99 / max, of the 33,000 items):
+  | Span | p50 | p95 | p99 | max |
+  |---|---|---|---|---|
+  | landed → gold | 387 | 1,702 | **2,292** | 2,759 |
+  | landed → split ended | 377 | 1,689 | 2,275 | 2,748 |
+  | split ended → convert's first record | 4.1 | 6.9 | 12.4 | 32.2 |
+  | convert's last record → transform's first | 7.3 | 21.3 | 34.0 | 52.5 |
+
+  The target is a p99 under 200 s. Nearly all of the time is the wait for split: fed 5.5 a second, it managed
+  about 4.5, so its queue grew all load long. By tenths in landing order, p99 rose from 301 s (the first) to 2,753 s
+  (the eighth); the jump at the seventh and eighth is the drill's check and repairs on the same buckets. Each later
+  stage adds seconds. The PoC's 115–168 s p99 was at a feed below split's pace (35 a second against its 50–70).
+- **Why split is slow here** (`sdh_stage_phase_duration_seconds`, the splitter pods over the load, mean an item):
+  an item 1,570 ms, of which the append 1,335 ms (the commit queue 507, the group commit 804: about 2 items a
+  commit); a row lookup 104 ms, the write 52, each Postgres step 3–8 ms. **`pool_wait` was 0 ms over 293,287
+  takes**, so the 2-connection pool §13.3 named isn't the limit on this platform (that was at PgBouncer, 100–500 ms
+  a step). The limit is items in flight: about 7, on 2–3 pods, 7 ÷ 1.57 s ≈ 4.5 a second. The reference's
+  `splitter-application.yml` sets no `sdh.split.consumers`, so each pod takes one batch at a time (DESIGN.md
+  (dh)); the PoC ran 8.
+- **`sdh.split.consumers` 4** (`SDH_SPLIT_CONSUMERS`, then put back), 3,300 documents at once, against the same at 1:
+  | | Consumers 1 | Consumers 4 |
+  |---|---|---|
+  | landed → split ended, p50 / p99 | 127 / 284 s | **17 / 35 s** |
+  | items a group commit | 2.0 | 6.1 |
+  | items in progress at split, at most | 10 | 28 |
+  | convert's last → transform's first, p50 / p99 | 17 / 34 s | 117 / 253 s |
+  | landed → gold, p50 / p99 | 154 / 302 s | 140 / 273 s |
+  | documents a second, first landed to last in gold | 7.71 | 8.65 |
+
+  Split's queue all but went, and moved to transform, which KEDA ran at 1–3 of its 4 pods on CPU requests (as in
+  part 2); behind it the landing node takes one item at a time. So on the reference the order of the limits is
+  split's consumers, then transform's pods and nodes, then landing. 60 a second is then a matter of pods and
+  nodes, not code. The reference splitter settings have had `sdh.split.consumers: 4` since (DESIGN.md (hl)); transform's
+  sizing and a load at that setting are still to do (KNOWN-GAPS.md §5).
+- **The restore drill, T in the load** (INSTALL-AWS.md §7 step 3, T 12:55 UTC, the drill about an hour after with
+  about 12,000 items in flight at T): the database restored in 7 min 12 s (16 min to available); the check 8 s
+  for all four stages, every main table's metadata file gone by then (landing's too); the repairs, from approval
+  to done, landing 36 s, transform 73 s, convert 87 s, split 5 min 46 s (part 2's second drill: up to 36 min 27 s),
+  bringing back 836 files in all (the metadata file, manifest lists, manifests and data files of the tree at T; the
+  report doesn't split them by kind). Each came back whole, nothing to redo; the control APIs at most 1,052 MiB
+  (transform) of 1.5 GiB, no restart.
+- **The landing node's maintenance after the load,** at 2 GiB: landed_items compacted 29 files into 8 and the
+  ledger 22 into 1; the heap at most 292 MiB in 9 hours (committed 419), no restart. It removed no orphans, so the
+  step that killed part 2's pod at 1 GiB wasn't exercised.
+- **Native memory** (`-XX:NativeMemoryTracking=summary`, read at the JVM's exit: the images have no `jcmd`):
+  | Pod | Resident | NMT total | Heap | Metaspace | Code | GC | Beyond NMT |
+  |---|---|---|---|---|---|---|---|
+  | convert worker, after 3,300 documents | 677 MiB | 492.6 MiB | 205.0 | 111.5 | 58.5 | 46.4 | **about 184 MiB** |
+  | convert control API | 258 MiB | 194.6 MiB | 68.0 | 58.6 | 22.4 | | **about 63 MiB** |
+
+  So part 2's 350–400 MiB above heap and non-heap is, on a worker, about a third the JVM's own (GC structures,
+  symbols, threads) and two thirds outside its accounting: the libraries' own allocations and glibc's arenas.
+  Part 2's `MALLOC_ARENA_MAX=2` (642 → 600 MiB) points the same way. Read at exit after two idle minutes, so the
+  heap had shrunk; the resident figure is the peak's.

@@ -257,7 +257,7 @@ document adds:
 
 | Item | Per million documents | How it was reached |
 |---|---|---|
-| S3 requests | about $35 | **Measured** (INSTALL-AWS.md §7 step 7, 2026-12-01: 33,000 C-CDA documents on the reference platform): 5.2 PUT or LIST requests a document ($0.005 a thousand) and 23.4 GET or HEAD ($0.0004 a thousand), across intake, bronze, silver and gold. Silver's are most of them (3.3 PUTs, 12.6 GETs): its files are written in small batches and rewritten by compaction. The estimate before was up to $15. |
+| S3 requests | about $35 | **Measured** (INSTALL-AWS.md §7 step 7, 2026-12-01: 33,000 C-CDA documents on the reference platform): 5.2 PUT or LIST requests a document ($0.005 a thousand) and 23.4 GET or HEAD ($0.0004 a thousand), across intake, bronze, silver and gold. Silver's are most of them (3.3 PUTs, 12.6 GETs): its files are written in small batches and rewritten by compaction. The estimate before was up to $15. **Measured again 2026-12-04** (part 3, after DESIGN.md (hj) and (hk), the restore drill's requests included): 4.8 PUT or LIST and 24.2 GET or HEAD a document, silver's 3.2 and 14.5: about $34. (hj) and (hk) cut the bytes (bronze's GETs 5.8 → 2.1 MB a document, silver's uploads 12% and its noncurrent versions 27%), not the count of requests. |
 | KMS requests | about $10 | **Measured** the same way: 3.2 requests a document (1.75 `Decrypt`, 1.25 `Encrypt`, 0.21 `GenerateDataKey`; `Sign` 0.003), 85% by the stages' pods, the rest by AWS services on their behalf. The estimate before was under one a document. |
 | Audit events into CloudWatch | about $2 | 13 events a document, about 4.5 KB, at $0.50 a GB. |
 | **Total** | **about $47** | |
@@ -322,7 +322,9 @@ product's HIPAA capabilities rest on ([HIPAA.md](HIPAA.md)).
 S3 and KMS requests a document (§6.1, above); the reference platform's own rate, 3.8 documents a second on its
 three nodes, with transform and split pods left `Pending` for want of CPU requests (§3); and the versioned
 buckets' replaced files: silver kept 441 KB a document of noncurrent versions beside its 113 KB current, gold 31 KB
-beside 87 KB (§4.3; their expiry is the lifecycle rule's). A Cost Explorer cross-check of the day is still to do.
+beside 87 KB (§4.3; their expiry is the lifecycle rule's). Cost Explorer for the whole of part 2 (about 18 hours up, the load included): $40.36 before tax, $2.22 an hour (INSTALL-AWS.md §0.4).
+
+**Measured again 2026-12-04** (part 3, the same documents on a platform installed afresh, PERFORMANCE.md §14.1): 4.2 documents a second; S3 requests about $34 a million (§6.1); silver's noncurrent versions 10.65 GB for the 33,000 (about 320 KB a document, part 2's 441), nearly all Iceberg metadata files, which (hk)'s hour of snapshots bounds only on a load longer than an hour. The reference platform's rate is set by its settings, not its size: split took one batch at a time a pod (KNOWN-GAPS.md §5), so the standing platform's cost a document at an initial load's pace is still to measure once that is set.
 
 **Still to measure:**
 - Postgres and S3 per record for formats other than C-CDA ([DEPLOYMENT.md](DEPLOYMENT.md), "Formats: what has

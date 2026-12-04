@@ -50,13 +50,16 @@ locals {
     fhir         = { wrap = [local.role.transform], unwrap = var.gold_reader_role_arns }
   }
 
+  # DeleteAlias, so that destroying keys/ removes its aliases. Without it they outlive the keys by the 30-day
+  # deletion window, and a new keys/ can't take the names (the AWS install test, 2026-12-02). Removing an alias
+  # neither uses nor deletes a key.
   custodians = {
     Sid       = "KeyCustodiansAdministerOnly"
     Effect    = "Allow"
     Principal = { AWS = var.key_custodians_role_arn }
     Action = ["kms:Describe*", "kms:Get*", "kms:List*", "kms:Create*", "kms:Put*", "kms:Update*",
       "kms:Enable*", "kms:Disable*", "kms:Revoke*", "kms:TagResource", "kms:UntagResource",
-    "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion", "kms:RotateKeyOnDemand"]
+    "kms:DeleteAlias", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion", "kms:RotateKeyOnDemand"]
     Resource = "*"
   }
 

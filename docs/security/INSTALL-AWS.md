@@ -88,6 +88,16 @@ gateway, ten interface endpoints in three zones, and the keys. The firewall endp
 interface endpoints charge by the hour whatever the load. `platform/` keeps the buckets, keys, database and broker
 with `prevent_destroy` and deletion protection: tearing the test account down takes a deliberate edit (§7.7).
 
+Measured on part 2 (Cost Explorer, read 2026-12-04, unblended, the member account alone): **$40.36 before tax
+for about 18.2 hours up** (2026-12-01 14:46 UTC to the teardown at about 09:00 the next day, with §7 step 6's load
+overnight), so **$2.22 an hour**, or $2.51 with tax (13% here). By service: MSK $9.59, EC2 compute $8.72, Network
+Firewall $6.96, VPC (NAT and interface endpoints) $5.20, RDS $3.15, CloudTrail $2.15, EKS $1.76, S3 $1.63, KMS and
+EC2's other charges $0.45 each, Secrets Manager $0.23; GuardDuty, Lambda, Cognito, SNS and CloudWatch under a cent.
+
+Part 3 (2026-12-04) was up about 10.8 hours (06:15 UTC to the destroy at about 17:00), so about **$24 before tax**
+at part 2's rate, plus the restored database's 2 hours (db.t4g.medium, single-AZ: cents). Cost Explorer had
+nothing for the day by 17:50 UTC; the measured figure is to read a day or two later, as part 2's was.
+
 ### 0.5 Running part 2: the session
 
 Planned for the end of the week of 2026-11-30, as one long working session (or a few), possibly under another
@@ -358,7 +368,10 @@ kubectl get nodes -L topology.kubernetes.io/zone     # three nodes, one a zone
 ```
 
 The tunnel ends with the Session Manager session (20 minutes idle by default) or the sign-in: start it again
-when `kubectl` is refused on 127.0.0.1:8443. On 2026-12-01 us-east-2b had no m7g.xlarge capacity
+when `kubectl` is refused on 127.0.0.1:8443. A session that times out can leave its `aws ssm start-session` and
+its plugin running on a port that answers "Connection to destination port failed" (2026-12-04, overnight: the
+samplers' every restart hung on it for three hours): kill both, by a pattern anchored at the line's start (`pkill
+-f '^aws ssm start-session'`; an unanchored `pkill -f` matches the shell that runs it), before starting again. On 2026-12-01 us-east-2b had no m7g.xlarge capacity
 (`InsufficientInstanceCapacity`), so the nodes came up two in 2a and one in 2c; with one instance type, the node
 group can't put a node in a zone short of it. A second type in `eks.tf`'s `instance_types` (m6g.xlarge or
 m8g.xlarge) would.
@@ -571,7 +584,9 @@ On MSK a Kafka user is a Secrets Manager secret, `AmazonMSK_sdh-claims_<user>`, 
    ```
 
 2. **Associate them:** `kafka_scram_associated = true` in `terraform.tfvars`, then `terraform apply` (MSK refuses a
-   secret without a value). Run 2026-12-01: one resource, two seconds.
+   secret without a value). Run 2026-12-01: one resource, two seconds. The brokers take the logins up a minute or
+   two later, not all at once (2026-12-04: the admin refused as "invalid credentials" for a minute, then by one
+   broker once more): before step 3, wait until `kafka-topics.sh --list` with the admin's login answers.
 3. **The admin's own rights.** `allow.everyone.if.no.acl.found` is still `true` (`kafka_acls_enforced = false`), so
    the admin user can give itself rights before ACLs are enforced. From a pod in `sdh-infra` with the mirrored
    `apache/kafka` image (as the `psql` pod above, `runAsUser: 1000`, its Kafka at `/opt/kafka`), with the admin's
@@ -816,7 +831,9 @@ aws cognito-idp admin-add-user-to-group --user-pool-id "$pool" --username alex@e
 ```
 
 The user enrols an authenticator at their first sign-in, at the managed login domain (`terraform output
-cognito_login_domain`). Cognito's access tokens carry `client_id`, not `aud` (IDENTITY-PROVIDER.md §4.4), so the
+cognito_login_domain`). The temporary password lasts a day (the pool's setting); to send another, `admin-create-user`
+again with `--message-action RESEND` (and the same username), which voids the one before (2026-12-04: twice for the
+operator, once for the second data admin). Cognito's access tokens carry `client_id`, not `aud` (IDENTITY-PROVIDER.md §4.4), so the
 control APIs' settings change from `control-application.yml`'s, a difference for the change record (§5.1):
 
 ```yaml
@@ -903,6 +920,25 @@ Check: the platform administrator is refused `kms:DescribeKey` on a KEK (no root
 
 Seven aliases: `alias/sdh-claims-landed-items`, `-records`, `-fhir`, and `alias/sdh-claims-<stage>-signing` for
 `landing`, `splitter`, `convert` and `transform`.
+
+**When the aliases are still taken** by an earlier `keys/` whose keys are pending deletion (`AlreadyExistsException`;
+a key policy from before `kms:DeleteAlias` was given leaves them for the 30 days), move them onto the new keys
+instead of waiting. KMS allows `UpdateAlias` from a key pending deletion; it needs `kms:UpdateAlias` on the alias in
+the custodians' IAM policy (`AWSKeyManagementServicePowerUser` has `DeleteAlias` but not `UpdateAlias`; part 3 of
+the test added it inline on the permission set, for `alias/sdh-claims-*` only). The aliases' `for_each` is over the
+keys, so make the keys first, then import the aliases, then apply the rest, which updates each in place:
+
+```sh
+# run 2026-12-04 (part 3): as the key custodians' role
+terraform plan -var-file=<record>/keys.tfvars -target=aws_kms_key.kek -target=aws_kms_key.signing -out <record>/keys-a.plan
+terraform apply <record>/keys-a.plan                                         # 7 keys
+for k in landed-items records fhir; do
+  terraform import -var-file=<record>/keys.tfvars "aws_kms_alias.kek[\"$k\"]" "alias/sdh-claims-$k"; done
+for s in landing splitter convert transform; do
+  terraform import -var-file=<record>/keys.tfvars "aws_kms_alias.signing[\"$s\"]" "alias/sdh-claims-$s-signing"; done
+terraform plan -var-file=<record>/keys.tfvars -out <record>/keys-b.plan      # 7 to change: target_key_id only
+terraform apply <record>/keys-b.plan
+```
 
 **Steps 2 to 8 in the install test** (2026-12-01) ran as one script, `out/run/ceremony.sh` (not in the repository):
 each password and passphrase from `aws secretsmanager get-random-password --exclude-punctuation` (no quote or
@@ -1117,6 +1153,11 @@ Found in the install test (2026-12-01), both fixed:
   it. Each now uses the stage's own KEK, the sink's (the FHIR KEK for transform), and only unwraps with the records
   KEK. The AWS PoC never met this: its transform role may Encrypt with both KEKs.
 
+Found 2026-12-04 (part 3), not fixed: **the transform pod failed its first start and restarted once.** It opened
+its input table in silver before convert had made it, so it tried to create it, and S3 refused the write (transform
+may only read silver). On the restart convert had made it; no error since. A reader shouldn't create a table its
+writer owns (KNOWN-GAPS.md §5). Expect one restart of a reader stage at the first install until then.
+
 With both fixed, the four images rebuilt and applied: landing's two pods (active and standby), one pod of each scaled
 stage, two of each control API, all ready with no restarts, and the three ScaledObjects ready.
 
@@ -1170,6 +1211,10 @@ result=ok`) and refused the call without a token (`control.unauthenticated … r
 audit. The first sign-in got "Login pages unavailable" until the client had a managed login branding style (fixed
 in `cognito.tf`). `admin-get-user` then lists no MFA setting for the user, though the pool requires an authenticator
 and the control APIs, which require `amr` `mfa`, took the token.
+
+**Run 2026-12-04 (part 3): passed** the same way, on a pool made afresh: each control API audited one allowed
+`control.compliance` and one refused `control.unauthenticated`. The first temporary password went unused and was
+sent again (`admin-create-user --message-action RESEND`, which voids the first).
 
 ## 6. Observability and the audit trail
 
@@ -1283,6 +1328,28 @@ D17 §7's steps, on AWS:
      pod of the scratch copy's spec at 1536Mi, on a database restored to 06:52 UTC) over 72,011 files in 37 min 11 s,
      resident memory at most 642 MiB; a second pod with `MALLOC_ARENA_MAX=2` beside it, 600 MiB. Landing's next
      maintenance at 2 GiB finished with its heap at 240 MiB (a light run).
+
+   **Run 2026-12-04 (part 3): passed,** on a platform installed afresh with (hh), (hi), (hj) and (hk) built, T
+   12:55 UTC in step 6's load (slice 00's 3,300 items in flight), the drill about an hour after with about 12,000
+   items worked since T; the same scratch copy, ticket `DRILL-20261204`.
+   - RDS restored in 7 min 12 s (asked 13:01, once the latest restorable time passed T), available 16 min after the
+     ask (its first backup in between). The scratch control APIs up within 30 s, none held.
+   - `GET /restore/check`, all four stages in 8 s: every main table `metadata-missing` (landing's too, which part
+     2's second drill kept), its KEK "not found" (read from the missing metadata), the aliases usable.
+   - **(hi) couldn't be tried:** `version` in each scratch control pod (by the CLI, `--break-glass`) listed one
+     release, the pod's own, and `version --accept` refused it as "the stage's current one already" (exit 2). A T
+     after the last upgrade needs no acceptance; trying (hi) needs an upgrade between T and the drill.
+   - `POST /restore/repair` by the operator; the approvals by the same user refused `403` `own-request`; approved
+     by the second data admin. From approval to done: landing 36 s, transform 73 s, convert 87 s, split 5 min 46 s,
+     each `whole: true`, `repaired: true`, nothing to redo; 836 files brought back in all (`recovered` counts each
+     file of the tree at T that was gone: the metadata file, manifest lists, manifests, data files). The control
+     pods at most 1,052 MiB (transform) of 1.5 GiB, no restart.
+   - The runner audits an approved operation's run as the operation (`control.restore_repair`, with
+     `requested_by`, `approved_by` and the result), not as `control.operation_result`, which is a break-glass
+     result's fetch: watch for that line, or `GET /operations/{id}`. (This run's watcher looked for the other, so
+     the run's own line went unchecked.)
+   - The RTO's parts at T an hour back: the database 7 minutes (16 to available); the check seconds; the repairs
+     under 6 minutes. Then the catching up, untimed (not on a scratch copy).
 4. **An identity's reach:** from a debug pod as the convert stage's service account, its role can't read bronze,
    can't use the landed-items or FHIR KEK, and can't sign with another stage's key (D17 gate 4).
 
@@ -1344,6 +1411,15 @@ D17 §7's steps, on AWS:
      days), the pod at most 1,819 MiB (89% of its limit)**, and the index then holds every record from the day's
      start. The lookup after it: 1,024 records in 169.4 s, no faster (the stage's log says nothing of the index's
      compaction, so whether it had run isn't known): the time is in reading each record, not finding it.
+
+   **Run 2026-12-04 (part 3),** the same feed (`feed-p3.sh`), 12:46 to 14:17 UTC. Every slice copied, 0 errors;
+   every item ended at every stage; **4.2 documents a second** over about 130 minutes, with the drill's check and
+   repairs in the middle. Its launcher slept until `date -d 07:46` meaning 07:46 UTC, but `date -d` reads local time
+   (here UTC-5), so the load began five hours late: give a launcher's time with its zone (`date -d '07:46 UTC'`).
+   **Latency,** first measured here (PERFORMANCE.md §14.1): landed → gold p50 387 s, **p99 2,292 s**, nearly all
+   of it the wait for split, whose reference settings take one batch at a time a pod; with `sdh.split.consumers`
+   4 split kept pace and the queue moved to transform (KNOWN-GAPS.md §5); the reference settings say 4 since. The
+   lookup wasn't run again.
 7. **What a document costs** ([COST-OF-OWNERSHIP.md](../COST-OF-OWNERSHIP.md) §8, "Still to measure"), measured
    on step 6's load, so it adds no load of its own. It needs one setting made **before step 6's first slice**:
    - Turn on S3's request metrics for the intake, bronze, silver and gold buckets (CloudWatch metrics, about $20
@@ -1405,6 +1481,18 @@ D17 §7's steps, on AWS:
      an hour's snapshots they should shrink to a fraction; to measure on the next run.
    - **Rate:** above (step 6). CPU waited about 4% of the CPU used (`sdh_process_cpu_wait_seconds_total`).
    - **Cross-check:** a day after, still to do.
+
+   **Run 2026-12-04 (part 3)** over 12:40 to 15:00 UTC (the drill's requests included), divided by 33,000:
+   - **S3 requests a document:** 4.8 of the PUT/LIST kind and 24.2 of the GET/HEAD kind (silver 3.2 and 14.5),
+     about **$34 a million**: (hj) and (hk) cut bytes, not requests. **Bronze served 69.76 GB in 129,552 GETs: 538
+     KB a GET, 2.11 MB a document** (part 2: 1.2 MB and 5.8 MB). **Silver uploaded 15.83 GB** (17.9) and kept
+     **10.65 GB of noncurrent versions** (14.6; about 320 KB a document): 9.63 GB of metadata files, 527 KB each
+     (560), 1.02 GB of manifests, no Parquet. An hour of snapshots at this commit rate is thousands, so the hour
+     bounds a metadata file only on a load longer than an hour. Gold kept 0.31 GB noncurrent.
+   - **Held files** ((hk)'s `replaced_file` and `replaced_record` in each stage's schema, counted every 10 minutes
+     with each stage's login): only rising through the day, as a 24-hour hold means; no item failed on a missing
+     file.
+   - KMS and storage weren't measured again (nothing changed them).
 8. **The alerts on AWS** (DESIGN.md (hg); SANDBOX.md, "Checked"), with §3.4's test Prometheus, on step 6's load.
    The sandbox couldn't show three things: a listed intake's gauges (its intake is HTTP push; this one lists S3),
    `sdh.process.cpu_wait` (it needs the kernel's PSI, which minikube lacks), and an alert firing on a real outage.
@@ -1467,9 +1555,11 @@ deletion protections, as meant. Tearing it down, as done 2026-12-02 (about 1 h 1
    backups: S3 refuses the header on a bucket without Object Lock. At this test's size (33,708 items, three drills)
    that was 252,440 deletions, about 30 minutes.
 4. **`terraform destroy` for `platform/`** as the platform administrator (188 resources, about 15 minutes), **then
-   `keys/`** as the custodians. The key policy gives the custodians no `kms:DeleteAlias`, as meant (§4.3), so the
-   destroy fails on the aliases: `terraform state rm` them and destroy again; `ScheduleKeyDeletion` is allowed,
-   and KMS deletes a key's aliases with it at the end of its 30-day window.
+   `keys/`** as the custodians: the aliases go first (the key policy gives the custodians `kms:DeleteAlias`), then
+   each key is scheduled for deletion (30 days). Part 2's key policy had no `kms:DeleteAlias`, so its destroy failed
+   on the aliases; they were `terraform state rm`'d and stayed, pointing at the keys pending deletion, until KMS
+   deleted them with the keys at the end of the window, and a new `keys/` couldn't take the names until then
+   (part 3's way round it: §4.3).
 5. **What Terraform doesn't hold:** the ECR repositories pushed in §3.4 (`sdh/mirror/*`, `--force`), the ceremony's
    secrets (`sdh-claims/ceremony/*`, `--force-delete-without-recovery`), the GuardDuty detector from §1.1, and the
    log group of any restored RDS instance (`/aws/rds/instance/<restore>/postgresql`). The account's public access
@@ -1478,6 +1568,14 @@ deletion protections, as meant. Tearing it down, as done 2026-12-02 (about 1 h 1
    delete its versions (the custodians have `s3:ListBucket` and `s3:DeleteObject` only, and everyone else is
    denied `s3:DeleteObjectVersion`), so the platform administrator has to remove that policy first: a deliberate
    step, the separation's known limit (§4.3); done 2026-12-02 on the owner's approval (20 versions).
+
+**Done again 2026-12-04** (part 3, about 1 h 35 min): KEDA's `ScaledObject`s and `TriggerAuthentication` deleted
+first, while its operator ran, so no finalizer needed clearing by hand (the APIService still held the `keda`
+namespace until deleted); the buckets 298,297 deletions in 30 minutes; `platform/` 188 resources; `keys/`'s
+aliases deleted with the keys this time (`kms:DeleteAlias` in the custodians' statement), none left; the state
+buckets 52 and 40 versions. RDS's last automated snapshot was listed for about 4 minutes after the instance went,
+then removed by RDS itself (automated snapshots can't be deleted by hand). The key custodians' inline
+`kms:UpdateAlias` policy (§4.3, part 3's way round part 2's aliases) can come off their permission set after.
 
 The tagging API lists deleted resources for some time after; check each kind directly. Synthetic data only, so
 nothing here needs HIPAA-OPERATIONS.md §7.3's care, but read it before doing the same to anything that held PHI.

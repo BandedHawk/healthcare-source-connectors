@@ -136,7 +136,7 @@ key. For the records KEK, with the roles of one pipeline:
       "Principal": { "AWS": "arn:aws:iam::<account>:role/<key-custodians>" },
       "Action": ["kms:Describe*", "kms:Get*", "kms:List*", "kms:Create*", "kms:Put*", "kms:Update*",
                  "kms:Enable*", "kms:Disable*", "kms:Revoke*", "kms:TagResource", "kms:UntagResource",
-                 "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion", "kms:RotateKeyOnDemand"],
+                 "kms:DeleteAlias", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion", "kms:RotateKeyOnDemand"],
       "Resource": "*"
     },
     {
