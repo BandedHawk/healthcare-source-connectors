@@ -171,6 +171,10 @@ What the design will need to decide:
 - **Resends:** the same control id (`MSH-10`) from the same sender is the same message.
 - **Retention and erasure** across events: a purge of one patient must reach every event about them.
 
+A first design, a sketch for review (2026-12-04): [EVENTS-AND-GROUPING-FUTURE-WORK.md](EVENTS-AND-GROUPING-FUTURE-WORK.md).
+The record stages put each event's source identity, subject keys, order and targets on its gold row (its §3),
+and a stateful stage after gold applies them in order to each patient's current record (its §4).
+
 ## 5. Order and dependencies
 
 1. **Decisions** (3.1) and test data (3.2).

@@ -203,6 +203,11 @@ What that design will need to decide:
 - **The alternative,** to weigh: payers' claims systems already hold the adjudicated claim, so a claims-system
   extract (Q5) may carry both halves at once and need no join. Many payers may prefer it.
 
+A first design, a sketch for review (2026-12-04): [EVENTS-AND-GROUPING-FUTURE-WORK.md](EVENTS-AND-GROUPING-FUTURE-WORK.md).
+The split stage copies each claim's hierarchical context into its record, the record stages put keys and
+order on every gold row (its §3), and one state stage library serves this join and the 834's enrollment state
+(its §4).
+
 ## 5. Order and dependencies
 
 1. **Decisions and licences first** (3.1, 3.2): legal standing, scope, the X12 developer licence and test data.
