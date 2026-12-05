@@ -81,6 +81,9 @@ version; nothing here has been tried on AWS's managed services.
 
 ### 0.4 What the test environment costs
 
+**Every amount here is before tax:** tax depends on where the account is billed, and Cost Explorer books it on
+whichever day it chooses, so it is left out of every figure and sum.
+
 About **$2.14 an hour** while it runs, about $110 for the session planned (part 2): EKS's control plane, three
 m7g.xlarge nodes, RDS db.t4g.medium Multi-AZ, three kafka.m7g.large brokers ($0.204 a broker-hour; MSK refuses
 kafka.t3.small with Kafka 4.x, 2026-12-01), the firewall's endpoint, the NAT
@@ -90,7 +93,7 @@ with `prevent_destroy` and deletion protection: tearing the test account down ta
 
 Measured on part 2 (Cost Explorer, read 2026-12-04, unblended, the member account alone): **$40.36 before tax
 for about 18.2 hours up** (2026-12-01 14:46 UTC to the teardown at about 09:00 the next day, with §7 step 6's load
-overnight), so **$2.22 an hour**, or $2.51 with tax (13% here). By service: MSK $9.59, EC2 compute $8.72, Network
+overnight), so **$2.22 an hour before tax**. By service, before tax: MSK $9.59, EC2 compute $8.72, Network
 Firewall $6.96, VPC (NAT and interface endpoints) $5.20, RDS $3.15, CloudTrail $2.15, EKS $1.76, S3 $1.63, KMS and
 EC2's other charges $0.45 each, Secrets Manager $0.23; GuardDuty, Lambda, Cognito, SNS and CloudWatch under a cent.
 
