@@ -17,6 +17,11 @@ record's mapping waited for another's, every stage would need ordering, state an
 claim, and a replay would no longer give the same result. And §15.8.1 rule 8 already says the pipeline doesn't
 decide the final record.
 
+It follows that **gold isn't in landing order** (STAGES.md §1): records reach it in any order across pods, and a
+retry, correction, reprocess, replay or repair reaches it whenever an operator acts, possibly days after records
+landed later. So nothing after gold may take arrival as order. Even landing order isn't the source's order of
+events, which is why §3 puts the source's own order on every row.
+
 But leaving it all to the buyer has its own cost: each buyer would rebuild ordering, merges and joins, and the
 product's guarantees (nothing lost or replaced, retention and erasure, Part 2 labels, audit) would stop at gold.
 

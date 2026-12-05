@@ -189,7 +189,8 @@ These are in the inventory too, but they are the customer's, or the producer's:
 
 Through `connector-queue-reader`: a sealed message names each record, and the reader decrypts it from gold with the
 gold KEK. Each read is audited with the reader's name and purpose (HIPAA-OPERATIONS.md §2.5). After that, the PHI
-is the reader's to protect.
+is the reader's to protect. Records reach gold, and readers, in no promised order: not landing order, and a
+retry, reprocess or repair may arrive days later ([STAGES.md](STAGES.md) §1).
 
 ### 4.2 To producers
 

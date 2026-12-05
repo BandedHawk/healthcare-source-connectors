@@ -30,6 +30,25 @@ the user are marked **(decided)**. Section numbers (§) refer to [DESIGN.md](DES
     (decided).
 - **No ordering between records (decided).** A large batch spreads across every worker. Each stage sends an
   item-complete message once all of an item's records are done (§5).
+- **So gold isn't in landing order, and never promises to be.** Landing is the only serial step: items land and
+  are announced one at a time. From there, split, convert and transform pods each take several messages at
+  once, so:
+  - an item's records reach gold in any order, mixed with other items' records;
+  - an item landed later may reach gold before one landed earlier, as a small item overtakes a large one, or a
+    record waits out a retry;
+  - a retry, a correction, a reprocess or replay (§15.8), an item failed by an outage and processed again
+    (§13.5), or a record repaired after a restore reaches gold when the operator acts: hours or days after
+    records that landed later, and as a newer revision of something gold already holds.
+
+  This is the price of parallel pods, chosen on purpose. Neither the order of gold's commits, its `ingested_at`
+  (when the stage stored the row), nor the order a reader's messages arrive in says anything about landing
+  order. What a reader can rely on instead: each gold row names its item (`item_id`), its sequence number in the
+  item's generation (`seq`), its `generation` and its `line`, which say which object is current (§15.8.3); the
+  item's landing time is the item's (`landed_items`, `item.landed`'s `landedAt`); and the item-complete message
+  says an item's records are all in. Landing order isn't the order of events at the source either: a producer
+  may send out of order. Anything that needs order (v2's updates, an 834's snapshots, a FHIR server that wants
+  a Patient before its Observations) orders by those fields, or by the source's own, never by arrival
+  ([EVENTS-AND-GROUPING-FUTURE-WORK.md](EVENTS-AND-GROUPING-FUTURE-WORK.md)).
 
 ## 2. "Section" becomes "record" (decided)
 
