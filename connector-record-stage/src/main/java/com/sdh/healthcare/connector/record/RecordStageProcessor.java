@@ -908,6 +908,8 @@ public final class RecordStageProcessor
                 .withOrigin(input.origin());
         writer.versions(itemId, seq, version(input), input.version());
         writer.lineage(itemId, seq, input.lineage());
+        // Carried from the input, the item's (STAGES.md §1).
+        writer.landedAt(itemId, input.landedAt());
         // Each given, or cleared, for every record: two of one place may
         // be in a batch.
         writer.correction(itemId, seq, prepared.correctionOf());
@@ -997,7 +999,8 @@ public final class RecordStageProcessor
                 record.chunkCount(), ref, record.origin(), version, resolves,
                 null, input.message(), input.messageRef(),
                 input.messageReplaces())
-                .withLineage(input.lineage(), false);
+                .withLineage(input.lineage(), false)
+                .withLandedAt(input.landedAt());
     }
 
     /**

@@ -852,6 +852,41 @@ class ItemProcessorTest
     }
 
     /**
+     * The item's landing time, read from its summary row with what else
+     * landing kept, is on every row the split stage writes for it and on
+     * every {@code record.split} it sends (STAGES.md §1), so it goes on to
+     * gold.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void carriesTheItemsLandingTimeOntoItsRowsAndMessages() throws Exception
+    {
+        LandedItem item = land(csv(3));
+        LandedRefs refs = LandedRefs.of(LandedItemSource.summary(landed,
+                item.itemId(), null).orElseThrow().row(), keys);
+        assertThat(refs.landedAt()).isEqualTo(item.landedAt());
+        ItemProcessor processor = processor();
+
+        ItemProcessor.Outcome outcome = processor.process(item.itemId(),
+                item.digest(), () -> LandedItemSource.open(landed,
+                        item.itemId(), keys), lease(), refs);
+
+        assertThat(outcome.result())
+                .isEqualTo(ItemProcessor.Result.COMPLETED);
+        assertThat(messages()).filteredOn(RecordSplit.class::isInstance)
+                .hasSize(3)
+                .allSatisfy(message -> assertThat(
+                        ((RecordSplit) message).landedAt())
+                        .isEqualTo(item.landedAt()));
+        records.refresh();
+        assertThat(CommittedRecords.all(records, item.itemId()))
+                .hasSize(3)
+                .extracting(CommittedRecords.Row::landedAt)
+                .containsOnly(item.landedAt());
+    }
+
+    /**
      * An empty or blank item fails as a whole (STAGES.md §16), for an
      * operator to decide; declined, it completes with no records. A
      * whole-item correction that is itself blank fails the same way.

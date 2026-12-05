@@ -111,6 +111,8 @@ public final class CommittedRecords
      * @param confidentiality its v3 confidentiality code (HIPAA.md §11.1
      *                        P9); null if it isn't labelled, or the table
      *                        has no such column yet
+     * @param landedAt        when its item landed (STAGES.md §1); null for
+     *                        a row from before it was carried
      */
     public record Row(String recordId, long seq, long sourceOffset,
             long sourceLength, String format, String contentType,
@@ -118,7 +120,7 @@ public final class CommittedRecords
             int chunkCount, LocalDate ingestedDate, String kekRef,
             RecordOrigin origin, SourcePosition errorAt, String stageVersion,
             String correctionOf, Lineage lineage, String cause, String runId,
-            String confidentiality)
+            String confidentiality, Instant landedAt)
     {
 
         /**
@@ -127,6 +129,45 @@ public final class CommittedRecords
         public Row
         {
             lineage = Lineage.orFirst(lineage);
+        }
+
+        /**
+         * A row that doesn't keep when its item landed.
+         *
+         * @param recordId        as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param mapping         as in the record, above
+         * @param errorCode       as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param ingestedDate    as in the record, above
+         * @param kekRef          as in the record, above
+         * @param origin          as in the record, above
+         * @param errorAt         as in the record, above
+         * @param stageVersion    as in the record, above
+         * @param correctionOf    as in the record, above
+         * @param lineage         as in the record, above
+         * @param cause           as in the record, above
+         * @param runId           as in the record, above
+         * @param confidentiality as in the record, above
+         */
+        public Row(String recordId, long seq, long sourceOffset,
+                long sourceLength, String format, String contentType,
+                String mapping, String errorCode, long plaintextLength,
+                int chunkCount, LocalDate ingestedDate, String kekRef,
+                RecordOrigin origin, SourcePosition errorAt,
+                String stageVersion, String correctionOf, Lineage lineage,
+                String cause, String runId, String confidentiality)
+        {
+            this(recordId, seq, sourceOffset, sourceLength, format,
+                    contentType, mapping, errorCode, plaintextLength,
+                    chunkCount, ingestedDate, kekRef, origin, errorAt,
+                    stageVersion, correctionOf, lineage, cause, runId,
+                    confidentiality, null);
         }
 
         /**
@@ -160,7 +201,8 @@ public final class CommittedRecords
             this(recordId, seq, sourceOffset, sourceLength, format,
                     contentType, mapping, errorCode, plaintextLength,
                     chunkCount, ingestedDate, kekRef, origin, errorAt,
-                    stageVersion, correctionOf, lineage, null, null, null);
+                    stageVersion, correctionOf, lineage, null, null, null,
+                    null);
         }
     }
 
@@ -254,7 +296,7 @@ public final class CommittedRecords
     {
         List<String> columns = new ArrayList<>(Arrays.asList(ROW_COLUMNS));
         for (String optional : List.of(CORRECTION_OF, GENERATION, LINE,
-                CAUSE, RUN_ID, CONFIDENTIALITY))
+                CAUSE, RUN_ID, CONFIDENTIALITY, LANDED_AT))
         {
             if (table.schema().findField(optional) != null)
             {
@@ -906,7 +948,11 @@ public final class CommittedRecords
                 row.struct().field(RUN_ID) == null ? null
                         : (String) row.getField(RUN_ID),
                 row.struct().field(CONFIDENTIALITY) == null ? null
-                        : (String) row.getField(CONFIDENTIALITY));
+                        : (String) row.getField(CONFIDENTIALITY),
+                row.struct().field(LANDED_AT) == null
+                        || row.getField(LANDED_AT) == null ? null
+                        : ((OffsetDateTime) row.getField(LANDED_AT))
+                                .toInstant());
     }
 
     /**

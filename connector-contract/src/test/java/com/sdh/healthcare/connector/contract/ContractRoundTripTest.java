@@ -448,6 +448,52 @@ class ContractRoundTripTest
     }
 
     /**
+     * The item's landing time (STAGES.md §1) round-trips on every record
+     * message, survives a new lineage or cause, and is left out when not
+     * known, so a message from before it was carried reads as having none;
+     * it doesn't change the message ID.
+     */
+    @Test
+    void recordLandedAtRoundTrips()
+    {
+        UUID itemId = UUID.randomUUID();
+        StorageRef ref = new StorageRef("cat", "sdh_ingest", "records",
+                LocalDate.of(2026, 12, 4), 42L, "kek-1");
+        java.time.Instant landed =
+                java.time.Instant.parse("2026-12-04T09:30:00.123456Z");
+        RecordStored stored = new RecordStored("ID1", itemId, 0, 10, 20,
+                "ccda", "application/json", "ccda/2", 30, 1, ref);
+        ConnectorMessage.RecordSplit split = new ConnectorMessage.RecordSplit(
+                "ID2", itemId, 1, 30, 20, "ccda", "application/xml", 20, 1,
+                ref, null, null, null, -1, null, null, "v", null, null,
+                false);
+        ConnectorMessage.RecordTransformed mapped =
+                new ConnectorMessage.RecordTransformed("ID3", itemId, 2, 50,
+                        20, "ccda", "application/fhir+json", "set@1", 20, 1,
+                        ref, null, "v", null, null, false, null, -1, null,
+                        null);
+        for (ConnectorMessage.RecordInStorage message : java.util.List.of(
+                stored, split, mapped))
+        {
+            assertThat(message.landedAt()).isNull();
+            assertThat(PayloadCodec.toJson(message))
+                    .doesNotContainKey("landedAt");
+            ConnectorMessage.RecordInStorage carried =
+                    message.withLandedAt(landed);
+            assertThat(PayloadCodec.toJson(carried))
+                    .containsEntry("landedAt", landed.toString());
+            assertThat(PayloadCodec.fromJson(PayloadCodec.toJson(carried)))
+                    .isEqualTo(carried);
+            assertThat(carried.messageId()).isEqualTo(message.messageId());
+            assertThat(carried.withLineage(new Lineage(2,
+                    java.util.List.of(1)), false).withCause(
+                            new ConnectorMessage.Cause("reprocess", null,
+                                    null)).landedAt())
+                    .isEqualTo(landed);
+        }
+    }
+
+    /**
      * An exact copy's {@code sameAs} (STAGES.md §15.5a) round-trips on every
      * item message that carries it, and inside an {@code item.reprocess};
      * it is left out when unset.

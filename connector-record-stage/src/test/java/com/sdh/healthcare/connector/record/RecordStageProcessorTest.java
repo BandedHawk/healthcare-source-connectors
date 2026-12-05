@@ -581,6 +581,32 @@ class RecordStageProcessorTest
     }
 
     /**
+     * The item's landing time, on the input's message, is kept on the
+     * output's row and sent on its message (STAGES.md §1: gold isn't in
+     * landing order, so readers order by it); an input from before it was
+     * carried gives a row and message without it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void carriesTheItemsLandingTimeToTheRowAndTheMessage() throws Exception
+    {
+        Instant landed = Instant.parse("2026-12-04T09:30:00.123456Z");
+        List<RecordStored> converted = converted("{\"a\":1}", "{\"b\":2}");
+        List<ConnectorMessage> sent = run(transform(), List.of(
+                converted.get(0).withLandedAt(landed), converted.get(1)));
+
+        assertThat(sent).extracting(message ->
+                ((RecordTransformed) message).landedAt())
+                .containsExactly(landed, null);
+        gold.refresh();
+        assertThat(CommittedRecords.all(gold, item))
+                .extracting(CommittedRecords.Row::seq,
+                        CommittedRecords.Row::landedAt)
+                .containsExactly(tuple(0L, landed), tuple(1L, null));
+    }
+
+    /**
      * A failure the transform gives as a line and column of the record, as
      * a mapping's issue does, is stored at that place in the item, moved by
      * the record's origin; one with no place, or a record with no origin,

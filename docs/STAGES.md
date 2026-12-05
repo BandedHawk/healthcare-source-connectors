@@ -44,7 +44,9 @@ the user are marked **(decided)**. Section numbers (§) refer to [DESIGN.md](DES
   (when the stage stored the row), nor the order a reader's messages arrive in says anything about landing
   order. What a reader can rely on instead: each gold row names its item (`item_id`), its sequence number in the
   item's generation (`seq`), its `generation` and its `line`, which say which object is current (§15.8.3); the
-  item's landing time is the item's (`landed_items`, `item.landed`'s `landedAt`); and the item-complete message
+  item's landing time, carried onto every row (`landed_at`) and record message (`landedAt`) by every stage since
+  DESIGN.md (hp), null for those from before (its cost is measured on the soak test, PERFORMANCE.md §11.1);
+  and the item-complete message
   says an item's records are all in. Landing order isn't the order of events at the source either: a producer
   may send out of order. Anything that needs order (v2's updates, an 834's snapshots, a FHIR server that wants
   a Patient before its Observations) orders by those fields, or by the source's own, never by arrival

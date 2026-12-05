@@ -195,6 +195,16 @@ public final class RecordsTable
      */
     public static final String CONFIDENTIALITY = "confidentiality";
 
+    /**
+     * When the record's item landed, carried from {@code landed_items} onto
+     * every stage's rows (STAGES.md §1): records reach a table in no
+     * promised order, so a reader that must order by landing reads this.
+     * Null for rows written before it was carried, or an item whose landing
+     * time wasn't found. The same for every row of an item, so it costs a
+     * few bytes a data file.
+     */
+    public static final String LANDED_AT = "landed_at";
+
     /** The table's columns, with their Iceberg field ids. */
     public static final Schema SCHEMA = new Schema(
             required(1, RECORD_ID, Types.StringType.get()),
@@ -248,7 +258,9 @@ public final class RecordsTable
                     "the reprocess run that made the record"),
             optional(33, CONFIDENTIALITY, Types.StringType.get(),
                     "the record's v3 confidentiality code (U, L, M, N, R,"
-                            + " V); null if unlabelled"));
+                            + " V); null if unlabelled"),
+            optional(34, LANDED_AT, Types.TimestampType.withZone(),
+                    "when the record's item landed"));
 
     /** The partitioning: by the day each row was written. */
     public static final PartitionSpec SPEC =

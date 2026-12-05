@@ -9,6 +9,8 @@ package com.sdh.healthcare.connector.core.landing;
 import com.sdh.healthcare.connector.contract.crypto.ChunkIntegrityException;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.Problem;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -34,17 +36,38 @@ import org.apache.iceberg.data.Record;
  * @param sameAs          the earlier item it is an exact copy of, as its
  *                        {@code item.landed} named it (STAGES.md §15.5a);
  *                        null if none
+ * @param landedAt        when the item landed, from its summary row, for
+ *                        every stage's rows and record messages
+ *                        (STAGES.md §1); null if not known
  * @author Jonas Barnett
  * @since 0.1.0
  */
 public record LandedRefs(String producerRef, UUID replaces,
         MessageIndex messageIndex, List<String> messageRefs,
-        List<String> messageReplaces, UUID sameAs)
+        List<String> messageReplaces, UUID sameAs, Instant landedAt)
 {
 
     /** An item with nothing kept: not landed, or its summary is gone. */
     public static final LandedRefs NONE =
             new LandedRefs(null, null, null, null, null);
+
+    /**
+     * What landing kept about an item, without its landing time.
+     *
+     * @param producerRef     as in the record, above
+     * @param replaces        as in the record, above
+     * @param messageIndex    as in the record, above
+     * @param messageRefs     as in the record, above
+     * @param messageReplaces as in the record, above
+     * @param sameAs          as in the record, above
+     */
+    public LandedRefs(String producerRef, UUID replaces,
+            MessageIndex messageIndex, List<String> messageRefs,
+            List<String> messageReplaces, UUID sameAs)
+    {
+        this(producerRef, replaces, messageIndex, messageRefs,
+                messageReplaces, sameAs, null);
+    }
 
     /**
      * What landing kept about an item that is no copy.
@@ -72,7 +95,7 @@ public record LandedRefs(String producerRef, UUID replaces,
     public LandedRefs withSameAs(UUID earlier)
     {
         return new LandedRefs(producerRef, replaces, messageIndex,
-                messageRefs, messageReplaces, earlier);
+                messageRefs, messageReplaces, earlier, landedAt);
     }
 
     /**
@@ -92,7 +115,22 @@ public record LandedRefs(String producerRef, UUID replaces,
                 LandedItems.replaces(summary).orElse(null),
                 LandedItems.messageIndex(summary).orElse(null),
                 LandedItems.messageRefs(summary, keys).orElse(null),
-                LandedItems.messageReplaces(summary, keys).orElse(null));
+                LandedItems.messageReplaces(summary, keys).orElse(null),
+                null,
+                landedAt(summary));
+    }
+
+    /**
+     * When an item landed, from its summary row.
+     *
+     * @param summary the row
+     * @return the time; null if the row wasn't read with it
+     */
+    private static Instant landedAt(Record summary)
+    {
+        return summary.struct().field(LandingTables.LANDED_AT) != null
+                && summary.getField(LandingTables.LANDED_AT)
+                        instanceof OffsetDateTime at ? at.toInstant() : null;
     }
 
     /**

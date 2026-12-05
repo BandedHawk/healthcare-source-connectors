@@ -206,6 +206,15 @@ public final class RecordBatchWriter implements AutoCloseable
     /** Each labelled record's confidentiality code (HIPAA.md P9). */
     private final Map<Placed, String> confidentialities = new HashMap<>();
 
+    /** When each item of the batch landed, for its rows' landed_at. */
+    private final Map<UUID, OffsetDateTime> landedTimes = new HashMap<>();
+
+    /**
+     * Whether the table has {@code landed_at}: a table its stage hasn't
+     * upgraded yet doesn't, and its rows go without.
+     */
+    private final boolean keepsLandedAt;
+
     /**
      * A record's versions.
      *
@@ -250,6 +259,7 @@ public final class RecordBatchWriter implements AutoCloseable
         PartitionKey partition =
                 new PartitionKey(table.spec(), table.schema());
         partition.partition(wrapper.wrap(probe));
+        this.keepsLandedAt = table.schema().findField(LANDED_AT) != null;
 
         String location = table.locationProvider().newDataLocation(
                 table.spec(), partition,
@@ -367,6 +377,24 @@ public final class RecordBatchWriter implements AutoCloseable
                     "not a v3 confidentiality code");
         }
         confidentialities.put(new Placed(itemId, seq), code);
+    }
+
+    /**
+     * Gives when an item landed, kept on the rows of each of its records
+     * in the batch ({@code landed_at}, STAGES.md §1).
+     *
+     * @param itemId   the item
+     * @param landedAt when it landed; null if not known, which leaves its
+     *                 rows' {@code landed_at} null
+     */
+    public void landedAt(UUID itemId, Instant landedAt)
+    {
+        if (landedAt == null)
+        {
+            landedTimes.remove(itemId);
+            return;
+        }
+        landedTimes.put(itemId, landedAt.atOffset(ZoneOffset.UTC));
     }
 
     /**
@@ -823,6 +851,10 @@ public final class RecordBatchWriter implements AutoCloseable
         row.setField(RUN_ID, cause == null ? null : cause[1]);
         row.setField(CONFIDENTIALITY, confidentialities.get(
                 new Placed(record.itemId(), record.seq())));
+        if (keepsLandedAt)
+        {
+            row.setField(LANDED_AT, landedTimes.get(record.itemId()));
+        }
         if (chunkIndex == 0)
         {
             firstRows.put(record, rows);

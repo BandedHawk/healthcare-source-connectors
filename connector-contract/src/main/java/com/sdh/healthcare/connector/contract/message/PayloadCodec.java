@@ -122,6 +122,11 @@ public final class PayloadCodec
                     putIfSet(payload, "messageReplaces",
                             record.messageReplaces());
                 }
+                // Carried from the item by every stage (STAGES.md §1).
+                if (record.landedAt() != null)
+                {
+                    payload.put("landedAt", record.landedAt().toString());
+                }
             }
             case ItemLanded landed ->
             {
@@ -299,6 +304,19 @@ public final class PayloadCodec
     }
 
     /**
+     * Reads a record message's {@code landedAt}, which messages from before
+     * it was carried leave out.
+     *
+     * @param payload the payload's fields
+     * @return the time; null if absent
+     */
+    private static Instant recordLandedAt(Map<String, Object> payload)
+    {
+        Object at = payload.get("landedAt");
+        return at == null ? null : Instant.parse((String) at);
+    }
+
+    /**
      * Reads a message from its JSON payload. Fields this build doesn't know
      * are ignored, so payloads of a later minor contract version can be read.
      *
@@ -343,7 +361,8 @@ public final class PayloadCodec
                             cause(payload),
                             messageIndex(payload),
                             (String) payload.get("messageRef"),
-                            (String) payload.get("messageReplaces"));
+                            (String) payload.get("messageReplaces"),
+                            recordLandedAt(payload));
                     case RECORD_TRANSFORMED -> new RecordTransformed(
                             text(payload, "recordId"),
                             itemId,
@@ -364,7 +383,8 @@ public final class PayloadCodec
                             cause(payload),
                             messageIndex(payload),
                             (String) payload.get("messageRef"),
-                            (String) payload.get("messageReplaces"));
+                            (String) payload.get("messageReplaces"),
+                            recordLandedAt(payload));
                     case ITEM_LANDED -> new ItemLanded(
                             itemId,
                             text(payload, "intake"),
@@ -426,7 +446,8 @@ public final class PayloadCodec
                             (String) payload.get("resolves"),
                             lineage(payload),
                             Boolean.TRUE.equals(payload.get("superseded")),
-                            cause(payload));
+                            cause(payload),
+                            recordLandedAt(payload));
                     case ITEM_SPLIT -> new ItemSplit(
                             itemId,
                             text(payload, "intake"),

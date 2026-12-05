@@ -216,7 +216,8 @@ None of this is PHI by itself. A security official may still want it in the risk
 - **`confidentiality` on gold rows** says an item holds restricted (R) or very restricted (V) content, without
   saying what. It is in plain so a reader can leave such rows out without decrypting them (minimum necessary). It is
   copied from the source's confidentiality codes; the product adds none.
-- **Sizes, counts and times** of items and records, and which intake an item came by. Someone who can link an
+- **Sizes, counts and times** of items and records, and which intake an item came by. The item's landing time is
+  on every row and record message (`landed_at`, `landedAt`), as it already was on `item.landed`. Someone who can link an
   intake and a time to a person from outside (one known submission, a small clinic) learns that something was
   sent, not what.
 - **Error codes and their places** (line, column, offset) say what kind of fault a record has, not its content.

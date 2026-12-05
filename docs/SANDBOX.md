@@ -838,3 +838,11 @@ Checked again since: see the end of this section.
   was full (87 GB, 155 dangling images from earlier builds), so `images` failed at `docker save`; `docker image
   prune` and `docker builder prune` there freed 37 GB (the tagged images, the `before-*` ones too, and the volumes
   kept).
+- **2026-12-04, the landing time on every stage** (DESIGN.md (hp)): images built and deployed to `ccda-push`;
+  `check` passed (12 documents: all split, converted and transformed, 7 to gold, 5 to the fail store). Each stage
+  added `landed_at` (field 34) to its own table on upgrade: `split_records`, silver's `records` and gold's `fhir`
+  all have it. Read back through a port-forward (only `item_id`, `seq`, `chunk_index` and `landed_at` selected,
+  with each stage's own credentials): every row of the 12 new items, in all three tables, carries the same
+  instant as the item's `landedAt` from landing and `split_landed`, to the microsecond; gold's comes from the
+  convert stage's message, so the messages carried it too. The rows from before read null (about 10,990 items),
+  as the column is optional. No pod restarted. `stop`.

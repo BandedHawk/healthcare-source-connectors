@@ -1560,6 +1560,16 @@ of that feed's batch sizes:
   §12), Postgres's 10 GiB about 700,000 at 14.8 KB with the audit journal (9.6 KB before it), and the landing node's
   ledger index takes 36 to 72 bytes an item, kept for good. For 15 million C-CDA documents that is at least 250 GiB
   of Postgres volume and 370 GiB of broker disk a copy (DEPLOYMENT.md, "Sizing Postgres and Kafka").
+  **Part of the soak's assessment (the user, 2026-12-04): carrying the landing time through. Built the same day
+  (DESIGN.md (hp)), so the soak measures it rather than deciding it.** Gold isn't in
+  landing order (STAGES.md §1), and a later requirement may need to order it so. Today a row's landing time is
+  found only through its item (`landed_items`, `item.landed`, and the split stage's `split_landed` registry,
+  which §10's latency queries use). The change: a `landed_at` column from the item
+  onto every row of `split_records`, `records` and gold, and onto the record messages, under the contract's
+  versioning. Its cost is expected to be small (one timestamp a chunk row, the same across an item, so Parquet
+  encodes it in a few bytes a file; a few bytes a message), but it changes every stage's table and message. On
+  the soak: data file bytes a record and message bytes against the AWS install test's part 3 (§14.1), and the
+  commit timings unchanged.
 - **Every format other than C-CDA** (`x12`, `edifact`, `csv`, `delimited`, generic `xml`, `fhir`, `parquet`) is
   untested end to end and at load, and has no mapping set: DEPLOYMENT.md, "Formats: what has been tested".
 - **Postgres as the pace:** when it could become the limit, what to watch, and the remedies (a database per

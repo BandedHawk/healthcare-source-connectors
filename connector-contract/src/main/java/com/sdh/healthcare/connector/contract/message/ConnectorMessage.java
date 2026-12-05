@@ -293,6 +293,24 @@ public sealed interface ConnectorMessage permits
          * @return its ID; null if none
          */
         String messageReplaces();
+
+        /**
+         * When the record's item landed, carried from the item onto every
+         * record and every stage's message, so a reader can order by
+         * landing (STAGES.md §1: gold isn't in landing order).
+         *
+         * @return the time; null for a message from before it was carried,
+         *         or an item whose landing time wasn't found
+         */
+        Instant landedAt();
+
+        /**
+         * The same message, naming when its item landed.
+         *
+         * @param landedAt when the item landed; null if not known
+         * @return the message, with it
+         */
+        RecordInStorage withLandedAt(Instant landedAt);
     }
 
     /**
@@ -455,6 +473,8 @@ public sealed interface ConnectorMessage permits
      *                        -1 otherwise
      * @param messageRef      that message's broker ID; null if none
      * @param messageReplaces the earlier message it replaces; null if none
+     * @param landedAt        when its item landed (STAGES.md §1); null if
+     *                        not known
      */
     record RecordStored(
             String recordId,
@@ -476,7 +496,8 @@ public sealed interface ConnectorMessage permits
             Cause cause,
             int message,
             String messageRef,
-            String messageReplaces)
+            String messageReplaces,
+            Instant landedAt)
             implements RecordInStorage
     {
 
@@ -486,6 +507,44 @@ public sealed interface ConnectorMessage permits
         public RecordStored
         {
             lineage = Lineage.orFirst(lineage);
+        }
+
+        /**
+         * A message that doesn't name when its item landed.
+         *
+         * @param recordId        as in the record, above
+         * @param itemId          as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param mapping         as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param storage         as in the record, above
+         * @param origin          as in the record, above
+         * @param version         as in the record, above
+         * @param resolves        as in the record, above
+         * @param lineage         as in the record, above
+         * @param superseded      as in the record, above
+         * @param cause           as in the record, above
+         * @param message         as in the record, above
+         * @param messageRef      as in the record, above
+         * @param messageReplaces as in the record, above
+         */
+        public RecordStored(String recordId, UUID itemId, long seq,
+                long sourceOffset, long sourceLength, String format,
+                String contentType, String mapping, long plaintextLength,
+                int chunkCount, StorageRef storage, RecordOrigin origin,
+                String version, String resolves, Lineage lineage,
+                boolean superseded, Cause cause, int message,
+                String messageRef, String messageReplaces)
+        {
+            this(recordId, itemId, seq, sourceOffset, sourceLength, format,
+                    contentType, mapping, plaintextLength, chunkCount,
+                    storage, origin, version, resolves, lineage, superseded,
+                    cause, message, messageRef, messageReplaces, null);
         }
 
         /**
@@ -716,7 +775,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces);
+                    messageReplaces, landedAt);
         }
 
         /**
@@ -732,7 +791,23 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces);
+                    messageReplaces, landedAt);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param at {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordStored withLandedAt(Instant at)
+        {
+            return new RecordStored(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, mapping,
+                    plaintextLength, chunkCount, storage, origin, version,
+                    resolves, lineage, superseded, cause, message, messageRef,
+                    messageReplaces, at);
         }
     }
 
@@ -774,6 +849,8 @@ public sealed interface ConnectorMessage permits
      *                        -1 otherwise
      * @param messageRef      that message's broker ID; null if none
      * @param messageReplaces the earlier message it replaces; null if none
+     * @param landedAt        when its item landed (STAGES.md §1); null if
+     *                        not known
      */
     record RecordTransformed(
             String recordId,
@@ -795,7 +872,8 @@ public sealed interface ConnectorMessage permits
             Cause cause,
             int message,
             String messageRef,
-            String messageReplaces)
+            String messageReplaces,
+            Instant landedAt)
             implements RecordInStorage
     {
 
@@ -805,6 +883,44 @@ public sealed interface ConnectorMessage permits
         public RecordTransformed
         {
             lineage = Lineage.orFirst(lineage);
+        }
+
+        /**
+         * A message that doesn't name when its item landed.
+         *
+         * @param recordId        as in the record, above
+         * @param itemId          as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param mapping         as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param storage         as in the record, above
+         * @param origin          as in the record, above
+         * @param version         as in the record, above
+         * @param resolves        as in the record, above
+         * @param lineage         as in the record, above
+         * @param superseded      as in the record, above
+         * @param cause           as in the record, above
+         * @param message         as in the record, above
+         * @param messageRef      as in the record, above
+         * @param messageReplaces as in the record, above
+         */
+        public RecordTransformed(String recordId, UUID itemId, long seq,
+                long sourceOffset, long sourceLength, String format,
+                String contentType, String mapping, long plaintextLength,
+                int chunkCount, StorageRef storage, RecordOrigin origin,
+                String version, String resolves, Lineage lineage,
+                boolean superseded, Cause cause, int message,
+                String messageRef, String messageReplaces)
+        {
+            this(recordId, itemId, seq, sourceOffset, sourceLength, format,
+                    contentType, mapping, plaintextLength, chunkCount,
+                    storage, origin, version, resolves, lineage, superseded,
+                    cause, message, messageRef, messageReplaces, null);
         }
 
         /**
@@ -880,7 +996,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces);
+                    messageReplaces, landedAt);
         }
 
         /**
@@ -896,7 +1012,23 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces);
+                    messageReplaces, landedAt);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param at {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordTransformed withLandedAt(Instant at)
+        {
+            return new RecordTransformed(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, mapping,
+                    plaintextLength, chunkCount, storage, origin, version,
+                    resolves, lineage, superseded, cause, message, messageRef,
+                    messageReplaces, at);
         }
     }
 
@@ -1387,6 +1519,8 @@ public sealed interface ConnectorMessage permits
      * @param cause           why it was cut again, for a generation made by
      *                        a reprocess or an operator's correction
      *                        (STAGES.md §15.8.7); null for a first cut
+     * @param landedAt        when its item landed (STAGES.md §1); null if
+     *                        not known
      */
     record RecordSplit(
             String recordId,
@@ -1409,7 +1543,8 @@ public sealed interface ConnectorMessage permits
             String resolves,
             Lineage lineage,
             boolean superseded,
-            Cause cause)
+            Cause cause,
+            Instant landedAt)
             implements RecordInStorage
     {
 
@@ -1419,6 +1554,45 @@ public sealed interface ConnectorMessage permits
         public RecordSplit
         {
             lineage = Lineage.orFirst(lineage);
+        }
+
+        /**
+         * A message that doesn't name when its item landed.
+         *
+         * @param recordId        as in the record, above
+         * @param itemId          as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param storage         as in the record, above
+         * @param origin          as in the record, above
+         * @param errorCode       as in the record, above
+         * @param errorAt         as in the record, above
+         * @param message         as in the record, above
+         * @param messageRef      as in the record, above
+         * @param messageReplaces as in the record, above
+         * @param version         as in the record, above
+         * @param resolves        as in the record, above
+         * @param lineage         as in the record, above
+         * @param superseded      as in the record, above
+         * @param cause           as in the record, above
+         */
+        public RecordSplit(String recordId, UUID itemId, long seq,
+                long sourceOffset, long sourceLength, String format,
+                String contentType, long plaintextLength, int chunkCount,
+                StorageRef storage, RecordOrigin origin, String errorCode,
+                SourcePosition errorAt, int message, String messageRef,
+                String messageReplaces, String version, String resolves,
+                Lineage lineage, boolean superseded, Cause cause)
+        {
+            this(recordId, itemId, seq, sourceOffset, sourceLength, format,
+                    contentType, plaintextLength, chunkCount, storage, origin,
+                    errorCode, errorAt, message, messageRef, messageReplaces,
+                    version, resolves, lineage, superseded, cause, null);
         }
 
         /**
@@ -1603,7 +1777,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, cause);
+                    superseded, cause, landedAt);
         }
 
         /**
@@ -1619,7 +1793,23 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, why);
+                    superseded, why, landedAt);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param at {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordSplit withLandedAt(Instant at)
+        {
+            return new RecordSplit(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, plaintextLength,
+                    chunkCount, storage, origin, errorCode, errorAt, message,
+                    messageRef, messageReplaces, version, resolves, lineage,
+                    superseded, cause, at);
         }
     }
 
