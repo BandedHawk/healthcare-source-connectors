@@ -863,9 +863,19 @@ Checked again since: see the end of this section.
   known plaintext transports and retention bounds). A `check` then gave 7 Bundles exactly as the set made them,
   three entries fewer, with no stage Device, Organization or Provenance; the rows still carried the digest. The
   setting removed, the pods logged `on=true`, the `hipaa` evaluation no longer named `provenance-off`, and a third
-  `check` gave 7 Bundles with their provenance again. **Not tried here:** a changed reprocess (its `revision` entity
-  and `replaces`), which needs a set whose output differs; the unit tests cover it. No pod restarted while the
-  pipeline ran. `stop`. **Traced the same day:** a restart of `kafka-0` and of minikube's `storage-provisioner`
+  `check` gave 7 Bundles with their provenance again. **Changed reprocess** (tried later the same day): the set
+  copied with one line added to `main.wstl` (`language: "en-US"` on the Bundle, so every output differs), packed
+  as a new set (its own digest) and deployed; the same item reprocessed at the transform stage ended `DONE, as g1
+  r1.1.3: stored, a different output`. Gold then held all three revisions (the reader now reads every row of an
+  item; `CommittedRecords.all` keeps only the first for each place, so the unchanged reprocess's byte-for-byte
+  comparison above was made again from two distinct rows, and held): r1 and r1.1.2 the same SHA-256, Provenance and
+  Bundle identifier; r1.1.3 with the new element, a new Bundle identifier and a new Provenance whose `revision`
+  entity named r1's Provenance and whose Composition `replaces` named r1's Bundle identifier, its digest entity and
+  `target` as before. The original set was deployed again after. At that start the split pod had been waiting,
+  unscheduled, since an earlier start, so the landing pod took its node (its placement is only preferred, above)
+  and neither the split pod nor the transform stage's rollout pod had room; the transform pod was moved and each
+  of the two set changes rolled with `maxSurge: 0` patched on the Deployment for the run, put back after. No
+  pipeline pod restarted. `stop`. **Traced the same day:** a restart of `kafka-0` and of minikube's `storage-provisioner`
   seen before `stop` came from the cluster's start, not the run: `kafka-0`'s first container failed at about 16:05
   and its replacement started at 16:06:01, before `deploy` (the node's pause container dates from 16:04:51);
   `storage-provisioner` exits twice at every start, while the API server comes up. The exits with 137 at 16:17:41

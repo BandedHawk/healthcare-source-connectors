@@ -5,7 +5,9 @@ readers of its FHIR output, and what to do at each release, set change, key chan
 2026-12-06 at the user's request, from the decisions in TRANSFORM-PROVENANCE.md §7. The transform stage adds
 provenance from 2026-12-06 (TRANSFORM-PROVENANCE.md §9); the extensions' definitions and their package are in
 healthcare-data-transformer's `fhir-package/` (0.1.0), packed and signed with each release
-(`com.smiledigitalhealth.sdh-<version>.tgz`), not yet hosted (KNOWN-GAPS §5). The duties start with the first release that adds it.
+(`com.smiledigitalhealth.sdh-<version>.tgz`). The hosted content's source and its tooling are built
+(`provenance-site/`, `scripts/provenance-site.py`, 2026-12-06), but nothing is hosted yet: the host isn't chosen
+nor the base confirmed (KNOWN-GAPS §5). The duties start with the first release that adds it.
 
 **A guide, not a runbook:** it says what is owed and what happens at each event; the commands, checks, undo and
 escalation for each are in four runbooks written and rehearsed with the tooling (TRANSFORM-PROVENANCE.md §7.2):
@@ -58,24 +60,29 @@ for good.
 
 ## 3. The web content
 
-All under the base, served over HTTPS, readable without signing in:
+All under the base, served over HTTPS, readable without signing in. Its source is `provenance-site/` in
+healthcare-source-connectors, append-only and changed only through `scripts/provenance-site.py`, which renders the
+site (`build`), with `routes.json` saying what each path serves, and checks the hosted copy (`check`); its README has
+the details:
 
 | Path | Content | Changes when |
 |---|---|---|
-| `/StructureDefinition/<id>` | each extension's StructureDefinition: JSON to `Accept: application/fhir+json`, a page to a browser | a definition's version is raised, or it is retired |
-| `/package.tgz`, `/<version>/package.tgz` | the current package and every earlier one | each package version |
-| `/keys/` | the vendor's set-signing public keys, one PEM each at `/keys/sha256-<hex>.pem`, `<hex>` the SHA-256 of the key's SPKI that the Device's identifier carries (TRANSFORM-PROVENANCE.md §2.2); an index giving each key's status (`active`, `retired`, `revoked`) and the dates it took effect | a key is added, retired or revoked |
-| `/releases/<build>/` | a page for each transformer release: its build as the Device's `version` names it, its images' digests, what changed in the output, a link to its release notes | each release |
-| `/sets/<name>/<version>/` | a page for each standards set version: its digest, its signer's key digest, the profile it makes, its `sourceFormat` and `provenanceProfile`, and what changed in the mapping since the version before | each standards set version |
+| `/StructureDefinition/<id>`, `/CodeSystem/<id>`, `/ValueSet/<id>` | each definition, from the highest package holding it: JSON to `Accept: application/fhir+json` or `application/json` or `?_format=json`, a page to a browser | a definition's version is raised, or it is retired |
+| `/package.tgz`, `/<version>/package.tgz`, `/<version>/package.tgz.sig` | the current package, and every package as signed with its signature (verified with the release's public key, `cosign.pub`, given with the release) | each package version |
+| `/keys/` | the vendor's set-signing public keys, one PEM each at `/keys/sha256-<hex>.pem`, `<hex>` the SHA-256 of the key's SPKI that the Device's identifier carries (TRANSFORM-PROVENANCE.md §2.2); a page and `/keys/index.json` giving each key's status (`active`, `retired`, `revoked`) and the dates it took effect | a key is added, retired or revoked |
+| `/releases/<version>/` | a page for each transformer release, and its record as `release.json`: the Device's transform-stage `version` for it (`<version>@<build time>`; a reader takes the part before `@`), the FHIR package, its images' digests, what changed in the output, a link to its release notes | each release |
+| `/sets/<name>/<version>/` | a page for each standards set version, and its record as `set.json`: its digest, its signer's key digest, what it reads and makes, its `sourceFormat` and `provenanceProfile`, and what changed in the mapping since the version before | each standards set version |
 
 A reader starts from what the Device holds: the build and the set's `name@version` lead to their pages, the key's
 digest to the key, the set's signature with that key to proof that the vendor signed the set. A kit-made set's key
 isn't here (§7). The convert stage's version in the Device is covered by the release page of the release it came
 in. The settings digest is the buyer's own and has no page.
 
-**A check, to be built with the hosting:** fetch every URL the current package defines, every package version,
-every key in the index and every page the releases list, and compare each file with the release it came from. Run
-at each release and on a schedule; a failure is item 3 of §2.
+**The check** (built 2026-12-06): `provenance-site.py check` fetches every path the source gives, each variant
+with its own `Accept` and each definition again with `?_format=json`, and compares each response with the source,
+byte for byte, and its content type; it names each path that is missing, unreachable, different or served as the
+wrong type, and exits 1. `--at` fetches from another address (a staging host) for the same paths. Run at each
+release and on a schedule; a failure is item 3 of §2.
 
 ## 4. At each release
 
@@ -88,11 +95,15 @@ Part of the release checklist, after `sign-release.sh` and before the release is
    breaking change under an existing URL (TRANSFORM-PROVENANCE.md §9). **Before** `sign-release.sh`, copy
    `fhir-package/package/` to `fhir-package/released/<version>/package/` in the transformer and commit it with
    the release (a new package version only: a recorded one is never changed); `sign-release.sh` refuses a release
-   whose package isn't recorded so, since the next release's check compares with it. Publish the package with the
-   release, under the base and to the registry.
-2. **Keys.** If the release is signed with a new set key, publish it before the release (§6).
-3. **Pages.** Publish the release's page, and a page for each standards set version new in the release (§5).
-4. **Check** the hosted content as §3 describes.
+   whose package isn't recorded so, since the next release's check compares with it. After it, record the signed
+   package for hosting (`provenance-site.py record-package`, which `sign-release.sh` prints), and publish it with
+   the release, under the base and to the registry.
+2. **Keys.** If the release is signed with a new set key, publish it before the release (§6;
+   `provenance-site.py record-key`).
+3. **Pages.** Record the release's page (`record-release`) and a page for each standards set version new in the
+   release (§5; `record-set`), in one change reviewed by a second person with the package; then
+   `build --publish`, publish the build to the host and commit `published.json`.
+4. **Check** the hosted content as §3 describes (`provenance-site.py check`).
 5. **Release notes** say whether the output changes for the same input, and so whether buyers should reprocess
    (STAGES.md §15.8.4; UPGRADES.md §3.4), and point to the pages.
 

@@ -542,7 +542,7 @@ Each has its trigger; none blocks building.
 |---|---|---|
 | Confirm `fhir.smiledigitalhealth.com/sdh` with the domain's owners, or choose another base | before the first output reaches a buyer | the user |
 | The check that refuses a breaking change under an existing URL (§7.1). **Done 2026-12-06** (§9), as is packing the package into the release and signing it | with the first release that carries provenance | engineering |
-| Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry | with the first release that carries provenance | engineering, then the standards implementation team |
+| Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry. **Tooling built 2026-12-06** (§9): the site's source, its build and the check; left: choosing the host and serving `routes.json` there, the first publish, the registry, and the check on a schedule | with the first release that carries provenance | engineering, then the standards implementation team |
 | Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page) | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
 | Hire or name the standards implementation team, owner of the definitions (§7.1) | before the first release that carries provenance | the user |
 | Read HL7's Basic Provenance guide again; follow a release that covers transformation (§1.1) | at each new release of it; checked at each US Core release otherwise | the standards implementation team |
@@ -634,8 +634,10 @@ provenance as it was, without it (§3.2, option A). Tested in each stage and in 
 operating Organization and the Provenance, its `target` every resource the set made and its content entity the
 digest landing gave in the receipt; an unchanged reprocess at the transform stage stored the same Bundle byte for
 byte; with provenance off the Bundles were as the set made them and the `hipaa` profile refused `provenance-off`;
-on again, the provenance came back. Not tried there: a changed reprocess (its `revision` entity and `replaces`),
-which needs a set whose output differs; the unit tests cover it.
+on again, the provenance came back. A changed reprocess, under a copy of the set with one element added to the
+Bundle, stored a new revision with its own Bundle identifier and Provenance, whose `revision` entity named the
+first output's Provenance and whose Composition `replaces` named the first Bundle's identifier; both earlier
+revisions were kept (§3.3, §3.7).
 
 **2026-12-06, the breaking-change check** (healthcare-data-transformer, `FhirPackageCompatibility`, tested by
 `FhirPackageCompatibilityTest` in every build): each released package is kept, as signed, in
@@ -655,7 +657,28 @@ new context, a new definition), which pass. Nothing is recorded yet, as nothing 
 records 0.1.0. `sign-release.sh` refuses a release (`SDH_SIGNING_KEY` set) whose package, as a folder and as the
 signed `.tgz`, isn't the recorded one file for file, and warns a test run (PROVENANCE-MAINTENANCE.md §4).
 
-**Next:** hosting (§7.2), after the base is confirmed with the domain's owners.
+**2026-12-06, the hosting tooling** (healthcare-source-connectors, `provenance-site/` and
+`scripts/provenance-site.py`; PROVENANCE-MAINTENANCE.md §3): the hosted content's source, kept in the repository,
+append-only: each FHIR package as signed (`record-package`, refused unless it is the transformer's recorded release
+file for file, or if that version is recorded differently), the vendor's set-signing keys with their status
+history (`record-key`, `key-status`: forward only, a key file checked against its digest, never reused), a record
+for each transformer release (`record-release`: the Device's version, package, images' digests, what changed) and
+each standards set version (`record-set`: its digest from the transformer's `set-digest`, its signature checked with
+an active published key). `build` renders, for the packages' canonical base, each definition (from the highest
+package holding it) as FHIR JSON and as a page, the current package and every one with its signature, the keys,
+and the release and set pages and indexes, deterministically, with `routes.json` for the host (JSON to an `Accept`
+or `_format` asking for it, HTML otherwise); it refuses a source that drops a path published before or changes a
+record (`published.json`, written by `build --publish`). `check` fetches every path and variant and compares each
+with the build, byte for byte, and its content type. `sign-release.sh` prints the record steps after a release.
+Tested by `scripts/provenance_site_test.py` (14 tests, on the transformer's own package recorded as released in a
+throwaway folder): every definition, package, key and page built; the check passing against `serve`, a local host
+following the routes, and naming a changed definition, a missing package and a missing path, and an unreachable
+host; a package differing from the transformer's record or outside the base refused; a recorded package, record or
+key never changed; a key's status only forward; a set's signature refused from an unknown, retired or wrong key.
+Nothing is recorded yet, as nothing is released, and the release page's path is the release's version, not the
+Device's whole version string (its build time is on the page).
+
+**Next:** hosting itself (§7.2): the host, after the base is confirmed with the domain's owners.
 
 ## 8. Sources
 

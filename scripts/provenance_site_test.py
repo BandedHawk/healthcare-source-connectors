@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Tests scripts/provenance-site.py with the transformer's own FHIR package (TRANSFORM-PROVENANCE.md §7.1).
+
+Each test records the package, as if released, in a throwaway transformer folder and site source, so nothing in
+either repository changes. Needs openssl, and the transformer beside this repository (SDH_TRANSFORMER).
+
+  python3 -I scripts/provenance_site_test.py
+"""
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import threading
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("provenance_site", HERE / "provenance-site.py")
+ps = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ps)
+PACKAGE = ps.transformer_dir() / "fhir-package" / "package"
+BASE = "https://fhir.smiledigitalhealth.com/sdh"
+
+
+def pack(folder, version=None):
+    """A package .tgz of a folder, as the transform stage's build packs it; package.json's version replaced."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for path in sorted(pathlib.Path(folder).iterdir()):
+            data = path.read_bytes()
+            info = tarfile.TarInfo("package/" + path.name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class ProvenanceSiteTest(unittest.TestCase):
+
+    def setUp(self):
+        self.work = pathlib.Path(tempfile.mkdtemp())
+        self.transformer = self.work / "transformer"
+        self.source = self.work / "site"
+        self.release("0.1.0", PACKAGE)
+        os.environ["SDH_TRANSFORMER"] = str(self.transformer)
+
+    def tearDown(self):
+        shutil.rmtree(self.work)
+
+    def release(self, version, folder, edit=None):
+        """Records a package version in the transformer, as before signing, and returns its signed-looking .tgz."""
+        target = self.transformer / "fhir-package" / "released" / version / "package"
+        shutil.copytree(folder, target)
+        manifest = json.loads((target / "package.json").read_text())
+        manifest["version"] = version
+        (target / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        if edit:
+            edit(target)
+        tgz = self.work / f"{ps.PACKAGE_NAME}-{version}.tgz"
+        tgz.write_bytes(pack(target))
+        (self.work / (tgz.name + ".sig")).write_bytes(b"MEUCIQ-signature-" + version.encode() + b"\n")
+        return tgz
+
+    def key(self, name="key"):
+        """An EC key pair; the public PEM's path and the private key's."""
+        private = self.work / f"{name}.key"
+        public = self.work / f"{name}.pem"
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(private)],
+                       check=True, capture_output=True)
+        subprocess.run(["openssl", "ec", "-in", str(private), "-pubout", "-out", str(public)], check=True,
+                       capture_output=True)
+        return public, private
+
+    def populated(self):
+        """A source with 0.1.0 recorded, a key, a release and a set; returns the key's digest."""
+        tgz = self.work / f"{ps.PACKAGE_NAME}-0.1.0.tgz"
+        ps.record_package(tgz, str(tgz) + ".sig", self.source, self.transformer)
+        public, private = self.key()
+        digest = ps.record_key(public, "2026-12-06", self.source)
+        images = self.work / "image-digests.txt"
+        images.write_text("registry.example/sdh/transform-stage@sha256:" + "a" * 64 + "\n")
+        ps.record_release("1.0.0", "1.0.0@2026-12-06T10:00:00Z", "0.1.0", images, "Adds provenance.", None,
+                          "2026-12-06", self.source)
+        self.record_set(private, digest)
+        return digest
+
+    def record_set(self, private, digest, version="1.0.0"):
+        """Records a signed set version made here."""
+        statement = f"{'b' * 64}  ccda-us-core-6.1@{version}\n".encode()
+        (self.work / "statement").write_bytes(statement)
+        signature = self.work / "set.sig"
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(private), "-out", str(signature),
+                        str(self.work / "statement")], check=True)
+        set_tgz = self.work / "set.tar.gz"
+        with tarfile.open(set_tgz, "w:gz") as archive:
+            data = json.dumps({"name": "ccda-us-core-6.1", "version": version, "reads": ["ccda/2"],
+                               "makes": {"contentType": "application/fhir+json",
+                                         "mapping": "fhir-r4/us-core-6.1"},
+                               "sourceFormat": "hl7ccda"}).encode()
+            info = tarfile.TarInfo("wstl-set.json")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+        return ps.record_set(set_tgz, signature, digest, "First version.", "2026-12-06", self.source,
+                             statement=statement)
+
+    def served(self, site):
+        """Writes and serves a build; returns its address and the server."""
+        out = self.work / "out"
+        ps.write(site, out)
+        server = ps.serve(out, 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}", out
+
+    def test_nothing_to_host_before_a_release(self):
+        with self.assertRaisesRegex(ps.SiteError, "nothing to host"):
+            ps.build(ps.Source(self.source, self.transformer))
+
+    def test_a_build_serves_each_definition_package_key_and_page(self):
+        digest = self.populated()
+        site = ps.build(ps.Source(self.source, self.transformer))
+        for name in ("StructureDefinition/device-set-signature", "StructureDefinition/provenance-output-place",
+                     "StructureDefinition/provenance-agent-device", "CodeSystem/transform-cause",
+                     "ValueSet/transform-cause"):
+            kind, ident = name.split("/")
+            self.assertEqual(site.paths[name][ps.FHIR_JSON], (PACKAGE / f"{kind}-{ident}.json").read_bytes())
+            self.assertIn(ps.HTML, site.paths[name])
+        tgz = (self.source / "packages" / "0.1.0" / f"{ps.PACKAGE_NAME}-0.1.0.tgz").read_bytes()
+        self.assertEqual(site.paths["package.tgz"]["application/gzip"], tgz)
+        self.assertEqual(site.paths["0.1.0/package.tgz"]["application/gzip"], tgz)
+        for path in ("0.1.0/package.tgz.sig", f"keys/sha256-{digest}.pem", "keys/index.json", "keys/",
+                     "releases/", "releases/1.0.0/", "releases/1.0.0/release.json", "sets/",
+                     "sets/ccda-us-core-6.1/1.0.0/", "sets/ccda-us-core-6.1/1.0.0/set.json", ""):
+            self.assertIn(path, site.paths)
+        page = site.paths["sets/ccda-us-core-6.1/1.0.0/"][ps.HTML].decode()
+        self.assertIn(digest, page)
+        self.assertIn("hl7ccda", page)
+
+    def test_the_check_passes_against_a_host_following_the_routes(self):
+        self.populated()
+        site = ps.build(ps.Source(self.source, self.transformer))
+        at, _ = self.served(site)
+        self.assertEqual(ps.check(site, BASE, at), [])
+        status, ctype, body = ps.fetch(f"{at}/StructureDefinition/device-set-signature", "application/fhir+json")
+        self.assertEqual((status, ctype), (200, ps.FHIR_JSON))
+        status, ctype, body = ps.fetch(f"{at}/StructureDefinition/device-set-signature", "text/html,*/*")
+        self.assertEqual(ctype, ps.HTML)
+        self.assertEqual(ps.main(["--source", str(self.source), "check", "--at", at]), 0)
+
+    def test_the_check_finds_a_changed_or_missing_file(self):
+        self.populated()
+        site = ps.build(ps.Source(self.source, self.transformer))
+        at, out = self.served(site)
+        (out / "files" / "StructureDefinition" / "device-set-signature.json").write_bytes(b"{}")
+        (out / "files" / "0.1.0" / "package.tgz").unlink()
+        routes = json.loads((out / "routes.json").read_text())
+        del routes["/keys/index.json"]
+        (out / "routes.json").write_text(json.dumps(routes))
+        server = ps.serve(out, 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        problems = ps.check(site, BASE, f"http://127.0.0.1:{server.server_address[1]}")
+        text = "\n".join(problems)
+        self.assertIn("/StructureDefinition/device-set-signature (application/fhir+json): differs", text)
+        self.assertIn("/StructureDefinition/device-set-signature?_format=json", text)
+        self.assertIn("/keys/index.json (*/*): HTTP 404", text)
+        self.assertEqual(len(problems), 4, text)
+
+    def test_the_check_reports_an_unreachable_host(self):
+        self.populated()
+        site = ps.build(ps.Source(self.source, self.transformer))
+        problems = ps.check(site, BASE, "http://127.0.0.1:9")
+        self.assertTrue(problems and all("unreachable" in p for p in problems if "_format" not in p))
+
+    def test_a_package_must_match_the_transformers_record(self):
+        def change(folder):
+            path = folder / "CodeSystem-transform-cause.json"
+            path.write_text(path.read_text().replace("reprocess", "rerun"))
+        changed = self.release("0.2.0", PACKAGE, change).read_bytes()
+        shutil.rmtree(self.transformer / "fhir-package" / "released" / "0.2.0")
+        tgz = self.work / "changed.tgz"
+        tgz.write_bytes(changed)
+        with self.assertRaisesRegex(ps.SiteError, "isn't recorded"):
+            ps.record_package(tgz, None, self.source, self.transformer)
+        self.release("0.2.0", PACKAGE)
+        with self.assertRaisesRegex(ps.SiteError, "differs from the transformer's record: CodeSystem"):
+            ps.record_package(tgz, None, self.source, self.transformer)
+
+    def test_a_recorded_package_never_changes(self):
+        tgz = self.work / f"{ps.PACKAGE_NAME}-0.1.0.tgz"
+        self.assertEqual(ps.record_package(tgz, str(tgz) + ".sig", self.source, self.transformer), ("0.1.0", True))
+        self.assertEqual(ps.record_package(tgz, str(tgz) + ".sig", self.source, self.transformer),
+                         ("0.1.0", False))
+        other = self.work / "other.sig"
+        other.write_bytes(b"another\n")
+        with self.assertRaisesRegex(ps.SiteError, "recorded already, differently"):
+            ps.record_package(tgz, other, self.source, self.transformer)
+
+    def test_the_highest_package_is_current_and_every_one_stays(self):
+        self.populated()
+        def describe(folder):
+            path = folder / "StructureDefinition-device-set-signature.json"
+            resource = json.loads(path.read_text())
+            resource["description"] = resource.get("description", "") + " Reworded."
+            resource["version"] = "0.2.0"
+            path.write_text(json.dumps(resource, indent=2) + "\n")
+        tgz = self.release("0.2.0", PACKAGE, describe)
+        ps.record_package(tgz, None, self.source, self.transformer)
+        site = ps.build(ps.Source(self.source, self.transformer))
+        self.assertEqual(site.paths["package.tgz"]["application/gzip"], tgz.read_bytes())
+        self.assertIn("0.1.0/package.tgz", site.paths)
+        served = json.loads(site.paths["StructureDefinition/device-set-signature"][ps.FHIR_JSON])
+        self.assertEqual(served["version"], "0.2.0")
+        self.assertIn("0.1.0, 0.2.0", site.paths["StructureDefinition/device-set-signature"][ps.HTML].decode())
+
+    def test_nothing_published_is_removed_or_changed(self):
+        self.populated()
+        out = self.work / "out"
+        self.assertEqual(ps.main(["--source", str(self.source), "build", "--out", str(out), "--publish"]), 0)
+        self.assertTrue((self.source / "published.json").is_file())
+        # A page's wording may change; a record may not, nor may a published path go.
+        record = self.source / "releases" / "1.0.0.json"
+        record.write_text(record.read_text().replace("Adds provenance.", "Adds provenance to every Bundle."))
+        self.assertEqual(ps.main(["--source", str(self.source), "build", "--out", str(out)]), 1)
+        record.write_text(record.read_text().replace("Adds provenance to every Bundle.", "Adds provenance."))
+        self.assertEqual(ps.main(["--source", str(self.source), "build", "--out", str(out)]), 0)
+        shutil.rmtree(self.source / "sets")
+        with self.assertRaisesRegex(ps.SiteError, "sets/ccda-us-core-6.1/1.0.0/set.json was published and is gone"):
+            ps.check_published(ps.build(ps.Source(self.source, self.transformer)),
+                               json.loads((self.source / "published.json").read_text()))
+
+    def test_a_key_moves_forward_only_and_is_never_reused(self):
+        digest = self.populated()
+        public = self.work / "key.pem"
+        with self.assertRaisesRegex(ps.SiteError, "never reused"):
+            ps.record_key(public, "2026-12-07", self.source)
+        ps.key_status(digest, "retired", "2027-01-01", self.source)
+        ps.key_status(digest, "revoked", "2027-02-01", self.source)
+        with self.assertRaisesRegex(ps.SiteError, "only move forward"):
+            ps.key_status(digest, "retired", "2027-03-01", self.source)
+        keys = json.loads((self.source / "keys" / "keys.json").read_text())
+        keys[0]["history"].append({"status": "active", "since": "2027-04-01"})
+        keys[0]["status"] = "active"
+        (self.source / "keys" / "keys.json").write_text(json.dumps(keys))
+        with self.assertRaisesRegex(ps.SiteError, "only move forward"):
+            ps.Source(self.source, self.transformer)
+
+    def test_a_key_file_must_be_the_key_it_is_named_for(self):
+        digest = self.populated()
+        other, _ = self.key("other")
+        shutil.copy(other, self.source / "keys" / f"sha256-{digest}.pem")
+        with self.assertRaisesRegex(ps.SiteError, "isn't the key with that digest"):
+            ps.Source(self.source, self.transformer)
+
+    def test_a_set_is_recorded_only_with_a_signature_from_an_active_published_key(self):
+        digest = self.populated()
+        _, stranger = self.key("stranger")
+        with self.assertRaisesRegex(ps.SiteError, "doesn't verify"):
+            self.record_set(stranger, digest, "1.0.1")
+        other_public, other_private = self.key("other")
+        with self.assertRaisesRegex(ps.SiteError, "isn't published"):
+            self.record_set(other_private, ps.sha256(ps.pem_spki(other_public.read_text())), "1.0.1")
+        ps.key_status(digest, "retired", "2027-01-01", self.source)
+        _, private = self.key("again")
+        with self.assertRaisesRegex(ps.SiteError, "isn't active"):
+            self.record_set(private, digest, "1.0.2")
+
+    def test_a_definition_outside_the_base_is_refused(self):
+        def move(folder):
+            path = folder / "ValueSet-transform-cause.json"
+            path.write_text(path.read_text().replace(BASE + "/ValueSet/", "https://example.org/ValueSet/"))
+        tgz = self.release("0.2.0", PACKAGE, move)
+        with self.assertRaisesRegex(ps.SiteError, "url isn't"):
+            ps.record_package(tgz, None, self.source, self.transformer)
+
+    def test_negotiation(self):
+        both = {ps.FHIR_JSON: b"j", ps.HTML: b"h"}
+        self.assertEqual(ps.choose(both, "application/fhir+json", ""), ps.FHIR_JSON)
+        self.assertEqual(ps.choose(both, "application/json;q=0.9", ""), ps.FHIR_JSON)
+        self.assertEqual(ps.choose(both, "text/html,application/xhtml+xml,*/*;q=0.8", ""), ps.HTML)
+        self.assertEqual(ps.choose(both, None, ""), ps.HTML)
+        self.assertEqual(ps.choose(both, "text/html", "_format=json"), ps.FHIR_JSON)
+        self.assertEqual(ps.choose({"application/gzip": b"t"}, "text/html", ""), "application/gzip")
+
+
+if __name__ == "__main__":
+    unittest.main()

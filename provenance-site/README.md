@@ -1,0 +1,35 @@
+# The hosted provenance content's source
+
+What is served under the FHIR package's canonical base, `https://fhir.smiledigitalhealth.com/sdh`
+(TRANSFORM-PROVENANCE.md §7.1; PROVENANCE-MAINTENANCE.md §3): the extensions' definitions, every package version,
+the vendor's set-signing public keys, and a page for each transformer release and each standards set version.
+`scripts/provenance-site.py` records into this folder, renders the site from it and checks the hosted copy against
+it. Nothing is recorded yet: the first release records the package 0.1.0.
+
+**Rules** (PROVENANCE-MAINTENANCE.md §2):
+- **Append only.** Nothing here is removed or changed once published. `build` refuses a source that drops a path
+  in `published.json` or changes a package, key, release record or set record. Pages rendered from them may be
+  reworded, since the records stay the same.
+- **Only through the script.** It checks each record as it writes it: a package against the transformer's
+  `fhir-package/released/<version>/package`, file for file; a key's file against its digest; a set's signature
+  against an active published key. Don't edit the files by hand.
+- **Reviewed by a second person,** as a WSTL set is, in the change that records it; a key's status only by its
+  custodian.
+- **No PHI, nothing private:** no output made from real documents, no buyer's name, no internal host name, no
+  private key.
+
+| Path | What | Recorded by |
+|---|---|---|
+| `packages/<version>/com.smiledigitalhealth.sdh-<version>.tgz` and `.tgz.sig` | each FHIR package as `sign-release.sh` signed it | `record-package` |
+| `keys/sha256-<hex>.pem`, `keys/keys.json` | each set-signing public key and its status history (`active`, then `retired`, then `revoked`, forward only) | `record-key`, `key-status` |
+| `releases/<version>.json` | each transformer release: the Device's version for it, the FHIR package, its images' digests, what changed in the output | `record-release` |
+| `sets/<name>/<version>.json` | each standards set version: digest, signer's key, what it reads and makes, `sourceFormat`, `provenanceProfile`, what changed | `record-set` |
+| `published.json` | each path last published, with its variants' digests | `build --publish` |
+
+`build --out DIR` writes the files and `routes.json`, which a host follows: a path with a JSON and an HTML variant
+(each definition) is served as JSON to a request whose `Accept` names `application/fhir+json` or
+`application/json`, or whose `_format` is `json`, and as HTML otherwise. `serve DIR` does exactly that, locally.
+`check` fetches every path and variant from the base (or `--at` another address) and compares each with the
+build; a difference is an incident (HIPAA-OPERATIONS.md §6). Tests: `python3 -I scripts/provenance_site_test.py`.
+
+The host isn't chosen yet, nor is the base confirmed with the domain's owners (TRANSFORM-PROVENANCE.md §7.2).

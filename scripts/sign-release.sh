@@ -21,6 +21,8 @@
 #     §7.1), which the transform stage's -Pdist build packs: a detached signature, as a tarball's. A release
 #     (SDH_SIGNING_KEY set) is refused unless the package is recorded, file for file, in the transformer's
 #     fhir-package/released/<v>/package, which the next release's breaking-change check compares with.
+# After a release, the signed package and the release's page are recorded for hosting with
+# scripts/provenance-site.py, as the last lines it prints say (PROVENANCE-MAINTENANCE.md §4).
 # Writes to target/release/: the tarballs and their signatures, the public key (cosign.pub), the SBOMs (each jar,
 # customer image and service image), their vulnerability reports (*.vulns.json, not published) and
 # image-digests.txt.
@@ -287,3 +289,11 @@ if cosign verify --key /work/other/cosign.pub --insecure-ignore-tlog=true "$firs
 echo
 ls -1 "$OUT"
 if ((failures == 0)); then echo ">> Signed and verified"; else echo ">> $failures check(s) failed"; exit 1; fi
+if [[ -n "${SDH_SIGNING_KEY:-}" ]]; then
+  # The hosted content is published from these signed files (PROVENANCE-MAINTENANCE.md §3, §4).
+  FHIR_NAME="$(basename "$FHIR_PACKAGE")"
+  echo ">> Next, for the hosted provenance content (PROVENANCE-MAINTENANCE.md §4), recorded for review:"
+  echo "   python3 -I scripts/provenance-site.py record-package $OUT/$FHIR_NAME --sig $OUT/$FHIR_NAME.sig"
+  echo "   python3 -I scripts/provenance-site.py record-release $TRANSFORM_VERSION --build <the Device's version>" \
+    "--package $FHIR_PACKAGE_VERSION --images $OUT/image-digests.txt --changes <what changed in the output>"
+fi
