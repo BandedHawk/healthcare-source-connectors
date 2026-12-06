@@ -9,6 +9,9 @@ Basic Provenance guide's product brief (§1.1 to §1.4): the source format (§2.
 the two kinds of reprocess (§3.2, §3.3). Revised again the same day after reading that guide itself (§1.1): the
 agent is the operating Organization (§2.7), and a reprocess whose output is unchanged sends the earlier Provenance
 again unchanged (§3.2). The user decided the extensions' domain and that provenance is on by default (§7).
+Revised again the same day: the user accepted the recommendations on the set's signature, `target` and the CSV
+source format, and FHIR's document rules settled a reprocessed document's identifier (§3.7); every decision is now
+made (§7).
 
 It applies to every WSTL set whose output is a FHIR R4 Bundle: the US Core 6.1 C-CDA set today, kit-made CSV sets
 (WSTL-SET-KIT.md), and X12 and HL7 v2 sets when they come (PAYER-X12-FUTURE-WORK.md, HL7V2-FUTURE-WORK.md).
@@ -110,6 +113,12 @@ Provenance guide's CONF:1013 (§1.1). §3's two scenarios apply their principles
 not a rule any source states. Where PROV-DM and the guide pull different ways (a rerun with unchanged output,
 §3.2), the guide is followed: it is written for health data and for the readers who reconcile it.
 
+HL7's C-CDA on FHIR 2.0.0 (mapping guidance, read 2026-12-05) adds two things: FHIR documents have no context
+conduction, so "all FHIR resources in a FHIR document should have explicit Provenance", which `target` per
+resource meets (§2.5); and its preliminary guidelines for an assembler-generated document use agent type
+`assembler` with `onBehalfOf` the organization. Its form puts the organization in `onBehalfOf`; this design puts it
+in `who`, as the Basic Provenance guide and PDex require (§2.7). It has no map for the C-CDA header (§3.7).
+
 Not read: C-CDA on FHIR 2.0.0's provenance guidance (the published pages returned no content to the fetch); the
 US Core 6.1.1 pages (6.1.0 was read); PDex's own guidance pages beyond its profile, extension and value set.
 
@@ -133,7 +142,7 @@ The transform stage adds the resources after the set has run, to every Bundle a 
 | `version` | one each, typed in text: the transform stage's build; the set's `name@version`; the settings digest; the convert stage's version that made the input (the row's `input_version`) |
 | `identifier` | the set's SHA-256 digest; the SHA-256 of the signer's public key (SPKI), when the set is signed (§2.4) |
 | `owner` | the Organization (§2.3) |
-| extension | the set's detached signature (base64), when signed (DESIGN.md (fz)): with the vendor's public key and the statement rebuilt from `version` and `identifier` (`<digest>  <name>@<version>` and a line feed), anyone can check offline that the vendor signed that set |
+| extension | the set's detached signature (base64), when signed (DESIGN.md (fz)): with the vendor's public key and the statement rebuilt from `version` and `identifier` (`<digest>  <name>@<version>` and a line feed), anyone can check offline that the vendor signed that set. Included, not only the key's digest (§7): a few hundred bytes a Bundle |
 
 What the Device proves: **the set named was signed by its key.** What it doesn't: that this output was made by
 it (§5).
@@ -158,7 +167,7 @@ The product's extensions (§2.2, §2.5, §2.7) take canonical URLs under `smiled
 |---|---|
 | `id` | the keyed hash of the item, generation, sequence number and line: **a new one for each revision** whose output changed (§3) |
 | `meta` | US Core Provenance profile; the Bundle's highest confidentiality label (DS4P, DESIGN.md (ff)) |
-| `target` | every resource the set made in this Bundle |
+| `target` | every resource the set made in this Bundle, one reference each (§7) |
 | `recorded` | when the stage made the output (the gold row's `ingested_at`) |
 | `activity` | `iso-21089-lifecycle` `transform` |
 | `agent` | type `assembler` (`provenance-participant-type`), `who` the operating Organization (§2.7), with the product's extension naming the Device |
@@ -171,7 +180,8 @@ document Bundle's entries must be reachable from its Composition; the new resour
 as it already does for the entry Provenance (mapping us-core-6.1 README). A warning, not an error.
 
 **Cost:** roughly 3 to 8 KB a C-CDA Bundle (one `target` reference per resource), against gold's 87 KB a document
-measured on AWS: about 5 to 10% more. Measured when built.
+measured on AWS: about 5 to 10% more. Measured when built; if the measured cost proves too high, a smaller form is
+decided then (§7).
 
 **Carried further:** the item's content digest reaches only landing today. It would be carried on every row and
 message as the landing time is (DESIGN.md (hp)).
@@ -182,7 +192,8 @@ The source entity carries PDex's `ProvenanceSourceFrom` (§1.2), so a reader, pa
 made from. Only the set's author knows its input, so each set declares the code in its manifest: a new optional
 `sourceFormat` in `wstl-set.json`, checked against the value set when the set loads. The US Core set declares
 `hl7ccda`; X12 and HL7 v2 sets their transaction's or message's code; a kit-made CSV set `customtx` ("Trading
-Partner Format"), as PDex has no CSV code (§7). A set that declares none gets no extension.
+Partner Format"), as PDex has no CSV code: a CSV layout is agreed between its sender and the buyer, which is
+what `customtx` says, where `other` says nothing (§7). A set that declares none gets no extension.
 
 ### 2.7 The agent: the operating Organization (settled 2026-12-05)
 
@@ -238,6 +249,8 @@ A new set (or a new stage build or settings) runs on the same input.
 - **A `revision` entity** ("a revised version of some original") whose `what` is the superseded output's
   Provenance, by its ID, which the stage works out from the line its registry holds for that place
   (STAGES.md §15.8.3); plus the same `source` entity.
+- **A new document:** a document Bundle gets its own identifier and a `relatesTo` `replaces` on its Composition
+  (§3.7).
 - **The set's clinical Provenance** (authors) keeps its ids, as its keys come from the source; on a FHIR server it
   becomes a new version of the same resource, possibly changed (a fixed recorder, say).
 - **Resources the new set no longer makes:** PROV would invalidate the earlier entity, FHIR record a `removal` with
@@ -262,7 +275,43 @@ line. The line says it is older; the Provenance doesn't claim otherwise.
 
 `recorded` differs every time, so two outputs are never byte-equal once the Provenance is added. The stage's
 `same_output` (§15.8.2) and its exact-copy handling (§15.5a) must compare the set's output **before** the stage adds
-the Device, Organization and Provenance.
+the Device, Organization and Provenance, and before it gives a revised document its own identifier (§3.7).
+
+### 3.7 A reprocessed document's identifier (settled 2026-12-05)
+
+FHIR R4's document rules (`documents.html`, Bundle and Composition definitions) decide it:
+- A document's identifier is `Bundle.identifier`, "globally unique for this instance of the document" and "never
+  re-used"; invariant bdl-9 requires its `system` and `value`.
+- Once assembled, a document is immutable; it may be serialized again (XML or JSON) and stay the same document.
+- `Composition.identifier` is version-independent ("similar to ClinicalDocument/setId in CDA") and stays the same
+  across the documents made from one composition. A document that supersedes another says so in
+  `Composition.relatesTo`, code `replaces`, its target the superseded document's identifier.
+
+The US Core set takes `Bundle.identifier` from the C-CDA's `ClinicalDocument/id` (a `urn:uuid` when that is null)
+and `Composition.identifier` from its `setId`. So:
+- **Output unchanged (Scenario 1):** the same document, sent again with its earlier Provenance; the identifier
+  stays.
+- **Output changed (Scenario 2, same generation):** a new document. The stage gives the Bundle its own identifier,
+  `urn:ietf:rfc:3986` `urn:uuid:<uuid>` from the keyed hash of the item, generation, sequence number and line (as
+  the Provenance `id`), and adds to the Composition a `relatesTo` `replaces` whose `targetIdentifier` is the
+  superseded output's `Bundle.identifier` (the set's, or one the stage made, worked out from the line its registry
+  holds, as the `revision` entity is). `Composition.identifier` is left as the set made it. This also gives
+  readers what FHIR asks of them: to withdraw what they took from a superseded document (§4, item 3).
+- **A new generation:** a new identifier the same way, with no `relatesTo`, as it has no `revision` entity (§3.4).
+- **Collection Bundles** (CSV, and X12 and HL7 v2 sets unless they make documents): `Bundle.identifier` is optional
+  and has no such rule; left as the set makes it.
+
+Not added: a `relatesTo` `transforms` naming the C-CDA; the Provenance's `source` entity already names it.
+
+**Found while reading, not part of this design:** the first output reuses the C-CDA's `ClinicalDocument/id` as the
+FHIR document's identifier. FHIR treats a document made by transforming another as a different document (the
+`transforms` code), so its identifier should differ too. HL7's C-CDA on FHIR 2.0.0 (STU 2, and its CI build, read
+2026-12-05) doesn't settle it: it has no map for the header (its maps are clinical, PAMI+ first, and an element
+with no map is one where "this team did not find a target"), and its general guidance maps a CDA `id` to an
+`Identifier` (a UUID root as `urn:ietf:rfc:3986` `urn:uuid:`, lower case) without saying which element. FHIR R4's
+rules therefore govern. The fix would be the set's: the Bundle its own identifier, and the C-CDA's
+`ClinicalDocument/id` kept as `Composition.relatesTo` `transforms`, which is what that code is for. A change to the
+US Core set (mapping repository), proposed in §7; this design works either way.
 
 ## 4. What can't be done, and why
 
@@ -292,9 +341,8 @@ the Device, Organization and Provenance.
    `stage_version`, which names the set by digest.
 10. **Prove to a third party that this output came from that set.** §5.
 
-**Open, not yet checked:** a document Bundle's `identifier` comes from the C-CDA's `ClinicalDocument/id`, so a
-reprocess makes a different Bundle with the same identifier. Whether FHIR's document rules allow that, or need the
-new output to be a new document (`Composition.relatesTo` `replaces`), is to be read before building.
+A reprocessed document Bundle whose output changed would have kept the C-CDA's identifier; FHIR doesn't allow it,
+so it gets its own (§3.7).
 
 ## 5. Not built: signing each output
 
@@ -371,12 +419,18 @@ HIPAA.md carries them as §8.1 item 16 and P14.
 - **A rerun with unchanged output** (§3.2): the earlier Provenance sent again unchanged, by the guide's CONF:1013.
 - **The Basic Provenance guide** (§1.1): Release 1 read; to be checked again when a release covers transformation.
 
-**Still owed before building:**
-- **The set's signature in the Device** (a few hundred bytes a Bundle), or only its signer's key digest.
-- **`target` per resource** (the cost above), or a smaller form if the measured cost is too high.
-- **The source format** (§2.6): PDex's extension, declared by each set; and for CSV, `customtx` or `other`.
-- **A reprocessed document Bundle's identifier** (§4, open item): to read FHIR's document rules (not the user's
-  decision).
+- **The set's signature in the Device** (§2.2): included, so the set can be checked offline; not only the signer's
+  key digest. The user accepted the recommendation.
+- **`target`** (§2.5): one reference per resource the set made; measured when built, and a smaller form decided
+  only if the cost proves too high. The user accepted the recommendation.
+- **The source format** (§2.6): PDex's extension, declared by each set; `customtx` for CSV. The user accepted the
+  recommendation.
+- **A reprocessed document's identifier** (§3.7): a new `Bundle.identifier` and `Composition.relatesTo`
+  `replaces` when the output changed, by FHIR R4's document rules.
+
+Nothing is left to decide before building. Proposed for the US Core set, not this design (§3.7): give the first
+output its own `Bundle.identifier` too, keeping the C-CDA's `ClinicalDocument/id` as `Composition.relatesTo`
+`transforms`; C-CDA on FHIR 2.0.0 has no header map, so FHIR R4's rules govern. Awaiting the user.
 
 ## 8. Sources
 
@@ -388,9 +442,12 @@ HIPAA.md carries them as §8.1 item 16 and P14.
   2.2.1 CI build).
 - W3C PROV-DM and PROV-CONSTRAINTS (Recommendations, 2013-04-30).
 - FHIR R4: Provenance, its entity-role and activity-type value sets, Resource, HTTP, References, Bundle, Composition,
-  DocumentReference, Device; `iso-21089-lifecycle` code system. FHIR R5 (5.0.0) Provenance (§1.3).
+  Documents (`documents.html`), the document-relationship-type value set, DocumentReference, Device;
+  `iso-21089-lifecycle` code system. FHIR R5 (5.0.0) Provenance (§1.3).
 - 45 CFR §§ 164.304, 164.306, 164.308, 164.312, 164.316, 164.526, 164.530; 42 U.S.C. 17931, 17932, 17935;
   68 FR 8334 (2003); 90 FR 898 (2025, proposed).
+- HL7 C-CDA on FHIR 2.0.0 (STU 2): mapping index and general and structural guidance (`mappingGuidance.html`),
+  and its CI build.
 - RFC 6920 (Naming Things with Hashes).
 - In this repository: STAGES.md §15.5a, §15.8; DESIGN.md (dg), (ff), (fz), (hp); HIPAA.md §3; UPGRADES.md;
   WSTL-SET-KIT.md; KNOWN-GAPS.md §5.
