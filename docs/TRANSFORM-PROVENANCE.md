@@ -503,7 +503,9 @@ scheme is part of it); ids in lower-case kebab case; packages named by the publi
 | Set signature (Device, §2.2) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/device-set-signature` |
 | Where the output stands (Provenance, §2.5) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/provenance-output-place` |
 | The agent's Device (§2.7) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/provenance-agent-device` |
+| `provenance-output-place`'s `cause` codes | `https://fhir.smiledigitalhealth.com/sdh/CodeSystem/transform-cause` (`reprocess`, `correction`) and its ValueSet `https://fhir.smiledigitalhealth.com/sdh/ValueSet/transform-cause`, a required binding |
 | Package | `com.smiledigitalhealth.sdh`, its own semantic version, independent of the product's (the definitions change rarely) |
+| Licence | `CC0-1.0`, as HL7's packages, so any reader's tools may load, copy and change the definitions (decided by the user 2026-12-06); in `package.json` and each resource's `copyright`. The product stays under its own licence |
 | Hosted | each URL returns its StructureDefinition (JSON to `Accept: application/fhir+json`, a page to a browser); `<base>/package.tgz` the current package and `<base>/<version>/package.tgz` each earlier one; also published to the FHIR package registry (packages.fhir.org), so a validator can load it by name (`-ig com.smiledigitalhealth.sdh#<version>`) |
 
 **A change to a definition never breaks its URL** (decided by the user 2026-12-06). Outputs name an extension by
@@ -536,6 +538,7 @@ Each has its trigger; none blocks building.
 | To do | When | Whose |
 |---|---|---|
 | Confirm `fhir.smiledigitalhealth.com/sdh` with the domain's owners, or choose another base | before the first output reaches a buyer | the user |
+| Pack `fhir-package/` into the release (`-Pdist`) and sign it with the rest (`sign-release.sh`); the check that refuses a breaking change under an existing URL (§7.1) | with the first release that carries provenance | engineering |
 | Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry | with the first release that carries provenance | engineering, then the standards implementation team |
 | Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page) | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
 | Hire or name the standards implementation team, owner of the definitions (§7.1) | before the first release that carries provenance | the user |
@@ -600,8 +603,22 @@ UUIDs don't compress, though gold stores each record encrypted, so its bytes cou
 (§7), since the cost is small, proportional to the resources and not to their size. Measure again if a set makes far
 more, smaller resources a document than the US Core set.
 
-**Next:** the item's content digest carried past landing (§2.5), the extensions' definitions (§7.1), and a sandbox
-run.
+**2026-12-06, the definitions** (healthcare-data-transformer, `fhir-package/package/`): the package
+`com.smiledigitalhealth.sdh` 0.1.0 for FHIR 4.0.1, as §7.1 decided: StructureDefinitions for `device-set-signature`
+(on Device, `valueBase64Binary`), `provenance-agent-device` (on `Provenance.agent`, a Reference to a Device) and
+`provenance-output-place` (on Provenance, complex: `item` uri, `generation` integer, `sequence`, `offset` and
+`length` decimal, `line` string required; `cause` code, `run` uri and `correction-of` string optional; the slicing
+closed, so no other part), and the CodeSystem and ValueSet `transform-cause` its `cause` is bound to. Each is
+`active`, version 0.1.0, with a short narrative, under `CC0-1.0` (§7.1). `FhirPackageTest` (transform-stage, in the build; its second test
+skipped without the kit's validator, which `-Pdist` downloads) checks that each URL the stage writes is defined there,
+and runs the kit's HL7 validator (7.0.3), offline, with the package over the definitions and the stage's output for
+one document as a first output, a reprocess and a correction: no error, other than for PDex's and US Core's
+definitions, which the kit's packages don't hold (US Core's are the kit's and mapping's to check); and an output whose
+place lacks `generation` is refused, naming the definition. Warnings left, on the stage's choices rather than the
+definitions: the Device's identifiers have no `type`, and the `activity` code isn't in R4's example value set
+(extensible). Not yet done (§7.2): the package in the release and its signing, the breaking-change check, hosting.
+
+**Next:** the item's content digest carried past landing (§2.5), and a sandbox run.
 
 ## 8. Sources
 

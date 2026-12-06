@@ -3,8 +3,8 @@
 A guide for those who keep the product's transformation provenance working after it ships: what they owe the
 readers of its FHIR output, and what to do at each release, set change, key change and standards release. Written
 2026-12-06 at the user's request, from the decisions in TRANSFORM-PROVENANCE.md §7. The transform stage adds
-provenance from 2026-12-06 (TRANSFORM-PROVENANCE.md §9); the extensions' definitions, the package and the hosting
-aren't built yet (KNOWN-GAPS §5). The duties start with the first release that adds it.
+provenance from 2026-12-06 (TRANSFORM-PROVENANCE.md §9); the extensions' definitions and their package are in
+healthcare-data-transformer's `fhir-package/` (0.1.0), not yet packed into the release or hosted (KNOWN-GAPS §5). The duties start with the first release that adds it.
 
 **A guide, not a runbook:** it says what is owed and what happens at each event; the commands, checks, undo and
 escalation for each are in four runbooks written and rehearsed with the tooling (TRANSFORM-PROVENANCE.md §7.2):
