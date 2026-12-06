@@ -15,6 +15,9 @@ sdh:
   transform:
     wstl: /etc/sdh/wstl/set.tar.gz
     # wstl-digest: pinned on the Deployment (SDH_TRANSFORM_WSTLDIGEST), the set's digest as set-digest prints it
+    # The operating organization, the agent of every FHIR output's Provenance (TRANSFORM-PROVENANCE.md §2.3).
+    provenance:
+      organization: { name: "${ORGANIZATION_NAME}", identifier: "${ORGANIZATION_IDENTIFIER}" }
   stage:
     input:
       type: kafka

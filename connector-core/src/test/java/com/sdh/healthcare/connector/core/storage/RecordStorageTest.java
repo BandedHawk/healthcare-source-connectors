@@ -133,6 +133,52 @@ class RecordStorageTest
     }
 
     /**
+     * A record given its ID ahead carries it, in one chunk or several;
+     * one not given it, or whose place was cleared, gets the keyed hash
+     * of its bytes.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aRecordGivenItsIdAheadCarriesIt() throws Exception
+    {
+        Table table = IngestTables.records(TestCatalogs.jdbc().newClient(),
+                "ns_" + UUID.randomUUID().toString().replace("-", ""));
+        KeyGenerator generator = KeyGenerator.getInstance("AES");
+        generator.init(256);
+        AesKeyWrapProvider keys = new AesKeyWrapProvider(
+                Map.of("kek-1", generator.generateKey()));
+        RecordIds ids = new RecordIds(new byte[32]);
+        UUID itemId = UUID.randomUUID();
+        byte[] big = new byte[RecordCrypto.CHUNK_SIZE + 1000];
+        new Random(2).nextBytes(big);
+        byte[] small = "{}".getBytes(StandardCharsets.UTF_8);
+        String bigId = ids.of(big);
+        String smallId = ids.of(small);
+        try (RecordBatchWriter writer = new RecordBatchWriter(table, keys,
+                "kek-1", ids, Instant.now()))
+        {
+            writer.recordId(itemId, 0, "given-small");
+            writer.recordId(itemId, 1, "given-big");
+            writer.recordId(itemId, 2, "cleared");
+            writer.recordId(itemId, 2, null);
+            assertThat(writer.add(new RecordBatchWriter.RecordInput(itemId,
+                    0, 0, "json", small.clone())).recordId())
+                    .isEqualTo("given-small");
+            assertThat(writer.add(new RecordBatchWriter.RecordInput(itemId,
+                    1, 0, "json", big.clone())).recordId())
+                    .isEqualTo("given-big");
+            assertThat(writer.add(new RecordBatchWriter.RecordInput(itemId,
+                    2, 0, "json", small.clone())).recordId())
+                    .isEqualTo(smallId);
+            assertThat(writer.add(new RecordBatchWriter.RecordInput(itemId,
+                    3, 0, "json", big.clone())).recordId())
+                    .isEqualTo(bigId);
+            writer.finish();
+        }
+    }
+
+    /**
      * A buffer's remaining bytes, without moving it.
      *
      * @param buffer the buffer

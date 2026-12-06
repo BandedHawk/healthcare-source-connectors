@@ -880,6 +880,46 @@ class StageRegistryTest
     }
 
     /**
+     * What a record's output was made with is kept beside it, and the
+     * newer revision at its place is given it back with the line and digest
+     * of the output it may replace (TRANSFORM-PROVENANCE.md §3.6).
+     */
+    @Test
+    void theOutputAtAPlaceComesBackWithItsProvenance()
+    {
+        Lineage second = Lineage.FIRST.withRevision(Lineage.CONVERT, 2);
+        String id = StageRegistry.Key.of(item, "r1", Lineage.FIRST)
+                .recordId();
+        first.claim(id, item, LONG);
+        first.store(List.of(new StageRegistry.Entry("r1", item, "d-" + id,
+                "v1", false, new OutboundMessage("m-" + id,
+                        MessageType.RECORD_STORED, item, id, new byte[] {1}),
+                null, null, 1, Lineage.FIRST, null, "facts")));
+        assertThat(first.current(item, 1, second)).get()
+                .satisfies(current ->
+                {
+                    assertThat(current.digest()).isEqualTo("d-" + id);
+                    assertThat(current.line())
+                            .isEqualTo(Lineage.FIRST.lineText());
+                    assertThat(current.provenance()).isEqualTo("facts");
+                });
+        assertThat(first.current(item, 1, Lineage.FIRST)).isEmpty();
+    }
+
+    /**
+     * A note is kept once under its ID: keeping it again changes nothing,
+     * and another stage's notes are its own.
+     */
+    @Test
+    void aNoteIsKeptOnce()
+    {
+        assertThat(first.note("n1")).isEmpty();
+        first.keepNote("n1", "plan");
+        first.keepNote("n1", "other");
+        assertThat(first.note("n1")).contains("plan");
+    }
+
+    /**
      * A newer revision that fails, in place of one that passed, leaves the
      * place failed.
      */

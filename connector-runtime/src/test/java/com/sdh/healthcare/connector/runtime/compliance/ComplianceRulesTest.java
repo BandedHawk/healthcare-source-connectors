@@ -369,6 +369,31 @@ class ComplianceRulesTest
         assertThat(refused(passing())).isEmpty();
     }
 
+    /**
+     * A transform stage's provenance may be turned off only if waived: a
+     * node with no WSTL set isn't a transform stage, and isn't asked.
+     */
+    @Test
+    void provenanceStaysOn()
+    {
+        Map<String, String> on = passing();
+        on.put("sdh.transform.wstl", "/etc/sdh/wstl/set.tar.gz");
+        on.put("sdh.transform.wstl-digest", "ab".repeat(32));
+        assertThat(refused(on)).isEmpty();
+        on.put("sdh.transform.provenance.enabled", "true");
+        assertThat(refused(on)).isEmpty();
+
+        Map<String, String> off = new TreeMap<>(on);
+        off.put("sdh.transform.provenance.enabled", "False");
+        assertThat(refused(off)).containsExactly(new Finding(
+                ComplianceCheck.PROVENANCE_OFF,
+                "sdh.transform.provenance.enabled"));
+
+        Map<String, String> notATransformStage = passing();
+        notATransformStage.put("sdh.transform.provenance.enabled", "false");
+        assertThat(refused(notATransformStage)).isEmpty();
+    }
+
     /** The durable audit journal is on unless turned off, which is refused. */
     @Test
     void theAuditJournalMustBeOn()

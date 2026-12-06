@@ -21,6 +21,10 @@ sdh:
   results: { enabled: false }
   transform:
     wstl: /etc/sdh/wstl/set.tar.gz
+    # The operating organization, the agent of every FHIR output's Provenance (TRANSFORM-PROVENANCE.md §2.3): a
+    # made-up one, with an identifier of its own.
+    provenance:
+      organization: { name: "SDH AWS proof of concept", identifier: "urn:ietf:rfc:3986|urn:uuid:7711f02f-e107-4eec-a162-2e6498cf14ed" }
     # Not the default 64 MB: the pod's heap is small (STAGES.md §17.10.9, 4e). A larger record is kept as it came,
     # TRANSFORM_TOO_LARGE.
     max-bytes: 2MB

@@ -576,7 +576,8 @@ public final class StageWorker<O> implements BatchHandler,
                 pending.itemId(), result.digest(), made.version(), !passed,
                 passed ? outbound(message) : null, failure,
                 new CorrectionStore.Outcome(pending, passed, recordId, code,
-                        made.version()), pending.seq(), lineage);
+                        made.version()), pending.seq(), lineage, null,
+                result.provenance());
         if (registry.store(List.of(entry)).contains(entry.key())
                 && entry.message() != null)
         {
@@ -1210,7 +1211,7 @@ public final class StageWorker<O> implements BatchHandler,
                     made.failed() || message == null ? null
                             : outbound(message),
                     made.failed() ? failure(result) : null, null,
-                    input.seq(), input.lineage(), again));
+                    input.seq(), input.lineage(), again, made.provenance()));
         }
         return entries;
     }

@@ -95,6 +95,12 @@ public final class StageRegistry
     /** The stage's fail store's states (STAGES.md §15.3), with its schema. */
     private final String failures;
 
+    /**
+     * What made a stage's outputs, by ID, for the provenance kept on its
+     * records to name (TRANSFORM-PROVENANCE.md §3.2), with its schema.
+     */
+    private final String notes;
+
     /** How long a statement may run. */
     private final int queryTimeoutSeconds;
 
@@ -204,12 +210,41 @@ public final class StageRegistry
      * @param reprocess for a record a reprocess made again (§15.8.4), its
      *                 run, whose object's outcome is noted in the same
      *                 transaction; null otherwise
+     * @param provenance what the stage needs to make the output's
+     *                 provenance again (TRANSFORM-PROVENANCE.md §3.2);
+     *                 null if it keeps none
      */
     public record Entry(String recordId, UUID itemId, String digest,
             String version, boolean failed, OutboundMessage message,
             FailureStore.Failure failure, CorrectionStore.Outcome correction,
-            long seq, Lineage lineage, Reprocessed reprocess)
+            long seq, Lineage lineage, Reprocessed reprocess,
+            String provenance)
     {
+
+        /**
+         * An entry that keeps no provenance.
+         *
+         * @param recordId   the record's id
+         * @param itemId     the id of its item
+         * @param digest     its output's digest
+         * @param version    the version its output was made with
+         * @param failed     whether it failed
+         * @param message    the message it is to be sent as, sealed
+         * @param failure    the failure to record, or null
+         * @param correction what a correction came to, or null
+         * @param seq        its place in its item's generation, or -1
+         * @param lineage    the lineage it was made under
+         * @param reprocess  the reprocess run that made it, or null
+         */
+        public Entry(String recordId, UUID itemId, String digest,
+                String version, boolean failed, OutboundMessage message,
+                FailureStore.Failure failure,
+                CorrectionStore.Outcome correction, long seq, Lineage lineage,
+                Reprocessed reprocess)
+        {
+            this(recordId, itemId, digest, version, failed, message, failure,
+                    correction, seq, lineage, reprocess, null);
+        }
 
         /**
          * Reads no lineage as the first.
@@ -330,8 +365,13 @@ public final class StageRegistry
      * @param messageKey the key of the message it was sent as, its
      *                   output's record ID; null if it failed
      * @param digest     its output's digest
+     * @param line       its line, its revisions joined with dots, such as
+     *                   {@code 1.3}; empty for the first at every stage
+     * @param provenance what its stage kept to make its provenance again;
+     *                   null if it kept none
      */
-    public record Current(String messageKey, String digest)
+    public record Current(String messageKey, String digest, String line,
+            String provenance)
     {
     }
 
@@ -361,6 +401,7 @@ public final class StageRegistry
         this.reconcile = schema + ".stage_reconcile";
         this.backlog = schema + ".stage_backlog";
         this.failures = FailureStore.table(schema);
+        this.notes = schema + ".stage_note";
         this.queryTimeoutSeconds =
                 (int) Math.max(1, queryTimeout.toSeconds());
     }
@@ -540,6 +581,19 @@ public final class StageRegistry
             SchemaChanges.apply(statement,
                     "CREATE INDEX IF NOT EXISTS stage_item_wanted"
                     + " ON " + items + " (stage, total_wanted_at)");
+            // Added 2026-12-06 (TRANSFORM-PROVENANCE.md §3.2): what a
+            // stage needs to make an output's provenance again, and what
+            // made its outputs, by ID. Neither holds content.
+            SchemaChanges.apply(statement, "ALTER TABLE " + records
+                    + " ADD COLUMN IF NOT EXISTS provenance text");
+            SchemaChanges.apply(statement, """
+                    CREATE TABLE IF NOT EXISTS %s (
+                      stage    text        NOT NULL,
+                      note_id  text        NOT NULL,
+                      body     text        NOT NULL,
+                      kept_at  timestamptz NOT NULL,
+                      PRIMARY KEY (stage, note_id)
+                    )""".formatted(notes));
             for (String ddl : FailureStore.ddls(failures,
                     failures.substring(0, failures.indexOf('.'))
                             + ".stage_failure_event"))
@@ -953,7 +1007,7 @@ public final class StageRegistry
                        message_id = ?, message_type = ?, message_key = ?,
                        pending_message = ?, stored_at = clock_timestamp(),
                        claim_expires = NULL, seq = ?, generation = ?,
-                       line = ?, late = ?, correction = ?
+                       line = ?, late = ?, correction = ?, provenance = ?
                  WHERE stage = ? AND item_id = ? AND record_id = ?
                    AND owner = ? AND state = 'CLAIMED'""".formatted(records);
         // A record whose claim was lost changes nothing of its item's.
@@ -1024,10 +1078,11 @@ public final class StageRegistry
                             update.setInt(12, entry.correction().pending()
                                     .correction());
                         }
-                        update.setString(13, stage);
-                        update.setObject(14, entry.itemId());
-                        update.setString(15, entry.key().recordId());
-                        update.setString(16, owner);
+                        update.setString(13, entry.provenance());
+                        update.setString(14, stage);
+                        update.setObject(15, entry.itemId());
+                        update.setString(16, entry.key().recordId());
+                        update.setString(17, owner);
                         if (update.executeUpdate() != 1)
                         {
                             continue;
@@ -1149,7 +1204,8 @@ public final class StageRegistry
     public Optional<Current> current(UUID itemId, long seq, Lineage lineage)
     {
         String sql = """
-                SELECT message_key, output_digest FROM %s
+                SELECT message_key, output_digest,
+                       array_to_string(line, '.'), provenance FROM %s
                  WHERE stage = ? AND item_id = ? AND generation = ?
                    AND seq = ? AND state <> 'CLAIMED' AND NOT late
                    AND superseded_at IS NULL
@@ -1169,7 +1225,68 @@ public final class StageRegistry
             {
                 return rows.next()
                         ? Optional.of(new Current(rows.getString(1),
-                                rows.getString(2)))
+                                rows.getString(2), rows.getString(3),
+                                rows.getString(4)))
+                        : Optional.empty();
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Stage registry unavailable",
+                    failure);
+        }
+    }
+
+    /**
+     * Keeps a note of what made the stage's outputs, once: a note already
+     * kept under its ID is left as it is (TRANSFORM-PROVENANCE.md §3.2).
+     *
+     * @param id   its ID, made from its body
+     * @param body what it says; never content
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public void keepNote(String id, String body)
+    {
+        String sql = """
+                INSERT INTO %s (stage, note_id, body, kept_at)
+                VALUES (?, ?, ?, clock_timestamp())
+                ON CONFLICT (stage, note_id) DO NOTHING""".formatted(notes);
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement insert = connection.prepareStatement(sql))
+        {
+            insert.setQueryTimeout(queryTimeoutSeconds);
+            insert.setString(1, stage);
+            insert.setString(2, id);
+            insert.setString(3, body);
+            insert.executeUpdate();
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Stage registry unavailable",
+                    failure);
+        }
+    }
+
+    /**
+     * A note of what made the stage's outputs.
+     *
+     * @param id its ID
+     * @return what it says; empty if none is kept under the ID
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public Optional<String> note(String id)
+    {
+        String sql = "SELECT body FROM " + notes
+                + " WHERE stage = ? AND note_id = ?";
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement select = connection.prepareStatement(sql))
+        {
+            select.setQueryTimeout(queryTimeoutSeconds);
+            select.setString(1, stage);
+            select.setString(2, id);
+            try (ResultSet rows = select.executeQuery())
+            {
+                return rows.next() ? Optional.of(rows.getString(1))
                         : Optional.empty();
             }
         }

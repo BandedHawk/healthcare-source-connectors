@@ -14,6 +14,10 @@ sdh:
   connector-id: transform-${PIPELINE}
   transform:
     wstl: /etc/sdh/wstl/set.tar.gz
+    # The operating organization, the agent of every FHIR output's Provenance (TRANSFORM-PROVENANCE.md §2.3): a
+    # made-up one, with an identifier of its own.
+    provenance:
+      organization: { name: "SDH sandbox", identifier: "urn:ietf:rfc:3986|urn:uuid:876de169-c390-4398-b9e5-f506aa86f686" }
     # Not the default 64 MB: the pod's heap is small (docs/STAGES.md §17.10.9, 4e). A larger record is kept as it
     # came, TRANSFORM_TOO_LARGE.
     max-bytes: 2MB

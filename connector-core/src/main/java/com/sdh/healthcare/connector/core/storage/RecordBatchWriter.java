@@ -206,6 +206,9 @@ public final class RecordBatchWriter implements AutoCloseable
     /** Each labelled record's confidentiality code (HIPAA.md P9). */
     private final Map<Placed, String> confidentialities = new HashMap<>();
 
+    /** The records' IDs given ahead, by place. */
+    private final Map<Placed, String> recordIds = new HashMap<>();
+
     /** When each item of the batch landed, for its rows' landed_at. */
     private final Map<UUID, OffsetDateTime> landedTimes = new HashMap<>();
 
@@ -350,6 +353,28 @@ public final class RecordBatchWriter implements AutoCloseable
         }
         causes.put(new Placed(itemId, seq), new String[] {cause,
             runId == null ? null : runId.toString()});
+    }
+
+    /**
+     * Gives a record's ID ahead, made from other bytes than those it
+     * stores: a step's own output before the step added to it
+     * (DESIGN.md §7.3). The ID key is the writer's, so the caller makes it
+     * with the same {@link RecordIds}.
+     *
+     * @param itemId   the record's item
+     * @param seq      its number in the item
+     * @param recordId its ID; null to make it from the stored bytes, which
+     *                 clears what an earlier record of its place in the
+     *                 batch was given
+     */
+    public void recordId(UUID itemId, long seq, String recordId)
+    {
+        if (recordId == null)
+        {
+            recordIds.remove(new Placed(itemId, seq));
+            return;
+        }
+        recordIds.put(new Placed(itemId, seq), recordId);
     }
 
     /**
@@ -540,8 +565,10 @@ public final class RecordBatchWriter implements AutoCloseable
         }
         try
         {
-            String recordId =
+            String made =
                     RecordIds.encode(ids.newMac().doFinal(plaintext));
+            String recordId = recordIds.getOrDefault(
+                    new Placed(itemId, seq), made);
             SecretKey key =
                     RecordCrypto.recordKey(batchDataKey, itemId, seq);
             byte[] ciphertext = RecordCrypto.encryptChunk(key, itemId, seq, 0,
@@ -717,7 +744,8 @@ public final class RecordBatchWriter implements AutoCloseable
             }
             byte[] digest = first.doFinal();
             WrittenRecord stored = new WrittenRecord(
-                    RecordIds.encode(digest), itemId, seq,
+                    recordIds.getOrDefault(new Placed(itemId, seq),
+                            RecordIds.encode(digest)), itemId, seq,
                     record.sourceOffset(), record.sourceLength(), format,
                     representation, error, errorPosition, length, chunkCount,
                     record.origin(), errorAt);

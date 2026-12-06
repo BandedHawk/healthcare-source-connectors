@@ -352,7 +352,7 @@ public final class RecordStageRuntime implements AutoCloseable
                             source, new RecordStageProcessor.Sink(sink,
                                     keys.wrap(), kek, ids, patients),
                             earlier),
-                    memory, results, clock, backlog, queued);
+                    memory, results, clock, backlog, queued, registry);
             StageWorker.Reprocessing reprocessing = reprocessing(camel,
                     stage, keys, new ReprocessStore(dataSource,
                             stage.registrySchema(), stageName, DATABASE_WAIT),

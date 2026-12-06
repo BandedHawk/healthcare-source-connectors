@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemResult
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemSplit;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInStorage;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef;
+import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.LineCounter;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
@@ -39,6 +40,7 @@ import com.sdh.healthcare.connector.stage.ItemProgress;
 import com.sdh.healthcare.connector.stage.StageInput;
 import com.sdh.healthcare.connector.stage.StageOutput;
 import com.sdh.healthcare.connector.stage.StageProcessor;
+import com.sdh.healthcare.connector.stage.StageRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -52,6 +54,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -100,6 +103,23 @@ public final class RecordStageProcessor
      */
     static final String AS_IS = "as-split";
 
+    /** The notes of a stage without a registry: none, and none kept. */
+    private static final RecordTransform.Notes NO_NOTES =
+            new RecordTransform.Notes()
+            {
+                @Override
+                public Optional<String> read(String id)
+                {
+                    return Optional.empty();
+                }
+
+                @Override
+                public void keep(String id, String body)
+                {
+                    // Nowhere to keep it.
+                }
+            };
+
     /** Logs bugs in a transform, by class name only. */
     private static final Logger LOG =
             LoggerFactory.getLogger(RecordStageProcessor.class);
@@ -125,12 +145,46 @@ public final class RecordStageProcessor
      * @param confidentiality the output's confidentiality code, kept on
      *                       its row (HIPAA.md §11.1 P9); null if it isn't
      *                       labelled, or is stored as it came
+     * @param recordId       its record ID, when made from other bytes than
+     *                       those stored: the step's own output, before
+     *                       the step finished it, so the same output has
+     *                       the same ID whatever was added (DESIGN.md §7.3;
+     *                       TRANSFORM-PROVENANCE.md §3.6); null to make it
+     *                       from the stored bytes
      */
     public record Prepared(RecordInStorage input, byte[] bytes,
             Representation representation, ErrorCode error,
             long errorPosition, SourcePosition errorAt, String correctionOf,
-            ConnectorMessage.Cause cause, String confidentiality)
+            ConnectorMessage.Cause cause, String confidentiality,
+            String recordId)
     {
+
+        /**
+         * A record whose ID is made from the bytes stored.
+         *
+         * @param input           the message it came in
+         * @param bytes           what to store; null to store it as it came
+         * @param representation  what the stored bytes are
+         * @param error           why it isn't transformed; null if it is
+         * @param errorPosition   where in the record it failed; -1 without
+         *                        an error
+         * @param errorAt         where in the item it failed; null if
+         *                        unknown
+         * @param correctionOf    the failed row a correction corrects; null
+         *                        otherwise
+         * @param cause           why it was made again; null otherwise
+         * @param confidentiality the output's confidentiality code; null if
+         *                        it isn't labelled
+         */
+        public Prepared(RecordInStorage input, byte[] bytes,
+                Representation representation, ErrorCode error,
+                long errorPosition, SourcePosition errorAt,
+                String correctionOf, ConnectorMessage.Cause cause,
+                String confidentiality)
+        {
+            this(input, bytes, representation, error, errorPosition,
+                    errorAt, correctionOf, cause, confidentiality, null);
+        }
 
         /**
          * A record that isn't labelled.
@@ -165,7 +219,8 @@ public final class RecordStageProcessor
         Prepared correcting(String of)
         {
             return new Prepared(input, bytes, representation, error,
-                    errorPosition, errorAt, of, cause, confidentiality);
+                    errorPosition, errorAt, of, cause, confidentiality,
+                    recordId);
         }
 
         /**
@@ -178,7 +233,7 @@ public final class RecordStageProcessor
         {
             return new Prepared(input, bytes, representation, error,
                     errorPosition, errorAt, correctionOf, why,
-                    confidentiality);
+                    confidentiality, recordId);
         }
     }
 
@@ -319,6 +374,13 @@ public final class RecordStageProcessor
     private final GroupAppender.Committer committer;
 
     /**
+     * The stage's registry, for the output a record would supersede and
+     * the stage's notes, when its step adds to its outputs
+     * ({@link RecordTransform#finishes}); null if there is none.
+     */
+    private final StageRegistry registry;
+
+    /**
      * Creates the processor.
      *
      * @param transform   the stage's own step
@@ -359,6 +421,34 @@ public final class RecordStageProcessor
             Clock clock, BacklogWatch backlog,
             GroupAppender.Committer committer)
     {
+        this(transform, reader, tables, memoryBytes, results, clock, backlog,
+                committer, null);
+    }
+
+    /**
+     * Creates the processor, with the stage's registry for a step that adds
+     * to its outputs (TRANSFORM-PROVENANCE.md §3).
+     *
+     * @param transform   the stage's own step
+     * @param reader      reads records from the source
+     * @param tables      where records are read, stored and reported from
+     * @param memoryBytes the heap the transforms running at once may use
+     * @param results     sends the producer's results; null if they are off
+     * @param clock       stamps batches, completions and outputs
+     * @param backlog     told of each record that comes off the queue; null
+     *                    if none
+     * @param committer   commits every pod's batches together; null for
+     *                    each batch to commit its own
+     * @param registry    the stage's registry; null if there is none, when
+     *                    a step that adds to its outputs is told of no
+     *                    earlier output and keeps no notes
+     */
+    public RecordStageProcessor(RecordTransform transform, QueueReader reader,
+            Tables tables, long memoryBytes, ResultReporter results,
+            Clock clock, BacklogWatch backlog,
+            GroupAppender.Committer committer, StageRegistry registry)
+    {
+        this.registry = registry;
         this.committer = committer;
         this.transform = transform;
         this.messages = transform.messages();
@@ -497,8 +587,24 @@ public final class RecordStageProcessor
     public StageOutput<Prepared> process(ConnectorMessage message,
             int attempt) throws InterruptedException
     {
+        return processed(message, attempt, null);
+    }
+
+    /**
+     * Processes a record, made the first time or again for a cause.
+     *
+     * @param message the record's message
+     * @param attempt how many workers have claimed it
+     * @param cause   why it is made again; null the first time
+     * @return the output, or the record to be stored as it came
+     * @throws InterruptedException if interrupted waiting for memory
+     */
+    private StageOutput<Prepared> processed(ConnectorMessage message,
+            int attempt, ConnectorMessage.Cause cause)
+            throws InterruptedException
+    {
         RecordInStorage input = (RecordInStorage) message;
-        StageOutput<Prepared> output = prepare(input, attempt);
+        StageOutput<Prepared> output = prepare(input, attempt, cause);
         if (output.failed() && rebuilt.contains(rebuiltKey(input)))
         {
             Telemetry.get().auditWarn("stage.placement_unknown",
@@ -520,9 +626,10 @@ public final class RecordStageProcessor
             int attempt, ConnectorMessage.Cause cause)
             throws InterruptedException
     {
-        StageOutput<Prepared> output = process(message, attempt);
+        StageOutput<Prepared> output = processed(message, attempt, cause);
         return new StageOutput<>(output.digest(), output.failed(),
-                output.value().causedBy(cause), output.errorCode());
+                output.value().causedBy(cause), output.errorCode(),
+                output.provenance());
     }
 
     /**
@@ -589,7 +696,7 @@ public final class RecordStageProcessor
             int taken = budget.acquire(apply.memoryBytes());
             try
             {
-                made = applyTo(input, content);
+                made = applyTo(input, content, null, original.recordId());
             }
             finally
             {
@@ -607,7 +714,7 @@ public final class RecordStageProcessor
         }
         return new Corrected<>(new StageOutput<>(made.digest(), made.failed(),
                 made.value().correcting(original.recordId()),
-                made.errorCode()), version);
+                made.errorCode(), made.provenance()), version);
     }
 
     /**
@@ -615,12 +722,13 @@ public final class RecordStageProcessor
      *
      * @param input   the record's message
      * @param attempt how many workers have claimed it
+     * @param cause   why it is made again; null the first time
      * @return the output, or the record to be stored as it came, with the
      *         reason
      * @throws InterruptedException if interrupted waiting for memory
      */
-    private StageOutput<Prepared> prepare(RecordInStorage input, int attempt)
-            throws InterruptedException
+    private StageOutput<Prepared> prepare(RecordInStorage input, int attempt,
+            ConnectorMessage.Cause cause) throws InterruptedException
     {
         RecordTransform.Plan plan = transform.plan(input, attempt);
         if (plan instanceof RecordTransform.Plan.AsIs asIs)
@@ -640,7 +748,7 @@ public final class RecordStageProcessor
             telemetry.phaseDuration(stage(), "read",
                     System.nanoTime() - reading);
             long applying = System.nanoTime();
-            StageOutput<Prepared> output = applyTo(input, raw);
+            StageOutput<Prepared> output = applyTo(input, raw, cause, null);
             telemetry.phaseDuration(stage(), "transform",
                     System.nanoTime() - applying);
             return output;
@@ -655,11 +763,15 @@ public final class RecordStageProcessor
      * Applies the transform to a record; if that fails, keeps the record
      * as it came, marked with the error.
      *
-     * @param input the record's message
-     * @param raw   its bytes, as it came; wiped once transformed
+     * @param input        the record's message
+     * @param raw          its bytes, as it came; wiped once transformed
+     * @param cause        why it is made again; null otherwise
+     * @param correctionOf the failed row a correction corrects; null
+     *                     otherwise
      * @return the output
      */
-    private StageOutput<Prepared> applyTo(RecordInStorage input, byte[] raw)
+    private StageOutput<Prepared> applyTo(RecordInStorage input, byte[] raw,
+            ConnectorMessage.Cause cause, String correctionOf)
     {
         RecordTransform.Result result;
         try
@@ -681,11 +793,21 @@ public final class RecordStageProcessor
             case RecordTransform.Result.Made made ->
             {
                 Arrays.fill(raw, (byte) 0);
-                yield output(new Prepared(input, made.bytes(),
-                        made.representation(), null, -1, null, null, null,
-                        made.confidentiality()),
-                        digest(made.bytes(), null,
-                                made.representation().mapping()));
+                // Digested as the step made it, before anything is added:
+                // what says whether two outputs are the same (STAGES.md
+                // §15.8.2; TRANSFORM-PROVENANCE.md §3.6).
+                String digest = digest(made.bytes(), null,
+                        made.representation().mapping());
+                // Its ID too, so the same output keeps the same ID
+                // whatever the step adds (DESIGN.md §7.3).
+                String recordId = transform.finishes()
+                        ? tables.sink().ids().of(made.bytes()) : null;
+                RecordTransform.Finished finished = finished(input, made,
+                        digest, cause, correctionOf);
+                yield new StageOutput<>(digest, false, new Prepared(input,
+                        finished.bytes(), made.representation(), null, -1,
+                        null, null, null, made.confidentiality(), recordId),
+                        null, finished.provenance());
             }
             case RecordTransform.Result.Failed failed -> output(
                     new Prepared(input, raw, transform.asIs(input),
@@ -693,6 +815,70 @@ public final class RecordStageProcessor
                             failedAt(input, raw, failed), null, null),
                     digest(raw, failed.code(), null));
         };
+    }
+
+    /**
+     * The output as stored: the step's own, or with what it adds once
+     * made (TRANSFORM-PROVENANCE.md §2, §3).
+     *
+     * @param input        the record's message
+     * @param made         the step's output
+     * @param digest       its digest
+     * @param cause        why it is made again; null otherwise
+     * @param correctionOf the failed row a correction corrects; null
+     *                     otherwise
+     * @return what to store, and what to keep on its registry row
+     */
+    private RecordTransform.Finished finished(RecordInStorage input,
+            RecordTransform.Result.Made made, String digest,
+            ConnectorMessage.Cause cause, String correctionOf)
+    {
+        if (!transform.finishes())
+        {
+            return new RecordTransform.Finished(made.bytes(), null);
+        }
+        Lineage lineage = Lineage.orFirst(input.lineage());
+        RecordTransform.Notes notes = registry == null ? NO_NOTES
+                : new RecordTransform.Notes()
+                {
+                    @Override
+                    public Optional<String> read(String id)
+                    {
+                        return registry.note(id);
+                    }
+
+                    @Override
+                    public void keep(String id, String body)
+                    {
+                        registry.keepNote(id, body);
+                    }
+                };
+        return transform.finish(input, made, digest,
+                new RecordTransform.Finish(lineage, cause, correctionOf,
+                        clock.instant(), earlier(input, lineage), notes));
+    }
+
+    /**
+     * The output stored at a record's place, in its generation, that it
+     * would supersede: looked up only when the record's line has a
+     * revision past the first, as nothing is older than the first.
+     *
+     * @param input   the record's message
+     * @param lineage the lineage it is made under
+     * @return the earlier output; null if there is none
+     */
+    private RecordTransform.Earlier earlier(RecordInStorage input,
+            Lineage lineage)
+    {
+        if (registry == null || input.seq() < 0
+                || lineage.line().stream().allMatch(revision -> revision == 1))
+        {
+            return null;
+        }
+        return registry.current(input.itemId(), input.seq(), lineage)
+                .map(current -> new RecordTransform.Earlier(current.line(),
+                        current.digest(), current.provenance()))
+                .orElse(null);
     }
 
     /**
@@ -914,6 +1100,7 @@ public final class RecordStageProcessor
         // be in a batch.
         writer.correction(itemId, seq, prepared.correctionOf());
         writer.confidentiality(itemId, seq, prepared.confidentiality());
+        writer.recordId(itemId, seq, prepared.recordId());
         if (prepared.cause() != null)
         {
             writer.cause(itemId, seq, prepared.cause().kind(),

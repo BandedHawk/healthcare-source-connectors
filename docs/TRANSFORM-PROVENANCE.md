@@ -1,6 +1,6 @@
 # Transformation provenance in the FHIR output
 
-Proposed 2026-12-05 (DESIGN.md (hr)); **nothing built.** It answers the user's questions of 2026-12-05: should
+Proposed 2026-12-05 (DESIGN.md (hr)); **being built** (§9). It answers the user's questions of 2026-12-05: should
 each FHIR Bundle the transform stage makes carry a Device for the transformer and a Provenance for the
 transformation; how, given that WSTL sets are signed; what happens when a record is made again (a reprocess after
 the transformer changes); what can't be done, and why; and why the output itself is not signed. Revised the same
@@ -545,6 +545,50 @@ Each has its trigger; none blocks building.
 | Provenance for outputs made before it is built (§4 item 9): offer buyers a reprocess of their gold on upgrade | in the release notes of the release that carries provenance | engineering |
 | The remaining limits in §4 (items 2, 4–8, 10): look again at each FHIR major release (R6) | at each FHIR major release | the standards implementation team |
 | Measure `target`'s cost (§2.5) and decide a smaller form if needed | when built | engineering |
+
+## 9. Built so far
+
+**2026-12-06, the first part** (healthcare-data-transformer, mapping and connector-runtime):
+- `sdh.transform.provenance.enabled` (default true) and `.organization.name` and `.identifier` (`system|value`);
+  for a set making `application/fhir+json` the stage doesn't start without the organization while provenance is on
+  (`TransformConfiguration.provenance`). The reference settings take it from `ORGANIZATION_NAME` and
+  `ORGANIZATION_IDENTIFIER` in `values.env`; the sandbox and AWS PoC name made-up organizations.
+- The `hipaa` profile's `provenance-off` check refuses `enabled: false` on a transform stage unless waived
+  (CONFIGURATION.md §1).
+- `wstl-set.json` may add `sourceFormat` and `provenanceProfile` (`WstlSet.Manifest`; mapping's
+  `mapping.set.provenance`): the US Core set declares `hl7ccda` and US Core Provenance, the CSV template
+  `customtx`.
+- `OutputProvenance` makes the Organization, Device and Provenance of §2.2 to §2.7, and a revised document's own
+  identifier and `replaces` (§3.7), from a record's facts: the same facts give the same bytes, so a rerun given
+  the earlier output's facts sends it again unchanged (§3.2). The extensions' URLs are §7.1's. IDs are the first
+  16 bytes of a SHA-256 over their parts, as the sets make theirs; nothing secret goes into them. The set's
+  signature and its signer's whole key digest come from the signers the stage checked at start
+  (`SetSignature.keyDigest`). Numbers that may pass R4's `integer` (sequence, offset, length) are `valueDecimal`.
+
+**2026-12-06, the second part** (connector-stage, connector-record-stage and healthcare-data-transformer): every
+FHIR R4 output now carries it.
+- The record stage digests the set's own output, then lets the transform finish it (`RecordTransform.finishes`,
+  `finish`): `same_output` and exact copies compare the set's output, not what is stored (§3.6). It gives the
+  transform the lineage, cause, correction, the time made and, when the record's line has a revision past the
+  first, the output at its place it would supersede (`StageRegistry.current`: its line, digest and kept facts).
+- The registry keeps on each output's row (`stage_record.provenance`) what made its provenance: the record's facts
+  in compact JSON and the ID of the stage's plan. The plan (build, set, digest, signer, signature, settings
+  digest, source format, profile) is kept once, as a note in a new `stage_note` table under an ID made from it,
+  not on every row.
+- **An unchanged reprocess, even under a new set version, sends the earlier Device and Provenance byte for byte**
+  (§3.2, CONF:1013; the user's choice, option A): when the earlier output has kept facts and the same digest, the
+  stage makes the output again from those facts and the plan in their note. A changed output gets a new
+  Provenance naming the earlier one as `revision`, its own document identifier and `replaces` (§3.7).
+- An earlier output with no kept facts (made before provenance, or a row the reconciler rebuilt): if the new output
+  is the same, it is treated as a first output; if it changed, `replaces` names the set's own identifier and no
+  `revision` entity is added, as there is no earlier Provenance to name. If a plan's note is missing, the stage
+  logs `transform.provenance_note_missing` and makes a new provenance.
+- **A gold record's ID is made from the set's own output**, before the stage adds provenance, not from the stored
+  bytes (DESIGN.md §7.3; the user's choice): the same document in two items keeps giving gold records the same ID,
+  as before, though the stored bytes differ (`RecordBatchWriter.recordId`, given ahead by the record stage).
+
+**Next:** the item's content digest carried past landing (§2.5), `target`'s measured cost, the extensions'
+definitions (§7.1), and a sandbox run.
 
 ## 8. Sources
 

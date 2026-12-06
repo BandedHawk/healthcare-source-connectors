@@ -177,6 +177,16 @@ public enum ComplianceCheck
             "a WSTL set that is neither pinned by its digest nor signed"),
 
     /**
+     * A transform stage with its provenance off
+     * ({@code sdh.transform.provenance.enabled} false): its FHIR outputs
+     * wouldn't say which organization transformed them, with which set,
+     * from which item, or which output a revised one replaces
+     * (TRANSFORM-PROVENANCE.md §6; 45 CFR 164.312(b), 164.312(c)(1)).
+     */
+    PROVENANCE_OFF("provenance-off",
+            "a transform stage whose FHIR outputs carry no provenance"),
+
+    /**
      * The CLI allowed to run the operations that need a second person's
      * approval (CONTROL-API-DESIGN.md §3, §6): erasure, plaintext
      * break-glass, re-keying and audit prune. The CLI can't prove two

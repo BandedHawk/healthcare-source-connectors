@@ -78,6 +78,10 @@ public final class ComplianceRules
     /** The public keys that may sign the transform stage's WSTL set. */
     static final String WSTL_SIGNERS = "sdh.transform.wstl-signers";
 
+    /** Whether the transform stage adds provenance to its FHIR outputs. */
+    static final String PROVENANCE_ENABLED =
+            "sdh.transform.provenance.enabled";
+
     /** The longest a token the control API accepts may be issued for. */
     static final String CONTROL_TOKEN_LIFETIME =
             "sdh.control.auth.jwt.max-lifetime";
@@ -138,7 +142,7 @@ public final class ComplianceRules
                 CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR,
                 CONTROL_CRL, CONTROL_OCSP, MAINTENANCE_ENABLED,
                 RETENTION_MAXIMUM, WSTL, WSTL_DIGEST, WSTL_SIGNERS,
-                PUSH_AUTH, PUSH_CRL, PUSH_OCSP));
+                PROVENANCE_ENABLED, PUSH_AUTH, PUSH_CRL, PUSH_OCSP));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -457,6 +461,13 @@ public final class ComplianceRules
         {
             findings.add(new Finding(ComplianceCheck.WSTL_UNPINNED,
                     WSTL_DIGEST));
+        }
+        if (!settings.getOrDefault(WSTL, "").isBlank()
+                && settings.getOrDefault(PROVENANCE_ENABLED, "true").strip()
+                        .equalsIgnoreCase("false"))
+        {
+            findings.add(new Finding(ComplianceCheck.PROVENANCE_OFF,
+                    PROVENANCE_ENABLED));
         }
         String cliFourEyes = WAIVE + ComplianceCheck.CLI_FOUR_EYES.id();
         if (settings.containsKey(cliFourEyes))

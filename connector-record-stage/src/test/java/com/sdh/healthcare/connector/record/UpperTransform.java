@@ -27,6 +27,8 @@ import java.util.TreeSet;
  * {@code bad} fails there; one that says {@code check} fails at line 2,
  * column 3 of the record, as a mapping's issue gives it, and one that says
  * {@code nowhere} fails with no place; one that says {@code boom} throws.
+ * One that finishes its outputs ends each with {@link #FINISH} and keeps
+ * whether an earlier output was given to it.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -43,8 +45,14 @@ final class UpperTransform implements RecordTransform
     /** The only version. */
     static final String VERSION = "test-build/" + MAPPING + "/0";
 
+    /** What a finishing transform ends its outputs with. */
+    static final String FINISH = " finished";
+
     /** The stage it runs as. */
     private final StageMessages messages;
+
+    /** Whether it finishes its outputs. */
+    private final boolean finishes;
 
     /**
      * A transform for a stage.
@@ -53,7 +61,41 @@ final class UpperTransform implements RecordTransform
      */
     UpperTransform(StageMessages messages)
     {
+        this(messages, false);
+    }
+
+    /**
+     * A transform for a stage that may finish its outputs.
+     *
+     * @param messages the stage's messages
+     * @param finishes whether it finishes them
+     */
+    UpperTransform(StageMessages messages, boolean finishes)
+    {
         this.messages = messages;
+        this.finishes = finishes;
+    }
+
+    @Override
+    public boolean finishes()
+    {
+        return finishes;
+    }
+
+    /**
+     * Ends the output with {@link #FINISH}; keeps {@code first} or, given an
+     * earlier output, {@code after} and its provenance.
+     */
+    @Override
+    public Finished finish(RecordInStorage input, Result.Made made,
+            String digest, Finish finish)
+    {
+        byte[] end = FINISH.getBytes(UTF_8);
+        byte[] bytes = java.util.Arrays.copyOf(made.bytes(),
+                made.bytes().length + end.length);
+        System.arraycopy(end, 0, bytes, made.bytes().length, end.length);
+        return new Finished(bytes, finish.earlier() == null ? "first"
+                : "after " + finish.earlier().provenance());
     }
 
     @Override

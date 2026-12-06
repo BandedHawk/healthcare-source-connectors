@@ -6,11 +6,15 @@
  */
 package com.sdh.healthcare.connector.record;
 
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInStorage;
+import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.SortedSet;
 
 /**
@@ -244,4 +248,108 @@ public interface RecordTransform
      * @return the code, such as {@code CONVERT_FAILED}
      */
     ErrorCode unexpected();
+
+    /**
+     * What the library knows of an output as it is made, for a step that
+     * adds to it what only the library knows (TRANSFORM-PROVENANCE.md §2,
+     * §3): where it stands, why it was made, and the output at its place
+     * that it would supersede.
+     *
+     * @param lineage      the lineage it is made under
+     * @param cause        why it is made again; null if it is made the
+     *                     first time, or from a correction
+     * @param correctionOf for an operator's correction, the failed row it
+     *                     corrects; null otherwise
+     * @param madeAt       when the stage made it
+     * @param earlier      the output stored at its place, in its
+     *                     generation, with an older line; null if there is
+     *                     none
+     * @param notes        the stage's notes of what made its outputs
+     */
+    record Finish(Lineage lineage, ConnectorMessage.Cause cause,
+            String correctionOf, Instant madeAt, Earlier earlier,
+            Notes notes)
+    {
+    }
+
+    /**
+     * The output at a record's place that it would supersede, as the
+     * stage's registry holds it (STAGES.md §15.8.3).
+     *
+     * @param line       its line, its revisions joined with dots; empty
+     *                   for the first at every stage
+     * @param digest     its output's digest, to tell whether the new one is
+     *                   the same
+     * @param provenance what the step kept to make its provenance again;
+     *                   null if it kept none
+     */
+    record Earlier(String line, String digest, String provenance)
+    {
+    }
+
+    /**
+     * An output as stored, with what the step keeps to make its additions
+     * again.
+     *
+     * @param bytes      what is stored
+     * @param provenance what is kept on the record's registry row; null
+     *                   for nothing
+     */
+    record Finished(byte[] bytes, String provenance)
+    {
+    }
+
+    /**
+     * The stage's notes of what made its outputs, kept in its registry:
+     * each kept once under an ID made from it, and never content.
+     */
+    interface Notes
+    {
+
+        /**
+         * A note.
+         *
+         * @param id its ID
+         * @return what it says; empty if none is kept under the ID
+         */
+        Optional<String> read(String id);
+
+        /**
+         * Keeps a note, once: one already kept under the ID is left.
+         *
+         * @param id   its ID
+         * @param body what it says
+         */
+        void keep(String id, String body);
+    }
+
+    /**
+     * Whether the step adds to its outputs once they are made
+     * ({@link #finish}); then the library looks up the output each would
+     * supersede.
+     *
+     * @return false unless overridden
+     */
+    default boolean finishes()
+    {
+        return false;
+    }
+
+    /**
+     * Adds to an output what only the library knows, after it is made and
+     * digested: what decides whether two outputs are the same (STAGES.md
+     * §15.8.2) is the step's own output, before this. Called only if
+     * {@link #finishes}; never for a record stored as it came.
+     *
+     * @param input  the record's message
+     * @param made   the step's output
+     * @param digest the output's digest, as the earlier one's was made
+     * @param finish what the library knows of it
+     * @return what to store, and what to keep to make it again
+     */
+    default Finished finish(RecordInStorage input, Result.Made made,
+            String digest, Finish finish)
+    {
+        return new Finished(made.bytes(), null);
+    }
 }

@@ -494,6 +494,44 @@ class RecordStageProcessorTest
     }
 
     /**
+     * A transform that finishes its outputs: what decides whether two are
+     * the same is the digest of its own output, before it was finished,
+     * while what is stored is the finished output, and what it keeps goes
+     * out with the output for the registry (TRANSFORM-PROVENANCE.md §3.6).
+     * Its record ID is made from its own output too, so the same output
+     * keeps the same ID whatever was added (DESIGN.md §7.3).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void digestsTheOutputBeforeItIsFinished() throws Exception
+    {
+        RecordStageProcessor processor = new RecordStageProcessor(
+                new UpperTransform(StageMessages.TRANSFORM, true), reader,
+                new RecordStageProcessor.Tables(table("records", records),
+                        new RecordStageProcessor.Sink(table(GOLD, gold), kms,
+                                KEK, new RecordIds(new byte[32])), null),
+                64L << 20, null, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        StageOutput<RecordStageProcessor.Prepared> output =
+                processor.process(converted("{\"a\":1}").get(0), 1);
+
+        assertThat(output.digest()).isEqualTo(RecordStageProcessor.digest(
+                "{\"A\":1}".getBytes(UTF_8), null, UpperTransform.MAPPING));
+        assertThat(output.provenance()).isEqualTo("first");
+        List<ConnectorMessage> sent = processor.commit(List.of(output));
+        assertThat(sent.get(0)).isInstanceOfSatisfying(
+                RecordTransformed.class, mapped ->
+                {
+                    assertThat(new String(reader.readRecord(mapped, 1 << 10),
+                            UTF_8)).isEqualTo("{\"A\":1}"
+                                    + UpperTransform.FINISH);
+                    assertThat(mapped.recordId()).isEqualTo(
+                            new RecordIds(new byte[32]).of(
+                                    "{\"A\":1}".getBytes(UTF_8)));
+                });
+    }
+
+    /**
      * As the transform stage with a patient index: each stored FHIR record
      * naming a patient gets its keys in the index, committed before the
      * record, and the index finds it, read by its place; a record naming no
