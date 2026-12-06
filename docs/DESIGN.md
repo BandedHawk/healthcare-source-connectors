@@ -3018,6 +3018,14 @@ Before merging an update: `scripts/it-minikube.sh -Dit.test='*ImageIT' -Dfailsaf
   - All unit and integration tests pass.
   - A full release run with a throwaway key signs and passes all eight checks.
 
+**Scan of 2026-12-06** (the release test run for set signing): failed on one advisory, GHSA-xxph-c9ww-hj94 (High),
+in Guava 33.7.1, found in every image through `iceberg-bundled-guava` 1.12.0 (Iceberg's shaded copy). Iceberg
+1.12.0 is the newest release, so it can't be upgraded. Accepted in `vuln-accepted.yaml`, limited to 33.7.1-jre, as
+the copy inside `hadoop-shaded-guava` was: the advisory needs Java deserialization of an attacker's stream, and
+nothing in the product Java-deserializes outside data. Checked for it: the Artemis intake reads only byte and text
+messages, never `ObjectMessage.getObject()`; Camel's RabbitMQ converter gives text or raw bytes; Kafka uses byte
+deserializers; no RMI or remote JMX is open. The application's own Guava stays 33.7.2.
+
 **Not done yet:**
 - `opentelemetry-api` 1.67.0, when Spring Boot manages it (Medium, so it doesn't block);
 - running the scan in CI and on a schedule against released images;

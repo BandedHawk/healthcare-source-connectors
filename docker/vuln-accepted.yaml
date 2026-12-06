@@ -56,3 +56,9 @@ ignore:
       name: guava
       version: 33.4.8-jre
     reason: "Guava 33.4.8 bundled (shaded) inside hadoop-shaded-guava 1.5.0, the newest release, which Hadoop's Configuration classes need. The advisory needs Java deserialization (ObjectInputStream) of untrusted data; the connector never Java-deserializes anything. The application's own Guava is 33.7.2. Reviewed 2026-10-29; drop when a fixed hadoop-shaded-guava is released."
+  # iceberg-bundled-guava 1.12.0 (shaded Guava 33.7.1)
+  - vulnerability: GHSA-xxph-c9ww-hj94
+    package:
+      name: guava
+      version: 33.7.1-jre
+    reason: "Guava 33.7.1 bundled (shaded, as org.apache.iceberg.relocated.com.google.common) inside iceberg-bundled-guava 1.12.0, from Iceberg 1.12.0, the newest release. The advisory (CVE-2026-102554, affecting Guava up to 33.7.1) needs Java native deserialization (ObjectInputStream) of an attacker's stream naming the relocated CompactHashMap, CompactHashSet or MapMakerInternalMap. Nothing in the product Java-deserializes outside data: the Artemis intake reads only BytesMessage and TextMessage bodies (never ObjectMessage.getObject()), Camel's spring-rabbitmq DefaultMessageConverter gives text or raw bytes, Kafka uses byte deserializers, the other intakes and stores give bytes, and no RMI or remote JMX is open. The application's own Guava is 33.7.2. Reviewed 2026-12-06; drop when an Iceberg release bundles a fixed Guava."

@@ -342,7 +342,8 @@ release key rejects it, the set key rejects a release tarball's signature, and e
 (statement `930db7e4…  ccda-us-core-6.1@1.0-SNAPSHOT`), `set-status` then `recorded, the same content and
 signer`. Refused as a release: no `SDH_SET_SIGNING_KEY`; the same reference as `SDH_SIGNING_KEY`; one key under
 two file names (compared by public key); a set key not published. The set key's own Azure principal was tried
-only with a stand-in for cosign.
+only with a stand-in for cosign. After the Guava finding was accepted (DESIGN.md §14.5), the unchanged script's
+test run passed the scan and ended `Signed and verified`, the set's checks among the rest.
 
 **Not rehearsed:** the vault (R2.1 step 1, R2.2's and R2.3 step 3's `az` commands, `sign-release.sh` with
 `azurekms://` keys and two principals), a real host (R1 step 6, R3 step 3), the registry (R1 step 9), telling
