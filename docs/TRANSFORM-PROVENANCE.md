@@ -543,7 +543,7 @@ Each has its trigger; none blocks building.
 | Confirm `fhir.smiledigitalhealth.com/sdh` with the domain's owners, or choose another base | before the first output reaches a buyer | the user |
 | The check that refuses a breaking change under an existing URL (§7.1). **Done 2026-12-06** (§9), as is packing the package into the release and signing it | with the first release that carries provenance | engineering |
 | Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry. **Tooling built 2026-12-06** (§9): the site's source, its build and the check; left: choosing the host and serving `routes.json` there, the first publish, the registry, and the check on a schedule | with the first release that carries provenance | engineering, then the standards implementation team |
-| Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page) | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
+| Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page). **Written 2026-12-06** (PROVENANCE-RUNBOOKS.md) and rehearsed locally against a stand-in host and throwaway keys; left: rehearsing the vault, host and registry steps on a real or rehearsal release | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
 | Hire or name the standards implementation team, owner of the definitions (§7.1) | before the first release that carries provenance | the user |
 | Read HL7's Basic Provenance guide again; follow a release that covers transformation (§1.1) | at each new release of it; checked at each US Core release otherwise | the standards implementation team |
 | Read the US Core release after 6.1 the product adopts, PDex's next release, and AU Core's and HL7 Europe's for a Provenance profile (§1.1, §1.2, §2.8) | at each adoption or release | the standards implementation team |
@@ -678,7 +678,21 @@ key never changed; a key's status only forward; a set's signature refused from a
 Nothing is recorded yet, as nothing is released, and the release page's path is the release's version, not the
 Device's whole version string (its build time is on the page).
 
-**Next:** hosting itself (§7.2): the host, after the base is confirmed with the domain's owners.
+**2026-12-06, the runbooks** ([PROVENANCE-RUNBOOKS.md](PROVENANCE-RUNBOOKS.md)): R1 release publishing, R2
+set-signing key changes (new, retired, revoked on compromise, with every set it signed re-released as a new
+version), R3 a failed hosted-content check (an incident: evidence, kind, exposure span, put right from the source)
+and R4 a standards set version, each with its commands, expected output, checks, undo and escalation. Rehearsed on a
+workstation with the transformer's jar and package, mapping's US Core set, openssl keys for the vault's and `serve`
+for the host; every step but the vault's, the host's and the registry's ran as written. The rehearsal found that
+the repository ignored `*.pem`, so a recorded key would have been left out of the commit (fixed), and four smaller
+faults, fixed. The site also serves a package feed (`package-feed.xml`, RSS 2.0, an item per package version) for
+the FHIR package registry, which crawls the feeds listed in FHIR/ig-registry's `package-feeds.json`; how a feed is
+registered there isn't confirmed. Not built, and named in the runbooks' gaps: the vendor's set-signing key and
+signing standards sets in the release (WSTL-SET-KIT.md §9 said the release did; corrected), and how buyers are
+told (VENDOR-COMMITMENTS.md V4).
+
+**Next:** hosting itself (§7.2): the host, after the base is confirmed with the domain's owners; and the vendor's
+set-signing key with set signing in the release.
 
 ## 8. Sources
 

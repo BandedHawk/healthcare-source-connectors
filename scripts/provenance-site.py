@@ -8,8 +8,8 @@ every hosted URL and compares each response with what the source gives, byte for
   provenance-site.py record-package TGZ [--sig SIG]        # a signed FHIR package, after sign-release.sh
   provenance-site.py record-key PEM --since DATE           # a vendor set-signing public key, active
   provenance-site.py key-status HEX STATUS --since DATE    # retired or revoked; never undone
-  provenance-site.py record-release VERSION --build BUILD --package VERSION --images FILE --changes TEXT
-                                    [--notes URL] [--date DATE]
+  provenance-site.py record-release VERSION --package VERSION --images FILE --changes TEXT
+                                    [--build BUILD] [--notes URL] [--date DATE]
   provenance-site.py record-set SET.tar.gz --signature SIG --signer HEX --changes TEXT [--date DATE]
   provenance-site.py build --out DIR [--publish]           # render; --publish records what was published
   provenance-site.py serve DIR [--port N]                  # serve a build locally, as a host must
@@ -73,6 +73,11 @@ def version_key(version):
         raise SiteError(f"{version} isn't a semantic version (major.minor.patch)")
     pre = match.group(4)
     return (int(match.group(1)), int(match.group(2)), int(match.group(3)), pre is None, pre or "")
+
+
+def loose_key(version):
+    """Orders other versions (a set's, as 1.0 or 1.1-SNAPSHOT): number by number, text after numbers."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in re.split(r"[.-]", version)]
 
 
 def sha256(data):
@@ -177,7 +182,8 @@ class Source:
             data = tgz.read_bytes()
             base, definitions = check_package(version, data, self.transformer)
             self.packages[version] = {"tgz": data, "sig": sig.read_bytes() if sig.is_file() else None,
-                                      "base": base, "definitions": definitions}
+                                      "base": base, "definitions": definitions,
+                                      "manifest": package_files(data)[1]}
         bases = {p["base"] for p in self.packages.values()}
         if len(bases) > 1:
             raise SiteError(f"the packages name more than one canonical base: {', '.join(sorted(bases))}")
@@ -327,6 +333,7 @@ def build(source):
                 + f"<pre>{html.escape(entry['data'].decode('utf-8'))}</pre>")
         site.add(path, {FHIR_JSON: entry["data"], HTML: page(f"{title} ({path.split('/')[0]})", body)})
     site.add("package.tgz", {"application/gzip": source.packages[current]["tgz"]})
+    site.add("package-feed.xml", {"application/rss+xml": package_feed(source)})
     for version, package in source.packages.items():
         site.add(f"{version}/package.tgz", {"application/gzip": package["tgz"]}, immutable=True)
         if package["sig"] is not None:
@@ -378,7 +385,7 @@ def build(source):
     site.add("sets/", {HTML: page("Standards WSTL sets", table(
         ["Set", "Version", "Released"],
         [[name, link(f"{name}/{version}/", version), sets[(name, version)]["released"]]
-         for name, version in sorted(sets, key=lambda k: (k[0], version_key(k[1])), reverse=True)]))})
+         for name, version in sorted(sets, key=lambda k: (k[0], loose_key(k[1])), reverse=True)]))})
     current_defs = sorted(served.items())
     site.add("", {HTML: page("Smile Digital Health pipeline: FHIR definitions and provenance", (
         f"<p>Canonical base <code>{html.escape(source.base)}</code>. Everything here is published from signed"
@@ -390,9 +397,51 @@ def build(source):
                                      [[v + (" (current)" if v == current else ""), link(f"{v}/package.tgz", "package.tgz"),
                                        link(f"{v}/package.tgz.sig", "signature") if source.packages[v]["sig"] else "-"]
                                       for v in sorted(source.packages, key=version_key, reverse=True)])
-        + "<h2>Also</h2><ul><li>" + link("keys/", "Set-signing keys")[1] + "</li><li>"
+        + "<p>" + link("package-feed.xml", "The package feed")[1] + " (RSS), which the FHIR package registry"
+        " reads.</p><h2>Also</h2><ul><li>" + link("keys/", "Set-signing keys")[1] + "</li><li>"
         + link("releases/", "Releases")[1] + "</li><li>" + link("sets/", "Standards WSTL sets")[1] + "</li></ul>"))})
     return site
+
+
+def feed_date(package):
+    """A package's date (package.json's yyyymmddhhmmss) in RSS's form; refuses a package without one."""
+    stamp = package["manifest"].get("date", "")
+    try:
+        when = datetime.datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        raise SiteError(f"package {package['manifest'].get('version')}: package.json's date {stamp!r} isn't"
+                        " yyyymmddhhmmss") from None
+    return when, when.strftime("%a, %d %b %Y %H:%M:%S +0000")
+
+
+def package_feed(source):
+    """The package feed the FHIR package registry crawls (FHIR/ig-registry's package-feeds.json): RSS 2.0, an
+    item for each package version, newest first, each dated from its package.json, so the feed is deterministic."""
+    base = source.base
+    items = []
+    for version in sorted(source.packages, key=version_key, reverse=True):
+        package = source.packages[version]
+        _, date = feed_date(package)
+        url = f"{base}/{version}/package.tgz"
+        items.append(
+            "<item>"
+            f"<title>{PACKAGE_NAME}#{version}</title>"
+            f"<description>{html.escape(package['manifest'].get('description', ''))}</description>"
+            f"<link>{url}</link><guid isPermaLink=\"true\">{url}</guid>"
+            f"<dc:creator>{html.escape(package['manifest'].get('author', ''))}</dc:creator>"
+            f"<fhir:version>{html.escape(', '.join(package['manifest'].get('fhirVersions', [])))}</fhir:version>"
+            "<fhir:kind>IG</fhir:kind>"
+            f"<pubDate>{date}</pubDate></item>")
+    latest = feed_date(source.packages[source.current])[1]
+    return ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<rss xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
+            " xmlns:fhir=\"http://hl7.org/fhir/feed\" version=\"2.0\"><channel>"
+            f"<title>{PACKAGE_NAME} FHIR packages</title>"
+            "<description>Packages of the Smile Digital Health pipeline's FHIR definitions</description>"
+            f"<link>{base}/package-feed.xml</link>"
+            f"<atom:link href=\"{base}/package-feed.xml\" rel=\"self\" type=\"application/rss+xml\"/>"
+            f"<lastBuildDate>{latest}</lastBuildDate><pubDate>{latest}</pubDate><language>en</language>"
+            + "".join(items) + "</channel></rss>\n").encode("utf-8")
 
 
 def check_published(site, published):
@@ -446,10 +495,11 @@ def choose(variants, accept, query):
 def serve(folder, port):
     """Serves a build as a host must, for preview and the check's tests."""
     folder = pathlib.Path(folder)
-    routes = json.loads((folder / "routes.json").read_bytes())
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            # Read at every request, so a new build is served whole, as a host's deploy replaces both.
+            routes = json.loads((folder / "routes.json").read_bytes())
             url = urllib.parse.urlsplit(self.path)
             route = routes.get(url.path)
             kind = route and choose(route, self.headers.get("Accept"), url.query)
@@ -601,13 +651,32 @@ def record_release(version, build_, package, images, changes, notes, date, folde
     return write_record(pathlib.Path(folder) / "releases" / f"{version}.json", record)
 
 
-def set_statement(set_path):
-    """The line set-digest prints, from the transformer's jar."""
+def transform_jar():
+    """The transformer's built jar."""
     jars = [j for j in (transformer_dir() / "transform-stage" / "target").glob("transform-stage-*.jar")
             if "-sources" not in j.name and "-javadoc" not in j.name]
     if not jars:
         raise SiteError("no transformer jar: build healthcare-data-transformer first")
-    out = subprocess.run(["java", "-jar", str(jars[0]), "set-digest", str(set_path)], capture_output=True)
+    return jars[0]
+
+
+def jar_build(jar=None):
+    """The Device's transform-stage version, as the stage makes it (StageBuild): build.version@build.time from
+    the jar's META-INF/build-info.properties."""
+    import zipfile
+    with zipfile.ZipFile(jar or transform_jar()) as archive:
+        text = archive.read("META-INF/build-info.properties").decode("iso-8859-1")
+    info = {}
+    for line in text.splitlines():
+        if line and not line.startswith(("#", "!")) and "=" in line:
+            key, _, value = line.partition("=")
+            info[key.strip()] = re.sub(r"\\(.)", r"\1", value.strip())
+    return info.get("build.version", "unknown") + "@" + info.get("build.time", "unknown")
+
+
+def set_statement(set_path):
+    """The line set-digest prints, from the transformer's jar."""
+    out = subprocess.run(["java", "-jar", str(transform_jar()), "set-digest", str(set_path)], capture_output=True)
     if out.returncode != 0:
         raise SiteError(f"set-digest refused the set: {out.stderr.decode(errors='replace').strip()}")
     return out.stdout
@@ -680,7 +749,7 @@ def main(argv=None):
     c.add_argument("--since", required=True)
     c = commands.add_parser("record-release")
     c.add_argument("version")
-    c.add_argument("--build", required=True)
+    c.add_argument("--build", help="the Device's version (default: read from the transformer's built jar)")
     c.add_argument("--package", required=True)
     c.add_argument("--images", required=True)
     c.add_argument("--changes", required=True)
@@ -712,7 +781,7 @@ def main(argv=None):
             key_status(args.sha256, args.status, args.since, folder)
             print(f"key {args.sha256} {args.status} from {args.since}")
         elif args.command == "record-release":
-            added = record_release(args.version, args.build, args.package, args.images, args.changes, args.notes,
+            added = record_release(args.version, args.build or jar_build(), args.package, args.images, args.changes, args.notes,
                                    args.date, folder)
             print(f"release {args.version} {'recorded' if added else 'already recorded, the same'}")
         elif args.command == "record-set":

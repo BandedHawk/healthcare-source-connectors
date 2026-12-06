@@ -30,6 +30,7 @@ it. Nothing is recorded yet: the first release records the package 0.1.0.
 (each definition) is served as JSON to a request whose `Accept` names `application/fhir+json` or
 `application/json`, or whose `_format` is `json`, and as HTML otherwise. `serve DIR` does exactly that, locally.
 `check` fetches every path and variant from the base (or `--at` another address) and compares each with the
-build; a difference is an incident (HIPAA-OPERATIONS.md §6). Tests: `python3 -I scripts/provenance_site_test.py`.
+build; a difference is an incident (docs/PROVENANCE-RUNBOOKS.md R3). Tests: `python3 -I scripts/provenance_site_test.py`.
 
+What to run at each release, key change, failed check and set version: docs/PROVENANCE-RUNBOOKS.md.
 The host isn't chosen yet, nor is the base confirmed with the domain's owners (TRANSFORM-PROVENANCE.md §7.2).

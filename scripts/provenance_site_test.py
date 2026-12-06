@@ -87,7 +87,7 @@ class ProvenanceSiteTest(unittest.TestCase):
         self.record_set(private, digest)
         return digest
 
-    def record_set(self, private, digest, version="1.0.0"):
+    def record_set(self, private, digest, version="1.0"):
         """Records a signed set version made here."""
         statement = f"{'b' * 64}  ccda-us-core-6.1@{version}\n".encode()
         (self.work / "statement").write_bytes(statement)
@@ -134,9 +134,16 @@ class ProvenanceSiteTest(unittest.TestCase):
         self.assertEqual(site.paths["0.1.0/package.tgz"]["application/gzip"], tgz)
         for path in ("0.1.0/package.tgz.sig", f"keys/sha256-{digest}.pem", "keys/index.json", "keys/",
                      "releases/", "releases/1.0.0/", "releases/1.0.0/release.json", "sets/",
-                     "sets/ccda-us-core-6.1/1.0.0/", "sets/ccda-us-core-6.1/1.0.0/set.json", ""):
+                     "sets/ccda-us-core-6.1/1.0/", "sets/ccda-us-core-6.1/1.0/set.json", ""):
             self.assertIn(path, site.paths)
-        page = site.paths["sets/ccda-us-core-6.1/1.0.0/"][ps.HTML].decode()
+        import xml.etree.ElementTree as ET
+        feed = ET.fromstring(site.paths["package-feed.xml"]["application/rss+xml"])
+        item = feed.find("channel/item")
+        self.assertEqual(item.findtext("title"), "com.smiledigitalhealth.sdh#0.1.0")
+        self.assertEqual(item.findtext("link"), BASE + "/0.1.0/package.tgz")
+        self.assertEqual(item.findtext("{http://hl7.org/fhir/feed}version"), "4.0.1")
+        self.assertEqual(item.findtext("pubDate"), "Sun, 06 Dec 2026 00:00:00 +0000")
+        page = site.paths["sets/ccda-us-core-6.1/1.0/"][ps.HTML].decode()
         self.assertIn(digest, page)
         self.assertIn("hl7ccda", page)
 
@@ -230,7 +237,7 @@ class ProvenanceSiteTest(unittest.TestCase):
         record.write_text(record.read_text().replace("Adds provenance to every Bundle.", "Adds provenance."))
         self.assertEqual(ps.main(["--source", str(self.source), "build", "--out", str(out)]), 0)
         shutil.rmtree(self.source / "sets")
-        with self.assertRaisesRegex(ps.SiteError, "sets/ccda-us-core-6.1/1.0.0/set.json was published and is gone"):
+        with self.assertRaisesRegex(ps.SiteError, "sets/ccda-us-core-6.1/1.0/set.json was published and is gone"):
             ps.check_published(ps.build(ps.Source(self.source, self.transformer)),
                                json.loads((self.source / "published.json").read_text()))
 
@@ -261,14 +268,14 @@ class ProvenanceSiteTest(unittest.TestCase):
         digest = self.populated()
         _, stranger = self.key("stranger")
         with self.assertRaisesRegex(ps.SiteError, "doesn't verify"):
-            self.record_set(stranger, digest, "1.0.1")
+            self.record_set(stranger, digest, "1.1")
         other_public, other_private = self.key("other")
         with self.assertRaisesRegex(ps.SiteError, "isn't published"):
-            self.record_set(other_private, ps.sha256(ps.pem_spki(other_public.read_text())), "1.0.1")
+            self.record_set(other_private, ps.sha256(ps.pem_spki(other_public.read_text())), "1.1")
         ps.key_status(digest, "retired", "2027-01-01", self.source)
         _, private = self.key("again")
         with self.assertRaisesRegex(ps.SiteError, "isn't active"):
-            self.record_set(private, digest, "1.0.2")
+            self.record_set(private, digest, "1.2")
 
     def test_a_definition_outside_the_base_is_refused(self):
         def move(folder):

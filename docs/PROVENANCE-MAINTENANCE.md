@@ -10,8 +10,9 @@ healthcare-data-transformer's `fhir-package/` (0.1.0), packed and signed with ea
 nor the base confirmed (KNOWN-GAPS §5). The duties start with the first release that adds it.
 
 **A guide, not a runbook:** it says what is owed and what happens at each event; the commands, checks, undo and
-escalation for each are in four runbooks written and rehearsed with the tooling (TRANSFORM-PROVENANCE.md §7.2):
-release publishing, set-signing key changes, a failed hosted-content check, and a standards set version.
+escalation for each are in [PROVENANCE-RUNBOOKS.md](PROVENANCE-RUNBOOKS.md): release publishing (R1), set-signing key
+changes (R2), a failed hosted-content check (R3) and a standards set version (R4), rehearsed locally 2026-12-06; the
+vault, host and registry steps wait on a real or rehearsal release (TRANSFORM-PROVENANCE.md §7.2).
 
 **For:** the vendor's standards implementation team (not yet hired; engineering until then), engineering and
 release, and product management with the security official (§1); and, in §7, a buyer's operators who deploy WSTL
@@ -82,7 +83,7 @@ in. The settings digest is the buyer's own and has no page.
 with its own `Accept` and each definition again with `?_format=json`, and compares each response with the source,
 byte for byte, and its content type; it names each path that is missing, unreachable, different or served as the
 wrong type, and exits 1. `--at` fetches from another address (a staging host) for the same paths. Run at each
-release and on a schedule; a failure is item 3 of §2.
+release and on a schedule; a failure is item 3 of §2, handled as PROVENANCE-RUNBOOKS.md R3 says.
 
 ## 4. At each release
 

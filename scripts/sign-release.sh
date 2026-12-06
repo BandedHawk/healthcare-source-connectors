@@ -294,6 +294,6 @@ if [[ -n "${SDH_SIGNING_KEY:-}" ]]; then
   FHIR_NAME="$(basename "$FHIR_PACKAGE")"
   echo ">> Next, for the hosted provenance content (PROVENANCE-MAINTENANCE.md §4), recorded for review:"
   echo "   python3 -I scripts/provenance-site.py record-package $OUT/$FHIR_NAME --sig $OUT/$FHIR_NAME.sig"
-  echo "   python3 -I scripts/provenance-site.py record-release $TRANSFORM_VERSION --build <the Device's version>" \
+  echo "   python3 -I scripts/provenance-site.py record-release $TRANSFORM_VERSION" \
     "--package $FHIR_PACKAGE_VERSION --images $OUT/image-digests.txt --changes <what changed in the output>"
 fi

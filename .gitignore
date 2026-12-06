@@ -15,6 +15,8 @@ target/
 .env
 .env.*
 !.mvn/wrapper/maven-wrapper.properties
+# The vendor's published set-signing public keys are records of the hosted provenance content (provenance-site/)
+!provenance-site/keys/*.pem
 
 # The AWS install run's values, journal and logs (docs/security/INSTALL-AWS.md §0.5)
 /out/

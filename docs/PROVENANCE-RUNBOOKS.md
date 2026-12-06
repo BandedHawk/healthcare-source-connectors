@@ -1,0 +1,329 @@
+# Provenance runbooks
+
+Status: **written and rehearsed locally 2026-12-06; not yet run for real** (no release has carried provenance) ·
+For the vendor's release manager, the set-signing key's custodian, the standards implementation team (engineering
+until it is hired) and the vendor's security lead · Companion to [PROVENANCE-MAINTENANCE.md](PROVENANCE-MAINTENANCE.md),
+which says what is owed and why; these say exactly what to run. Internal: buyers' operators use
+PROVENANCE-MAINTENANCE.md §7 and [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md).
+
+| Runbook | When |
+|---|---|
+| [R1. Publishing a release's provenance content](#r1-publishing-a-releases-provenance-content) | every release, after `sign-release.sh` |
+| [R2. Set-signing key changes](#r2-set-signing-key-changes) | a new key, a key retired, a key compromised |
+| [R3. A failed hosted-content check](#r3-a-failed-hosted-content-check) | `provenance-site.py check` exits 1 |
+| [R4. A standards set version](#r4-a-standards-set-version) | a standards WSTL set changes |
+
+What isn't built or decided yet, and which steps wait on it, is in [Gaps](#gaps-these-runbooks-depend-on); the
+rehearsals, in [Rehearsals](#rehearsals).
+
+## Conventions
+
+- Run from the healthcare-source-connectors folder, with the transformer beside it (or `SDH_TRANSFORMER` naming
+  it), on a clean checkout of the release's commits. `PS` below is `python3 -I scripts/provenance-site.py`.
+- **Every recording is a pull request reviewed by a second person** (PROVENANCE-MAINTENANCE.md §2 item 5), and a
+  key's status only by the key's custodian. Record nothing by hand: the script checks each record as it writes it.
+- **A refusal** prints `refused: <why>` and exits 1, and writes nothing. Stop, and read the reason: each names the
+  rule it keeps. Never edit `provenance-site/` to get past one.
+- **Append only:** a recorded package, key, release or set record is never changed or removed, and `build`
+  refuses a source that does either to anything in `published.json`. A mistake is corrected by a new record (a new
+  package version, a new set version), never by an edit.
+- **No PHI, nothing private** in any text given to the script (`--changes`): no output from real documents, no
+  buyer, no internal host name.
+- A check's **expected output** is given in full where it is fixed; `<n>` and the like vary.
+
+## R1. Publishing a release's provenance content
+
+**Who:** the release manager; the standards implementation team reviews. **When:** each release, after
+`sign-release.sh` and before the release is announced (PROVENANCE-MAINTENANCE.md §4). **Takes:** about half an
+hour, plus the host's deploy and the registry's crawl.
+
+**Before you start**, all of these hold, or stop:
+- `SDH_SIGNING_KEY=... scripts/sign-release.sh` ended `>> Signed and verified`, and printed the two record
+  commands this runbook runs.
+- A new FHIR package version is recorded and committed in the transformer
+  (`fhir-package/released/<version>/package/`); `sign-release.sh` refuses a release otherwise.
+- Any new set-signing key is recorded and published (R2.1), and every standards set version new in this release is
+  recorded (R4).
+
+**Steps:**
+
+1. **Record the package as signed.**
+   ```bash
+   PS="python3 -I scripts/provenance-site.py"
+   $PS record-package target/release/com.smiledigitalhealth.sdh-<version>.tgz \
+     --sig target/release/com.smiledigitalhealth.sdh-<version>.tgz.sig
+   ```
+   Expected: `package <version> recorded`, or, when the release ships the package version the last one did,
+   `package <version> already recorded, the same`. A refusal that it "differs from the transformer's record" or
+   is "recorded already, differently" means the package changed without a new version: stop, and raise the
+   package's version in the transformer (PROVENANCE-MAINTENANCE.md §4 item 1).
+2. **Record the release's page.** The Device's version is read from the transformer's jar the release built.
+   ```bash
+   $PS record-release <transform-stage version> --package <package version> \
+     --images target/release/image-digests.txt \
+     --changes "<what changed in the output for the same input, or: No change to the output.>" \
+     [--notes <release notes URL>]
+   ```
+   Expected: `release <version> recorded`. Check the build string in `provenance-site/releases/<version>.json`
+   against a Device from the release's own test run (`version`, type `transform stage`); they must match.
+3. **Check the change holds additions only, and git keeps all of it.**
+   ```bash
+   git status --porcelain --ignored provenance-site
+   git diff --name-only -- provenance-site ':!provenance-site/published.json'
+   ```
+   Expected: the first lists only new files (`??`), and no ignored one (`!!`): an ignored record would be left out
+   of the commit and missing from every other checkout (the repository ignores `*.pem` but for
+   `provenance-site/keys/`). The second prints nothing, or only `provenance-site/keys/keys.json` when a key's status
+   changed (R2.2, R2.3). Anything else is a changed record: stop.
+4. **Build.**
+   ```bash
+   $PS build --out target/provenance-site
+   ```
+   Expected: `<n> paths under https://fhir.smiledigitalhealth.com/sdh, package <current> current`. A refusal
+   that something "was published and is gone" or "may never change" means the source lost or changed a record:
+   stop, find the commit that did it (`git log -p -- provenance-site`), and restore it.
+5. **Open the pull request** with the new files and the build's line, for the second person's review. They check
+   step 3's output, the release record's text, and that `--changes` says no more than the release notes.
+6. **Deploy the build to the host,** once merged: `target/provenance-site/files/` as the content and
+   `target/provenance-site/routes.json` as its routing (each path's variants; JSON to an `Accept` of
+   `application/fhir+json` or `application/json` or a `_format` of `json`, HTML otherwise). How depends on the host,
+   which isn't chosen ([Gaps](#gaps-these-runbooks-depend-on), 1). A build from the same source is byte for byte the
+   same, so building again on another machine gives the same site.
+7. **Check what is hosted.**
+   ```bash
+   $PS check
+   ```
+   Expected: `<n> responses checked at https://fhir.smiledigitalhealth.com/sdh: all as released`, exit 0. Any
+   `FAILED` line: run R3 before announcing the release.
+8. **Record it as published,** and commit `provenance-site/published.json` to the release's branch in a second,
+   reviewed pull request.
+   ```bash
+   $PS build --out target/provenance-site --publish
+   ```
+   Expected: the same line as step 4, ending `; recorded as published`.
+9. **The registry.** The FHIR package registry crawls `https://fhir.smiledigitalhealth.com/sdh/package-feed.xml`
+   once the feed is registered ([Gaps](#gaps-these-runbooks-depend-on), 2). After the crawl (allow a day):
+   ```bash
+   curl -s https://packages.fhir.org/com.smiledigitalhealth.sdh | python3 -I -m json.tool | grep '"<version>"'
+   ```
+   Expected: the new version listed. If not after two days, check the feed with the registry's feed-check
+   (`https://npm.fhir.org/packages/feed-check`) and escalate.
+10. **Release notes** say whether the output changes for the same input and point to
+    `https://fhir.smiledigitalhealth.com/sdh/releases/<version>/` (PROVENANCE-MAINTENANCE.md §4 item 5).
+
+**Undo.** Before step 6, close the pull request, or revert its merge (`git revert <merge>`): nothing was
+published. After step 6, nothing is removed: a wrong release record or package stays, and is corrected by the next
+release's record and notes; a host deploy gone wrong is fixed by deploying the build again from the source (step 6),
+never by editing the host. `published.json` is reverted only if step 8 ran before the host had the build.
+
+**Escalate** to the standards implementation team for a refused package or a definition question, to the key
+custodian for a key, and to the vendor's security lead for any `FAILED` check line (R3).
+
+## R2. Set-signing key changes
+
+The vendor's set-signing key signs each standards set's statement (the line `set-digest` prints); a pipeline loads
+only a set signed by a key in `sdh.transform.wstl-signers` (WSTL-SET-KIT.md §9). Its public half is published under
+`/keys/` for good (PROVENANCE-MAINTENANCE.md §6). **Only the key's custodian** runs these, with a second person.
+
+### R2.1 A new key
+
+1. **Create it** in the vendor's key vault, never exportable, EC P-256 (as the release key):
+   ```bash
+   az keyvault key create --vault-name <vault> --name sdh-set-signing-<yyyy> --kty EC --curve P-256 \
+     --ops sign verify --protection hsm
+   ```
+   Not rehearsed ([Gaps](#gaps-these-runbooks-depend-on), 3). Only the public key leaves the vault:
+   ```bash
+   az keyvault key download --vault-name <vault> --name sdh-set-signing-<yyyy> --encoding PEM --file set-key.pem
+   ```
+2. **Record it**, active from the day it is first used:
+   ```bash
+   $PS record-key set-key.pem --since <YYYY-MM-DD>
+   ```
+   Expected: `key <64 hex> recorded, active from <date>`. Keep the hex: it is the key's ID everywhere
+   (`/keys/sha256-<hex>.pem`, a set record's `signerKeyDigest`, the Device's signer identifier).
+   `refused: ... never reused` means this key was recorded before: never reuse a key.
+3. **Publish it** before any set it signs is released: R1 steps 3 to 8 (no package or release to record).
+4. **Tell buyers** in the next release notes to add the key to `sdh.transform.wstl-signers` beside the old one
+   (a PEM file may hold several keys), before they deploy a set signed with it.
+
+**Undo:** before publishing, revert the pull request and disable the vault key (R2.3 step 3). Once published, it
+stays; retire it (R2.2) if it won't be used.
+
+### R2.2 Retiring a key
+
+When every standards set in the supported releases is signed with its successor:
+```bash
+$PS key-status <hex> retired --since <YYYY-MM-DD>
+```
+Expected: `key <hex> retired from <date>`: nothing is signed with it from that date. Publish (R1 steps 3 to 8).
+Disable signing in the vault (`az keyvault key set-attributes --vault-name <vault> --name <key> --ops verify`),
+never delete it. Buyers may drop it from their signers once they run no set it signed; outputs made under it stay
+checkable through `/keys/`. **Undo:** none: a status only moves forward. A key retired too early is still usable
+by readers; sign new sets with the active one.
+
+### R2.3 Revoking a compromised key
+
+On any sign the private key was used by someone else, or could be (a vault access policy too wide, a leaked
+credential of a principal able to sign):
+
+1. **Escalate first** to the vendor's security lead: this is a security incident.
+2. **Revoke it**, from the earliest moment it could have been misused (when unknown, the day the exposure began):
+   ```bash
+   $PS key-status <hex> revoked --since <YYYY-MM-DD>
+   ```
+   Expected: `key <hex> revoked from <date>`.
+3. **Stop it signing:** `az keyvault key set-attributes --vault-name <vault> --name <key> --enabled false`.
+   Never delete it: the vault's logs of what it signed are evidence.
+4. **A new key** (R2.1 steps 1 to 3), and **every standards set it signed re-released as a new set version**
+   signed with the new key (R4). A set version is never signed again in place: its record names its signer and
+   never changes, and two different signatures under one version would leave readers unable to tell which holds.
+5. **Publish** (R1 steps 3 to 8), so `/keys/` shows it revoked.
+6. **Tell buyers at once**, through the vendor's channel for security notices ([Gaps](#gaps-these-runbooks-depend-on),
+   4): remove the key from `sdh.transform.wstl-signers`, deploy the re-signed sets, and which outputs (made under sets
+   it signed after the revocation date) their readers should treat with care.
+
+**Undo:** none for the revocation. If it proves a false alarm, the key stays revoked; carry on with the new one.
+
+## R3. A failed hosted-content check
+
+`$PS check` printed one or more `FAILED` lines and exited 1. A hosted file that differs from its release is an
+incident: someone or something changed what readers trust (PROVENANCE-MAINTENANCE.md §2 item 3). **Who:** whoever
+saw it raises it at once with the vendor's security lead, who leads; the release manager and the host's owner
+work it.
+
+1. **Keep the evidence** before touching anything: each failed URL as served, with its headers and the time.
+   ```bash
+   mkdir -p evidence && cd evidence
+   curl -sS -D <name>.headers -o <name>.body -H 'Accept: <type from the FAILED line>' \
+     'https://fhir.smiledigitalhealth.com/sdh/<path>'
+   date -u +%FT%TZ > <name>.time; sha256sum <name>.body
+   ```
+   Keep the folder with the incident's record, outside any repository the content came from.
+2. **Read the kind** from each line:
+
+   | `FAILED` line ends | Meaning | Kind |
+   |---|---|---|
+   | `differs from the release (served <x>, released <y>)` | the host serves other bytes | **integrity**: treat as tampering until shown otherwise |
+   | `not the definition's JSON` (`?_format=json`) | the same, or the host's routing lost `_format` | integrity, unless step 1 shows the right bytes for the right `Accept` |
+   | `served as <type>` | right bytes, wrong content type | the host's routing; not integrity |
+   | `HTTP 404`, `HTTP <code>` | a path no longer served | availability: breaks the never-remove rule for readers |
+   | `unreachable: <reason>` | the host or DNS is down, or blocked from here | availability; check from a second network first |
+
+3. **For integrity:** find how it changed: the host's own access and change logs for the path, and who can write to
+   it. Was any changed file a definition, a package or a key? Then readers may have trusted altered content from
+   the last passing check to now: that span is the incident's exposure. The security lead decides whether buyers
+   are told, and tells them through the vendor's channel ([Gaps](#gaps-these-runbooks-depend-on), 4).
+4. **Put it right** from the source, never by hand on the host: build (R1 step 4, the source as last published:
+   `git checkout <the commit of published.json>`) and deploy (R1 step 6). Close the way in first, if step 3 found
+   one.
+5. **Check again:** `$PS check`; expected `... all as released`, exit 0. Then compare the evidence's digests with
+   the release's (`sha256sum` of the file under `target/provenance-site/files/`): record both in the incident.
+6. **Record** what happened, the exposure span and what was done, in the vendor's incident log, and add a line to
+   the next release notes if buyers were told.
+
+**Undo:** none needed: putting the site right only restores what the release holds. **Escalate:** an integrity
+failure always to the security lead; an availability failure longer than a day to the host's owner and the
+security lead (the never-remove rule).
+
+## R4. A standards set version
+
+**Who:** the standards implementation team; the key's custodian signs. **When:** any change to a standards set
+(the US Core set today) that ships in a release.
+
+1. **Change and version it** in the mapping repository. Every set there carries the project's version (`<version>`
+   in mapping's `pom.xml`, which `wstl-set.json` takes), so a change raises it for all: two different sets must
+   never share a version (PROVENANCE-MAINTENANCE.md §5).
+2. **Build and review the baselines:**
+   ```bash
+   mvn install -Pvalidate
+   mvn test -Dbaseline.update=true      # only after reading each changed output and issue
+   ```
+   Expected: `BUILD SUCCESS`; the baselines' diff is what the change meant, nothing more.
+3. **The document identifiers must not move** (PROVENANCE-MAINTENANCE.md §5): for each baseline output, the
+   Bundle's `identifier` as committed and as now.
+   ```bash
+   for f in us-core-6.1/src/test/resources/baseline/output/*.json; do
+     a=$(git show "HEAD:$f" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("identifier"))')
+     b=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("identifier"))' "$f")
+     [ "$a" = "$b" ] || echo "CHANGED $f"
+   done
+   ```
+   Expected: nothing printed, except new samples. A changed identifier stops the version unless the team decides
+   otherwise, and the set's page and the release notes say so.
+4. **Keep the manifest right:** `sourceFormat` and `provenanceProfile` in the set's `pom.xml`
+   (`mapping.set.provenance`); `tar xzf us-core-6.1/target/ccda-us-core-6.1-<v>.tar.gz -O wstl-set.json` shows them.
+5. **Its statement**, from the transformer the release ships:
+   ```bash
+   java -jar ../healthcare-data-transformer/transform-stage/target/transform-stage-<v>.jar set-digest \
+     ../mapping/us-core-6.1/target/ccda-us-core-6.1-<v>.tar.gz > ccda-us-core-6.1-<v>.statement
+   cat ccda-us-core-6.1-<v>.statement
+   ```
+   Expected: `<64 hex>  ccda-us-core-6.1@<v>`.
+6. **Sign it** (the key's custodian), with the active set key, as `sign-release.sh` signs a tarball:
+   ```bash
+   cosign sign-blob --yes --key azurekms://<vault>.vault.azure.net/<set key> --tlog-upload=false \
+     --output-signature ccda-us-core-6.1-<v>.tar.gz.sig ccda-us-core-6.1-<v>.statement
+   ```
+   Not rehearsed with the vault ([Gaps](#gaps-these-runbooks-depend-on), 3); rehearsed with an openssl key, whose
+   DER signature the stage and the script take too (`openssl dgst -sha256 -sign <key> -out <sig> <statement>`).
+7. **Record its page**, which checks the signature with the published key:
+   ```bash
+   $PS record-set ../mapping/us-core-6.1/target/ccda-us-core-6.1-<v>.tar.gz \
+     --signature ccda-us-core-6.1-<v>.tar.gz.sig --signer <key hex> \
+     --changes "<what changed in the mapping, which baselines changed and why>"
+   ```
+   Expected: `set ccda-us-core-6.1@<v> recorded`. `refused: the set's signature doesn't verify with that key`: the
+   wrong key or file; `isn't active`: sign with the active key.
+8. **Ship it** with the release: the set, its signature, and the key in the release's signers file; its page is
+   published by R1.
+
+**Undo:** before the release, revert the recording pull request and raise the version again for the corrected set
+(a version once recorded is never reused). After it, a new version.
+
+## Gaps these runbooks depend on
+
+1. **The host isn't chosen**, nor the base confirmed with the domain's owners (TRANSFORM-PROVENANCE.md §7.2). R1
+   step 6 and R3 steps 3 and 4 name no host's commands; whichever is chosen must serve `routes.json` exactly
+   (`serve` is the reference), keep access logs, and let only the release manager's deploy write.
+2. **Registering the package feed** with the FHIR package registry: the registry crawls the feeds listed in
+   FHIR/ig-registry's `package-feeds.json` (read 2026-12-06), and says to check a feed with its feed-check first.
+   How a feed is added (a pull request to that file, it seems) wasn't confirmed, nor is the feed's `fhir:kind`
+   (`IG`, as HL7's feed gives) for a package of type `Conformance`. Confirm both with feed-check and the registry's
+   maintainers before the first release.
+3. **The vendor's set-signing key doesn't exist,** and `sign-release.sh` doesn't sign standards sets, though
+   WSTL-SET-KIT.md §9 says the release does: R2.1 and R4 step 6 are the procedure until signing them is built into
+   the release. Whether the set key is the release key (`SDH_SIGNING_KEY`) or its own is undecided; these runbooks
+   assume its own, so that a set key's compromise doesn't touch the images' signatures.
+4. **How buyers are told** of a key's revocation or a tampered site is VENDOR-COMMITMENTS.md V4, still open.
+5. **The scheduled check** (PROVENANCE-MAINTENANCE.md §3, "on a schedule") needs somewhere to run, which waits on
+   the vendor's CI (VENDOR-COMMITMENTS.md V8). Until then the release manager runs it weekly by hand.
+
+## Rehearsals
+
+**2026-12-06, on a workstation, against a stand-in** (nothing published): a throwaway site source and transformer
+record (`--source`, `SDH_TRANSFORMER`) in a scratch git repository; the transformer's built jar and its packed package
+`com.smiledigitalhealth.sdh-0.1.0.tgz` (which matched the recorded `fhir-package/package/` file for file); mapping's
+built US Core set (`ccda-us-core-6.1-1.0-SNAPSHOT`); openssl EC keys standing in for the vault's release and set keys;
+`serve` standing in for the host. Every command above was run as written, with only those paths changed.
+
+| Runbook | Ran | Result |
+|---|---|---|
+| R2.1 | steps 2 and 3; the same key again | recorded, active; the second refused `never reused` |
+| R4 | steps 3 to 7; a signature by another key | step 3 printed nothing; the statement `930db7e4…  ccda-us-core-6.1@1.0-SNAPSHOT` (the digest the sandbox pins); recorded; the other key refused `doesn't verify` |
+| R1 | steps 1 to 4, 6 to 8, the feed of step 9 | package recorded; release recorded with the jar's build string (`0.1.0-SNAPSHOT@2026-12-06T17:26:02.821Z`); step 3 only `??`; 19 paths; check `24 responses ... all as released`; JSON or HTML by `Accept`; `package-feed.xml` served; published |
+| R3 | a definition changed and a key file deleted on the host; steps 1, 2, 4, 5 | three `FAILED` lines (`differs`, `?_format=json`, `HTTP 404`), as the table reads them; evidence kept with its digest; rebuilt from the source; check `all as released`, the served digest back to the release's |
+| R2.2, R2.3 | retire, revoke; revoked back to retired; the new key; the set signed again under its old version; the set as a new version; publish | retired, revoked; back refused `only move forward`; signing again in place refused `recorded already, differently`; `1.1-SNAPSHOT` recorded with the new key; `/keys/index.json` showing the history; check `27 responses ... all as released` |
+| R1 step 4 refusal | a published set record removed | refused, naming both of its paths `was published and is gone` |
+| R1 step 1, unchanged | the same package again | `already recorded, the same` |
+
+**Found and fixed by the rehearsal:** the repository ignored every `*.pem`, so a recorded key would have been left
+out of the commit (`.gitignore` now keeps `provenance-site/keys/*.pem`, and R1 step 3 looks for ignored files);
+`serve` read its routes once, so a new build's paths answered `404` until restarted (it reads them at each request
+now); R1 step 3 didn't allow for `keys.json`, which a key's status changes; the Device's build string had to be
+typed (`record-release` now reads it from the transformer's jar); set versions such as `1.0` didn't sort.
+
+**Not rehearsed:** the vault (R2.1 step 1, R2.2's and R2.3 step 3's `az` commands, R4 step 6's `cosign` with
+`azurekms://`), a real host (R1 step 6, R3 step 3), the registry (R1 step 9), telling buyers, and R4 steps 1, 2 and 8
+(a real set change and release). Each is rehearsed on the first real or rehearsal release that carries provenance,
+and recorded here, before these runbooks count as done for it (TRANSFORM-PROVENANCE.md §7.2).
