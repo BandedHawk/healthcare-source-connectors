@@ -17,6 +17,8 @@
 #     CycloneDX SBOM of each image as an attestation.
 #   - the WSTL set kit: its tarball (wstl-set-kit-<v>.tar.gz) and its image (wstl-set-kit), built from the transform
 #     stage's image by the digest just pushed.
+#   - the product's FHIR package (com.smiledigitalhealth.sdh-<v>.tgz, its own version, TRANSFORM-PROVENANCE.md
+#     §7.1), which the transform stage's -Pdist build packs: a detached signature, as a tarball's.
 # Writes to target/release/: the tarballs and their signatures, the public key (cosign.pub), the SBOMs (each jar,
 # customer image and service image), their vulnerability reports (*.vulns.json, not published) and
 # image-digests.txt.
@@ -78,6 +80,11 @@ done
 # The WSTL set kit (WSTL-SET-KIT.md §11 question 2), which the transform stage's -Pdist build makes beside its own.
 KIT_TARBALL="$TRANSFORM/target/wstl-set-kit-$TRANSFORM_VERSION.tar.gz"
 [[ -f "$KIT_TARBALL" ]] || { echo "No WSTL set kit at $KIT_TARBALL; build the transformer with -Pdist" >&2; exit 1; }
+# The product's FHIR package, at the version the transformer's pom gives it.
+FHIR_PACKAGE_VERSION="$(cd "$TRANSFORMER" && ./mvnw -q -pl transform-stage help:evaluate \
+  -Dexpression=fhir-package.version -DforceStdout)"
+FHIR_PACKAGE="$TRANSFORM/target/com.smiledigitalhealth.sdh-$FHIR_PACKAGE_VERSION.tgz"
+[[ -f "$FHIR_PACKAGE" ]] || { echo "No FHIR package at $FHIR_PACKAGE; build the transformer with -Pdist" >&2; exit 1; }
 
 source "$ROOT/scripts/minikube-env.sh"
 if [[ "${SDH_SKIP_BUILD:-0}" != "1" ]]; then
@@ -162,6 +169,10 @@ TAR_NAMES+=("$(basename "$KIT_TARBALL")")
 cp "$KIT_TARBALL" "$OUT/"
 put "$KIT_TARBALL" "$(basename "$KIT_TARBALL")"
 echo "   $(basename "$KIT_TARBALL")"
+TAR_NAMES+=("$(basename "$FHIR_PACKAGE")")
+cp "$FHIR_PACKAGE" "$OUT/"
+put "$FHIR_PACKAGE" "$(basename "$FHIR_PACKAGE")"
+echo "   $(basename "$FHIR_PACKAGE")"
 
 : > "$OUT/image-digests.txt"
 for image in landing-connector:$VERSION landing-connector-service:$VERSION split-stage:$VERSION \
