@@ -3024,7 +3024,9 @@ in Guava 33.7.1, found in every image through `iceberg-bundled-guava` 1.12.0 (Ic
 the copy inside `hadoop-shaded-guava` was: the advisory needs Java deserialization of an attacker's stream, and
 nothing in the product Java-deserializes outside data. Checked for it: the Artemis intake reads only byte and text
 messages, never `ObjectMessage.getObject()`; Camel's RabbitMQ converter gives text or raw bytes; Kafka uses byte
-deserializers; no RMI or remote JMX is open. The application's own Guava stays 33.7.2.
+deserializers; no RMI or remote JMX is open. The application's own Guava stays 33.7.2. The two Temurin pins (service image) had
+newer builds and were updated the same day (`base-images.sh update`); both image tests passed on them, and a full
+release test run with no stale base allowed then passed the scan and signed and verified (36 checks).
 
 **Not done yet:**
 - `opentelemetry-api` 1.67.0, when Spring Boot manages it (Medium, so it doesn't block);
