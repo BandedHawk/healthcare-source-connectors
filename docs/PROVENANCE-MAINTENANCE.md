@@ -83,9 +83,13 @@ Part of the release checklist, after `sign-release.sh` and before the release is
 
 1. **Definitions.** If any changed, classify each change: one every earlier output meets (wording, an optional
    part, a loosened rule) raises its `version` and the package's minor or patch version; any other is a new
-   extension at a new URL and a new major package version, the old one retired (§2, item 1). The package's check
-   (to be built) refuses a breaking change under an existing URL. Publish the package with the release, under the
-   base and to the registry.
+   extension at a new URL and a new major package version, the old one retired (§2, item 1). The package's check,
+   `FhirPackageCompatibilityTest` in the transformer's build, compares it with the last release and refuses a
+   breaking change under an existing URL (TRANSFORM-PROVENANCE.md §9). **Before** `sign-release.sh`, copy
+   `fhir-package/package/` to `fhir-package/released/<version>/package/` in the transformer and commit it with
+   the release (a new package version only: a recorded one is never changed); `sign-release.sh` refuses a release
+   whose package isn't recorded so, since the next release's check compares with it. Publish the package with the
+   release, under the base and to the registry.
 2. **Keys.** If the release is signed with a new set key, publish it before the release (§6).
 3. **Pages.** Publish the release's page, and a page for each standards set version new in the release (§5).
 4. **Check** the hosted content as §3 describes.

@@ -18,7 +18,9 @@
 #   - the WSTL set kit: its tarball (wstl-set-kit-<v>.tar.gz) and its image (wstl-set-kit), built from the transform
 #     stage's image by the digest just pushed.
 #   - the product's FHIR package (com.smiledigitalhealth.sdh-<v>.tgz, its own version, TRANSFORM-PROVENANCE.md
-#     §7.1), which the transform stage's -Pdist build packs: a detached signature, as a tarball's.
+#     §7.1), which the transform stage's -Pdist build packs: a detached signature, as a tarball's. A release
+#     (SDH_SIGNING_KEY set) is refused unless the package is recorded, file for file, in the transformer's
+#     fhir-package/released/<v>/package, which the next release's breaking-change check compares with.
 # Writes to target/release/: the tarballs and their signatures, the public key (cosign.pub), the SBOMs (each jar,
 # customer image and service image), their vulnerability reports (*.vulns.json, not published) and
 # image-digests.txt.
@@ -85,6 +87,32 @@ FHIR_PACKAGE_VERSION="$(cd "$TRANSFORMER" && ./mvnw -q -pl transform-stage help:
   -Dexpression=fhir-package.version -DforceStdout)"
 FHIR_PACKAGE="$TRANSFORM/target/com.smiledigitalhealth.sdh-$FHIR_PACKAGE_VERSION.tgz"
 [[ -f "$FHIR_PACKAGE" ]] || { echo "No FHIR package at $FHIR_PACKAGE; build the transformer with -Pdist" >&2; exit 1; }
+# Each released package is recorded, as signed, in the transformer's fhir-package/released/<v>/package: the next
+# release's breaking-change check (FhirPackageCompatibilityTest, TRANSFORM-PROVENANCE.md §7.1) compares with it. A
+# release whose package isn't recorded so is refused; a test run is only warned.
+FHIR_RECORDED="$TRANSFORMER/fhir-package/released/$FHIR_PACKAGE_VERSION/package"
+fhir_recorded() {  # the package folder or tarball given is the recorded release, file for file
+  local from="$1" unpacked
+  if [[ -f "$from" ]]; then
+    unpacked="$(mktemp -d)"
+    tar -xzf "$from" -C "$unpacked"
+    from="$unpacked/package"
+  fi
+  diff -rq "$from" "$FHIR_RECORDED" >/dev/null 2>&1
+  local same=$?
+  [[ -z "${unpacked:-}" ]] || rm -r "$unpacked"
+  return "$same"
+}
+fhir_unrecorded() {
+  local message="The FHIR package $FHIR_PACKAGE_VERSION ($1) isn't recorded as released at $FHIR_RECORDED: copy"
+  message+=" fhir-package/package there, commit it with the release, and build again (a version recorded already"
+  message+=" with other content is a released one: raise fhir-package.version and package.json instead)"
+  if [[ -n "${SDH_SIGNING_KEY:-}" ]]; then
+    echo "$message" >&2; exit 1
+  fi
+  echo "Warning, test run only: $message" >&2
+}
+fhir_recorded "$TRANSFORMER/fhir-package/package" || fhir_unrecorded "fhir-package/package"
 
 source "$ROOT/scripts/minikube-env.sh"
 if [[ "${SDH_SKIP_BUILD:-0}" != "1" ]]; then
@@ -169,6 +197,8 @@ TAR_NAMES+=("$(basename "$KIT_TARBALL")")
 cp "$KIT_TARBALL" "$OUT/"
 put "$KIT_TARBALL" "$(basename "$KIT_TARBALL")"
 echo "   $(basename "$KIT_TARBALL")"
+# The package as built, not only its folder: what is signed is what the next release is compared with.
+fhir_recorded "$FHIR_PACKAGE" || fhir_unrecorded "$(basename "$FHIR_PACKAGE")"
 TAR_NAMES+=("$(basename "$FHIR_PACKAGE")")
 cp "$FHIR_PACKAGE" "$OUT/"
 put "$FHIR_PACKAGE" "$(basename "$FHIR_PACKAGE")"

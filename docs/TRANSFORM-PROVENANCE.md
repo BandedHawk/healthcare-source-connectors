@@ -521,8 +521,8 @@ what an old output is checked against. So:
   package. The old definition stays published, `status` `retired`, with a note naming its successor; new outputs
   use the new one; delivered outputs keep validating against the old.
 - **Nothing is ever removed:** no URL stops resolving and no package version is withdrawn.
-- The package's checks (when built) compare each definition with the last release's and refuse a breaking change
-  under an existing URL.
+- The package's check (built 2026-12-06, §9) compares each definition with the last release's and refuses a
+  breaking change under an existing URL.
 
 **Also hosted, decided by the user 2026-12-06:** the vendor's set-signing public keys, current and every retired
 or revoked one, never removed, so a reader can check a Device's set signature years later (a kit-made set's
@@ -541,7 +541,7 @@ Each has its trigger; none blocks building.
 | To do | When | Whose |
 |---|---|---|
 | Confirm `fhir.smiledigitalhealth.com/sdh` with the domain's owners, or choose another base | before the first output reaches a buyer | the user |
-| The check that refuses a breaking change under an existing URL (§7.1). Packing the package into the release and signing it: **done 2026-12-06** (§9) | with the first release that carries provenance | engineering |
+| The check that refuses a breaking change under an existing URL (§7.1). **Done 2026-12-06** (§9), as is packing the package into the release and signing it | with the first release that carries provenance | engineering |
 | Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry | with the first release that carries provenance | engineering, then the standards implementation team |
 | Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page) | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
 | Hire or name the standards implementation team, owner of the definitions (§7.1) | before the first release that carries provenance | the user |
@@ -637,7 +637,25 @@ byte; with provenance off the Bundles were as the set made them and the `hipaa` 
 on again, the provenance came back. Not tried there: a changed reprocess (its `revision` entity and `replaces`),
 which needs a set whose output differs; the unit tests cover it.
 
-**Next:** the breaking-change check and hosting (§7.2).
+**2026-12-06, the breaking-change check** (healthcare-data-transformer, `FhirPackageCompatibility`, tested by
+`FhirPackageCompatibilityTest` in every build): each released package is kept, as signed, in
+`fhir-package/released/<version>/package/`, and the package is compared with the highest release recorded below its
+own version, so recording a release beside it still compares it with the one it followed. Definitions are matched by
+URL, a StructureDefinition's differential elements by `id`. Refused: a definition removed; a changed `kind`, `type`,
+`baseDefinition`, `derivation`, `fhirVersion` or `abstract`; a context removed; an element's minimum raised, maximum
+lowered, a type removed, a fixed or pattern value added or changed, a binding made stronger or bound elsewhere, a
+shorter `maxLength`, a new or changed constraint, slicing added, made closed or ordered or its discriminator
+changed; a new required part or a new constraint on a part earlier outputs may have (one inside a new slice
+excepted); a slice removed; a code removed from a CodeSystem or no longer in a ValueSet; a definition changed without
+a higher `version`; a released version changed in place; a version lower than the last released; a definition
+retired without a new major version. Any other difference, apart from wording, dates, status and the like, is
+refused as unclassified, for a person to judge. Its tests change a copy of the package, as if 0.1.0 were released,
+in each of these ways, and in the harmless ones (wording, a part made optional, a new optional slice, a new code, a
+new context, a new definition), which pass. Nothing is recorded yet, as nothing is released: the first release
+records 0.1.0. `sign-release.sh` refuses a release (`SDH_SIGNING_KEY` set) whose package, as a folder and as the
+signed `.tgz`, isn't the recorded one file for file, and warns a test run (PROVENANCE-MAINTENANCE.md §4).
+
+**Next:** hosting (§7.2), after the base is confirmed with the domain's owners.
 
 ## 8. Sources
 
