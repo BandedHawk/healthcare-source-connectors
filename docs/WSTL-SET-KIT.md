@@ -222,6 +222,11 @@ Each pipeline accepts the signer that fits it (`sdh.transform.wstl-signers`): a 
 key; a pipeline of a customer's CSV only the buyer's reviewer's key. A set changed in the field then can't take a
 standards set's place: its signature isn't the vendor's. `new` offers templates for custom inputs only.
 
+**Provenance** (2026-12-05): a set maps authorship from its source and nothing of the transformation, which the
+transform stage is to add (TRANSFORM-PROVENANCE.md §2.8). The guide's section 7.8 tells set authors, by profile
+(US Core, AU Core, HL7 Europe, others), with a pointer from the CSV template; the mapping repository's README tells
+engineers adding a standards set.
+
 ## 10. Data safety
 
 - **Synthetic or de-identified cases only.** The kit can't tell PHI from synthetic data; the guide says cases are

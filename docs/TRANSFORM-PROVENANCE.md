@@ -166,7 +166,7 @@ The product's extensions (§2.2, §2.5, §2.7) take canonical URLs under `smiled
 | Element | Value |
 |---|---|
 | `id` | the keyed hash of the item, generation, sequence number and line: **a new one for each revision** whose output changed (§3) |
-| `meta` | US Core Provenance profile; the Bundle's highest confidentiality label (DS4P, DESIGN.md (ff)) |
+| `meta` | the Provenance profile the set names (US Core Provenance for a US Core set; none otherwise, §2.8); the Bundle's highest confidentiality label (DS4P, DESIGN.md (ff)) |
 | `target` | every resource the set made in this Bundle, one reference each (§7) |
 | `recorded` | when the stage made the output (the gold row's `ingested_at`) |
 | `activity` | `iso-21089-lifecycle` `transform` |
@@ -205,6 +205,20 @@ software. An Organization agent needs no `onBehalfOf` (provenance-1 covers Pract
 
 Not chosen: the Device as `who`, on behalf of the Organization. It is how R4 and PROV describe an automaton, and
 conforms to US Core 6.1, but not to PDex, and isn't the guide's form.
+
+### 2.8 Sets for other profiles, and what set authors are told
+
+The stage adds the same resources whatever the set's profile, but claims a profile only where there is one: the
+set names its Provenance profile in its manifest (a new optional `provenanceProfile` in `wstl-set.json`, beside
+`sourceFormat`), and with none the Provenance is plain FHIR R4. AU Core 2.0.0, HL7 Europe Base and Core 2.0.1 and
+the European Patient Summary 1.0.0 ballot define no Provenance profile (read 2026-12-05); the International Patient
+Summary wasn't reachable. PDex's source format is a US payer extension: a set outside the US declares none.
+
+The sets carry the other half, authorship from the source, and nothing of the transformation. That is said to
+their authors in the kit's guide (healthcare-data-transformer `wstl-set/GUIDE.md` section 7.8: map who and where,
+never the vendor or the pipeline as author, no clock times, a converted document's own identifier, by profile),
+pointed to from the CSV template, and to engineers adding a standards set in the mapping repository's README
+("Adding an implementation", step 5).
 
 ## 3. A record made again
 
@@ -429,6 +443,9 @@ HIPAA.md carries them as §8.1 item 16 and P14.
   only if the cost proves too high. The user accepted the recommendation.
 - **The source format** (§2.6): PDex's extension, declared by each set; `customtx` for CSV. The user accepted the
   recommendation.
+- **Sets for other profiles** (§2.8): the Provenance claims the profile the set names, none by default; set
+  authors and engineers are told what is theirs (authorship) and what is the stage's (the transformation), at the
+  user's request.
 - **A reprocessed document's identifier** (§3.7): a new `Bundle.identifier` and `Composition.relatesTo`
   `replaces` when the output changed, by FHIR R4's document rules.
 
