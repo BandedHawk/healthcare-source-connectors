@@ -164,7 +164,7 @@ when provenance is on, as other missing settings do. A US Core Organization: `na
 - Digests: `system` `urn:ietf:rfc:3986`, `value` an RFC 6920 `ni:///sha-256;<base64url>` URI: the set's digest, the
   signer key's, the item's content (`item_sha256`, which landing keeps).
 
-The product's extensions (§2.2, §2.5, §2.7) take canonical URLs under `https://fhir.smiledigitalhealth.com/sdh`
+The product's extensions (§2.2, §2.5, §2.7) take canonical URLs under `https://www.smiledigitalhealth.com/fhir/sdh`
 (§7.1).
 
 ### 2.5 The Provenance: the transformation
@@ -502,11 +502,11 @@ scheme is part of it); ids in lower-case kebab case; packages named by the publi
 
 | | |
 |---|---|
-| Base | `https://fhir.smiledigitalhealth.com/sdh` (the `sdh` path keeps the company's other products' definitions apart) |
-| Set signature (Device, §2.2) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/device-set-signature` |
-| Where the output stands (Provenance, §2.5) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/provenance-output-place` |
-| The agent's Device (§2.7) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/provenance-agent-device` |
-| `provenance-output-place`'s `cause` codes | `https://fhir.smiledigitalhealth.com/sdh/CodeSystem/transform-cause` (`reprocess`, `correction`) and its ValueSet `https://fhir.smiledigitalhealth.com/sdh/ValueSet/transform-cause`, a required binding |
+| Base | `https://www.smiledigitalhealth.com/fhir/sdh`, on the corporate site under `/fhir/` (chosen by the user 2026-12-06, replacing `https://fhir.smiledigitalhealth.com/sdh` before anything was released): `/fhir/`, as HL7's and most publishers' canonicals, marks it as FHIR definitions, not the corporate site's content; `www` because the site redirects the bare domain there and a canonical URL should answer without a redirect; the `sdh` path keeps the company's other products' definitions apart |
+| Set signature (Device, §2.2) | `https://www.smiledigitalhealth.com/fhir/sdh/StructureDefinition/device-set-signature` |
+| Where the output stands (Provenance, §2.5) | `https://www.smiledigitalhealth.com/fhir/sdh/StructureDefinition/provenance-output-place` |
+| The agent's Device (§2.7) | `https://www.smiledigitalhealth.com/fhir/sdh/StructureDefinition/provenance-agent-device` |
+| `provenance-output-place`'s `cause` codes | `https://www.smiledigitalhealth.com/fhir/sdh/CodeSystem/transform-cause` (`reprocess`, `correction`) and its ValueSet `https://www.smiledigitalhealth.com/fhir/sdh/ValueSet/transform-cause`, a required binding |
 | Package | `com.smiledigitalhealth.sdh`, its own semantic version, independent of the product's (the definitions change rarely) |
 | Licence | `CC0-1.0`, as HL7's packages, so any reader's tools may load, copy and change the definitions (decided by the user 2026-12-06); in `package.json` and each resource's `copyright`. The product stays under its own licence |
 | Hosted | each URL returns its StructureDefinition (JSON to `Accept: application/fhir+json`, a page to a browser); `<base>/package.tgz` the current package and `<base>/<version>/package.tgz` each earlier one; also published to the FHIR package registry (packages.fhir.org), so a validator can load it by name (`-ig com.smiledigitalhealth.sdh#<version>`) |
@@ -540,7 +540,7 @@ Each has its trigger; none blocks building.
 
 | To do | When | Whose |
 |---|---|---|
-| Confirm `fhir.smiledigitalhealth.com/sdh` with the domain's owners, or choose another base | before the first output reaches a buyer | the user |
+| The base `https://www.smiledigitalhealth.com/fhir/sdh` (chosen 2026-12-06): agreed with the corporate site's owners: the `www` form served without a redirect, `/fhir/` routed through its Cloudflare to the host with the `Accept` header passed and the JSON and HTML answers cached apart, and the path never used for anything else (`/fhir/` answered 404 on 2026-12-06) | before the first output reaches a buyer | the user |
 | The check that refuses a breaking change under an existing URL (§7.1). **Done 2026-12-06** (§9), as is packing the package into the release and signing it | with the first release that carries provenance | engineering |
 | Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry. **Tooling built 2026-12-06** (§9): the site's source, its build and the check; left: choosing the host and serving `routes.json` there, the first publish, the registry, and the check on a schedule | with the first release that carries provenance | engineering, then the standards implementation team |
 | Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page). **Written 2026-12-06** (PROVENANCE-RUNBOOKS.md) and rehearsed locally against a stand-in host and throwaway keys; left: rehearsing the vault, host and registry steps on a real or rehearsal release | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
@@ -701,7 +701,12 @@ active, or with a set version recorded with other content or another signer (`pr
 Recorded keys now carry their purpose (`set-signing`). Tested as PROVENANCE-RUNBOOKS.md's Rehearsals say; the key
 itself isn't created yet.
 
-**Next:** hosting itself (§7.2): the host, after the base is confirmed with the domain's owners; and creating the
+2026-12-06, **the base moved** to `https://www.smiledigitalhealth.com/fhir/sdh` (the user's choice, §7.1), while
+nothing was released: the package's definitions and `package.json`, the stage's extension URLs
+(`OutputProvenance.EXTENSIONS`), the site's tests and these documents. Package 0.1.0 keeps its version, as no
+release recorded it.
+
+**Next:** hosting itself (§7.2): the host, once `/fhir/` is agreed with the corporate site's owners; and creating the
 vendor's set-signing key in the vault (PROVENANCE-RUNBOOKS.md R2.1).
 
 ## 8. Sources

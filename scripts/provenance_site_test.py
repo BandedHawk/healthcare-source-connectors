@@ -23,7 +23,7 @@ spec = importlib.util.spec_from_file_location("provenance_site", HERE / "provena
 ps = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ps)
 PACKAGE = ps.transformer_dir() / "fhir-package" / "package"
-BASE = "https://fhir.smiledigitalhealth.com/sdh"
+BASE = "https://www.smiledigitalhealth.com/fhir/sdh"
 
 
 def pack(folder, version=None):

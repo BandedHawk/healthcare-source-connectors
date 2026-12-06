@@ -88,7 +88,7 @@ hour, plus the host's deploy and the registry's crawl.
    ```bash
    $PS build --out target/provenance-site
    ```
-   Expected: `<n> paths under https://fhir.smiledigitalhealth.com/sdh, package <current> current`. A refusal
+   Expected: `<n> paths under https://www.smiledigitalhealth.com/fhir/sdh, package <current> current`. A refusal
    that something "was published and is gone" or "may never change" means the source lost or changed a record:
    stop, find the commit that did it (`git log -p -- provenance-site`), and restore it.
 5. **Open the pull request** with the new files and the build's line, for the second person's review. They check
@@ -102,7 +102,7 @@ hour, plus the host's deploy and the registry's crawl.
    ```bash
    $PS check
    ```
-   Expected: `<n> responses checked at https://fhir.smiledigitalhealth.com/sdh: all as released`, exit 0. Any
+   Expected: `<n> responses checked at https://www.smiledigitalhealth.com/fhir/sdh: all as released`, exit 0. Any
    `FAILED` line: run R3 before announcing the release.
 8. **Record it as published,** and commit `provenance-site/published.json` to the release's branch in a second,
    reviewed pull request.
@@ -110,7 +110,7 @@ hour, plus the host's deploy and the registry's crawl.
    $PS build --out target/provenance-site --publish
    ```
    Expected: the same line as step 4, ending `; recorded as published`.
-9. **The registry.** The FHIR package registry crawls `https://fhir.smiledigitalhealth.com/sdh/package-feed.xml`
+9. **The registry.** The FHIR package registry crawls `https://www.smiledigitalhealth.com/fhir/sdh/package-feed.xml`
    once the feed is registered ([Gaps](#gaps-these-runbooks-depend-on), 2). After the crawl (allow a day):
    ```bash
    curl -s https://packages.fhir.org/com.smiledigitalhealth.sdh | python3 -I -m json.tool | grep '"<version>"'
@@ -118,7 +118,7 @@ hour, plus the host's deploy and the registry's crawl.
    Expected: the new version listed. If not after two days, check the feed with the registry's feed-check
    (`https://npm.fhir.org/packages/feed-check`) and escalate.
 10. **Release notes** say whether the output changes for the same input and point to
-    `https://fhir.smiledigitalhealth.com/sdh/releases/<version>/` (PROVENANCE-MAINTENANCE.md §4 item 5).
+    `https://www.smiledigitalhealth.com/fhir/sdh/releases/<version>/` (PROVENANCE-MAINTENANCE.md §4 item 5).
 
 **Undo.** Before step 6, close the pull request, or revert its merge (`git revert <merge>`): nothing was
 published. After step 6, nothing is removed: a wrong release record or package stays, and is corrected by the next
@@ -213,7 +213,7 @@ work it.
    ```bash
    mkdir -p evidence && cd evidence
    curl -sS -D <name>.headers -o <name>.body -H 'Accept: <type from the FAILED line>' \
-     'https://fhir.smiledigitalhealth.com/sdh/<path>'
+     'https://www.smiledigitalhealth.com/fhir/sdh/<path>'
    date -u +%FT%TZ > <name>.time; sha256sum <name>.body
    ```
    Keep the folder with the incident's record, outside any repository the content came from.
@@ -293,7 +293,8 @@ change to a standards set (the US Core set today) that ships in a release.
 
 ## Gaps these runbooks depend on
 
-1. **The host isn't chosen**, nor the base confirmed with the domain's owners (TRANSFORM-PROVENANCE.md §7.2). R1
+1. **The host isn't chosen**, nor the base's `/fhir/` path agreed with the corporate site's owners
+   (TRANSFORM-PROVENANCE.md §7.2): the site is behind Cloudflare, which must route `/fhir/*` to the host. R1
    step 6 and R3 steps 3 and 4 name no host's commands; whichever is chosen must serve `routes.json` exactly
    (`serve` is the reference), keep access logs, and let only the release manager's deploy write.
 2. **Registering the package feed** with the FHIR package registry: the registry crawls the feeds listed in

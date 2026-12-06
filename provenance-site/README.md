@@ -1,6 +1,6 @@
 # The hosted provenance content's source
 
-What is served under the FHIR package's canonical base, `https://fhir.smiledigitalhealth.com/sdh`
+What is served under the FHIR package's canonical base, `https://www.smiledigitalhealth.com/fhir/sdh`
 (TRANSFORM-PROVENANCE.md §7.1; PROVENANCE-MAINTENANCE.md §3): the extensions' definitions, every package version,
 the vendor's set-signing public keys, and a page for each transformer release and each standards set version.
 `scripts/provenance-site.py` records into this folder, renders the site from it and checks the hosted copy against
@@ -36,4 +36,5 @@ build; a difference is an incident (docs/PROVENANCE-RUNBOOKS.md R3). Tests: `pyt
 be recorded here and active, and a set version recorded already must be the same content signed by the same key.
 
 What to run at each release, key change, failed check and set version: docs/PROVENANCE-RUNBOOKS.md.
-The host isn't chosen yet, nor is the base confirmed with the domain's owners (TRANSFORM-PROVENANCE.md §7.2).
+The host isn't chosen yet, nor is the base's `/fhir/` path agreed with the corporate site's owners
+(TRANSFORM-PROVENANCE.md §7.2).

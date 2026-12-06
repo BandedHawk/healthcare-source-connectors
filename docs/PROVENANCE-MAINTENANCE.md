@@ -7,7 +7,7 @@ provenance from 2026-12-06 (TRANSFORM-PROVENANCE.md §9); the extensions' defini
 healthcare-data-transformer's `fhir-package/` (0.1.0), packed and signed with each release
 (`com.smiledigitalhealth.sdh-<version>.tgz`). The hosted content's source and its tooling are built
 (`provenance-site/`, `scripts/provenance-site.py`, 2026-12-06), but nothing is hosted yet: the host isn't chosen
-nor the base confirmed (KNOWN-GAPS §5). The duties start with the first release that adds it.
+nor `/fhir/` agreed with the corporate site's owners (KNOWN-GAPS §5). The duties start with the first release that adds it.
 
 **A guide, not a runbook:** it says what is owed and what happens at each event; the commands, checks, undo and
 escalation for each are in [PROVENANCE-RUNBOOKS.md](PROVENANCE-RUNBOOKS.md): release publishing (R1), set-signing key
@@ -34,8 +34,9 @@ needs to validate it and may want to know what made it. That rests on:
 | Watching the standards and the triggers for later work | TRANSFORM-PROVENANCE.md §7.2 | as that table says |
 | A buyer's Organization settings, its own sets' manifests and its reviewers' public keys | the buyer's pipeline and its readers | the buyer (§7) |
 
-The base is `https://fhir.smiledigitalhealth.com/sdh` (TRANSFORM-PROVENANCE.md §7.1), still to be confirmed with
-the domain's owners; until the first output reaches a buyer it may change, and this guide changes with it.
+The base is `https://www.smiledigitalhealth.com/fhir/sdh` (TRANSFORM-PROVENANCE.md §7.1), under the corporate
+site's `/fhir/` path, still to be agreed with the site's owners (routing through its Cloudflare, the path reserved
+for good); until the first output reaches a buyer it may change, and this guide changes with it.
 
 ## 2. The obligations
 
