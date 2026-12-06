@@ -12,6 +12,10 @@ again unchanged (§3.2). The user decided the extensions' domain and that proven
 Revised again the same day: the user accepted the recommendations on the set's signature, `target` and the CSV
 source format, and FHIR's document rules settled a reprocessed document's identifier (§3.7); every decision is now
 made (§7).
+On 2026-12-06 the user decided how the product's extensions are published (canonical URLs, a package shipped
+and hosted, kept by a standards implementation team); a change never breaks a URL: a breaking change is a new
+extension, the old kept (§7.1). What is to be watched is listed as things to do, each with its trigger (§7.2).
+Maintainers' duties are in PROVENANCE-MAINTENANCE.md.
 
 It applies to every WSTL set whose output is a FHIR R4 Bundle: the US Core 6.1 C-CDA set today, kit-made CSV sets
 (WSTL-SET-KIT.md), and X12 and HL7 v2 sets when they come (PAYER-X12-FUTURE-WORK.md, HL7V2-FUTURE-WORK.md).
@@ -160,7 +164,8 @@ when provenance is on, as other missing settings do. A US Core Organization: `na
 - Digests: `system` `urn:ietf:rfc:3986`, `value` an RFC 6920 `ni:///sha-256;<base64url>` URI: the set's digest, the
   signer key's, the item's content (`item_sha256`, which landing keeps).
 
-The product's extensions (§2.2, §2.5, §2.7) take canonical URLs under `smiledigitalhealth.com` (§7).
+The product's extensions (§2.2, §2.5, §2.7) take canonical URLs under `https://fhir.smiledigitalhealth.com/sdh`
+(§7.1).
 
 ### 2.5 The Provenance: the transformation
 
@@ -428,8 +433,8 @@ HIPAA.md carries them as §8.1 item 16 and P14.
 ## 7. Decisions
 
 **Decided (2026-12-05):**
-- **The extensions' domain** (§2.2, §2.5): `smiledigitalhealth.com`, chosen by the user; the exact path is set when
-  built.
+- **The extensions' domain** (§2.2, §2.5, §2.7): `smiledigitalhealth.com`, chosen by the user; the URLs under it,
+  shipping and hosting, who keeps them and how they change decided 2026-12-06 (§7.1).
 - **On by default** for sets making FHIR R4 Bundles, with the Organization settings required; under the `hipaa`
   compliance profile, turning it off is refused unless waived and recorded, as the profile's other checks are.
   Chosen by the user.
@@ -454,16 +459,92 @@ Nothing is left to decide before building. The US Core set's first output now ha
 too, the C-CDA's `ClinicalDocument/id` kept as `Composition.relatesTo` `transforms` (§3.7; mapping repository,
 built 2026-12-05).
 
-**To decide when building (added 2026-12-06, at the user's word):**
-- **Publishing the extensions' definitions.** The stage writes the product's own extensions under
-  `smiledigitalhealth.com`: the set's signature on the Device (§2.2), where the output stands on the Provenance
-  (§2.5) and the agent's link to the Device (§2.7). A reader's validator or FHIR server that checks extensions
-  needs each one's StructureDefinition; without it, the HL7 validator reports the extension as unknown unless told
-  to allow that domain, and a strict server may refuse the resource. To decide: their exact canonical URLs (§2.4's
-  "set when built"); whether the definitions ship with each release as a FHIR package (`.tgz`) a buyer loads into
-  its validator and server, are hosted at those URLs, or both; who keeps them; and how a change to one is
-  versioned so outputs already delivered stay valid. The kit doesn't meet this: it validates a set's output before
-  the stage adds its resources (§2.8). Not a HIPAA requirement; a matter of the output being usable.
+### 7.1 Publishing the extensions' definitions (added 2026-12-06)
+
+The stage writes three extensions of the product's own: the set's signature on the Device (§2.2), where the output
+stands on the Provenance (§2.5) and the agent's link to the Device (§2.7). A reader's validator or FHIR server that
+checks extensions needs each one's StructureDefinition; without it, the HL7 validator reports the extension as
+unknown unless told to allow that domain, and a strict server may refuse the resource. The kit doesn't meet this:
+it validates a set's output before the stage adds its resources (§2.8). Not a HIPAA requirement; a matter of the
+output being usable.
+
+**Decided (2026-12-06, the user):**
+- **Canonical URLs:** the form below, taken from published practice, to be changed if the domain's owners can't
+  accommodate it. A canonical URL is written into every output, so a change is cheap only before the first output
+  reaches a buyer; after that the old URLs stay defined for good (to do, below).
+- **Shipped and hosted, both:** a FHIR package (`.tgz`) with each release, for buyers whose validators and servers
+  can't reach the internet, and the same definitions served at their URLs, which is what HL7's own guides and the
+  vendors below do.
+- **Kept by the standards implementation team**, not yet hired; until then by engineering, who build them.
+
+**Published practice the form follows** (the four packages found on the FHIR registry 2026-12-06, and
+`com.smiledigitalhealth.sdh` free there):
+
+| Publisher | Extension canonical URL | Package |
+|---|---|---|
+| HL7 US Core | `http://hl7.org/fhir/us/core/StructureDefinition/us-core-race` | `hl7.fhir.us.core` |
+| HL7 Da Vinci PDex | `http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/ProvenanceSourceFrom` | `hl7.fhir.us.davinci-pdex` |
+| HL7 Australia | `http://hl7.org.au/fhir/StructureDefinition/indigenous-status` | `hl7.fhir.au.base` |
+| NHS England | `https://fhir.nhs.uk/StructureDefinition/Extension-...` | `uk.nhsdigital.r4` |
+| Oracle Health (Cerner) | `https://fhir-ehr.cerner.com/r4/StructureDefinition/...` | none published |
+| Epic | `http://open.epic.com/FHIR/StructureDefinition/extension/...` | none published |
+
+The common form is `<base>/StructureDefinition/<id>`, the base a host that serves FHIR content (often a `fhir.`
+host name) and, for a publisher with more than one product or guide, a path naming the guide; `https` for new
+bases (`http` survives in HL7's only because it predates it, and a canonical URL is compared as a string, so the
+scheme is part of it); ids in lower-case kebab case; packages named by the publisher's reversed domain.
+
+**The URLs, as decided:**
+
+| | |
+|---|---|
+| Base | `https://fhir.smiledigitalhealth.com/sdh` (the `sdh` path keeps the company's other products' definitions apart) |
+| Set signature (Device, §2.2) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/device-set-signature` |
+| Where the output stands (Provenance, §2.5) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/provenance-output-place` |
+| The agent's Device (§2.7) | `https://fhir.smiledigitalhealth.com/sdh/StructureDefinition/provenance-agent-device` |
+| Package | `com.smiledigitalhealth.sdh`, its own semantic version, independent of the product's (the definitions change rarely) |
+| Hosted | each URL returns its StructureDefinition (JSON to `Accept: application/fhir+json`, a page to a browser); `<base>/package.tgz` the current package and `<base>/<version>/package.tgz` each earlier one; also published to the FHIR package registry (packages.fhir.org), so a validator can load it by name (`-ig com.smiledigitalhealth.sdh#<version>`) |
+
+**A change to a definition never breaks its URL** (decided by the user 2026-12-06). Outputs name an extension by
+its URL only, never by a version, and are kept for years; whatever a reader's validator loads for that URL later is
+what an old output is checked against. So:
+- **A change every earlier output still meets** (wording, a new optional part, a loosened rule) keeps the URL and
+  raises the StructureDefinition's `version` and the package's minor or patch version.
+- **A change some earlier output would fail** (a changed type, a part made required, a value no longer allowed, a
+  changed meaning) is a new extension at a new URL (`provenance-output-place-2`), in a new major version of the
+  package. The old definition stays published, `status` `retired`, with a note naming its successor; new outputs
+  use the new one; delivered outputs keep validating against the old.
+- **Nothing is ever removed:** no URL stops resolving and no package version is withdrawn.
+- The package's checks (when built) compare each definition with the last release's and refuse a breaking change
+  under an existing URL.
+
+**Also hosted, decided by the user 2026-12-06:** the vendor's set-signing public keys, current and every retired
+or revoked one, never removed, so a reader can check a Device's set signature years later (a kit-made set's
+reviewers' keys are the buyer's to give its readers); and a page for each transformer release and each standards
+set version, kept for good, so a reader can look up what made an output. What maintainers owe and do, release by
+release: [PROVENANCE-MAINTENANCE.md](PROVENANCE-MAINTENANCE.md).
+
+HL7 treats its own extensions this way. Not chosen: a version in every URL (every change, even harmless, a new URL
+in all new output), and breaking changes in place (every buyer pinning an old package to validate old outputs,
+which servers loading one version can't do).
+
+### 7.2 To do, so they aren't forgotten (added 2026-12-06, at the user's word)
+
+Each has its trigger; none blocks building.
+
+| To do | When | Whose |
+|---|---|---|
+| Confirm `fhir.smiledigitalhealth.com/sdh` with the domain's owners, or choose another base | before the first output reaches a buyer | the user |
+| Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry | with the first release that carries provenance | engineering, then the standards implementation team |
+| Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page) | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
+| Hire or name the standards implementation team, owner of the definitions (§7.1) | before the first release that carries provenance | the user |
+| Read HL7's Basic Provenance guide again; follow a release that covers transformation (§1.1) | at each new release of it; checked at each US Core release otherwise | the standards implementation team |
+| Read the US Core release after 6.1 the product adopts, PDex's next release, and AU Core's and HL7 Europe's for a Provenance profile (§1.1, §1.2, §2.8) | at each adoption or release | the standards implementation team |
+| Signing each output (§5): check whether its triggers have come (a buyer's or exchange's need, the proposed Security Rule made final, readers keeping signed Bundles, a FIPS 140 decision) | at each release; the Security Rule at each check in UPGRADES.md | product management and the security official |
+| Version-specific `target` and `revision`, and withdrawing resources a new run no longer makes (§4 items 1, 3) | when loading gold into a FHIR server is built (KNOWN-GAPS §5): that loader sees the server's versions and is where a `DELETE` would be | engineering |
+| Provenance for outputs made before it is built (§4 item 9): offer buyers a reprocess of their gold on upgrade | in the release notes of the release that carries provenance | engineering |
+| The remaining limits in §4 (items 2, 4–8, 10): look again at each FHIR major release (R6) | at each FHIR major release | the standards implementation team |
+| Measure `target`'s cost (§2.5) and decide a smaller form if needed | when built | engineering |
 
 ## 8. Sources
 

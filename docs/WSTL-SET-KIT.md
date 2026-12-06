@@ -225,7 +225,8 @@ standards set's place: its signature isn't the vendor's. `new` offers templates 
 **Provenance** (2026-12-05): a set maps authorship from its source and nothing of the transformation, which the
 transform stage is to add (TRANSFORM-PROVENANCE.md §2.8). The guide's section 7.8 tells set authors, by profile
 (US Core, AU Core, HL7 Europe, others), with a pointer from the CSV template; the mapping repository's README tells
-engineers adding a standards set.
+engineers adding a standards set. What the vendor and a buyer maintain afterwards (keys, pages, definitions;
+a buyer's reviewers' keys for its readers) is in PROVENANCE-MAINTENANCE.md.
 
 ## 10. Data safety
 
