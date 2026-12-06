@@ -287,8 +287,8 @@ FHIR R4's document rules (`documents.html`, Bundle and Composition definitions) 
   across the documents made from one composition. A document that supersedes another says so in
   `Composition.relatesTo`, code `replaces`, its target the superseded document's identifier.
 
-The US Core set takes `Bundle.identifier` from the C-CDA's `ClinicalDocument/id` (a `urn:uuid` when that is null)
-and `Composition.identifier` from its `setId`. So:
+The US Core set gives the Bundle its own `urn:uuid` identifier, made from the C-CDA's `ClinicalDocument/id`, keeps
+that id as `Composition.relatesTo` `transforms`, and takes `Composition.identifier` from its `setId` (below). So:
 - **Output unchanged (Scenario 1):** the same document, sent again with its earlier Provenance; the identifier
   stays.
 - **Output changed (Scenario 2, same generation):** a new document. The stage gives the Bundle its own identifier,
@@ -303,15 +303,15 @@ and `Composition.identifier` from its `setId`. So:
 
 Not added: a `relatesTo` `transforms` naming the C-CDA; the Provenance's `source` entity already names it.
 
-**Found while reading, not part of this design:** the first output reuses the C-CDA's `ClinicalDocument/id` as the
+**The first output, changed in the US Core set (2026-12-05):** it reused the C-CDA's `ClinicalDocument/id` as the
 FHIR document's identifier. FHIR treats a document made by transforming another as a different document (the
 `transforms` code), so its identifier should differ too. HL7's C-CDA on FHIR 2.0.0 (STU 2, and its CI build, read
 2026-12-05) doesn't settle it: it has no map for the header (its maps are clinical, PAMI+ first, and an element
 with no map is one where "this team did not find a target"), and its general guidance maps a CDA `id` to an
 `Identifier` (a UUID root as `urn:ietf:rfc:3986` `urn:uuid:`, lower case) without saying which element. FHIR R4's
-rules therefore govern. The fix would be the set's: the Bundle its own identifier, and the C-CDA's
-`ClinicalDocument/id` kept as `Composition.relatesTo` `transforms`, which is what that code is for. A change to the
-US Core set (mapping repository), proposed in §7; this design works either way.
+rules therefore govern. At the user's word the set now gives the Bundle its own identifier (`common::BundleKey`:
+the same C-CDA always gives the same one) and keeps `ClinicalDocument/id` as `Composition.relatesTo` `transforms`,
+which is what that code is for; none when the id is nullFlavored. Every baseline changed in just those two places.
 
 ## 4. What can't be done, and why
 
@@ -428,9 +428,9 @@ HIPAA.md carries them as §8.1 item 16 and P14.
 - **A reprocessed document's identifier** (§3.7): a new `Bundle.identifier` and `Composition.relatesTo`
   `replaces` when the output changed, by FHIR R4's document rules.
 
-Nothing is left to decide before building. Proposed for the US Core set, not this design (§3.7): give the first
-output its own `Bundle.identifier` too, keeping the C-CDA's `ClinicalDocument/id` as `Composition.relatesTo`
-`transforms`; C-CDA on FHIR 2.0.0 has no header map, so FHIR R4's rules govern. Awaiting the user.
+Nothing is left to decide before building. The US Core set's first output now has its own `Bundle.identifier`
+too, the C-CDA's `ClinicalDocument/id` kept as `Composition.relatesTo` `transforms` (§3.7; mapping repository,
+built 2026-12-05).
 
 ## 8. Sources
 
