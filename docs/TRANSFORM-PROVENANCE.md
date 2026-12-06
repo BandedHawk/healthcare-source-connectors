@@ -691,8 +691,18 @@ registered there isn't confirmed. Not built, and named in the runbooks' gaps: th
 signing standards sets in the release (WSTL-SET-KIT.md §9 said the release did; corrected), and how buyers are
 told (VENDOR-COMMITMENTS.md V4).
 
-**Next:** hosting itself (§7.2): the host, after the base is confirmed with the domain's owners; and the vendor's
-set-signing key with set signing in the release.
+2026-12-06, **set signing in the release.** Decided: the set-signing key is a key of its own, never the release
+key (one key, one purpose: a compromise of either leaves the other's signatures standing, each rotates on its own
+schedule, and each can sit behind its own vault principal). `sign-release.sh` now ships each standards set
+(`STANDARDS_SETS`, from the local Maven repository at the transformer's `mapping.version`) with its statement, its
+signature by `SDH_SET_SIGNING_KEY` and the key's public half (`set-signers.pem`), which a buyer gives to
+`render.sh`; it refuses a release without the set key, with one key for both, with a set key not recorded
+active, or with a set version recorded with other content or another signer (`provenance-site.py set-status`).
+Recorded keys now carry their purpose (`set-signing`). Tested as PROVENANCE-RUNBOOKS.md's Rehearsals say; the key
+itself isn't created yet.
+
+**Next:** hosting itself (§7.2): the host, after the base is confirmed with the domain's owners; and creating the
+vendor's set-signing key in the vault (PROVENANCE-RUNBOOKS.md R2.1).
 
 ## 8. Sources
 

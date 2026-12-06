@@ -11,6 +11,7 @@ every hosted URL and compares each response with what the source gives, byte for
   provenance-site.py record-release VERSION --package VERSION --images FILE --changes TEXT
                                     [--build BUILD] [--notes URL] [--date DATE]
   provenance-site.py record-set SET.tar.gz --signature SIG --signer HEX --changes TEXT [--date DATE]
+  provenance-site.py set-status STATEMENT --signer HEX     # may a release sign this set with this key?
   provenance-site.py build --out DIR [--publish]           # render; --publish records what was published
   provenance-site.py serve DIR [--port N]                  # serve a build locally, as a host must
   provenance-site.py check [--at URL]                      # fetch every URL and compare; exit 1 on a difference
@@ -56,6 +57,10 @@ HTML = "text/html; charset=utf-8"
 JSON = "application/json"
 TYPES = {"StructureDefinition", "CodeSystem", "ValueSet"}
 STATUSES = ("active", "retired", "revoked")
+# What a recorded key is for. Only the vendor's set-signing keys are recorded: the release key, which signs the
+# images, tarballs and FHIR package, is another key, given with each release (sign-release.sh refuses one key for
+# both), so a compromise of either leaves the other's signatures standing.
+PURPOSE = "set-signing"
 HEX = re.compile(r"^[0-9a-f]{64}$")
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -211,6 +216,8 @@ class Source:
             pem = self.folder / "keys" / f"sha256-{digest}.pem"
             if not pem.is_file() or sha256(pem_spki(pem.read_text())) != digest:
                 raise SiteError(f"keys/sha256-{digest}.pem is missing or isn't the key with that digest")
+            if key.get("purpose") != PURPOSE:
+                raise SiteError(f"key {digest}: its purpose must be {PURPOSE}, the only kind recorded here")
             check_history(key)
             self.key_pems[digest] = pem.read_bytes()
 
@@ -347,8 +354,9 @@ def build(source):
         "<p>The vendor's keys for standards WSTL sets: every one ever used, never removed. A Device names a set's"
         " signer by the SHA-256 of its public key (SubjectPublicKeyInfo, DER). Retired keys signed nothing after the"
         " date given; revoked keys' signatures from that date aren't to be trusted.</p>"
-        + table(["SHA-256", "Status", "Since", "History"],
-                [[link(f"sha256-{k['sha256']}.pem", k["sha256"]), k["status"], k["history"][-1]["since"],
+        + table(["SHA-256", "Purpose", "Status", "Since", "History"],
+                [[link(f"sha256-{k['sha256']}.pem", k["sha256"]), k["purpose"], k["status"],
+                  k["history"][-1]["since"],
                   "; ".join(f"{h['status']} {h['since']}" for h in k["history"])] for k in keys])
         + "<p>" + link("index.json", "As JSON")[1] + "</p>"))})
     releases = {v: json.loads(d) for v, d in source.releases.items()}
@@ -604,7 +612,8 @@ def record_key(pem, since, folder=SITE):
         raise SiteError(f"key {digest} is recorded already: a key is never reused or added twice")
     (pathlib.Path(folder) / "keys").mkdir(parents=True, exist_ok=True)
     (pathlib.Path(folder) / "keys" / f"sha256-{digest}.pem").write_text(text)
-    keys.append({"sha256": digest, "status": "active", "history": [{"status": "active", "since": since}]})
+    keys.append({"sha256": digest, "purpose": PURPOSE, "status": "active",
+                 "history": [{"status": "active", "since": since}]})
     write_keys(folder, keys)
     return digest
 
@@ -729,6 +738,32 @@ def record_set(set_path, signature, signer, changes, date, folder=SITE, statemen
     return name, version, write_record(pathlib.Path(folder) / "sets" / name / f"{version}.json", record)
 
 
+def set_status(statement, signer, folder=SITE):
+    """Whether a release may sign a set, given its statement (set-digest's line), with the key given: the key must
+    be published and active, and a set version recorded already must be this content, signed by this key (a set
+    version is signed by one key for good; a new key means a new version, PROVENANCE-RUNBOOKS.md R2). Returns
+    (name, version, recorded); raises SiteError if not."""
+    digest, _, named = statement.decode().strip().partition("  ")
+    name, _, version = named.partition("@")
+    if not HEX.match(digest) or not name or not version or not SAFE.match(name) or not SAFE.match(version):
+        raise SiteError("the statement isn't set-digest's line, <hex>  <name>@<version>")
+    keys = {k["sha256"]: k for k in read_keys(folder)}
+    if signer not in keys:
+        raise SiteError(f"key {signer} isn't published: record it first (PROVENANCE-RUNBOOKS.md R2.1)")
+    if keys[signer]["status"] != "active":
+        raise SiteError(f"key {signer} is {keys[signer]['status']}: sets are signed with an active key")
+    path = pathlib.Path(folder) / "sets" / name / f"{version}.json"
+    if not path.is_file():
+        return name, version, False
+    record = json.loads(path.read_bytes())
+    if record.get("digest") != digest:
+        raise SiteError(f"{name}@{version} is recorded with other content: raise the set's version")
+    if record.get("signerKeyDigest") != signer:
+        raise SiteError(f"{name}@{version} is recorded as signed by key {record.get('signerKeyDigest')}: a set"
+                        " version is never signed again by another key; raise the set's version")
+    return name, version, True
+
+
 # --- Commands ---------------------------------------------------------------------------------------------------
 
 def main(argv=None):
@@ -761,6 +796,9 @@ def main(argv=None):
     c.add_argument("--signer", required=True)
     c.add_argument("--changes", required=True)
     c.add_argument("--date", default=today)
+    c = commands.add_parser("set-status")
+    c.add_argument("statement")
+    c.add_argument("--signer", required=True)
     c = commands.add_parser("build")
     c.add_argument("--out", required=True)
     c.add_argument("--publish", action="store_true", help="record this build as published (published.json)")
@@ -787,6 +825,9 @@ def main(argv=None):
         elif args.command == "record-set":
             name, version, added = record_set(args.set, args.signature, args.signer, args.changes, args.date, folder)
             print(f"set {name}@{version} {'recorded' if added else 'already recorded, the same'}")
+        elif args.command == "set-status":
+            name, version, recorded = set_status(pathlib.Path(args.statement).read_bytes(), args.signer, folder)
+            print(f"set {name}@{version} {'recorded, the same content and signer' if recorded else 'not recorded'}")
         elif args.command == "build":
             source = Source(folder)
             site = build(source)

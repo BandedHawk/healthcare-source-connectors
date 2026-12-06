@@ -126,13 +126,19 @@ In the mapping repository, besides what its README's "Adding an implementation" 
 
 ## 6. The vendor's set-signing keys
 
+The set-signing key is a key of its own, never the release key that signs the images, tarballs and FHIR package:
+`sign-release.sh` signs the standards sets with it (`SDH_SET_SIGNING_KEY`) and refuses one key for both. A
+compromise of either leaves the other's signatures standing, and each is rotated on its own schedule
+(PROVENANCE-RUNBOOKS.md R2). Each recorded key says so (`purpose`: `set-signing`, in `/keys/index.json`).
+
 - **A new key** is published under `/keys/` as `active`, and given with the release, before any set it signs is
   released, so buyers can add it to `sdh.transform.wstl-signers` beside the old one (DESIGN.md (fz)).
 - **A retired key** stays published as `retired`, with the date from which nothing new is signed with it. Outputs
   made with sets it signed stay checkable.
 - **A compromised key** is marked `revoked`, with the date from which its signatures aren't to be trusted, and the
-  standards sets it signed are re-signed with a new key and released. Buyers are told at once (VENDOR-COMMITMENTS.md
-  and the release notes). The key stays published, revoked: a reader must still be able to see what it was.
+  standards sets it signed are released again as new set versions, signed with a new key (a set version is
+  signed by one key for good). Buyers are told at once (VENDOR-COMMITMENTS.md and the release notes). The key
+  stays published, revoked: a reader must still be able to see what it was.
 - **Never reuse** a key, or delete one.
 
 ## 7. For a buyer's operators

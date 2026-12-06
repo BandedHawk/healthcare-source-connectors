@@ -3,7 +3,9 @@
 # every signature (design §14.4, §14.5). Nothing is signed if a base image is stale or the scan fails its policy.
 #
 #   scripts/sign-release.sh                         # test run: throwaway key, throwaway registry in the VM
-#   SDH_SIGNING_KEY=azurekms://<vault>.vault.azure.net/<key> SDH_REGISTRY=<registry>/sdh scripts/sign-release.sh
+#   SDH_SIGNING_KEY=azurekms://<vault>.vault.azure.net/<key> \
+#     SDH_SET_SIGNING_KEY=azurekms://<vault>.vault.azure.net/<set key> \
+#     SDH_REGISTRY=<registry>/sdh scripts/sign-release.sh
 #   SDH_IT_STOP=1 scripts/sign-release.sh           # stop the VM afterwards
 #   SDH_SKIP_BUILD=1 ...                            # reuse the tarball and images already built
 #   SDH_ALLOW_STALE_BASE=1 ...                      # sign although a pinned base image has a newer build (warns)
@@ -21,11 +23,20 @@
 #     §7.1), which the transform stage's -Pdist build packs: a detached signature, as a tarball's. A release
 #     (SDH_SIGNING_KEY set) is refused unless the package is recorded, file for file, in the transformer's
 #     fhir-package/released/<v>/package, which the next release's breaking-change check compares with.
-# After a release, the signed package and the release's page are recorded for hosting with
-# scripts/provenance-site.py, as the last lines it prints say (PROVENANCE-MAINTENANCE.md §4).
+#   - each standards WSTL set the release ships (STANDARDS_SETS, from the mapping project at the transformer's
+#     mapping.version, as installed in the local Maven repository): its statement, the line the transform stage's
+#     set-digest prints (<digest>  <name>@<version>), with the vendor's set-signing key, which is NOT the release
+#     key (PROVENANCE-RUNBOOKS.md R2): a pipeline loads a set only if a key in sdh.transform.wstl-signers signed it
+#     (WSTL-SET-KIT.md §9), and a compromise of either key leaves the other's signatures standing. A release is
+#     refused if the two are one key, if the set key isn't published and active in provenance-site/keys, or if a
+#     set version is recorded there with other content or another signer (a new key means a new set version).
+# After a release, the signed package, the release's page and each new set version's page are recorded for hosting
+# with scripts/provenance-site.py, as the last lines it prints say (PROVENANCE-MAINTENANCE.md §4).
 # Writes to target/release/: the tarballs and their signatures, the public key (cosign.pub), the SBOMs (each jar,
-# customer image and service image), their vulnerability reports (*.vulns.json, not published) and
-# image-digests.txt.
+# customer image and service image), their vulnerability reports (*.vulns.json, not published),
+# image-digests.txt, and each set (<set>-<v>.tar.gz), its statement (<set>-<v>.statement), its signature
+# (<set>-<v>.tar.gz.sig, over the statement) and the set key's public key (set-signers.pem), which a buyer gives as
+# WSTL_SIGNATURE, WSTL_DIGEST and WSTL_SIGNERS to deploy/reference/k8s/render.sh.
 #
 # Environment:
 #   SDH_SIGNING_KEY   cosign key reference. Unset: a throwaway key pair is generated for this run (testing only).
@@ -33,6 +44,11 @@
 #                     Azure credentials come from AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET (a service
 #                     principal with the Key Vault Crypto User role on the key). A key file path also works, with
 #                     COSIGN_PASSWORD.
+#   SDH_SET_SIGNING_KEY  the vendor's set-signing key, as SDH_SIGNING_KEY is given; required with it, and never
+#                     the same key. Unset in a test run: a second throwaway key pair. A key file's password is
+#                     SDH_SET_COSIGN_PASSWORD (default COSIGN_PASSWORD). In Key Vault, give it a service principal
+#                     of its own, SDH_SET_AZURE_CLIENT_ID and SDH_SET_AZURE_CLIENT_SECRET (default the AZURE_ ones),
+#                     with the Key Vault Crypto User role on the set key alone, and the release's on its key alone.
 #   SDH_TRANSFORMER   the healthcare-data-transformer folder (default: ../healthcare-data-transformer). It is built
 #                     on this repository's libraries, so they are installed in the local Maven repository first.
 #   SDH_REGISTRY      where images are pushed and signed, e.g. myregistry.azurecr.io/sdh. Unset: a throwaway
@@ -116,6 +132,30 @@ fhir_unrecorded() {
 }
 fhir_recorded "$TRANSFORMER/fhir-package/package" || fhir_unrecorded "fhir-package/package"
 
+# The standards sets the release ships, each signed with the set key (PROVENANCE-RUNBOOKS.md R4): the mapping
+# project's artifacts at the version the transformer builds and tests with.
+STANDARDS_SETS=(ccda-us-core-6.1)
+MAPPING_VERSION="$(cd "$TRANSFORMER" && ./mvnw -q -N help:evaluate -Dexpression=mapping.version -DforceStdout)"
+LOCAL_REPO="$(cd "$TRANSFORMER" && ./mvnw -q -N help:evaluate -Dexpression=settings.localRepository -DforceStdout)"
+TRANSFORM_JAR="$TRANSFORM/target/transform-stage-$TRANSFORM_VERSION.jar"
+[[ -f "$TRANSFORM_JAR" ]] || { echo "No transform stage jar at $TRANSFORM_JAR" >&2; exit 1; }
+declare -A SET_FILE=() SET_STATEMENT=()
+for set in "${STANDARDS_SETS[@]}"; do
+  SET_FILE[$set]="$LOCAL_REPO/sdh/mapping/$set/$MAPPING_VERSION/$set-$MAPPING_VERSION.tar.gz"
+  [[ -f "${SET_FILE[$set]}" ]] \
+    || { echo "No set at ${SET_FILE[$set]}: install the mapping project (mvn install) first" >&2; exit 1; }
+  # The stage's own statement of the set, which is what a pipeline checks the signature against.
+  SET_STATEMENT[$set]="$(java -jar "$TRANSFORM_JAR" set-digest "${SET_FILE[$set]}")"
+  [[ "${SET_STATEMENT[$set]}" == *"  $set@$MAPPING_VERSION" ]] \
+    || { echo "The set ${SET_FILE[$set]} doesn't name itself $set@$MAPPING_VERSION" >&2; exit 1; }
+done
+if [[ -n "${SDH_SIGNING_KEY:-}" && -z "${SDH_SET_SIGNING_KEY:-}" ]]; then
+  echo "A release signs the standards sets: set SDH_SET_SIGNING_KEY to the vendor's set-signing key" >&2; exit 1
+fi
+if [[ -n "${SDH_SIGNING_KEY:-}" && "$SDH_SIGNING_KEY" == "${SDH_SET_SIGNING_KEY:-}" ]]; then
+  echo "SDH_SET_SIGNING_KEY is SDH_SIGNING_KEY: the set key must be a key of its own" >&2; exit 1
+fi
+
 source "$ROOT/scripts/minikube-env.sh"
 if [[ "${SDH_SKIP_BUILD:-0}" != "1" ]]; then
   for app in "${APPS[@]}"; do
@@ -173,6 +213,59 @@ fi
 cosign public-key --key "$KEY" > "$OUT/cosign.pub"
 put "$OUT/cosign.pub" cosign.pub
 echo "   public key: $OUT/cosign.pub"
+
+echo ">> Set-signing key"
+SET_PASSWORD="${SDH_SET_COSIGN_PASSWORD:-${COSIGN_PASSWORD:-}}"
+# The set key's password, if a file; its own Azure principal, if given, so the release's can't sign sets.
+cosign_set() {
+  local COSIGN_PASSWORD="$SET_PASSWORD"
+  local AZURE_CLIENT_ID="${SDH_SET_AZURE_CLIENT_ID:-${AZURE_CLIENT_ID:-}}"
+  local AZURE_CLIENT_SECRET="${SDH_SET_AZURE_CLIENT_SECRET:-${AZURE_CLIENT_SECRET:-}}"
+  export COSIGN_PASSWORD AZURE_CLIENT_ID AZURE_CLIENT_SECRET
+  local AZURE_ENV=() v
+  for v in AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET; do
+    [[ -n "${!v:-}" ]] && AZURE_ENV+=(-e "$v")
+  done
+  cosign "$@"
+}
+if [[ -z "${SDH_SET_SIGNING_KEY:-}" ]]; then
+  echo "   SDH_SET_SIGNING_KEY is unset: generating a second throwaway key pair (testing only)"
+  SET_PASSWORD="$COSIGN_PASSWORD"
+  docker run --rm -v "$WORK_VOL:/work" busybox:1.37.0 mkdir -p /work/set >/dev/null
+  docker run --rm --user 0 -v "$WORK_VOL:/work" -w /work/set -e COSIGN_PASSWORD="$SET_PASSWORD" "$COSIGN_IMAGE" \
+    generate-key-pair >/dev/null 2>&1
+  SET_KEY="/work/set/cosign.key"
+elif [[ "$SDH_SET_SIGNING_KEY" == *"://"* ]]; then
+  SET_KEY="$SDH_SET_SIGNING_KEY"
+else
+  docker run --rm -v "$WORK_VOL:/work" busybox:1.37.0 mkdir -p /work/set >/dev/null
+  put "$SDH_SET_SIGNING_KEY" set/cosign.key
+  SET_KEY="/work/set/cosign.key"
+fi
+cosign_set public-key --key "$SET_KEY" > "$OUT/set-signers.pem"
+put "$OUT/set-signers.pem" set-signers.pem
+key_digest() { openssl pkey -pubin -in "$1" -outform DER | sha256sum | cut -d' ' -f1; }
+SET_KEY_DIGEST="$(key_digest "$OUT/set-signers.pem")"
+# Compared by the keys themselves, not their names: two references may name one key.
+if [[ "$SET_KEY_DIGEST" == "$(key_digest "$OUT/cosign.pub")" ]]; then
+  echo "The set key is the release key: the set key must be a key of its own" >&2; exit 1
+fi
+echo "   public key: $OUT/set-signers.pem (sha256-$SET_KEY_DIGEST)"
+# Each set version is signed by one published, active key for good (provenance-site.py set-status).
+NEW_SETS=()
+for set in "${STANDARDS_SETS[@]}"; do
+  statement="$OUT/$set-$MAPPING_VERSION.statement"
+  printf '%s\n' "${SET_STATEMENT[$set]}" > "$statement"
+  if said="$(python3 -I "$ROOT/scripts/provenance-site.py" set-status "$statement" --signer "$SET_KEY_DIGEST" 2>&1)"
+  then
+    echo "   $said"
+    [[ "$said" == *"not recorded" ]] && NEW_SETS+=("$set")
+  elif [[ -n "${SDH_SIGNING_KEY:-}" ]]; then
+    echo "$said" >&2; exit 1
+  else
+    echo "   Warning, test run only: $said"
+  fi
+done
 
 echo ">> Registry"
 if [[ -z "${SDH_REGISTRY:-}" ]]; then
@@ -242,6 +335,17 @@ for TAR_NAME in "${TAR_NAMES[@]}"; do
   chmod 0644 "$OUT/$TAR_NAME.sig"   # published alongside the tarball
   echo "   $TAR_NAME.sig"
 done
+for set in "${STANDARDS_SETS[@]}"; do
+  base="$set-$MAPPING_VERSION"
+  cp "${SET_FILE[$set]}" "$OUT/"
+  put "$OUT/$base.statement" "$base.statement"
+  # Over the statement, not the tarball: the statement names the set and its version, and the stage checks it.
+  cosign_set sign-blob --yes --key "$SET_KEY" --tlog-upload=false --output-signature "/work/$base.tar.gz.sig" \
+    "/work/$base.statement" >/dev/null 2>&1
+  get "$base.tar.gz.sig" "$OUT/$base.tar.gz.sig"
+  chmod 0644 "$OUT/$base.tar.gz.sig"
+  echo "   $base.tar.gz.sig, with the set key"
+done
 while read -r ref; do
   name="${ref##*/}"; name="${name%@*}"
   # Signed by digest, never by tag, so the signature covers exactly these bytes.
@@ -264,7 +368,26 @@ for TAR_NAME in "${TAR_NAMES[@]}"; do
     ok "$TAR_NAME signature (openssl)"; else bad "$TAR_NAME signature (openssl)"; fi
   rm -f "$OUT/.sig.der"
 done
+for set in "${STANDARDS_SETS[@]}"; do
+  base="$set-$MAPPING_VERSION"
+  if cosign verify-blob --key /work/set-signers.pem --insecure-ignore-tlog=true \
+    --signature "/work/$base.tar.gz.sig" "/work/$base.statement" >/dev/null 2>&1
+  then ok "$base set signature (cosign)"; else bad "$base set signature (cosign)"; fi
+  # As the stage checks it: the signature over the statement it computes itself.
+  if base64 -d "$OUT/$base.tar.gz.sig" > "$OUT/.sig.der" \
+    && java -jar "$TRANSFORM_JAR" set-digest "$OUT/$base.tar.gz" \
+    | openssl dgst -sha256 -verify "$OUT/set-signers.pem" -signature "$OUT/.sig.der" >/dev/null; then
+    ok "$base set signature (openssl, statement remade)"; else bad "$base set signature (openssl, statement remade)"; fi
+  # The two keys are kept apart: neither verifies what the other signed.
+  if openssl dgst -sha256 -verify "$OUT/cosign.pub" -signature "$OUT/.sig.der" "$OUT/$base.statement" \
+    >/dev/null 2>&1
+  then bad "the release key rejects $base's signature"; else ok "the release key rejects $base's signature"; fi
+  rm -f "$OUT/.sig.der"
+done
 TAR_NAME="${TAR_NAMES[0]}"
+if base64 -d "$OUT/$TAR_NAME.sig" | openssl dgst -sha256 -verify "$OUT/set-signers.pem" -signature /dev/stdin \
+  "$OUT/$TAR_NAME" >/dev/null 2>&1; then bad "the set key rejects $TAR_NAME's signature"
+else ok "the set key rejects $TAR_NAME's signature"; fi
 # A changed byte must fail.
 cp "$OUT/$TAR_NAME" "$OUT/.tampered"
 printf 'x' | dd of="$OUT/.tampered" bs=1 seek=1000 conv=notrunc status=none
@@ -296,4 +419,9 @@ if [[ -n "${SDH_SIGNING_KEY:-}" ]]; then
   echo "   python3 -I scripts/provenance-site.py record-package $OUT/$FHIR_NAME --sig $OUT/$FHIR_NAME.sig"
   echo "   python3 -I scripts/provenance-site.py record-release $TRANSFORM_VERSION" \
     "--package $FHIR_PACKAGE_VERSION --images $OUT/image-digests.txt --changes <what changed in the output>"
+  for set in "${NEW_SETS[@]}"; do
+    echo "   python3 -I scripts/provenance-site.py record-set $OUT/$set-$MAPPING_VERSION.tar.gz" \
+      "--signature $OUT/$set-$MAPPING_VERSION.tar.gz.sig --signer $SET_KEY_DIGEST" \
+      "--changes <what changed in the mapping>"
+  done
 fi

@@ -38,12 +38,13 @@ rehearsals, in [Rehearsals](#rehearsals).
 hour, plus the host's deploy and the registry's crawl.
 
 **Before you start**, all of these hold, or stop:
-- `SDH_SIGNING_KEY=... scripts/sign-release.sh` ended `>> Signed and verified`, and printed the two record
-  commands this runbook runs.
+- `SDH_SIGNING_KEY=... SDH_SET_SIGNING_KEY=... scripts/sign-release.sh` ended `>> Signed and verified`, and
+  printed the record commands this runbook runs: the package's, the release's, and one for each standards set
+  version new in this release (R4).
 - A new FHIR package version is recorded and committed in the transformer
   (`fhir-package/released/<version>/package/`); `sign-release.sh` refuses a release otherwise.
-- Any new set-signing key is recorded and published (R2.1), and every standards set version new in this release is
-  recorded (R4).
+- Any new set-signing key is recorded and published (R2.1) before the release is signed: `sign-release.sh`
+  refuses to sign sets with a key that isn't recorded active in `provenance-site/keys/`.
 
 **Steps:**
 
@@ -66,6 +67,14 @@ hour, plus the host's deploy and the registry's crawl.
    ```
    Expected: `release <version> recorded`. Check the build string in `provenance-site/releases/<version>.json`
    against a Device from the release's own test run (`version`, type `transform stage`); they must match.
+
+   Then **each standards set version new in this release**, as `sign-release.sh` printed (none when every set it
+   ships is recorded already: it says `recorded, the same content and signer` for each):
+   ```bash
+   $PS record-set target/release/<set>-<v>.tar.gz --signature target/release/<set>-<v>.tar.gz.sig \
+     --signer <set key hex> --changes "<what changed in the mapping, which baselines changed and why>"
+   ```
+   Expected: `set <set>@<v> recorded`; it checks the signature with the published key again.
 3. **Check the change holds additions only, and git keeps all of it.**
    ```bash
    git status --porcelain --ignored provenance-site
@@ -122,8 +131,13 @@ custodian for a key, and to the vendor's security lead for any `FAILED` check li
 ## R2. Set-signing key changes
 
 The vendor's set-signing key signs each standards set's statement (the line `set-digest` prints); a pipeline loads
-only a set signed by a key in `sdh.transform.wstl-signers` (WSTL-SET-KIT.md §9). Its public half is published under
-`/keys/` for good (PROVENANCE-MAINTENANCE.md §6). **Only the key's custodian** runs these, with a second person.
+only a set signed by a key in `sdh.transform.wstl-signers` (WSTL-SET-KIT.md §9). It is **a key of its own, never the
+release key** (`SDH_SIGNING_KEY`, which signs the images, tarballs and FHIR package): `sign-release.sh` signs the
+sets with `SDH_SET_SIGNING_KEY` and refuses one key for both, compared by the public keys, not their names. Kept
+apart, a compromise of either leaves the other's signatures standing, each is rotated on its own schedule, and the
+vault's log shows which purpose each signing served (one key, one purpose: NIST SP 800-57 Part 1 §5.2). Its public
+half is published under `/keys/` for good (PROVENANCE-MAINTENANCE.md §6). **Only the key's custodian** runs these,
+with a second person.
 
 ### R2.1 A new key
 
@@ -132,7 +146,10 @@ only a set signed by a key in `sdh.transform.wstl-signers` (WSTL-SET-KIT.md §9)
    az keyvault key create --vault-name <vault> --name sdh-set-signing-<yyyy> --kty EC --curve P-256 \
      --ops sign verify --protection hsm
    ```
-   Not rehearsed ([Gaps](#gaps-these-runbooks-depend-on), 3). Only the public key leaves the vault:
+   Not rehearsed ([Gaps](#gaps-these-runbooks-depend-on), 3). Give it a service principal of its own, with the
+   Key Vault Crypto User role on this key alone (and the release key's principal none on it), which
+   `sign-release.sh` signs sets as (`SDH_SET_AZURE_CLIENT_ID`, `SDH_SET_AZURE_CLIENT_SECRET`): either key's access
+   can then be withdrawn without the other's. Only the public key leaves the vault:
    ```bash
    az keyvault key download --vault-name <vault> --name sdh-set-signing-<yyyy> --encoding PEM --file set-key.pem
    ```
@@ -228,8 +245,8 @@ security lead (the never-remove rule).
 
 ## R4. A standards set version
 
-**Who:** the standards implementation team; the key's custodian signs. **When:** any change to a standards set
-(the US Core set today) that ships in a release.
+**Who:** the standards implementation team; the release signs (`sign-release.sh`, with the set key). **When:** any
+change to a standards set (the US Core set today) that ships in a release.
 
 1. **Change and version it** in the mapping repository. Every set there carries the project's version (`<version>`
    in mapping's `pom.xml`, which `wstl-set.json` takes), so a change raises it for all: two different sets must
@@ -253,30 +270,23 @@ security lead (the never-remove rule).
    otherwise, and the set's page and the release notes say so.
 4. **Keep the manifest right:** `sourceFormat` and `provenanceProfile` in the set's `pom.xml`
    (`mapping.set.provenance`); `tar xzf us-core-6.1/target/ccda-us-core-6.1-<v>.tar.gz -O wstl-set.json` shows them.
-5. **Its statement**, from the transformer the release ships:
-   ```bash
-   java -jar ../healthcare-data-transformer/transform-stage/target/transform-stage-<v>.jar set-digest \
-     ../mapping/us-core-6.1/target/ccda-us-core-6.1-<v>.tar.gz > ccda-us-core-6.1-<v>.statement
-   cat ccda-us-core-6.1-<v>.statement
-   ```
-   Expected: `<64 hex>  ccda-us-core-6.1@<v>`.
-6. **Sign it** (the key's custodian), with the active set key, as `sign-release.sh` signs a tarball:
-   ```bash
-   cosign sign-blob --yes --key azurekms://<vault>.vault.azure.net/<set key> --tlog-upload=false \
-     --output-signature ccda-us-core-6.1-<v>.tar.gz.sig ccda-us-core-6.1-<v>.statement
-   ```
-   Not rehearsed with the vault ([Gaps](#gaps-these-runbooks-depend-on), 3); rehearsed with an openssl key, whose
-   DER signature the stage and the script take too (`openssl dgst -sha256 -sign <key> -out <sig> <statement>`).
-7. **Record its page**, which checks the signature with the published key:
-   ```bash
-   $PS record-set ../mapping/us-core-6.1/target/ccda-us-core-6.1-<v>.tar.gz \
-     --signature ccda-us-core-6.1-<v>.tar.gz.sig --signer <key hex> \
-     --changes "<what changed in the mapping, which baselines changed and why>"
-   ```
-   Expected: `set ccda-us-core-6.1@<v> recorded`. `refused: the set's signature doesn't verify with that key`: the
-   wrong key or file; `isn't active`: sign with the active key.
-8. **Ship it** with the release: the set, its signature, and the key in the release's signers file; its page is
-   published by R1.
+5. **Install it** (`mvn install` in mapping) at the version the transformer's `mapping.version` names: the release
+   ships each standards set (`STANDARDS_SETS` in `sign-release.sh`) from the local Maven repository at that
+   version, and refuses a set that doesn't name itself so.
+6. **The release signs it** (`sign-release.sh`, R1): it makes the set's statement with the transform stage's own
+   `set-digest` (`<64 hex>  <set>@<v>`), signs the statement with `SDH_SET_SIGNING_KEY`, and checks the signature
+   with the set key's public key, as a pipeline would, and that the release key doesn't verify it. Before signing it
+   refuses, with `provenance-site.py set-status`, a set key not recorded active, and a set version recorded already
+   with other content (`raise the set's version`) or with another key (`never signed again by another key`).
+   Expected, for a new version: `set <set>@<v> not recorded`; for one shipped before, unchanged, by this key:
+   `recorded, the same content and signer`.
+7. **Record its page** in R1 step 2, with the line `sign-release.sh` printed. `refused: the set's signature
+   doesn't verify with that key`: the wrong file; `isn't active`: the key's status changed since the release was
+   signed, so sign again.
+8. **Ship it** with the release: `target/release/` holds the set (`<set>-<v>.tar.gz`), its statement
+   (`<set>-<v>.statement`), its signature (`<set>-<v>.tar.gz.sig`) and the set key's public key
+   (`set-signers.pem`). A buyer gives them to `deploy/reference/k8s/render.sh` as `WSTL_SET`, `WSTL_DIGEST` (the
+   statement's first field), `WSTL_SIGNATURE` and `WSTL_SIGNERS`; its page is published by R1.
 
 **Undo:** before the release, revert the recording pull request and raise the version again for the corrected set
 (a version once recorded is never reused). After it, a new version.
@@ -291,10 +301,9 @@ security lead (the never-remove rule).
    How a feed is added (a pull request to that file, it seems) wasn't confirmed, nor is the feed's `fhir:kind`
    (`IG`, as HL7's feed gives) for a package of type `Conformance`. Confirm both with feed-check and the registry's
    maintainers before the first release.
-3. **The vendor's set-signing key doesn't exist,** and `sign-release.sh` doesn't sign standards sets, though
-   WSTL-SET-KIT.md §9 says the release does: R2.1 and R4 step 6 are the procedure until signing them is built into
-   the release. Whether the set key is the release key (`SDH_SIGNING_KEY`) or its own is undecided; these runbooks
-   assume its own, so that a set key's compromise doesn't touch the images' signatures.
+3. **The vendor's set-signing key doesn't exist** yet. `sign-release.sh` signs the standards sets with it
+   (`SDH_SET_SIGNING_KEY`, a key of its own, decided and built 2026-12-06), so until R2.1 creates and publishes
+   it, only a test run signs sets, with a throwaway key, and a release is refused.
 4. **How buyers are told** of a key's revocation or a tampered site is VENDOR-COMMITMENTS.md V4, still open.
 5. **The scheduled check** (PROVENANCE-MAINTENANCE.md §3, "on a schedule") needs somewhere to run, which waits on
    the vendor's CI (VENDOR-COMMITMENTS.md V8). Until then the release manager runs it weekly by hand.
@@ -323,7 +332,20 @@ out of the commit (`.gitignore` now keeps `provenance-site/keys/*.pem`, and R1 s
 now); R1 step 3 didn't allow for `keys.json`, which a key's status changes; the Device's build string had to be
 typed (`record-release` now reads it from the transformer's jar); set versions such as `1.0` didn't sort.
 
-**Not rehearsed:** the vault (R2.1 step 1, R2.2's and R2.3 step 3's `az` commands, R4 step 6's `cosign` with
-`azurekms://`), a real host (R1 step 6, R3 step 3), the registry (R1 step 9), telling buyers, and R4 steps 1, 2 and 8
-(a real set change and release). Each is rehearsed on the first real or rehearsal release that carries provenance,
-and recorded here, before these runbooks count as done for it (TRANSFORM-PROVENANCE.md §7.2).
+**2026-12-06, set signing in the release** (R4 steps 5 to 8, R1 step 2's set line): `sign-release.sh` as a test
+run, with throwaway release and set keys and the throwaway registry, built everything, then stopped at the
+vulnerability scan on a finding outside this change (guava 33.7.1 bundled in Iceberg's `iceberg-bundled-guava`,
+GHSA-xxph-c9ww-hj94). A scratch copy with only the scan left out, on the same build, signed and verified: the US
+Core set's signature verifies with the set key (cosign; openssl over a statement the stage made again), the
+release key rejects it, the set key rejects a release tarball's signature, and every other check as before. Its
+`set-signers.pem` recorded in a scratch site; `set-status` said `not recorded`, `record-set` recorded the set
+(statement `930db7e4…  ccda-us-core-6.1@1.0-SNAPSHOT`), `set-status` then `recorded, the same content and
+signer`. Refused as a release: no `SDH_SET_SIGNING_KEY`; the same reference as `SDH_SIGNING_KEY`; one key under
+two file names (compared by public key); a set key not published. The set key's own Azure principal was tried
+only with a stand-in for cosign.
+
+**Not rehearsed:** the vault (R2.1 step 1, R2.2's and R2.3 step 3's `az` commands, `sign-release.sh` with
+`azurekms://` keys and two principals), a real host (R1 step 6, R3 step 3), the registry (R1 step 9), telling
+buyers, and R4 steps 1, 2 and 8 (a real set change and release). Each is rehearsed on the first real or rehearsal
+release that carries provenance, and recorded here, before these runbooks count as done for it
+(TRANSFORM-PROVENANCE.md §7.2).

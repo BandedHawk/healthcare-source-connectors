@@ -277,6 +277,35 @@ class ProvenanceSiteTest(unittest.TestCase):
         with self.assertRaisesRegex(ps.SiteError, "isn't active"):
             self.record_set(private, digest, "1.2")
 
+    def test_a_key_is_recorded_for_set_signing_only(self):
+        digest = self.populated()
+        keys = json.loads((self.source / "keys" / "keys.json").read_text())
+        self.assertEqual(keys[0]["purpose"], "set-signing")
+        keys[0]["purpose"] = "release"
+        (self.source / "keys" / "keys.json").write_text(json.dumps(keys))
+        with self.assertRaisesRegex(ps.SiteError, "purpose must be set-signing"):
+            ps.Source(self.source, self.transformer)
+
+    def test_a_release_signs_a_set_only_as_recorded_with_an_active_key(self):
+        digest = self.populated()
+        same = f"{'b' * 64}  ccda-us-core-6.1@1.0\n".encode()
+        self.assertEqual(ps.set_status(same, digest, self.source), ("ccda-us-core-6.1", "1.0", True))
+        self.assertEqual(ps.set_status(same.replace(b"@1.0", b"@1.1"), digest, self.source),
+                         ("ccda-us-core-6.1", "1.1", False))
+        with self.assertRaisesRegex(ps.SiteError, "other content"):
+            ps.set_status(same.replace(b"b" * 64, b"c" * 64), digest, self.source)
+        other_public, _ = self.key("other")
+        other = ps.record_key(other_public, "2026-12-07", self.source)
+        with self.assertRaisesRegex(ps.SiteError, "never signed again by another key"):
+            ps.set_status(same, other, self.source)
+        with self.assertRaisesRegex(ps.SiteError, "isn't published"):
+            ps.set_status(same, "d" * 64, self.source)
+        ps.key_status(digest, "retired", "2027-01-01", self.source)
+        with self.assertRaisesRegex(ps.SiteError, "is retired"):
+            ps.set_status(same, digest, self.source)
+        with self.assertRaisesRegex(ps.SiteError, "isn't set-digest's line"):
+            ps.set_status(b"not a statement\n", other, self.source)
+
     def test_a_definition_outside_the_base_is_refused(self):
         def move(folder):
             path = folder / "ValueSet-transform-cause.json"

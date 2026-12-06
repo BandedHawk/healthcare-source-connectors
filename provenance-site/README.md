@@ -21,7 +21,7 @@ it. Nothing is recorded yet: the first release records the package 0.1.0.
 | Path | What | Recorded by |
 |---|---|---|
 | `packages/<version>/com.smiledigitalhealth.sdh-<version>.tgz` and `.tgz.sig` | each FHIR package as `sign-release.sh` signed it | `record-package` |
-| `keys/sha256-<hex>.pem`, `keys/keys.json` | each set-signing public key and its status history (`active`, then `retired`, then `revoked`, forward only) | `record-key`, `key-status` |
+| `keys/sha256-<hex>.pem`, `keys/keys.json` | each set-signing public key, its purpose (`set-signing`: the release key, which signs images and packages, is another key and isn't recorded here) and its status history (`active`, then `retired`, then `revoked`, forward only) | `record-key`, `key-status` |
 | `releases/<version>.json` | each transformer release: the Device's version for it, the FHIR package, its images' digests, what changed in the output | `record-release` |
 | `sets/<name>/<version>.json` | each standards set version: digest, signer's key, what it reads and makes, `sourceFormat`, `provenanceProfile`, what changed | `record-set` |
 | `published.json` | each path last published, with its variants' digests | `build --publish` |
@@ -31,6 +31,9 @@ it. Nothing is recorded yet: the first release records the package 0.1.0.
 `application/json`, or whose `_format` is `json`, and as HTML otherwise. `serve DIR` does exactly that, locally.
 `check` fetches every path and variant from the base (or `--at` another address) and compares each with the
 build; a difference is an incident (docs/PROVENANCE-RUNBOOKS.md R3). Tests: `python3 -I scripts/provenance_site_test.py`.
+
+`set-status STATEMENT --signer HEX` is what `sign-release.sh` asks before it signs a standards set: the key must
+be recorded here and active, and a set version recorded already must be the same content signed by the same key.
 
 What to run at each release, key change, failed check and set version: docs/PROVENANCE-RUNBOOKS.md.
 The host isn't chosen yet, nor is the base confirmed with the domain's owners (TRANSFORM-PROVENANCE.md §7.2).

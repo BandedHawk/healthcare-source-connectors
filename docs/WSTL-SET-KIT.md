@@ -217,9 +217,10 @@ offered.
 
 ## 9. Standards sets
 
-The release is to sign each standards set it ships with the vendor's set key, and give the public key with the
-release. Not built yet: the key doesn't exist and `sign-release.sh` doesn't sign sets; until it does, a set is
-signed as PROVENANCE-RUNBOOKS.md R4 says (its Gaps, 3).
+The release signs each standards set it ships with the vendor's set-signing key, a key of its own and never the
+release key (`sign-release.sh`, `SDH_SET_SIGNING_KEY`; PROVENANCE-RUNBOOKS.md R2, R4), and gives its public key
+with the release (`set-signers.pem`), beside each set, its statement and its signature. The key itself isn't
+created yet (PROVENANCE-RUNBOOKS.md, Gaps 3): until it is, only a test run signs sets, with a throwaway key.
 Each pipeline accepts the signer that fits it (`sdh.transform.wstl-signers`): a C-CDA pipeline only the vendor's
 key; a pipeline of a customer's CSV only the buyer's reviewer's key. A set changed in the field then can't take a
 standards set's place: its signature isn't the vendor's. `new` offers templates for custom inputs only.
