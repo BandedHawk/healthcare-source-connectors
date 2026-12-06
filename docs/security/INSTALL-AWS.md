@@ -97,9 +97,20 @@ overnight), so **$2.22 an hour before tax**. By service, before tax: MSK $9.59, 
 Firewall $6.96, VPC (NAT and interface endpoints) $5.20, RDS $3.15, CloudTrail $2.15, EKS $1.76, S3 $1.63, KMS and
 EC2's other charges $0.45 each, Secrets Manager $0.23; GuardDuty, Lambda, Cognito, SNS and CloudWatch under a cent.
 
-Part 3 (2026-12-04) was up about 10.8 hours (06:15 UTC to the destroy at about 17:00), so about **$24 before tax**
-at part 2's rate, plus the restored database's 2 hours (db.t4g.medium, single-AZ: cents). Cost Explorer had
-nothing for the day by 17:50 UTC; the measured figure is to read a day or two later, as part 2's was.
+Measured on part 3 (Cost Explorer, read 2026-12-06, unblended, the member account alone; 2026-12-05 shows $0, so the
+day is complete): **$25.97 before tax for about 10.75 hours up** (2026-12-04 06:15 UTC to the destroy at about 17:00,
+with §7 step 6's load and the restore drill), so **$2.42 an hour before tax**, against the $24 estimated at part 2's
+rate. By service, before tax: MSK $6.65, EC2 compute $5.23, Network Firewall $4.17, VPC $3.06, RDS $1.87 (the
+restored database's 2 hours included), CloudTrail $1.66, S3 $1.36, EKS $1.05, KMS $0.43, EC2's other charges $0.32,
+Secrets Manager $0.16. The hourly charges ran at part 2's rates (EC2, the firewall, VPC, RDS and EKS within 2% an
+hour); MSK's was higher only because part 2 billed its brokers for about 15.7 of its 18.2 hours. The rest,
+CloudTrail, S3 and KMS, follow the work, and part 3 did as much (33,000 documents, plus the drill) in fewer hours:
+the two account for the $0.20 an hour between the parts. **Parts 2 and 3 together: $66.27 before tax** of the $150
+budget (part 2 now reads $40.29: Cost Explorer's figures are estimates until the month closes). The budget
+`sdh-install-test-150` is the member account's own (monthly, from 2026-12-01; alerts at 100% of $150, actual and
+forecast), read with `sdh-test-platform` on 2026-12-06: $76.14 spent, which counts tax ($8.60) and not the bundled
+discounts ($1.27), so **$67.54 before tax** by its count; both alerts OK. Being monthly, it resets on 2027-01-01
+rather than bounding the test as a whole.
 
 ### 0.5 Running part 2: the session
 
@@ -1484,7 +1495,12 @@ D17 §7's steps, on AWS:
      down 509 MB). Silver's noncurrent versions are the largest part: their expiry is the lifecycle rule's. With
      an hour's snapshots they should shrink to a fraction; to measure on the next run.
    - **Rate:** above (step 6). CPU waited about 4% of the CPU used (`sdh_process_cpu_wait_seconds_total`).
-   - **Cross-check:** a day after, still to do.
+   - **Cross-check** (Cost Explorer by usage type, read 2026-12-06; `out/run/cost/`, ignored): on 2026-12-01,
+     S3 `Requests-Tier1` 176,355 against 171,600 measured over the load (5.2 × 33,000: 3% more), `Requests-Tier2`
+     919,467 against 772,200 (23.4 × 33,000: 19% more), the difference being the rest of the day (install, checks,
+     the gold check); KMS `KMS-Requests` 98,801 and 174 asymmetric against about 106,000 counted in CloudTrail over
+     the load alone (6% fewer billed than recorded: not traced; some recorded calls may not be billed). So the
+     measured rates stand. The day's first 20,000 KMS requests were free (its cost, $0.24, is for about 79,000).
 
    **Run 2026-12-04 (part 3)** over 12:40 to 15:00 UTC (the drill's requests included), divided by 33,000:
    - **S3 requests a document:** 4.8 of the PUT/LIST kind and 24.2 of the GET/HEAD kind (silver 3.2 and 14.5),
@@ -1497,6 +1513,12 @@ D17 §7's steps, on AWS:
      with each stage's login): only rising through the day, as a 24-hour hold means; no item failed on a missing
      file.
    - KMS and storage weren't measured again (nothing changed them).
+   - **Cross-check** (read 2026-12-06): on 2026-12-04, S3 `Requests-Tier1` 189,792 against 158,400 measured over
+     the load (4.8 × 33,000: 20% more), `Requests-Tier2` 1,023,825 against 798,600 (24.2 × 33,000: 28% more);
+     the rest of the day held the install, the checks, the drill's restore and the teardown's emptying of the
+     buckets (its listings are Tier1). S3's requests for the whole day cost $1.36 before tax, against $1.12 for
+     the load at the measured rate. KMS `KMS-Requests` 105,418 (and 208 asymmetric) for the day, about 3.2 a
+     document, as part 2's measured. The per-document rates stand.
 8. **The alerts on AWS** (DESIGN.md (hg); SANDBOX.md, "Checked"), with §3.4's test Prometheus, on step 6's load.
    The sandbox couldn't show three things: a listed intake's gauges (its intake is HTTP push; this one lists S3),
    `sdh.process.cpu_wait` (it needs the kernel's PSI, which minikube lacks), and an alert firing on a real outage.

@@ -119,8 +119,9 @@ resource meets (§2.5); and its preliminary guidelines for an assembler-generate
 `assembler` with `onBehalfOf` the organization. Its form puts the organization in `onBehalfOf`; this design puts it
 in `who`, as the Basic Provenance guide and PDex require (§2.7). It has no map for the C-CDA header (§3.7).
 
-Not read: C-CDA on FHIR 2.0.0's provenance guidance (the published pages returned no content to the fetch); the
-US Core 6.1.1 pages (6.1.0 was read); PDex's own guidance pages beyond its profile, extension and value set.
+Not read: the US Core 6.1.1 pages (6.1.0 was read); PDex's own guidance pages beyond its profile, extension and
+value set; the International Patient Summary and UK Core (§2.8). C-CDA on FHIR 2.0.0's guidance, first fetched
+empty, was read in the browser (above).
 
 ## 2. What the transform stage adds to each Bundle
 
@@ -452,6 +453,17 @@ HIPAA.md carries them as §8.1 item 16 and P14.
 Nothing is left to decide before building. The US Core set's first output now has its own `Bundle.identifier`
 too, the C-CDA's `ClinicalDocument/id` kept as `Composition.relatesTo` `transforms` (§3.7; mapping repository,
 built 2026-12-05).
+
+**To decide when building (added 2026-12-06, at the user's word):**
+- **Publishing the extensions' definitions.** The stage writes the product's own extensions under
+  `smiledigitalhealth.com`: the set's signature on the Device (§2.2), where the output stands on the Provenance
+  (§2.5) and the agent's link to the Device (§2.7). A reader's validator or FHIR server that checks extensions
+  needs each one's StructureDefinition; without it, the HL7 validator reports the extension as unknown unless told
+  to allow that domain, and a strict server may refuse the resource. To decide: their exact canonical URLs (§2.4's
+  "set when built"); whether the definitions ship with each release as a FHIR package (`.tgz`) a buyer loads into
+  its validator and server, are hosted at those URLs, or both; who keeps them; and how a change to one is
+  versioned so outputs already delivered stay valid. The kit doesn't meet this: it validates a set's output before
+  the stage adds its resources (§2.8). Not a HIPAA requirement; a matter of the output being usable.
 
 ## 8. Sources
 
