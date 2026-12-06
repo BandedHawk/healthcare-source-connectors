@@ -1096,6 +1096,7 @@ public final class RecordStageProcessor
         writer.lineage(itemId, seq, input.lineage());
         // Carried from the input, the item's (STAGES.md §1).
         writer.landedAt(itemId, input.landedAt());
+        writer.itemSha256(itemId, input.itemSha256());
         // Each given, or cleared, for every record: two of one place may
         // be in a batch.
         writer.correction(itemId, seq, prepared.correctionOf());
@@ -1187,7 +1188,8 @@ public final class RecordStageProcessor
                 null, input.message(), input.messageRef(),
                 input.messageReplaces())
                 .withLineage(input.lineage(), false)
-                .withLandedAt(input.landedAt());
+                .withLandedAt(input.landedAt())
+                .withItemSha256(input.itemSha256());
     }
 
     /**

@@ -218,6 +218,15 @@ public final class RecordBatchWriter implements AutoCloseable
      */
     private final boolean keepsLandedAt;
 
+    /** Each item of the batch's SHA-256, for its rows' item_sha256. */
+    private final Map<UUID, String> itemSha256s = new HashMap<>();
+
+    /**
+     * Whether the table has {@code item_sha256}: a table its stage hasn't
+     * upgraded yet doesn't, and its rows go without.
+     */
+    private final boolean keepsItemSha256;
+
     /**
      * A record's versions.
      *
@@ -263,6 +272,8 @@ public final class RecordBatchWriter implements AutoCloseable
                 new PartitionKey(table.spec(), table.schema());
         partition.partition(wrapper.wrap(probe));
         this.keepsLandedAt = table.schema().findField(LANDED_AT) != null;
+        this.keepsItemSha256 =
+                table.schema().findField(ITEM_SHA256) != null;
 
         String location = table.locationProvider().newDataLocation(
                 table.spec(), partition,
@@ -420,6 +431,25 @@ public final class RecordBatchWriter implements AutoCloseable
             return;
         }
         landedTimes.put(itemId, landedAt.atOffset(ZoneOffset.UTC));
+    }
+
+    /**
+     * Gives an item's SHA-256, as landing hashed it, kept on the rows of
+     * each of its records in the batch ({@code item_sha256},
+     * TRANSFORM-PROVENANCE.md §2.5).
+     *
+     * @param itemId the item
+     * @param sha256 its SHA-256; null if not known, which leaves its rows'
+     *               {@code item_sha256} null
+     */
+    public void itemSha256(UUID itemId, String sha256)
+    {
+        if (sha256 == null)
+        {
+            itemSha256s.remove(itemId);
+            return;
+        }
+        itemSha256s.put(itemId, sha256);
     }
 
     /**
@@ -882,6 +912,10 @@ public final class RecordBatchWriter implements AutoCloseable
         if (keepsLandedAt)
         {
             row.setField(LANDED_AT, landedTimes.get(record.itemId()));
+        }
+        if (keepsItemSha256)
+        {
+            row.setField(ITEM_SHA256, itemSha256s.get(record.itemId()));
         }
         if (chunkIndex == 0)
         {

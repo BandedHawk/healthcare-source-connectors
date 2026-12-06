@@ -1136,6 +1136,7 @@ public final class IngestPipeline implements AutoCloseable
             this.cut = cut;
             // On every row of the item (STAGES.md §1).
             writer.landedAt(itemId, refs.landedAt());
+            writer.itemSha256(itemId, refs.itemSha256());
             this.span = Telemetry.get().span("split.batch",
                     Fields.of(Attr.ITEM_ID, itemId).with(Attr.FORMAT, format));
         }
@@ -1645,7 +1646,8 @@ public final class IngestPipeline implements AutoCloseable
                 record.error() == null ? null : record.error().name(),
                 record.errorAt(), message, refs.messageRef(message),
                 refs.messageReplaced(message), version, resolves)
-                .withLandedAt(refs.landedAt());
+                .withLandedAt(refs.landedAt())
+                .withItemSha256(refs.itemSha256());
     }
 
     /**
@@ -1761,6 +1763,7 @@ public final class IngestPipeline implements AutoCloseable
             // §15.8.5), as its message says.
             writer.correction(itemId, pending.seq(), original.recordId());
             writer.landedAt(itemId, refs.landedAt());
+            writer.itemSha256(itemId, refs.itemSha256());
             writer.lineage(itemId, pending.seq(), revision(pending));
             writer.cause(itemId, pending.seq(), cause(pending), null);
             writer.addBytes(itemId, pending.seq(), format, lineage,

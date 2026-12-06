@@ -311,6 +311,26 @@ public sealed interface ConnectorMessage permits
          * @return the message, with it
          */
         RecordInStorage withLandedAt(Instant landedAt);
+
+        /**
+         * The SHA-256 of the record's whole item, as landing hashed it,
+         * carried from the item onto every record and every stage's
+         * message, so the transform stage can name the item by its content
+         * in an output's Provenance (TRANSFORM-PROVENANCE.md §2.5).
+         *
+         * @return 64 lower-case hex digits; null for a message from before
+         *         it was carried, or an item landing has no digest for (one
+         *         resumed after a restart, or purged)
+         */
+        String itemSha256();
+
+        /**
+         * The same message, naming its item's SHA-256.
+         *
+         * @param itemSha256 the item's SHA-256; null if not known
+         * @return the message, with it
+         */
+        RecordInStorage withItemSha256(String itemSha256);
     }
 
     /**
@@ -475,6 +495,9 @@ public sealed interface ConnectorMessage permits
      * @param messageReplaces the earlier message it replaces; null if none
      * @param landedAt        when its item landed (STAGES.md §1); null if
      *                        not known
+     * @param itemSha256      its item's SHA-256, as landing hashed it
+     *                        (TRANSFORM-PROVENANCE.md §2.5); null if not
+     *                        known
      */
     record RecordStored(
             String recordId,
@@ -497,7 +520,8 @@ public sealed interface ConnectorMessage permits
             int message,
             String messageRef,
             String messageReplaces,
-            Instant landedAt)
+            Instant landedAt,
+            String itemSha256)
             implements RecordInStorage
     {
 
@@ -544,7 +568,8 @@ public sealed interface ConnectorMessage permits
             this(recordId, itemId, seq, sourceOffset, sourceLength, format,
                     contentType, mapping, plaintextLength, chunkCount,
                     storage, origin, version, resolves, lineage, superseded,
-                    cause, message, messageRef, messageReplaces, null);
+                    cause, message, messageRef, messageReplaces, null,
+                    null);
         }
 
         /**
@@ -775,7 +800,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt);
+                    messageReplaces, landedAt, itemSha256);
         }
 
         /**
@@ -791,7 +816,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt);
+                    messageReplaces, landedAt, itemSha256);
         }
 
         /**
@@ -807,7 +832,23 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, at);
+                    messageReplaces, at, itemSha256);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param sha256 {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordStored withItemSha256(String sha256)
+        {
+            return new RecordStored(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, mapping,
+                    plaintextLength, chunkCount, storage, origin, version,
+                    resolves, lineage, superseded, cause, message, messageRef,
+                    messageReplaces, landedAt, sha256);
         }
     }
 
@@ -851,6 +892,9 @@ public sealed interface ConnectorMessage permits
      * @param messageReplaces the earlier message it replaces; null if none
      * @param landedAt        when its item landed (STAGES.md §1); null if
      *                        not known
+     * @param itemSha256      its item's SHA-256, as landing hashed it
+     *                        (TRANSFORM-PROVENANCE.md §2.5); null if not
+     *                        known
      */
     record RecordTransformed(
             String recordId,
@@ -873,7 +917,8 @@ public sealed interface ConnectorMessage permits
             int message,
             String messageRef,
             String messageReplaces,
-            Instant landedAt)
+            Instant landedAt,
+            String itemSha256)
             implements RecordInStorage
     {
 
@@ -920,7 +965,8 @@ public sealed interface ConnectorMessage permits
             this(recordId, itemId, seq, sourceOffset, sourceLength, format,
                     contentType, mapping, plaintextLength, chunkCount,
                     storage, origin, version, resolves, lineage, superseded,
-                    cause, message, messageRef, messageReplaces, null);
+                    cause, message, messageRef, messageReplaces, null,
+                    null);
         }
 
         /**
@@ -996,7 +1042,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt);
+                    messageReplaces, landedAt, itemSha256);
         }
 
         /**
@@ -1012,7 +1058,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt);
+                    messageReplaces, landedAt, itemSha256);
         }
 
         /**
@@ -1028,7 +1074,23 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, at);
+                    messageReplaces, at, itemSha256);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param sha256 {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordTransformed withItemSha256(String sha256)
+        {
+            return new RecordTransformed(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, mapping,
+                    plaintextLength, chunkCount, storage, origin, version,
+                    resolves, lineage, superseded, cause, message, messageRef,
+                    messageReplaces, landedAt, sha256);
         }
     }
 
@@ -1521,6 +1583,9 @@ public sealed interface ConnectorMessage permits
      *                        (STAGES.md §15.8.7); null for a first cut
      * @param landedAt        when its item landed (STAGES.md §1); null if
      *                        not known
+     * @param itemSha256      its item's SHA-256, as landing hashed it
+     *                        (TRANSFORM-PROVENANCE.md §2.5); null if not
+     *                        known
      */
     record RecordSplit(
             String recordId,
@@ -1544,7 +1609,8 @@ public sealed interface ConnectorMessage permits
             Lineage lineage,
             boolean superseded,
             Cause cause,
-            Instant landedAt)
+            Instant landedAt,
+            String itemSha256)
             implements RecordInStorage
     {
 
@@ -1592,7 +1658,8 @@ public sealed interface ConnectorMessage permits
             this(recordId, itemId, seq, sourceOffset, sourceLength, format,
                     contentType, plaintextLength, chunkCount, storage, origin,
                     errorCode, errorAt, message, messageRef, messageReplaces,
-                    version, resolves, lineage, superseded, cause, null);
+                    version, resolves, lineage, superseded, cause, null,
+                    null);
         }
 
         /**
@@ -1777,7 +1844,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, cause, landedAt);
+                    superseded, cause, landedAt, itemSha256);
         }
 
         /**
@@ -1793,7 +1860,7 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, why, landedAt);
+                    superseded, why, landedAt, itemSha256);
         }
 
         /**
@@ -1809,7 +1876,23 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, cause, at);
+                    superseded, cause, at, itemSha256);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param sha256 {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordSplit withItemSha256(String sha256)
+        {
+            return new RecordSplit(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, plaintextLength,
+                    chunkCount, storage, origin, errorCode, errorAt, message,
+                    messageRef, messageReplaces, version, resolves, lineage,
+                    superseded, cause, landedAt, sha256);
         }
     }
 

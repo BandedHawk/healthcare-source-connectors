@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.core.pipeline;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
@@ -852,20 +853,23 @@ class ItemProcessorTest
     }
 
     /**
-     * The item's landing time, read from its summary row with what else
-     * landing kept, is on every row the split stage writes for it and on
-     * every {@code record.split} it sends (STAGES.md §1), so it goes on to
-     * gold.
+     * The item's landing time and SHA-256, read from its summary row with
+     * what else landing kept, are on every row the split stage writes for
+     * it and on every {@code record.split} it sends (STAGES.md §1,
+     * TRANSFORM-PROVENANCE.md §2.5), so they go on to gold.
      *
      * @throws Exception if the test fails to run
      */
     @Test
-    void carriesTheItemsLandingTimeOntoItsRowsAndMessages() throws Exception
+    void carriesTheItemsLandingTimeAndDigestOntoItsRowsAndMessages()
+            throws Exception
     {
         LandedItem item = land(csv(3));
         LandedRefs refs = LandedRefs.of(LandedItemSource.summary(landed,
                 item.itemId(), null).orElseThrow().row(), keys);
         assertThat(refs.landedAt()).isEqualTo(item.landedAt());
+        assertThat(refs.itemSha256()).isNotNull()
+                .isEqualTo(item.sha256());
         ItemProcessor processor = processor();
 
         ItemProcessor.Outcome outcome = processor.process(item.itemId(),
@@ -876,14 +880,19 @@ class ItemProcessorTest
                 .isEqualTo(ItemProcessor.Result.COMPLETED);
         assertThat(messages()).filteredOn(RecordSplit.class::isInstance)
                 .hasSize(3)
-                .allSatisfy(message -> assertThat(
-                        ((RecordSplit) message).landedAt())
-                        .isEqualTo(item.landedAt()));
+                .allSatisfy(message ->
+                {
+                    assertThat(((RecordSplit) message).landedAt())
+                            .isEqualTo(item.landedAt());
+                    assertThat(((RecordSplit) message).itemSha256())
+                            .isEqualTo(item.sha256());
+                });
         records.refresh();
         assertThat(CommittedRecords.all(records, item.itemId()))
                 .hasSize(3)
-                .extracting(CommittedRecords.Row::landedAt)
-                .containsOnly(item.landedAt());
+                .extracting(CommittedRecords.Row::landedAt,
+                        CommittedRecords.Row::itemSha256)
+                .containsOnly(tuple(item.landedAt(), item.sha256()));
     }
 
     /**

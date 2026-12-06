@@ -619,29 +619,37 @@ class RecordStageProcessorTest
     }
 
     /**
-     * The item's landing time, on the input's message, is kept on the
-     * output's row and sent on its message (STAGES.md §1: gold isn't in
-     * landing order, so readers order by it); an input from before it was
-     * carried gives a row and message without it.
+     * The item's landing time and SHA-256, on the input's message, are
+     * kept on the output's row and sent on its message (STAGES.md §1: gold
+     * isn't in landing order, so readers order by it;
+     * TRANSFORM-PROVENANCE.md §2.5: the Provenance names the item by its
+     * content); an input from before they were carried gives a row and
+     * message without them.
      *
      * @throws Exception if the test fails to run
      */
     @Test
-    void carriesTheItemsLandingTimeToTheRowAndTheMessage() throws Exception
+    void carriesTheItemsLandingTimeAndDigestToTheRowAndTheMessage()
+            throws Exception
     {
         Instant landed = Instant.parse("2026-12-04T09:30:00.123456Z");
+        String sha = "0f".repeat(32);
         List<RecordStored> converted = converted("{\"a\":1}", "{\"b\":2}");
         List<ConnectorMessage> sent = run(transform(), List.of(
-                converted.get(0).withLandedAt(landed), converted.get(1)));
+                converted.get(0).withLandedAt(landed).withItemSha256(sha),
+                converted.get(1)));
 
-        assertThat(sent).extracting(message ->
-                ((RecordTransformed) message).landedAt())
-                .containsExactly(landed, null);
+        assertThat(sent).extracting(
+                message -> ((RecordTransformed) message).landedAt(),
+                message -> ((RecordTransformed) message).itemSha256())
+                .containsExactly(tuple(landed, sha), tuple(null, null));
         gold.refresh();
         assertThat(CommittedRecords.all(gold, item))
                 .extracting(CommittedRecords.Row::seq,
-                        CommittedRecords.Row::landedAt)
-                .containsExactly(tuple(0L, landed), tuple(1L, null));
+                        CommittedRecords.Row::landedAt,
+                        CommittedRecords.Row::itemSha256)
+                .containsExactly(tuple(0L, landed, sha),
+                        tuple(1L, null, null));
     }
 
     /**

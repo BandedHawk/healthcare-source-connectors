@@ -68,7 +68,9 @@ public final class SplitMessages
                 refs.messageRef(message), refs.messageReplaced(message),
                 row.stageVersion(), row.correctionOf(), row.lineage(), false,
                 cause(row), row.landedAt() != null ? row.landedAt()
-                        : refs.landedAt());
+                        : refs.landedAt(),
+                row.itemSha256() != null ? row.itemSha256()
+                        : refs.itemSha256());
     }
 
     /**
@@ -101,7 +103,8 @@ public final class SplitMessages
                 message.errorAt(), message.message(), message.messageRef(),
                 message.messageReplaces(), message.version(),
                 checkpoint.itemId().toString(), message.lineage(),
-                message.superseded(), message.cause(), message.landedAt());
+                message.superseded(), message.cause(), message.landedAt(),
+                message.itemSha256());
     }
 
     /**

@@ -236,7 +236,10 @@ None of this is PHI by itself. A security official may still want it in the risk
   **Proposed:** key the digest with the ID key, as record IDs are. Product work, not yet decided.
 - **`item_sha256` in landing is a plain SHA-256** of each whole item, by design: the producer can check its
   receipt against what it sent (DESIGN.md §5.3.15). A whole item, or a batch of queue messages, can rarely be
-  guessed whole; a push of one short message could. Customers with such intakes should know.
+  guessed whole; a push of one short message could. Customers with such intakes should know. Since DESIGN.md (hs)
+  every stage carries it too, in plain on its rows (`item_sha256`) and in its sealed record messages, and gold's
+  FHIR output names the item by it in its Provenance (TRANSFORM-PROVENANCE.md §2.5): the same guess can be
+  confirmed from any stage's table, and by every reader of the output.
 - **Unfinished chunks** stay until retention (§3.2). Removing them sooner isn't built.
 
 ## 7. For the risk analysis

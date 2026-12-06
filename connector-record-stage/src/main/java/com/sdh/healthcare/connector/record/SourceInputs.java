@@ -165,13 +165,13 @@ public final class SourceInputs implements ReprocessInputs
                     row.format(), row.contentType(), plaintextLength,
                     chunkCount, ref, row.origin(), errorCode, errorAt,
                     message, messageRef, messageReplaces, version, null,
-                    lineage, false, null, row.landedAt());
+                    lineage, false, null, row.landedAt(), row.itemSha256());
             case TRANSFORM -> new RecordStored(row.recordId(), itemId,
                     row.seq(), row.sourceOffset(), row.sourceLength(),
                     row.format(), row.contentType(), row.mapping(),
                     plaintextLength, chunkCount, ref, row.origin(), version,
                     null, lineage, false, null, message, messageRef,
-                    messageReplaces, row.landedAt());
+                    messageReplaces, row.landedAt(), row.itemSha256());
         };
     }
 }

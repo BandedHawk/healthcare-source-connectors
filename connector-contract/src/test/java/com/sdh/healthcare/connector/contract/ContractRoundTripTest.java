@@ -494,6 +494,57 @@ class ContractRoundTripTest
     }
 
     /**
+     * The item's SHA-256 (TRANSFORM-PROVENANCE.md §2.5) round-trips on
+     * every record message, is left out when unknown, is kept through a
+     * lineage, a cause and a landing time, and leaves the message ID
+     * unchanged.
+     */
+    @Test
+    void recordItemSha256RoundTrips()
+    {
+        UUID itemId = UUID.randomUUID();
+        StorageRef ref = new StorageRef("cat", "sdh_ingest", "records",
+                LocalDate.of(2026, 12, 6), 42L, "kek-1");
+        String sha = "ab".repeat(32);
+        java.time.Instant landed =
+                java.time.Instant.parse("2026-12-06T09:30:00.123456Z");
+        RecordStored stored = new RecordStored("ID1", itemId, 0, 10, 20,
+                "ccda", "application/json", "ccda/2", 30, 1, ref);
+        ConnectorMessage.RecordSplit split = new ConnectorMessage.RecordSplit(
+                "ID2", itemId, 1, 30, 20, "ccda", "application/xml", 20, 1,
+                ref, null, null, null, -1, null, null, "v", null, null,
+                false);
+        ConnectorMessage.RecordTransformed mapped =
+                new ConnectorMessage.RecordTransformed("ID3", itemId, 2, 50,
+                        20, "ccda", "application/fhir+json", "set@1", 20, 1,
+                        ref, null, "v", null, null, false, null, -1, null,
+                        null);
+        for (ConnectorMessage.RecordInStorage message : java.util.List.of(
+                stored, split, mapped))
+        {
+            assertThat(message.itemSha256()).isNull();
+            assertThat(PayloadCodec.toJson(message))
+                    .doesNotContainKey("itemSha256");
+            ConnectorMessage.RecordInStorage carried =
+                    message.withItemSha256(sha);
+            assertThat(PayloadCodec.toJson(carried))
+                    .containsEntry("itemSha256", sha);
+            assertThat(PayloadCodec.fromJson(PayloadCodec.toJson(carried)))
+                    .isEqualTo(carried);
+            assertThat(carried.messageId()).isEqualTo(message.messageId());
+            ConnectorMessage.RecordInStorage moved = carried
+                    .withLandedAt(landed)
+                    .withLineage(new Lineage(2, java.util.List.of(1)),
+                            false)
+                    .withCause(new ConnectorMessage.Cause("reprocess", null,
+                            null));
+            assertThat(moved.itemSha256()).isEqualTo(sha);
+            assertThat(moved.withItemSha256(null).landedAt())
+                    .isEqualTo(landed);
+        }
+    }
+
+    /**
      * An exact copy's {@code sameAs} (STAGES.md §15.5a) round-trips on every
      * item message that carries it, and inside an {@code item.reprocess};
      * it is left out when unset.

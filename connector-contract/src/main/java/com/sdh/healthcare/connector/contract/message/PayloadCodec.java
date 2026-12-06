@@ -127,6 +127,9 @@ public final class PayloadCodec
                 {
                     payload.put("landedAt", record.landedAt().toString());
                 }
+                // Carried from the item for its Provenance
+                // (TRANSFORM-PROVENANCE.md §2.5).
+                putIfSet(payload, "itemSha256", record.itemSha256());
             }
             case ItemLanded landed ->
             {
@@ -362,7 +365,8 @@ public final class PayloadCodec
                             messageIndex(payload),
                             (String) payload.get("messageRef"),
                             (String) payload.get("messageReplaces"),
-                            recordLandedAt(payload));
+                            recordLandedAt(payload),
+                            (String) payload.get("itemSha256"));
                     case RECORD_TRANSFORMED -> new RecordTransformed(
                             text(payload, "recordId"),
                             itemId,
@@ -384,7 +388,8 @@ public final class PayloadCodec
                             messageIndex(payload),
                             (String) payload.get("messageRef"),
                             (String) payload.get("messageReplaces"),
-                            recordLandedAt(payload));
+                            recordLandedAt(payload),
+                            (String) payload.get("itemSha256"));
                     case ITEM_LANDED -> new ItemLanded(
                             itemId,
                             text(payload, "intake"),
@@ -447,7 +452,8 @@ public final class PayloadCodec
                             lineage(payload),
                             Boolean.TRUE.equals(payload.get("superseded")),
                             cause(payload),
-                            recordLandedAt(payload));
+                            recordLandedAt(payload),
+                            (String) payload.get("itemSha256"));
                     case ITEM_SPLIT -> new ItemSplit(
                             itemId,
                             text(payload, "intake"),

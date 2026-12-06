@@ -205,6 +205,17 @@ public final class RecordsTable
      */
     public static final String LANDED_AT = "landed_at";
 
+    /**
+     * The plain SHA-256 of the record's whole item, as landing hashed it
+     * ({@code landed_items.item_sha256}), carried onto every stage's rows
+     * so the transform stage can name the item by its content in an
+     * output's Provenance (TRANSFORM-PROVENANCE.md §2.5), a correction or
+     * resend included. Null for rows written before it was carried, or an
+     * item landing has no digest for (resumed after a restart, or purged).
+     * The same for every row of an item.
+     */
+    public static final String ITEM_SHA256 = "item_sha256";
+
     /** The table's columns, with their Iceberg field ids. */
     public static final Schema SCHEMA = new Schema(
             required(1, RECORD_ID, Types.StringType.get()),
@@ -260,7 +271,9 @@ public final class RecordsTable
                     "the record's v3 confidentiality code (U, L, M, N, R,"
                             + " V); null if unlabelled"),
             optional(34, LANDED_AT, Types.TimestampType.withZone(),
-                    "when the record's item landed"));
+                    "when the record's item landed"),
+            optional(35, ITEM_SHA256, Types.StringType.get(),
+                    "the SHA-256 of the record's whole item, in hex"));
 
     /** The partitioning: by the day each row was written. */
     public static final PartitionSpec SPEC =

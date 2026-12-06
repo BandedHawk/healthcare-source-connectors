@@ -39,12 +39,18 @@ import org.apache.iceberg.data.Record;
  * @param landedAt        when the item landed, from its summary row, for
  *                        every stage's rows and record messages
  *                        (STAGES.md §1); null if not known
+ * @param itemSha256      the item's SHA-256, from its summary row, for
+ *                        every stage's rows and record messages and the
+ *                        output's Provenance (TRANSFORM-PROVENANCE.md
+ *                        §2.5); null if landing has none (an item resumed
+ *                        after a restart, or purged)
  * @author Jonas Barnett
  * @since 0.1.0
  */
 public record LandedRefs(String producerRef, UUID replaces,
         MessageIndex messageIndex, List<String> messageRefs,
-        List<String> messageReplaces, UUID sameAs, Instant landedAt)
+        List<String> messageReplaces, UUID sameAs, Instant landedAt,
+        String itemSha256)
 {
 
     /** An item with nothing kept: not landed, or its summary is gone. */
@@ -52,7 +58,8 @@ public record LandedRefs(String producerRef, UUID replaces,
             new LandedRefs(null, null, null, null, null);
 
     /**
-     * What landing kept about an item, without its landing time.
+     * What landing kept about an item, without its landing time or
+     * digest.
      *
      * @param producerRef     as in the record, above
      * @param replaces        as in the record, above
@@ -66,7 +73,7 @@ public record LandedRefs(String producerRef, UUID replaces,
             List<String> messageReplaces, UUID sameAs)
     {
         this(producerRef, replaces, messageIndex, messageRefs,
-                messageReplaces, sameAs, null);
+                messageReplaces, sameAs, null, null);
     }
 
     /**
@@ -95,7 +102,8 @@ public record LandedRefs(String producerRef, UUID replaces,
     public LandedRefs withSameAs(UUID earlier)
     {
         return new LandedRefs(producerRef, replaces, messageIndex,
-                messageRefs, messageReplaces, earlier, landedAt);
+                messageRefs, messageReplaces, earlier, landedAt,
+                itemSha256);
     }
 
     /**
@@ -117,7 +125,11 @@ public record LandedRefs(String producerRef, UUID replaces,
                 LandedItems.messageRefs(summary, keys).orElse(null),
                 LandedItems.messageReplaces(summary, keys).orElse(null),
                 null,
-                landedAt(summary));
+                landedAt(summary),
+                summary.struct().field(LandingTables.ITEM_SHA256) == null
+                        ? null
+                        : (String) summary.getField(
+                                LandingTables.ITEM_SHA256));
     }
 
     /**

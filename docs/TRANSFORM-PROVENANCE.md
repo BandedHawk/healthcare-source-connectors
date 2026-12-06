@@ -189,8 +189,11 @@ as it already does for the entry Provenance (mapping us-core-6.1 README). A warn
 measured on AWS: about 5 to 10% more. Measured when built; if the measured cost proves too high, a smaller form is
 decided then (§7).
 
-**Carried further:** the item's content digest reaches only landing today. It would be carried on every row and
-message as the landing time is (DESIGN.md (hp)).
+**Carried further** (built 2026-12-06, DESIGN.md (hs)): landing hashes the item, and every stage carries its
+SHA-256 on every row (`item_sha256`) and record message (`itemSha256`) as it does the landing time (DESIGN.md (hp)),
+so the transform stage has it for the content entity. An item landing has no digest for (one resumed after a
+restart, whose first chunks weren't read again) and an input from before it was carried give a Provenance that
+names the item by ID only.
 
 ### 2.6 The source format
 
@@ -622,7 +625,15 @@ holds equal to `package.json`'s), and `sign-release.sh` copies it to `target/rel
 signature as it does the tarballs; `FhirPackageTest` validates with that file when it has been packed. Not yet done
 (§7.2): the breaking-change check, hosting.
 
-**Next:** the item's content digest carried past landing (§2.5), and a sandbox run.
+**2026-12-06, the item's digest** (DESIGN.md (hs)): carried from landing's summary row onto every stage's rows and
+record messages, a correction and a resend included, and given to the Provenance as its second `source` entity and
+kept in the output's facts (§2.5). An unchanged reprocess of an output made without it resends that output's
+provenance as it was, without it (§3.2, option A). Tested in each stage and in `MappingTransformProvenanceTest`; not
+yet on the sandbox.
+
+**Next:** a sandbox run (every gold Bundle carries the Device, Organization and Provenance, with the item's digest;
+an unchanged reprocess resends them byte for byte; a changed one adds the `revision` entity; the provenance-off
+check passes).
 
 ## 8. Sources
 

@@ -113,6 +113,10 @@ public final class CommittedRecords
      *                        has no such column yet
      * @param landedAt        when its item landed (STAGES.md §1); null for
      *                        a row from before it was carried
+     * @param itemSha256      its item's SHA-256, as landing hashed it
+     *                        (TRANSFORM-PROVENANCE.md §2.5); null for a row
+     *                        from before it was carried, or an item landing
+     *                        has no digest for
      */
     public record Row(String recordId, long seq, long sourceOffset,
             long sourceLength, String format, String contentType,
@@ -120,7 +124,7 @@ public final class CommittedRecords
             int chunkCount, LocalDate ingestedDate, String kekRef,
             RecordOrigin origin, SourcePosition errorAt, String stageVersion,
             String correctionOf, Lineage lineage, String cause, String runId,
-            String confidentiality, Instant landedAt)
+            String confidentiality, Instant landedAt, String itemSha256)
     {
 
         /**
@@ -132,7 +136,7 @@ public final class CommittedRecords
         }
 
         /**
-         * A row that doesn't keep when its item landed.
+         * A row that keeps neither when its item landed nor its digest.
          *
          * @param recordId        as in the record, above
          * @param seq             as in the record, above
@@ -167,7 +171,7 @@ public final class CommittedRecords
                     contentType, mapping, errorCode, plaintextLength,
                     chunkCount, ingestedDate, kekRef, origin, errorAt,
                     stageVersion, correctionOf, lineage, cause, runId,
-                    confidentiality, null);
+                    confidentiality, null, null);
         }
 
         /**
@@ -202,7 +206,7 @@ public final class CommittedRecords
                     contentType, mapping, errorCode, plaintextLength,
                     chunkCount, ingestedDate, kekRef, origin, errorAt,
                     stageVersion, correctionOf, lineage, null, null, null,
-                    null);
+                    null, null);
         }
     }
 
@@ -296,7 +300,7 @@ public final class CommittedRecords
     {
         List<String> columns = new ArrayList<>(Arrays.asList(ROW_COLUMNS));
         for (String optional : List.of(CORRECTION_OF, GENERATION, LINE,
-                CAUSE, RUN_ID, CONFIDENTIALITY, LANDED_AT))
+                CAUSE, RUN_ID, CONFIDENTIALITY, LANDED_AT, ITEM_SHA256))
         {
             if (table.schema().findField(optional) != null)
             {
@@ -952,7 +956,9 @@ public final class CommittedRecords
                 row.struct().field(LANDED_AT) == null
                         || row.getField(LANDED_AT) == null ? null
                         : ((OffsetDateTime) row.getField(LANDED_AT))
-                                .toInstant());
+                                .toInstant(),
+                row.struct().field(ITEM_SHA256) == null ? null
+                        : (String) row.getField(ITEM_SHA256));
     }
 
     /**
