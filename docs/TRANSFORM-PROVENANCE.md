@@ -312,6 +312,10 @@ with no map is one where "this team did not find a target"), and its general gui
 rules therefore govern. At the user's word the set now gives the Bundle its own identifier (`common::BundleKey`:
 the same C-CDA always gives the same one) and keeps `ClinicalDocument/id` as `Composition.relatesTo` `transforms`,
 which is what that code is for; none when the id is nullFlavored. Every baseline changed in just those two places.
+The set also maps the C-CDA's own `relatedDocument` (the sender's replacement, addendum or transformation) to
+further `relatesTo` entries, naming the parent C-CDA's id, which that parent's FHIR document carries in its own
+`transforms`. These are the sender's relationships between documents; the stage's `replaces` on a reprocess is
+the pipeline's, between two outputs of one C-CDA, and sits beside them.
 
 ## 4. What can't be done, and why
 
