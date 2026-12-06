@@ -1,0 +1,359 @@
+# Transformation provenance in the FHIR output
+
+Proposed 2026-12-05 (DESIGN.md (hr)); **nothing built.** It answers the user's questions of 2026-12-05: should
+each FHIR Bundle the transform stage makes carry a Device for the transformer and a Provenance for the
+transformation; how, given that WSTL sets are signed; what happens when a record is made again (a reprocess after
+the transformer changes); what can't be done, and why; and why the output itself is not signed. Revised the same
+day after reading US Core 7.0.0 and the 10.0.0 ballot build, Da Vinci PDex 2.2.0, FHIR R5, W3C PROV-DM and HL7's
+Basic Provenance guide's product brief (§1.1 to §1.4): the source format (§2.6), the choice of agent (§2.7), and
+the two kinds of reprocess (§3.2, §3.3).
+
+It applies to every WSTL set whose output is a FHIR R4 Bundle: the US Core 6.1 C-CDA set today, kit-made CSV sets
+(WSTL-SET-KIT.md), and X12 and HL7 v2 sets when they come (PAYER-X12-FUTURE-WORK.md, HL7V2-FUTURE-WORK.md).
+
+## 1. What the standards say (read 2026-12-05)
+
+**US Core 6.1 doesn't require a transformation Provenance; it allows one.**
+- The US Core Provenance profile requires `target` (1..\*), `recorded` (1..1) and at least one `agent`. Its slices
+  fix the `author` and `transmitter` agent types; the slicing is open. `agent.who` may be a plain R4 Device.
+  Invariant **provenance-1** (an error): a Practitioner or Device agent needs `onBehalfOf`, a US Core Organization.
+- US Core's Basic Provenance guidance, for an intermediary that transforms data (its "HIE Transformation" case):
+  the transformation *may* change authorship, the intermediary must keep the original data source, and an
+  `assembler` or `transmitter` agent *may* be included. It says it doesn't specify authorship for this case, and
+  that the original author, author organization and timestamp must be kept when data is passed on.
+- The profile says systems that need to know the activity occurred *should* populate `activity`.
+
+**FHIR R4 Provenance** says the application that creates a resource prepares its Provenance; each activity on a
+target gets its own Provenance; one Provenance may have many targets; targets are "usually version specific". For
+transformation it describes middleware recorded as an agent with the `assembler` role, the original optionally kept
+and named as an entity (this part was read from a summary of the page, not its text). R4 Provenance has **no
+`identifier` element**.
+
+**Corrections to the proposal as first put (2026-12-05):**
+- **There is no `TRANSFORM` activity code** in any HL7 code system. The nearest is `transform` ("Transform/Translate
+  Record Lifecycle Event") in `http://terminology.hl7.org/CodeSystem/iso-21089-lifecycle` (informative). It isn't in
+  R4's `provenance-activity-type` value set, whose binding is extensible, so it may be used where nothing listed fits;
+  nothing listed does (`CREATE`, `UPDATE`, `APPEND` are data operations, not a change of form).
+- **The timestamp can't replace the clinical one.** The transformation's time goes in its own Provenance's
+  `recorded`; the clinical Provenance the set already makes (authors and their times) stays as it is.
+- **Device has no element for tags or digests.** It has `version` (repeating, each with a type) and `identifier`;
+  digests go in as identifiers (§2.4). `Attachment.hash` is defined as SHA-1, so it can't hold a SHA-256.
+
+### 1.1 Later US Core, and HL7's Basic Provenance guide
+
+- **US Core 7.0.0** and the **10.0.0 ballot build** (`build.fhir.org`, not an authorized publication) say the same
+  as 6.1 about transformation: authorship may change, the original source must be kept, `assembler` and
+  `transmitter` are optional, and authorship isn't specified "due to insufficient implementer guidance". 7.0.0 adds
+  that it doesn't limit the number of Provenance records a resource may have; both add that HL7 plans to put more
+  into the "HL7 Basic Provenance Informative guide for C-CDA and FHIR". Their principle is the **last hop**: what
+  matters most is the last organization to make a meaningful clinical update, not the whole chain.
+- **HL7 Guidance: Basic Provenance for C-CDA and FHIR, Release 1 – US Realm** (product brief 531): informative,
+  stable, dated 2020-06-02, written for USCDI v1's provenance class. US Core's guidance comes from it, and US Core 7
+  says transformation is still to be added to it. The guide itself (a download behind an HL7 sign-in and licence)
+  was not read. **When a release covers transformation, this design is to be checked against it.**
+
+### 1.2 Da Vinci PDex (payers)
+
+PDex 2.2.0 (published, trial use; its Provenance profile experimental, on US Core 7.0.0) bears on payer buyers
+(PAYER-X12-FUTURE-WORK.md):
+- **`agent.who` may only be a US Core Organization or Practitioner**, not a Device. A Provenance with the Device as
+  its agent (§2.5) would not conform. §2.7 sets out the choice.
+- **The source format** goes in the extension
+  `http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/ProvenanceSourceFrom`, whose context is
+  `Provenance.entity`, from the value set `ProvenancePayerSourceFormat` (extensible on the extension; **required**
+  in the PDex profile), code system
+  `http://hl7.org/fhir/us/davinci-pdex/CodeSystem/ProvenancePayerDataSource`. Codes include `hl7ccda`, `hl7cda`,
+  `x12837`, `x12278`, `x12275`, `x12other`, `hl7v2oru`, `hl7v2adt`, `hl7v2vxu` and other v2 message codes,
+  `hl7v2other`, `ncpdp`, `script`, `hl7fhirr4`, `customtx` ("Trading Partner Format"), `unstructured`, `other`.
+  There is no CSV code. Adopted in §2.6.
+
+### 1.3 FHIR R5
+
+R5 (5.0.0, the current published FHIR) drops the `derivation` entity role and adds `instantiates`; makes `recorded`
+optional; makes the activity binding an example; still allows a Device as `agent.who`; and adds `authorization`,
+`basedOn`, `patient` and `encounter`. This design uses only the roles `source` and `revision`, which both versions
+have.
+
+### 1.4 W3C PROV-DM
+
+FHIR Provenance is based on W3C PROV (its target the generated entity, its entities the used ones, one Provenance
+an activity). PROV-DM (Recommendation, 2013) adds the principles that govern a reprocess:
+- **A generated entity "did not exist before generation"**: every run is a new activity making a new entity, even
+  on the same input.
+- **The plan an agent follows is itself an entity,** and since plans may evolve, their provenance may be tracked.
+  Here the plan is the WSTL set; its digest and signature are its provenance.
+- **Revision** is a derivation whose result "is a revised version of some original"; a plain derivation needn't be.
+- **Invalidation** (`wasInvalidatedBy`) can mark an earlier entity as ended; PROV doesn't require it.
+
+**None of these sources speaks of reprocessing, re-running or re-transforming.** §3's two scenarios apply their
+principles; they are this design's reading, not a rule any source states.
+
+Not read: C-CDA on FHIR 2.0.0's provenance guidance (the published pages returned no content to the fetch); the
+US Core 6.1.1 pages (6.1.0 was read); PDex's own guidance pages beyond its profile, extension and value set.
+
+## 2. What the transform stage adds to each Bundle
+
+### 2.1 Where it is made: the stage, not the set
+
+The transform stage adds the resources after the set has run, to every Bundle a set makes whose manifest says
+`application/fhir+json` (WstlSet.Manifest's `makes`). Not in WSTL, because:
+- a set sees only its record; the stage holds what goes in (the item, its digest, the line, the run, the set's
+  digest and signer);
+- a set written by a delivery team (WSTL-SET-KIT.md) can neither leave it out nor forge it;
+- the sets' baselines and the kit's determinism check are untouched: they run the set alone.
+
+### 2.2 The Device: the transformer
+
+| Element | Value |
+|---|---|
+| `id` | the keyed hash of everything below, so one release makes one Device, the same in every Bundle |
+| `deviceName` | "SDH transform stage", `user-friendly-name` |
+| `version` | one each, typed in text: the transform stage's build; the set's `name@version`; the settings digest; the convert stage's version that made the input (the row's `input_version`) |
+| `identifier` | the set's SHA-256 digest; the SHA-256 of the signer's public key (SPKI), when the set is signed (§2.4) |
+| `owner` | the Organization (§2.3) |
+| extension | the set's detached signature (base64), when signed (DESIGN.md (fz)): with the vendor's public key and the statement rebuilt from `version` and `identifier` (`<digest>  <name>@<version>` and a line feed), anyone can check offline that the vendor signed that set |
+
+What the Device proves: **the set named was signed by its key.** What it doesn't: that this output was made by
+it (§5).
+
+### 2.3 The Organization
+
+provenance-1 needs `onBehalfOf` for a Device agent. The stage takes the operating organization from new settings
+(`sdh.transform.provenance.organization.name`, `.identifier` as `system|value`), and refuses to start without them
+when provenance is on, as other missing settings do. A US Core Organization: `name`, `active`, the identifier.
+
+### 2.4 Identifiers without a vendor domain
+
+- The landed item: `system` `urn:ietf:rfc:3986`, `value` `urn:uuid:<item_id>` (item IDs are UUIDs).
+- Digests: `system` `urn:ietf:rfc:3986`, `value` an RFC 6920 `ni:///sha-256;<base64url>` URI: the set's digest, the
+  signer key's, the item's content (`item_sha256`, which landing keeps).
+
+The extensions (§2.2, §2.5) need a canonical URL the vendor controls; none exists yet (§7).
+
+### 2.5 The Provenance: the transformation
+
+| Element | Value |
+|---|---|
+| `id` | the keyed hash of the item, generation, sequence number and line: **a new one for each revision** (§3) |
+| `meta` | US Core Provenance profile; the Bundle's highest confidentiality label (DS4P, DESIGN.md (ff)) |
+| `target` | every resource the set made in this Bundle |
+| `recorded` | when the stage made the output |
+| `activity` | `iso-21089-lifecycle` `transform` |
+| `agent` | type `assembler` (`provenance-participant-type`); `who` the Device, `onBehalfOf` the Organization, or `who` the Organization (§2.7) |
+| `entity` (role `source`) | the landed item, by its ID, with the source format (§2.6); and by its content digest |
+| `entity` (role `revision`) | on a reprocess whose output changed: the Provenance of the output it supersedes (§3.3) |
+| extension | where the output stands (STAGES.md §15.8.2): item, generation, sequence number, the record's offset and length in the item (a CSV row), the line, the cause (`reprocess`, `correction`), the run ID, the failure a correction was made for, and `sameOutput` (§3.2) |
+
+The clinical Provenance the set makes (US Core 6.1 set: the document's and each entry's authors) is unchanged. A
+document Bundle's entries must be reachable from its Composition; the new resources aren't, so the validator warns,
+as it already does for the entry Provenance (mapping us-core-6.1 README). A warning, not an error.
+
+**Cost:** roughly 3 to 8 KB a C-CDA Bundle (one `target` reference per resource), against gold's 87 KB a document
+measured on AWS: about 5 to 10% more. Measured when built.
+
+**Carried further:** the item's content digest reaches only landing today. It would be carried on every row and
+message as the landing time is (DESIGN.md (hp)).
+
+### 2.6 The source format
+
+The source entity carries PDex's `ProvenanceSourceFrom` (§1.2), so a reader, payer or not, sees what the FHIR was
+made from. Only the set's author knows its input, so each set declares the code in its manifest: a new optional
+`sourceFormat` in `wstl-set.json`, checked against the value set when the set loads. The US Core set declares
+`hl7ccda`; X12 and HL7 v2 sets their transaction's or message's code; a kit-made CSV set `customtx` ("Trading
+Partner Format"), as PDex has no CSV code (§7). A set that declares none gets no extension.
+
+### 2.7 The agent: Device or Organization
+
+US Core 6.1 allows a Device agent (on behalf of an Organization); PDex allows only an Organization or Practitioner
+(§1.2). Two ways:
+- **A. Device agent** (as in §2.5): the automaton is the agent, as R4 and PROV describe it; conforms to US Core 6.1,
+  not PDex.
+- **B. Organization agent:** `who` the operating Organization, type `assembler`; the Device stays in the Bundle,
+  linked from the agent by the product's extension. Conforms to both. A reader that ignores extensions still sees
+  who transformed the data, but not which software.
+
+B is recommended, as payers are buyers (§7).
+
+## 3. A record made again
+
+### 3.1 What the pipeline already does
+
+STAGES.md §15.8: a reprocess, retry or correction never overwrites. A record's reprocess at any stage makes its
+next **revision** (a line such as `r1.3.1`); an item's reprocess at the split stage makes its next **generation**, a
+new set of records never lined up with the old. The newest is current; everything earlier is **superseded**, kept
+and readable. Outputs name their generation, line, cause and run. **The pipeline doesn't decide the final record**
+(§15.8.1 point 8): what a reader does with a newer output (replace, keep both, retract, ask someone) is the reader's.
+
+Resource IDs are derived from the source's content (the set's keys, `common::Uuid`), so a record made again under a
+changed set mostly keeps its resources' IDs: loaded into a FHIR server, each becomes a new version of the same
+resource. A resource whose key the change touched gets a new ID.
+
+In both scenarios below, the reprocess is **a new activity** (PROV-DM: a generated entity didn't exist before),
+so the new output gets **a new Provenance** (its `id` includes the line, so it differs) beside the earlier one,
+which stays wherever it was loaded (R4: each activity its own Provenance; US Core: no limit on their number). Each
+names its line, cause and run (§2.5 extension); the reader takes the current one by STAGES.md §15.8.3.
+
+### 3.2 Scenario 1: reprocessed with no change to the mapping
+
+The same set (same digest) runs again on the same input: a retry, or a reprocess asked for after a lost message.
+- **The same plan, so the same Device** (its `id` comes from the set's digest and the stage's build).
+- **The output is usually the same.** The stage already notes when it is (`same_output`, STAGES.md §15.8.2), and
+  puts `sameOutput` in the Provenance's extension, so a reader can skip it.
+- **No `revision` entity when the output is the same:** PROV's revision is a *revised* version, and nothing was
+  revised. Only the `source` entity, as on a first run.
+- If the output differs all the same (the convert stage changed; the line shows which), it is treated as
+  Scenario 2.
+
+### 3.3 Scenario 2: reprocessed with a new mapping or transformer
+
+A new set (or a new stage build or settings) runs on the same input.
+- **A different plan, so a new Device**, naming the new set's digest, version and signer: the set's signature is the
+  plan's provenance (PROV-DM).
+- **A `revision` entity** ("a revised version of some original") whose `what` is the superseded output's
+  Provenance, by its ID, which the stage works out from the line its registry holds for that place
+  (STAGES.md §15.8.3); plus the same `source` entity.
+- **The set's clinical Provenance** (authors) keeps its ids, as its keys come from the source; on a FHIR server it
+  becomes a new version of the same resource, possibly changed (a fixed recorder, say).
+- **Resources the new set no longer makes:** PROV would invalidate the earlier entity, FHIR record a `removal` with
+  a `DELETE`; both are the reader's act (§4, item 3).
+
+The `revision` entity points at the earlier output's Provenance, not the earlier resource versions: we never know
+the versions a server assigns (§4, item 1).
+
+### 3.4 A new generation (an item split again)
+
+The records of two generations are never lined up (§15.8.1 point 2), so a new generation's Provenance has **no
+`revision` entity**, whichever scenario caused it. Its source entity names the same item; its extension names the
+higher generation. A reader finds what it supersedes by the rule of §15.8.3: everything of the item's lower
+generations.
+
+### 3.5 A late arrival
+
+An output stored after a newer one (marked `superseded_on_arrival`) gets its Provenance like any other, with its own
+line. The line says it is older; the Provenance doesn't claim otherwise.
+
+### 3.6 Exact copies and `same_output`
+
+`recorded` differs every time, so two outputs are never byte-equal once the Provenance is added. The stage's
+`same_output` (§15.8.2) and its exact-copy handling (§15.5a) must compare the set's output **before** the stage adds
+the Device, Organization and Provenance.
+
+## 4. What can't be done, and why
+
+1. **Point at the exact version a resource replaces, or name versions in `target`.** A FHIR server assigns
+   `versionId` on each write and ignores the client's; the pipeline doesn't write to the server (loading gold is the
+   reader's, KNOWN-GAPS §5). `target` and `revision` are therefore version-less. A loader that captures the versions
+   its server returns could make version-specific Provenance itself.
+2. **Link a record of one generation to the record of another it replaces.** A split again is a new set of records
+   by design (§15.8.1 point 2); for a C-CDA item (one record) the reader still has the item and generation.
+3. **Withdraw resources a new run no longer makes.** FHIR's only way is a `DELETE` (with a Provenance whose entity has
+   role `removal`), in a transaction or against the server, which is the reader's act. Collection and document
+   Bundles have no way to say "no longer made". Doing it in the stage would mean deciding the final record, which the
+   pipeline doesn't (§15.8.1 point 8), and reading and decrypting the earlier output for every reprocess. A reader
+   can compare the two outputs, both kept in gold, by their place and line.
+4. **Say which output is right.** The newest is current, not judged better (§15.8.1 point 4).
+5. **Change or assert clinical authorship.** US Core leaves authorship of transformed data unspecified; the
+   transformation is recorded as an `assembler`, not an `author`, and the source's authors and times stay where the
+   set put them.
+6. **Name the operator who asked for a reprocess or correction.** It would put workforce identities into clinical
+   output and need a Practitioner for each. The run ID in the Provenance leads to the audit events, which name them
+   (AUDIT-EVENTS.md).
+7. **Record what happens after gold.** Whatever a reader or FHIR server does (loading, merging, disclosing) is outside
+   the product. An accounting of disclosures (HITECH, 42 U.S.C. 17935(c)) is the covered entity's record system's.
+8. **Give a failure a Provenance.** A failed record has no FHIR output; it is in the fail store, with its version.
+9. **Add Provenance to outputs made before this is built.** They gain it only when reprocessed; their gold rows keep
+   `stage_version`, which names the set by digest.
+10. **Prove to a third party that this output came from that set.** §5.
+
+**Open, not yet checked:** a document Bundle's `identifier` comes from the C-CDA's `ClinicalDocument/id`, so a
+reprocess makes a different Bundle with the same identifier. Whether FHIR's document rules allow that, or need the
+new output to be a new document (`Composition.relatesTo` `replaces`), is to be read before building.
+
+## 5. Not built: signing each output
+
+**What it would be.** Each Bundle (or its Provenance's targets) signed in `Provenance.signature` by the transform
+pod's own key, which KMS certifies (DESIGN.md (dg)), so that a recipient could prove that this output came from
+this pipeline under this set, without trusting the pipeline's storage.
+
+**Why not now:**
+- **HIPAA asks for integrity within the custody of the entity, and it is met.** The integrity standard
+  (§ 164.312(c)(1)) is met, and its mechanism to authenticate ePHI (§ 164.312(c)(2), addressable) is implemented
+  within the pipeline: AES-256-GCM on everything stored, keyed record digests, every message between stages signed,
+  nothing overwritten (HIPAA.md §3). Gold's readers take it over TLS (§ 164.312(e)(1)); its integrity in the
+  receiving system is that system's own duty under § 164.312(c)(1).
+- **HIPAA has no electronic signature standard.** The 2003 Security Rule says it adopts only security standards;
+  the proposed electronic signature standard was left for a later rule (68 FR 8334–8335), and none was found to have
+  been issued.
+- **A signature wouldn't survive the usual next step.** Loading into a FHIR server changes `meta.versionId`,
+  `lastUpdated` and often the ids, which breaks a signature over the JSON; R4's `Bundle.signature` is trial use.
+  Recipients would have to keep the Bundle as received, alongside the loaded resources.
+- **Checking it years later needs more than a key.** Pod keys are short-lived and revocable by statement; a signature
+  checkable for the record's life needs the pod's KMS-signed statements, and the KMS public keys, kept for as long,
+  and a policy for keys retired or revoked meanwhile.
+- **FIPS 140 isn't supported** (DEPLOYMENT.md, HIPAA.md §8.1): buyers who want signatures as evidence often want them
+  from validated modules.
+
+**What it waits on: commercial demand.** It will be supported, with FIPS 140, when buyers need it; buyers are told
+so (each distribution's README, "Cryptography and FIPS 140"; DEPLOYMENT.md, "FIPS 140"). What would show that
+demand, or bring it:
+- a buyer, exchange or regulation needing recipients to verify outputs themselves (a payer exchange or TEFCA
+  participant's terms, for example);
+- HHS finalizing the proposed Security Rule (90 FR 898) in a form that makes § 164.312(c)(2) required and is read to
+  reach recipients' copies; it was not final when last checked (UPGRADES.md, 2026-11-25), and is to be checked again;
+- a way of keeping the received Bundle with its signature that readers adopt (a Binary or DocumentReference of the
+  Bundle as received);
+- a decision on FIPS 140.
+
+**What it would take:** sign a canonical form of the Bundle (R4's JSON canonicalization) with the pod key in
+`Provenance.signature` (type: source signature, `who` the Device); keep the pod statements and KMS public keys for the
+retention period; a `verify-output` command beside `set-digest`; a measurement of the cost per record.
+
+## 6. HIPAA and HITECH grounds
+
+Regulation text read 2026-12-05 from Cornell LII (45 CFR Part 164; 42 U.S.C. 17931, 17932, 17935) and the Federal
+Register on GovInfo (68 FR 8334; 90 FR 898). These are the product's reasons, for the customer's security official
+and counsel to judge; not legal advice.
+HIPAA.md carries them as §8.1 item 16 and P14.
+
+| Rule | What it says | How this design stands |
+|---|---|---|
+| § 164.312(b) audit controls (standard) | mechanisms that record and examine activity in systems holding ePHI | Reprocesses are already audited (run, operator, reason); the Provenance carries the run ID into the output, so a resource leads back to the audit |
+| § 164.312(c)(1) integrity (standard); § 164.304 "integrity" | protect ePHI from improper alteration or destruction; data not altered or destroyed in an unauthorized manner | Nothing is overwritten: a reprocess adds an output and a Provenance and keeps what it supersedes (§3) |
+| § 164.312(c)(2) mechanism to authenticate ePHI (**addressable**) | corroborate ePHI hasn't been altered or destroyed improperly | Implemented within the pipeline (HIPAA.md §3). Output signatures for recipients are not built (§5); under § 164.306(d)(3) an addressable specification is assessed, and where a measure isn't reasonable and appropriate the reasons are documented and an equivalent measure used: §5 is that record, and the pipeline's own mechanisms the measure |
+| § 164.306(b) flexibility | any reasonable measures, weighing size, capabilities, cost and risk | §5's costs and limits are those factors |
+| § 164.312(e)(1), (e)(2)(i) (addressable) transmission security, integrity controls | guard ePHI in transmission; detect improper modification | Between stages: signed and encrypted messages. To gold's readers: TLS. After that: the recipient's |
+| § 164.526(c)(1) amendments | identify the records affected; append or link to the amendment | The product doesn't amend (that is the covered entity's act on its designated record set), but its outputs are appended and linked, never replaced, so an amendment process built on them can do the same (§3) |
+| § 164.316(b)(1), (b)(2)(i) documentation (6 years), (b)(2)(iii) updates | keep the policies, procedures and required assessments 6 years; review and update | §5's assessment is documentation the customer keeps; this file is updated when the decision changes |
+| 42 U.S.C. 17931 (HITECH § 13401) | §§ 164.308, 164.310, 164.312, 164.316 apply to business associates as to covered entities | A business associate operating the product is held to the same assessment; nothing here differs by which it is |
+| 42 U.S.C. 17932 (HITECH § 13402) breach notification | for unsecured PHI | Unchanged: the new resources hold no clinical content and carry the Bundle's labels; gold stays encrypted |
+| 42 U.S.C. 17935(c) accounting of disclosures from an EHR | 3 years of disclosures, on request | Outside the product (§4, item 7) |
+| Proposed Security Rule, 90 FR 898 | would revisit the addressable classification (read from a summary of the NPRM, not its text) | Not final when last checked; if made final as proposed, §5 is assessed again (UPGRADES.md) |
+
+## 7. Decisions owed before building
+
+1. **The canonical URL** for the product's FHIR extensions (§2.2, §2.5): a domain the vendor controls.
+2. **On by default** for sets making FHIR R4 Bundles, with the Organization settings required: recommended. Whether
+   the `hipaa` compliance profile should also require it.
+3. **The set's signature in the Device** (a few hundred bytes a Bundle), or only its signer's key digest.
+4. **`target` per resource** (the cost above), or a smaller form if the measured cost is too high.
+5. **A reprocessed document Bundle's identifier** (§4, open item): read FHIR's document rules first.
+6. **The agent** (§2.7): A, the Device; or B, the Organization with the Device linked (recommended, for PDex).
+7. **The source format** (§2.6): PDex's extension, declared by each set; and for CSV, `customtx` or `other`.
+8. **HL7's Basic Provenance guide** (§1.1): someone with an HL7 sign-in to read Release 1, and to watch for the
+   release that covers transformation.
+
+## 8. Sources
+
+- US Core 6.1.0: Basic Provenance (`basic-provenance.html`), US Core Provenance profile. US Core 7.0.0 Basic
+  Provenance; the 10.0.0 ballot build (`build.fhir.org/ig/HL7/US-Core`).
+- HL7 Guidance: Basic Provenance for C-CDA and FHIR, Release 1 – US Realm: product brief 531 only.
+- Da Vinci PDex 2.2.0: PDex Provenance profile, `ProvenanceSourceFrom`, `ProvenancePayerSourceFormat` (and the
+  2.2.1 CI build).
+- W3C PROV-DM and PROV-CONSTRAINTS (Recommendations, 2013-04-30).
+- FHIR R4: Provenance, its entity-role and activity-type value sets, Resource, HTTP, References, Bundle, Composition,
+  DocumentReference, Device; `iso-21089-lifecycle` code system. FHIR R5 (5.0.0) Provenance (§1.3).
+- 45 CFR §§ 164.304, 164.306, 164.308, 164.312, 164.316, 164.526, 164.530; 42 U.S.C. 17931, 17932, 17935;
+  68 FR 8334 (2003); 90 FR 898 (2025, proposed).
+- RFC 6920 (Naming Things with Hashes).
+- In this repository: STAGES.md §15.5a, §15.8; DESIGN.md (dg), (ff), (fz), (hp); HIPAA.md §3; UPGRADES.md;
+  WSTL-SET-KIT.md; KNOWN-GAPS.md §5.

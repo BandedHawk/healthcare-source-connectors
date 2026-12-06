@@ -86,7 +86,9 @@ pipeline; they are tracked in [KNOWN-GAPS.md](KNOWN-GAPS.md) §3 until then.
   (`./mvnw -Psast verify`: SpotBugs with Find Security Bugs, and PMD), until the standard process's scans replace
   it; its findings haven't been triaged yet.
 - **FIPS 140 is not supported** ([HARDENING.md](HARDENING.md); each kit's README): no FIPS 140-validated module is
-  used or tested.
+  used or tested. Nor are signed outputs, the provenance feature that would rely on it
+  ([TRANSFORM-PROVENANCE.md](../TRANSFORM-PROVENANCE.md) §5). Both will be supported when there is commercial
+  demand for them.
 - **No penetration test of the product by the vendor.** Customers test their own deployments (HIPAA.md §11.1 P13);
   a product fault a customer's test finds is the vendor's to fix.
 

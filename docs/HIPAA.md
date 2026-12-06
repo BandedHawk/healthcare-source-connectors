@@ -1,6 +1,6 @@
 # HIPAA: the rules that apply, and how the system meets them
 
-Status: **Draft for review** · Date: 2026-11-20 · Scope: the connectors (landing, split, convert), the transform
+Status: **Draft for review** · Date: 2026-12-05 · Scope: the connectors (landing, split, convert), the transform
 stage, and their deployments (`deploy/sandbox`, `deploy/aws`)
 
 Revision 2026-11-17 (b): checked against the official texts (§9). Corrections:
@@ -64,6 +64,16 @@ need a database each, since a JDBC catalog can't keep them apart within one (§8
 Revision 2026-11-20 (f): the outstanding work restated (§11), with the decision to build a supported HTTPS control
 API, with a permission per operation, and a test harness, before the console ([CONTROL-API.md](CONTROL-API.md)).
 The documents customers need in order to secure a deployment, network architecture first, are listed in §11.2.
+
+Revision 2026-12-05 (g): transformation provenance and output signatures
+([TRANSFORM-PROVENANCE.md](TRANSFORM-PROVENANCE.md), DESIGN.md revision (hr)).
+- **Corrected (§3, integrity):** the WSTL set may be signed since 2026-11-29 (DESIGN.md (fz)), and the `hipaa`
+  profile's `wstl-unpinned` passes with a pin or signers. The row said the set wasn't signed.
+- **Added:** §8.1 item 16, a Provenance for the transformation in the FHIR output (proposed, not built), and
+  the decision not to sign each output for its recipients, with the § 164.306(d)(3) assessment behind it; §4.2,
+  how a reprocess's outputs are appended and linked; P14 in §11.1.
+- **Checked against the regulation text (§9):** §§ 164.304, 164.306, 164.308, 164.312, 164.316, 164.526 and
+  164.530, and 42 U.S.C. 17931, 17932 and 17935, from Cornell LII; 68 FR 8334 and 90 FR 898 from GovInfo.
 
 **This is an engineering mapping, not legal advice.** It sets out which parts of HIPAA bear on the pipeline, which
 controls the code and deployments provide toward each one, and what the code leaves to the organisation that runs
@@ -181,7 +191,7 @@ The tables below record what the code already does toward each specification.
 | Automatic logoff (a)(2)(iii) (A) | The pipeline has no interactive sessions or UI. Assessed as not applicable to it (§ 164.306(d)(3)). | Session timeouts for the console, `kubectl` and SSO. |
 | Encryption and decryption (a)(2)(iv) (A) | **Implemented**, though only addressable. Envelope encryption of every stored record (DESIGN §7.2): AES-256-GCM per 8 MiB chunk, a batch data key wrapped by a KMS key-encryption key, and an HKDF-derived key per record. A separate KEK per table means a reader can be given `records` only (DESIGN §7.1). Storage-side SSE-KMS sits beneath as a second layer (DESIGN §8.1; AWS-POC §4). Decryption needs both the KMS grant and the data. In the AWS PoC, even the deployer is denied decrypt on bronze's key. | KMS key rotation is off in the PoC, to save cost (AWS-POC §4). Re-keying existing data after a KEK compromise is out of scope (DESIGN §17). |
 | **Audit controls (b)** (standard; no specifications) | Audit events `sdh.audit.*` for each item's lifecycle, the lease, admin commands, failure state changes and PHI purges (DESIGN §12; STAGES §15.3). Exports are allow-listed, so no PHI can be in them (DESIGN §12). One trace per item, with 100% sampling. **Every event is also written to a durable journal** in the stage's Postgres schema: a hash chain per process, its head sealed with the stage's signing key every minute and at close; never dropped; checked by `audit-verify`, exported by `audit-export`, pruned by `audit-prune` (DESIGN §12.3). Every record `connector-queue-reader` opens is audited with the reader's name and purpose (`reader.record_read`, DESIGN §10.2). | NIST SP 800-66r2 (Table 22) asks "where will audit information reside (e.g., separate server)?". The journal is durable but sits beside the data: the separate copy is the operator's SIEM, fed by the OTLP export and by `audit-export`. **On AWS the collector still drops logs** (`nop`, §8.5). CloudTrail data events on S3 and KMS (AWS-POC §9). A whole chain deleted shows only against the SIEM copy. HIPAA sets no retention period for logs. The 6 years of § 164.316(b)(2)(i) apply to the documentation of required actions and reviews (§3.4). Counsel sets the log retention. |
-| **Integrity (c)(1).** Mechanism to authenticate ePHI (c)(2) (A) | **Implemented.** GCM's tag and AAD (item, seq, chunk index, chunk count) detect any change, reordering or truncation (DESIGN §7.2). The record ID is keyed and computed over the content (DESIGN §7.3). Item digests are checked at restore, and no unverified plaintext is left behind (DESIGN §11.4). Checkpoints and the given-up record are MAC'd (DESIGN §5.3.13, §9.1). Commits are fenced, so a stale instance can't write (DESIGN §9.3). Every message is digitally signed (ES256), one of the mechanisms NIST SP 800-66r2 names (Table 23, activity 5). Nothing is dropped or silently replaced: corrections, retries and reprocesses are new, linked objects, and what they supersede is kept (STAGES §15.1, §15.8). A record that arrives again with different output raises `record.conflict` rather than overwriting the first (STAGES §6). The transform stage's WSTL set, which makes every resource from PHI, must be pinned by its digest under the `hipaa` profile (`wstl-unpinned`, DESIGN.md (fr)). | The set isn't signed: whoever may change the Deployment may pin another set (KNOWN-GAPS §5). |
+| **Integrity (c)(1).** Mechanism to authenticate ePHI (c)(2) (A) | **Implemented.** GCM's tag and AAD (item, seq, chunk index, chunk count) detect any change, reordering or truncation (DESIGN §7.2). The record ID is keyed and computed over the content (DESIGN §7.3). Item digests are checked at restore, and no unverified plaintext is left behind (DESIGN §11.4). Checkpoints and the given-up record are MAC'd (DESIGN §5.3.13, §9.1). Commits are fenced, so a stale instance can't write (DESIGN §9.3). Every message is digitally signed (ES256), one of the mechanisms NIST SP 800-66r2 names (Table 23, activity 5). Nothing is dropped or silently replaced: corrections, retries and reprocesses are new, linked objects, and what they supersede is kept (STAGES §15.1, §15.8). A record that arrives again with different output raises `record.conflict` rather than overwriting the first (STAGES §6). The transform stage's WSTL set, which makes every resource from PHI, must be pinned by its digest or signed under the `hipaa` profile (`wstl-unpinned`, DESIGN.md (fr), (fz)): with signers set, a set whose detached signature is by none of their keys doesn't load. Within the pipeline that is the mechanism to authenticate ePHI; outputs aren't signed for their recipients, by decision (§8.1 item 16). | A pinned but unsigned set can be replaced by whoever may change the Deployment; a signed set's signers file is trusted as mounted, and the signature is checked only at start (KNOWN-GAPS §5). The FHIR output doesn't yet name the set that made it (§8.1 item 16). |
 | **Person or entity authentication (d)** (standard; no specifications) | HTTP push uses OAuth2 (a bearer JWT checked for issuer, audience and scope) or mTLS (CA and subject allow-list), with one sender per intake when results are on (DESIGN §5.3.15, §5.3.8). Each message is signed and checked against pinned keys (DESIGN §10.1, §10.2). Cloud services are reached through workload identity. Recipient keys are pinned by fingerprint (DESIGN §7.4). | **Kafka has no authentication or ACLs in the PoC** (AWS-POC §9); SASL_SSL with ACLs per stage is tested (§8.1 item 7) and in the reference settings (§8.1 item 13). Messages are still signed and sealed, so nobody on the broker can read or forge them, but they can be deleted or replayed. Postgres uses passwords from Kubernetes Secrets. MFA for human access is the operator's: NIST SP 800-66r2 (Table 24) advises it where risk is high, for example remote access and privileged functions. |
 | **Transmission security (e)(1).** Integrity controls (e)(2)(i) (A); encryption (e)(2)(ii) (A) | Every message between stages is a JWS nested in a JWE (`ECDH-ES+A256KW` or `RSA-OAEP-256`, `A256GCM`), addressed to the next stage's key. Only `messageId`, `type`, `itemId` and the content type are visible on the broker (DESIGN §10.1). TLS is used to the object store, KMS and catalog. The S3 buckets refuse non-TLS requests (AWS-POC §4). HTTP push is TLS only. | Kafka TLS (AWS-POC §9). Postgres TLS: the PoC manifests configure none. Both are tested, and set in the reference settings (§8.1 items 7, 13). Postgres holds the catalog, leases and registries, not record content. Private subnets, in place of public subnets with inbound closed (AWS-POC §9). |
 
@@ -294,6 +304,10 @@ reduced by these controls, never removed, and belongs in the customer's risk ana
   linked the same way (§ 164.526(d)).
   - **The pipeline's rule matches: data is never dropped or silently replaced.**
   - A resubmission is a new item linked to the earlier one, and both are kept (DESIGN §11.4).
+  - A reprocess (after a transformer changes, for example) adds a new output and keeps the one it supersedes, each
+    naming its generation, revision, cause and run (STAGES §15.8). Proposed (§8.1 item 16): a Provenance for each,
+    the newer naming the one it revises. The product doesn't amend a designated record set; that is the covered
+    entity's act, which these appended and linked outputs support.
   - A correction or reprocess is a new revision linked to what it supersedes (STAGES §15.8).
   - An object that has passed to the end is corrected in the FHIR repository (STAGES §15.1, rule 5).
 
@@ -514,6 +528,8 @@ The outstanding work is restated, with what's decided since, in §11.
      validated provider can be installed in the JVM.
    - Untested: the JOSE library, the HKDF code, the AWS SDK and the Iceberg clients under a FIPS-only provider.
    - The KMS and S3 FIPS endpoints can already be set (`sdh.crypto.aws.endpoint`, the catalog's client settings).
+   - **Supported when there is commercial demand,** with signed outputs (item 16), which would rely on it; the
+     READMEs and DEPLOYMENT.md tell buyers so (2026-12-05).
 6. **Secure by default: built 2026-11-17** (DESIGN §7.6, revision (dr)).
    - **What it does:** every stage starts under `sdh.compliance.profile: hipaa` by default, and refuses to start on
      any of these:
@@ -643,6 +659,28 @@ The outstanding work is restated, with what's decided since, in §11.
       role binding). Check each with the collector's `validate` command; run the CloudWatch one end to end on the
       AWS PoC once its collector has its IAM role (§8.5), and the others as customers' clouds allow.
 
+16. **Transformation provenance in the FHIR output: proposed 2026-12-05, not built**
+    ([TRANSFORM-PROVENANCE.md](TRANSFORM-PROVENANCE.md), DESIGN.md revision (hr)).
+    - **The gap:** gold's rows name the WSTL set that made them (`stage_version`), but the FHIR resources don't:
+      once loaded into a FHIR server, nothing says which transformer made a resource, from which source.
+    - **Proposed:** the transform stage adds to every FHIR R4 Bundle a Device (its build, the set's name, version,
+      digest and signer), the operating Organization and a US Core Provenance (activity `transform`, the landed
+      item as source, the run). A record made again gets a new Provenance beside the old one. US Core 6.1 allows
+      this and doesn't require it. Supports audit controls (§ 164.312(b)) and integrity (§ 164.312(c)(1)) past
+      gold.
+    - **Not possible, with reasons (its §4):** pointing at the exact versions a server assigns; withdrawing
+      resources a new run no longer makes (a `DELETE` is the reader's); deciding which output is right; anything
+      after gold, including the accounting of disclosures (42 U.S.C. 17935(c)), which is the covered entity's.
+    - **Decided not to build: signing each output for its recipients** (its §5). § 164.312(c)(2) is addressable
+      (§ 164.306(d)(1)), and is implemented within the pipeline (§3). Under § 164.306(d)(3) the assessment is: a
+      recipient-verifiable signature isn't reasonable and appropriate now, because a FHIR server's load breaks it,
+      verifying it years later needs the pods' short-lived keys kept for the records' life, HIPAA adopted no
+      electronic signature standard (the 2003 final rule adopted only security standards, 68 FR 8334), and FIPS
+      140 isn't supported (item 5). The equivalent measures are the pipeline's own (§3) and TLS to gold's readers
+      (§ 164.312(e)(1)). The customer keeps this assessment as documentation (§ 164.316(b)(2)(i)). It is revisited
+      if a buyer, exchange or regulation needs it, or if the proposed rule (§7) is made final. Buyers are told that
+      signed outputs, like FIPS 140, will be supported when there is commercial demand (item 5).
+
 ### 8.2 Documentation we owe customers
 
 Items 1, 4 (the break-glass part) and 6 are now in §10 and [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md), item 2
@@ -764,6 +802,15 @@ The official sources listed for this review were used where they could be reache
   changes, whose regulatory text was read in full: §4.7), and the Security Rule NPRM's status (no final rule).
 - **OMB M-26-05** (whitehouse.gov) for the secure development attestation (§8.4).
 
+**Checked on 2026-12-05,** for §8.1 item 16 and [TRANSFORM-PROVENANCE.md](TRANSFORM-PROVENANCE.md) §6:
+- **Cornell LII's copy of the eCFR text** for §§ 164.304, 164.306, 164.308, 164.312, 164.316, 164.526 and 164.530,
+  and of the U.S. Code for 42 U.S.C. 17931, 17932 and 17935 (the eCFR's pages and hhs.gov again refused
+  automated reads).
+- **GovInfo** for 68 FR 8334 (2003, pages 8334–8335: the final rule adopts only security standards; electronic
+  signatures were left for a later rule) and 90 FR 898 (the 2025 NPRM; its regulatory text not read).
+- **Not determined:** whether the 2025 NPRM has been made final since 2026-11-25; the 2026 Unified Agenda's page
+  didn't list it.
+
 Still to be checked against primary sources:
 - **The 2025 NPRM:** the proposals in §7 (its citation, 90 FR 898, is confirmed).
 - ***Purl v. HHS* and its appeal.**
@@ -784,7 +831,7 @@ the customer's staff does what, with which commands and settings; the roles and 
 | Automatic logoff (a)(2)(iii) A | No sessions in the product | Platform administrator: console, `kubectl` and SSO timeouts (§2.4) |
 | Encryption (a)(2)(iv) A | Envelope encryption, a KEK per table, SSE-KMS beneath; the profile refuses local keys | Key custodian: KMS keys, rotation on (§2.6) |
 | Audit controls (b) | Audit events, the durable journal, `audit-verify`/`-export`/`-prune`, reader audit | Security analyst: SIEM, weekly verify (§3); counsel: log retention |
-| Integrity (c) | GCM, signed messages, fencing, nothing replaced | — |
+| Integrity (c) | GCM, signed messages, fencing, nothing replaced; the WSTL set pinned or signed | Security official: keeps the assessment that outputs aren't signed for recipients (§8.1 item 16) |
 | Authentication (d) | OAuth2 or mTLS push, signed messages, workload identity | Platform administrator: Kafka SASL and ACLs, Postgres TLS, MFA for people (§2.6) |
 | Transmission security (e) | JWE between stages, TLS elsewhere; the profile refuses plaintext | Platform administrator: TLS on every transport (§2.6) |
 
@@ -876,6 +923,7 @@ security scans, and that is to be done once the build is incorporated into the p
 | P11 | **Transports still untested:** Kafka with AWS MSK's IAM login; Postgres TLS through PgBouncer; GCP Cloud KMS against the real service; AWS GovCloud and Azure Government endpoints | § 164.312(d), (e); §8.4 | Kafka SASL_SSL and Postgres TLS are tested (§8.1 item 7), and Kafka with client certificates (mutual TLS) by every harness scenario on Testcontainers (2026-11-24, L1, DESIGN.md revision (fh)). Expected in later iterations, as the product is prepared for deployment in each environment; listed for customers in DEPLOYMENT.md, "Transports: what has been tested". Postgres TLS through PgBouncer may come sooner, after performance has been reviewed further (decided 2026-11-22 with the user). PgBouncer TLS is planned in the combined session of §11.4 (L2, A2). |
 | P12 | **A deployment run from `deploy/reference/`,** with TLS everywhere and a database per pipeline, on the sandbox or AWS | §8.1 items 7, 9 and 13, proved end to end | **Done on AWS 2026-11-29** (§11.4 A1): the PoC's harness pipeline is deployed from `deploy/reference/`, with TLS everywhere and a database of its own, and all eleven harness scenarios pass on it. The PoC's performance pipelines, and the sandbox's demo pipeline, still share a database (§8.1 item 9). |
 | P13 | **A penetration test** of a deployment and of the control API, by a third party, and its fixes | The proposed rule (§7); buyers' due diligence | **Conducted by customers,** of their own deployments (decided 2026-11-22 with the user). The product's part is the documentation of what a customer secures before one: HIPAA-OPERATIONS §11 (done 2026-11-22), and the reference documents D1 to D4, D6 and D13 it relies on (§11.2). Any fix a customer's test finds in the product is ours. |
+| P14 | **Transformation provenance:** a Device, the operating Organization and a US Core Provenance in every FHIR R4 Bundle, a new Provenance on each reprocess | §8.1 item 16; § 164.312(b), (c)(1) past gold | Proposed 2026-12-05 ([TRANSFORM-PROVENANCE.md](TRANSFORM-PROVENANCE.md)); eight decisions owed first. Output signatures not built, by decision. |
 
 ### 11.2 Documents customers need to secure and operate a pipeline
 

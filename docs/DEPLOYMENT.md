@@ -403,6 +403,10 @@ under the JDK's providers or the native one chosen with `sdh.crypto.jose.provide
 standard, non-FIPS builds). A KMS's own validation covers only what it does (wrapping data keys, the stages' KMS
 signatures). The work needed is HIPAA.md §8.1 item 5 and P8.
 
+**Nor are signed outputs,** a provenance feature that would rely on FIPS 140: a signature on each FHIR output that
+its recipients could check for themselves ([TRANSFORM-PROVENANCE.md](TRANSFORM-PROVENANCE.md) §5). Both will be
+supported when there is commercial demand for them, and buyers are told so (each distribution's README).
+
 ## Settings
 
 | Setting | Default | What it does |

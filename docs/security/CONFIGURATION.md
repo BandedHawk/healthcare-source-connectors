@@ -156,7 +156,9 @@ What the profile can't check, and a deployment needs:
 - **KMS key policies:** each stage may use only its own keys; nobody holds both administration and use (D3).
 - **Kubernetes:** the Deployments from each stage's README, unchanged in their security context (non-root, a
   read-only root filesystem, no privilege escalation); network policies that deny by default (D1, D4).
-- **FIPS 140:** not supported (DEPLOYMENT.md, "FIPS 140"). A buyer that requires it can't use the product yet.
+- **FIPS 140:** not supported (DEPLOYMENT.md, "FIPS 140"), nor signed outputs, the provenance feature that would
+  rely on it. A buyer that requires either can't use the product yet; both will be supported when there is
+  commercial demand for them.
 
 ## 10. Checking a deployment
 

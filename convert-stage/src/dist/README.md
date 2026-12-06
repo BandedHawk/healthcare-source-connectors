@@ -100,7 +100,10 @@ Each run is audited, `stage.registry_pruned`, with a count only.
 **FIPS 140 is not supported.** This release has not been tested or configured with a FIPS 140-2 or 140-3
 validated cryptographic module, so it does not meet the requirement that US federal agencies (under FISMA), and
 many state and local government bodies that follow them, place on the cryptography of systems they operate.
-Contact Smile Digital Health before deploying it where validated cryptography is required.
+Nor are **signed outputs**: a signature on each FHIR output that its recipients could check for themselves, a
+provenance feature that would rely on FIPS 140. Smile Digital Health will support FIPS 140 and signed outputs when
+there is commercial demand for them. Contact Smile Digital Health before deploying it where validated cryptography
+is required.
 
 What the release does today:
 
