@@ -628,12 +628,16 @@ signature as it does the tarballs; `FhirPackageTest` validates with that file wh
 **2026-12-06, the item's digest** (DESIGN.md (hs)): carried from landing's summary row onto every stage's rows and
 record messages, a correction and a resend included, and given to the Provenance as its second `source` entity and
 kept in the output's facts (§2.5). An unchanged reprocess of an output made without it resends that output's
-provenance as it was, without it (§3.2, option A). Tested in each stage and in `MappingTransformProvenanceTest`; not
-yet on the sandbox.
+provenance as it was, without it (§3.2, option A). Tested in each stage and in `MappingTransformProvenanceTest`.
 
-**Next:** a sandbox run (every gold Bundle carries the Device, Organization and Provenance, with the item's digest;
-an unchanged reprocess resends them byte for byte; a changed one adds the `revision` entity; the provenance-off
-check passes).
+**2026-12-06, on the sandbox** (SANDBOX.md, "Checked"): every one of 7 gold Bundles carried the Device, the
+operating Organization and the Provenance, its `target` every resource the set made and its content entity the
+digest landing gave in the receipt; an unchanged reprocess at the transform stage stored the same Bundle byte for
+byte; with provenance off the Bundles were as the set made them and the `hipaa` profile refused `provenance-off`;
+on again, the provenance came back. Not tried there: a changed reprocess (its `revision` entity and `replaces`),
+which needs a set whose output differs; the unit tests cover it.
+
+**Next:** the breaking-change check and hosting (§7.2).
 
 ## 8. Sources
 

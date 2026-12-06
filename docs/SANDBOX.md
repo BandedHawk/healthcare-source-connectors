@@ -846,3 +846,30 @@ Checked again since: see the end of this section.
   instant as the item's `landedAt` from landing and `split_landed`, to the microsecond; gold's comes from the
   convert stage's message, so the messages carried it too. The rows from before read null (about 10,990 items),
   as the column is optional. No pod restarted. `stop`.
+- **2026-12-06, transformation provenance and the item's digest** (DESIGN.md (hr), (hs); TRANSFORM-PROVENANCE.md
+  §9): images built and deployed to `ccda-push`; `check` passed (12 documents: all split, converted and transformed,
+  7 to gold, 5 to the fail store). Gold read back by a throwaway reader on the host (through port-forwards, with the
+  transform stage's own database role, S3 key and Vault token; it printed IDs, counts and digests only, and its
+  copies of the credentials were deleted after): each of the 7 Bundles held the stage's Device, the sandbox's
+  operating Organization and its Provenance, whose `target` named every resource the set made (Bundle entries
+  less the three) and whose second `source` entity was the item's `ni:///sha-256;` URI, the SHA-256 landing gave in
+  the push receipt; all 12 gold rows, the 5 kept as they came included, carried the same digest in `item_sha256`.
+  **Unchanged reprocess:** `reprocess --item-id` of one mapped item at the transform stage (reason on standard input)
+  ended `DONE, as g1 r1.1.2: stored, the same output`; the new revision's Bundle had the same SHA-256 as the first,
+  byte for byte (option A). **Provenance off:** with `SDH_TRANSFORM_PROVENANCE_ENABLED=false` on the Deployment, the
+  pods logged `transform.provenance on=false reason=setting` and audited `settings.changed
+  setting=sdh.transform.provenance.enabled`; the profile in force (`none`) checks nothing, and `compliance
+  --sdh.compliance.profile=hipaa` refused `provenance-off: sdh.transform.provenance.enabled` (beside the sandbox's
+  known plaintext transports and retention bounds). A `check` then gave 7 Bundles exactly as the set made them,
+  three entries fewer, with no stage Device, Organization or Provenance; the rows still carried the digest. The
+  setting removed, the pods logged `on=true`, the `hipaa` evaluation no longer named `provenance-off`, and a third
+  `check` gave 7 Bundles with their provenance again. **Not tried here:** a changed reprocess (its `revision` entity
+  and `replaces`), which needs a set whose output differs; the unit tests cover it. No pod restarted while the
+  pipeline ran. `stop`. **Traced the same day:** a restart of `kafka-0` and of minikube's `storage-provisioner`
+  seen before `stop` came from the cluster's start, not the run: `kafka-0`'s first container failed at about 16:05
+  and its replacement started at 16:06:01, before `deploy` (the node's pause container dates from 16:04:51);
+  `storage-provisioner` exits twice at every start, while the API server comes up. The exits with 137 at 16:17:41
+  (`kafka-0`, SeaweedFS, the API server) were `stop` itself, which stopped every container on the node at
+  16:17:31 and killed what was still running 10 s later. Each start adds one to every pod's restart count; `kafka-0`
+  has three or four more than the others, an occasional start-up failure whose log a later start doesn't keep (the
+  nodes keep no journal across boots). The next start's `kafka-0` started once.
