@@ -446,7 +446,8 @@ HIPAA.md carries them as §8.1 item 16 and P14.
 - **The set's signature in the Device** (§2.2): included, so the set can be checked offline; not only the signer's
   key digest. The user accepted the recommendation.
 - **`target`** (§2.5): one reference per resource the set made; measured when built, and a smaller form decided
-  only if the cost proves too high. The user accepted the recommendation.
+  only if the cost proves too high. The user accepted the recommendation. **Measured 2026-12-06** (§9): about 62
+  bytes a resource, 4.6% of the stored output, and no time worth counting, so every resource stays listed.
 - **The source format** (§2.6): PDex's extension, declared by each set; `customtx` for CSV. The user accepted the
   recommendation.
 - **Sets for other profiles** (§2.8): the Provenance claims the profile the set names, none by default; set
@@ -544,7 +545,7 @@ Each has its trigger; none blocks building.
 | Version-specific `target` and `revision`, and withdrawing resources a new run no longer makes (§4 items 1, 3) | when loading gold into a FHIR server is built (KNOWN-GAPS §5): that loader sees the server's versions and is where a `DELETE` would be | engineering |
 | Provenance for outputs made before it is built (§4 item 9): offer buyers a reprocess of their gold on upgrade | in the release notes of the release that carries provenance | engineering |
 | The remaining limits in §4 (items 2, 4–8, 10): look again at each FHIR major release (R6) | at each FHIR major release | the standards implementation team |
-| Measure `target`'s cost (§2.5) and decide a smaller form if needed | when built | engineering |
+| Measure `target`'s cost (§2.5) and decide a smaller form if needed. **Done 2026-12-06** (§9): 4.6% of the stored output, kept whole; measured again if a set's outputs grow much larger in resources than in bytes | when built | engineering |
 
 ## 9. Built so far
 
@@ -587,8 +588,20 @@ FHIR R4 output now carries it.
   bytes (DESIGN.md §7.3; the user's choice): the same document in two items keeps giving gold records the same ID,
   as before, though the stored bytes differ (`RecordBatchWriter.recordId`, given ahead by the record stage).
 
-**Next:** the item's content digest carried past landing (§2.5), `target`'s measured cost, the extensions'
-definitions (§7.1), and a sandbox run.
+**`target`'s cost, measured 2026-12-06** (`ProvenanceTargetCostTest` in healthcare-data-transformer, run by hand
+with `-Dsdh.measure.target=true`): the US Core set over the 18 test documents that map (mapping's, with the HL7
+samples), on a workstation. The stage added 77,507 bytes to 624,102 (12.4%; the median document 20.2%, the largest
+share 45.8%, in the smallest documents), of which the Provenance was 59,345 and `target` 32,320: 4.6% of what is
+stored (median 5.1%, at most 6.1%), about 62 bytes a resource, 18 resources the median document and 119 the most.
+One target instead would save 4.4% of what is stored. Compressed (gzip) the stage adds 17.3%, since the references'
+UUIDs don't compress, though gold stores each record encrypted, so its bytes count as they are. Finishing an output
+(parsing the Bundle, adding the three resources, writing it again) took 5.1 ms in all against 1,918 ms of mapping:
+0.2% of the mapping's time at the median, 0.4% at most. **Kept as built:** one reference per resource, as decided
+(§7), since the cost is small, proportional to the resources and not to their size. Measure again if a set makes far
+more, smaller resources a document than the US Core set.
+
+**Next:** the item's content digest carried past landing (§2.5), the extensions' definitions (§7.1), and a sandbox
+run.
 
 ## 8. Sources
 

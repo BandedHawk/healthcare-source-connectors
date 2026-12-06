@@ -145,5 +145,6 @@ What a pipeline's operators do for the provenance its outputs carry. Distributio
 
 TRANSFORM-PROVENANCE.md §7.2 lists what is watched, with its trigger and owner: the Basic Provenance guide and
 later US Core, PDex, AU Core and HL7 Europe releases; output signing's triggers; the §4 limits when loading into a
-FHIR server is built; provenance for outputs made before it shipped; and `target`'s measured cost. The standards
+FHIR server is built; provenance for outputs made before it shipped; and `target`'s cost, measured at 4.6% of the
+stored output and to be measured again for a set with far more, smaller resources. The standards
 implementation team reviews the list at each release and records each check there, with its date.
