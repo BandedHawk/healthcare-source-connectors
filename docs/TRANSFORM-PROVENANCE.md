@@ -639,6 +639,26 @@ Bundle, stored a new revision with its own Bundle identifier and Provenance, who
 first output's Provenance and whose Composition `replaces` named the first Bundle's identifier; both earlier
 revisions were kept (§3.3, §3.7).
 
+**2026-12-07, against the guides** (`ProvenanceConformanceTest`, transform-stage, run only when asked, as it needs
+the network): `FhirPackageTest` checks the stage's output offline against base R4 and the product's package only,
+setting aside every issue naming US Core or PDex, and its outputs claimed no profile. The new test makes the same
+three outputs (first, reprocess, correction) with the source format and profile from the set's manifest, as the
+stage takes them, so the Provenance claims US Core Provenance, and runs the HL7 validator (7.0.3) twice, with a
+terminology server, failing on any error on a resource the stage added (the Provenance, its Organization and
+Device); errors on what the set made are mapping's to check:
+
+- **US Core 6.1.0 alone**, on copies without PDex's extension. PDex 2.2.0 depends on US Core 7.0.0, and once that
+  is loaded, with PDex or fetched by the validator when it meets PDex's extension, an unversioned US Core claim
+  resolves to 7.0.0: the first attempt checked everything against 7.0.0. The test fails if any other US Core is
+  loaded. A Provenance with `recorded` removed is refused citing `us-core-provenance|6.1.0`, so the profile is
+  applied.
+- **PDex 2.2.0 alone**, on copies claiming no profile, for its `ProvenanceSourceFrom` extension.
+
+Result: no error in either run. Warnings on the added resources, all on the stage's own choices: no narrative
+(dom-6, best practice) on the Organization, Device and Provenance; the Device's identifiers have no `type`; the
+`activity` code isn't in R4's example value set (extensible). Not done: PDex's own Provenance profile, which the
+stage doesn't claim (§2.7).
+
 **2026-12-06, the breaking-change check** (healthcare-data-transformer, `FhirPackageCompatibility`, tested by
 `FhirPackageCompatibilityTest` in every build): each released package is kept, as signed, in
 `fhir-package/released/<version>/package/`, and the package is compared with the highest release recorded below its
