@@ -182,6 +182,24 @@ class ProvenanceSiteTest(unittest.TestCase):
         self.assertIn("/keys/index.json (*/*): HTTP 404", text)
         self.assertEqual(len(problems), 4, text)
 
+    def test_the_scheduled_check_compares_with_the_deployed_builds_digests(self):
+        self.populated()
+        site = ps.build(ps.Source(self.source, self.transformer))
+        at, out = self.served(site)
+        digests = ps.build_digests(out)
+        self.assertEqual(digests, {p: {k: ps.sha256(d) for k, d in v.items()} for p, v in site.paths.items()})
+        spec = importlib.util.spec_from_file_location("provenance_check",
+                                                      HERE.parent / "deploy" / "aws" / "provenance-check.py")
+        check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check)
+        variants = sum(len(v) for v in site.paths.values())
+        self.assertEqual(check.run({"paths": digests}, at), f"{variants} responses checked at {at}: all as deployed")
+        (out / "files" / "StructureDefinition" / "device-set-signature.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(check.CheckFailed, f"^2 problems in {variants} responses"):
+            check.run({"paths": digests}, at)
+        with self.assertRaisesRegex(check.CheckFailed, "no digests"):
+            check.run({"paths": {}}, at)
+
     def test_the_check_reports_an_unreachable_host(self):
         self.populated()
         site = ps.build(ps.Source(self.source, self.transformer))

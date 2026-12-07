@@ -9,12 +9,13 @@
 #
 # Nothing here is secret or PHI: the site is public, and rebuilt from provenance-site/ in git. The bucket keeps
 # every earlier version of a file, CloudFront's access logs are kept, and a trail records every write and delete of
-# a file with who made it, for R3's evidence.
+# a file with who made it, for R3's evidence. check.tf checks the site hourly and alerts on a difference.
 
 terraform {
   required_version = ">= 1.10"
   required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 6.0" }
+    aws     = { source = "hashicorp/aws", version = "~> 6.0" }
+    archive = { source = "hashicorp/archive", version = "~> 2.7" }
   }
   backend "s3" {
     bucket       = "sdh-poc-tfstate-493469777520"

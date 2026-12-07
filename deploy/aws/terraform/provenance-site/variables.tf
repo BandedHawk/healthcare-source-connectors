@@ -21,3 +21,16 @@ variable "keep_days" {
   type    = number
   default = 400
 }
+
+# The address the scheduled check fetches (check.tf). Empty: the CloudFront address (output base_url). Once the
+# corporate site routes /fhir/* here, the canonical base, https://www.smiledigitalhealth.com/fhir/sdh, which is
+# what readers fetch.
+variable "check_at" {
+  type    = string
+  default = ""
+}
+
+variable "check_schedule" {
+  type    = string
+  default = "rate(1 hour)"
+}

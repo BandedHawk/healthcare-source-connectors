@@ -99,7 +99,8 @@
             "ec2.amazonaws.com",
             "pods.eks.amazonaws.com",
             "states.amazonaws.com",
-            "scheduler.amazonaws.com"
+            "scheduler.amazonaws.com",
+            "lambda.amazonaws.com"
           ]
         }
       }

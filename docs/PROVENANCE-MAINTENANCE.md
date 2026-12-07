@@ -85,7 +85,9 @@ in. The settings digest is the buyer's own and has no page.
 with its own `Accept` and each definition again with `?_format=json`, and compares each response with the source,
 byte for byte, and its content type; it names each path that is missing, unreachable, different or served as the
 wrong type, and exits 1. `--at` fetches from another address (a staging host) for the same paths. Run at each
-release and on a schedule; a failure is item 3 of §2, handled as PROVENANCE-RUNBOOKS.md R3 says.
+release and on a schedule; a failure is item 3 of §2, handled as PROVENANCE-RUNBOOKS.md R3 says. The schedule
+belongs in the vendor's CI; until it exists, an hourly Lambda on the host's account runs the check against the
+digests of the build last deployed and alarms on a failure (PROVENANCE-RUNBOOKS.md, Gaps 5).
 
 ## 4. At each release
 

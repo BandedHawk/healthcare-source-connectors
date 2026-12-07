@@ -186,6 +186,9 @@ These stay through `down`, and cost about $18 a month in all (the control harnes
 The provenance site's host (`provenance-site.sh`, its own Terraform layer `terraform/provenance-site/`; docs/
 PROVENANCE-RUNBOOKS.md R1 step 6, R3) also stays: `poc.sh` never creates or removes it. Its two buckets and
 CloudFront cost cents a month. `provenance-site.sh status` gives its address; `deploy DIR` publishes a build.
+Its scheduled check (`terraform/provenance-site/check.tf`, added 2026-12-06) runs hourly and alarms by email
+(`provenance-site.sh alerts EMAIL` subscribes an address); `check-now` runs it at once. It adds under a dollar a
+month (two CloudWatch alarms).
 
 The keys, buckets and volumes have Terraform's `prevent_destroy`. Removing them is a deliberate decision: data and
 keys lost there are gone for good.

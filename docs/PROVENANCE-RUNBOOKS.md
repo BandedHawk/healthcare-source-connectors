@@ -10,7 +10,7 @@ run. Internal: buyers' operators use PROVENANCE-MAINTENANCE.md §7 and [HIPAA-OP
 |---|---|
 | [R1. Publishing a release's provenance content](#r1-publishing-a-releases-provenance-content) | every release, after `sign-release.sh` |
 | [R2. Set-signing key changes](#r2-set-signing-key-changes) | a new key, a key retired, a key compromised |
-| [R3. A failed hosted-content check](#r3-a-failed-hosted-content-check) | `provenance-site.py check` exits 1 |
+| [R3. A failed hosted-content check](#r3-a-failed-hosted-content-check) | `provenance-site.py check` exits 1, or the scheduled check's alarm (`sdh-poc-provenance-check-failed`) fires |
 | [R4. A standards set version](#r4-a-standards-set-version) | a standards WSTL set changes |
 
 What isn't built or decided yet, and which steps wait on it, is in [Gaps](#gaps-these-runbooks-depend-on); the
@@ -228,7 +228,10 @@ credential of a principal able to sign):
 
 ## R3. A failed hosted-content check
 
-`$PS check` printed one or more `FAILED` lines and exited 1. A hosted file that differs from its release is an
+`$PS check` printed one or more `FAILED` lines and exited 1, or the scheduled check's alarm,
+`sdh-poc-provenance-check-failed`, sent its email (its `FAILED` lines are in the log group
+`/sdh-poc/provenance-check`, and `deploy/aws/provenance-site.sh check-now` runs it again). A hosted file that
+differs from its release is an
 incident: someone or something changed what readers trust (PROVENANCE-MAINTENANCE.md §2 item 3). **Who:** whoever
 saw it raises it at once with the vendor's security lead, who leads; the release manager and the host's owner
 work it.
@@ -386,8 +389,19 @@ change to a standards set (the US Core set today) that ships in a release.
    (`SDH_SET_SIGNING_KEY`, a key of its own, decided and built 2026-12-06), so until R2.1 creates and publishes
    it, only a test run signs sets, with a throwaway key, and a release is refused.
 4. **How buyers are told** of a key's revocation or a tampered site is VENDOR-COMMITMENTS.md V4, still open.
-5. **The scheduled check** (PROVENANCE-MAINTENANCE.md §3, "on a schedule") needs somewhere to run, which waits on
-   the vendor's CI (VENDOR-COMMITMENTS.md V8). Until then the release manager runs it weekly by hand.
+5. **The scheduled check** (PROVENANCE-MAINTENANCE.md §3, "on a schedule") belongs in the vendor's CI
+   (VENDOR-COMMITMENTS.md V8), which doesn't exist yet. A stand-in runs it meanwhile (built 2026-12-06,
+   `deploy/aws/terraform/provenance-site/check.tf`): an hourly Lambda on the host's account that compares every
+   path and variant served with the digests of the build last deployed, using `provenance-site.py`'s own check.
+   A failed run sets off the alarm `sdh-poc-provenance-check-failed`, and three hours without a run
+   `sdh-poc-provenance-check-not-run`; both email the topic's subscribers (`provenance-site.sh alerts EMAIL`; an
+   address must be subscribed and confirmed for anyone to be told). `deploy` gives it each new build's digests
+   and runs it once; `check-now` runs it on demand. What it compares with is the build deployed, not the
+   reviewed source: a release manager's full `$PS check` (R1 step 7) is still the check against the source.
+   Until the base is routed it fetches the CloudFront address (the layer's `check_at` names the canonical base
+   once routed, so it checks what readers get). Like the bucket, it is the proof of concept's deployer's to
+   change, settled with the host's move to the vendor's production account (1). It is removed when CI runs
+   the check.
 
 ## Rehearsals
 
@@ -458,6 +472,18 @@ deployed: 15 paths, check `20 responses ... all as released`, the feed's item li
 verified with; then `sign-release.sh`'s whole test run (throwaway keys) made the package's bundle and ended
 `Signed and verified`, 39 checks `ok`, among them the registry signature with the release key, the set key
 rejecting it and a changed package failing it.
+
+**2026-12-07, the scheduled check** (Gap 5's stand-in, R3's trigger): the check's Lambda, hourly rule, alarms and
+topic applied with the host. Before any deploy, `check-now` failed `no digests`, as meant; `deploy` gave it the
+build's digests and its first run checked `20 responses ... all as deployed`. Then `/keys/index.json` was overwritten
+in the bucket (04:58:46 UTC) and its cache cleared: `check-now` reported `FAILED /keys/index.json (*/*): differs from
+the release` and `1 problems in 20 responses ... an incident`, the failure alarm went to `ALARM` within a minute, and
+the trail's `writes` listed the overwrite with its time, the deployer's ARN and the address it came from. `deploy`
+from the build restored it (04:59:46) and the check passed again. The rule's first scheduled run (05:00) passed
+unprompted; the failure alarm went back to `OK` at 06:00, and the not-run alarm stayed `OK` throughout.
+**Found:** the failure alarm stays in `ALARM` until a whole hourly period passes without a failure, so up to an hour
+after the site is put right: `check-now`, not the alarm, says whether a restore worked. The alerts topic had no
+subscriber during the rehearsal (`provenance-site.sh alerts EMAIL` adds one), so no email was sent.
 
 **Not rehearsed:** the vault (R2.1 step 1, R2.2's and R2.3 step 3's `az` commands, `sign-release.sh` with
 `azurekms://` keys and two principals), the canonical base through Cloudflare, the registry (R1 step 9, but for

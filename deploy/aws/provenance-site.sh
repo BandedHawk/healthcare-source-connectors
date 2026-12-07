@@ -8,7 +8,11 @@
 #                                       ask CloudFront's TestFunction, for every path of a build and four kinds of
 #                                       request, which file the live function serves; compare with the site's rule
 #   provenance-site.sh deploy DIR       upload a build (provenance-site.py build --out DIR), remove what it doesn't
-#                                       hold (the bucket keeps every earlier version), and clear CloudFront's cache
+#                                       hold (the bucket keeps every earlier version), clear CloudFront's cache, and
+#                                       give the scheduled check (terraform/provenance-site/check.tf) the build's
+#                                       digests, then run it once
+#   provenance-site.sh check-now        run the scheduled check now and show its log
+#   provenance-site.sh alerts EMAIL     send the check's alarms to EMAIL too (AWS emails it a link to confirm)
 #   provenance-site.sh status           the address to check the site at, and the buckets
 #   provenance-site.sh writes [DATE]    every write and delete of a site file since DATE (YYYY-MM-DD, default 7 days
 #                                       ago): when, what, the file, who and from where (R3 step 3), from the
@@ -46,9 +50,47 @@ apply() {
 
 status() {
   local key
-  for key in base_url distribution_id origin_bucket logs_bucket function_name trail_arn; do
+  for key in base_url distribution_id origin_bucket logs_bucket function_name trail_arn check_function check_at \
+    alerts_topic; do
     printf '%s %s\n' "$key" "$(out "$key")"
   done
+  aws sns list-subscriptions-by-topic --topic-arn "$(out alerts_topic)" \
+    --query 'Subscriptions[].[Protocol,SubscriptionArn]' --output text | sed 's/^/alerts_subscription /'
+}
+
+# The scheduled check's package: its handler, provenance-site.py and the deployed build's digests.
+check_package() {
+  local dir="$1" zip="$2"
+  python3 -I "$SITE_PY" digests "$dir" > "$zip.digests.json"
+  python3 -I - "$HERE/provenance-check.py" "$SITE_PY" "$zip.digests.json" "$zip" <<'EOF'
+import sys, zipfile
+handler, site, digests, out = sys.argv[1:]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
+    package.write(handler, "handler.py")
+    package.write(site, "provenance_site.py")
+    package.write(digests, "digests.json")
+EOF
+  rm -f "$zip.digests.json"
+}
+
+check_now() {
+  local function result
+  function="$(out check_function)"
+  say "Running $function against $(out check_at)"
+  result="$(mktemp)"
+  aws lambda invoke --function-name "$function" --log-type Tail --query LogResult --output text "$result" \
+    | base64 -d | grep -E '^(FAILED|[0-9]+ responses|\[ERROR\])' || true
+  if grep -q '"errorMessage"' "$result"; then
+    rm -f "$result"; die "the check failed: an incident (PROVENANCE-RUNBOOKS.md R3)"
+  fi
+  rm -f "$result"
+}
+
+alerts() {
+  [[ "${1:-}" == *@* ]] || die "give the address the check's alarms go to"
+  aws sns subscribe --topic-arn "$(out alerts_topic)" --protocol email --notification-endpoint "$1" \
+    --query SubscriptionArn --output text >/dev/null
+  say "Subscribed: confirm from the email AWS sends (until then nothing is delivered); status lists it"
 }
 
 test_function() {
@@ -86,7 +128,16 @@ deploy() {
   id="$(aws cloudfront create-invalidation --distribution-id "$distribution" --paths "/$prefix/*" \
     --query Invalidation.Id --output text)"
   aws cloudfront wait invalidation-completed --distribution-id "$distribution" --id "$id"
-  say "Deployed. Check it: python3 -I scripts/provenance-site.py check --at $(out base_url)"
+  local zip
+  zip="$(mktemp --suffix .zip)"
+  check_package "$dir" "$zip"
+  say "Giving the scheduled check this build's digests"
+  aws lambda update-function-code --function-name "$(out check_function)" --zip-file "fileb://$zip" \
+    --query LastUpdateStatus --output text >/dev/null
+  rm -f "$zip"
+  aws lambda wait function-updated-v2 --function-name "$(out check_function)"
+  check_now
+  say "Deployed. Check it in full: python3 -I scripts/provenance-site.py check --at $(out base_url)"
 }
 
 writes() {
@@ -121,12 +172,15 @@ EOF
   aws cloudtrail validate-logs --trail-arn "$trail" --start-time "${since}T00:00:00Z"
 }
 
-[[ "${1:-}" =~ ^(apply|test-function|deploy|status|writes)$ ]] && tf init -input=false -upgrade=false >/dev/null
+[[ "${1:-}" =~ ^(apply|test-function|deploy|status|writes|check-now|alerts)$ ]] &&
+  tf init -input=false -upgrade=false >/dev/null
 case "${1:-}" in
   apply) apply ;;
   test-function) test_function "${2:-}" ;;
   deploy) deploy "${2:-}" ;;
   status) status ;;
   writes) writes "${2:-}" ;;
-  *) sed -n '2,19p' "$0" >&2; exit 2 ;;
+  check-now) check_now ;;
+  alerts) alerts "${2:-}" ;;
+  *) sed -n '2,23p' "$0" >&2; exit 2 ;;
 esac

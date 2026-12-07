@@ -16,6 +16,7 @@ every hosted URL and compares each response with what the source gives, byte for
   provenance-site.py serve DIR [--port N]                  # serve a build locally, as a host must
   provenance-site.py check [--at URL]                      # fetch every URL and compare; exit 1 on a difference
   provenance-site.py host-plan DIR                         # a build's files and content types, for the host
+  provenance-site.py digests DIR                           # a build's paths' digests, for the scheduled check
   provenance-site.py package-statement TGZ --out FILE [--tool TEXT]  # the registry's statement, and FILE.pae to sign
   provenance-site.py package-bundle STATEMENT --sig SIG --pub PEM --out BUNDLE  # the signed statement, as a bundle
   provenance-site.py package-verify TGZ BUNDLE --pub PEM   # check a bundle as the FHIR package registry does
@@ -622,25 +623,44 @@ def fetch(url, accept):
 
 def check(site, base, at):
     """Fetches every path and variant from `at` and compares it with the build; returns the problems."""
+    return check_digests({path: {kind: sha256(data) for kind, data in variants.items()}
+                          for path, variants in site.paths.items()}, base, at)
+
+
+def check_digests(paths, base, at):
+    """Fetches every path and variant from `at` (default the base) and compares each response's SHA-256 with
+    paths ({path: {content type: hex SHA-256}}, as build_digests gives); returns the problems. The scheduled check
+    (deploy/aws/provenance-check.py) runs this with the deployed build's digests."""
     problems = []
     origin = (at or base).rstrip("/")
-    for path, variants in sorted(site.paths.items()):
-        for kind, data in sorted(variants.items()):
+    for path, variants in sorted(paths.items()):
+        for kind, digest in sorted(variants.items()):
             accept = kind.split(";")[0] if len(variants) > 1 else "*/*"
             status, ctype, body = fetch(f"{origin}/{path}", accept)
             where = f"/{path} ({accept})"
             if status != 200:
                 problems.append(f"{where}: {'unreachable: ' + ctype if status is None else 'HTTP ' + str(status)}")
-            elif body != data:
+            elif sha256(body) != digest:
                 problems.append(f"{where}: differs from the release (served {sha256(body)[:16]},"
-                                f" released {sha256(data)[:16]})")
+                                f" released {digest[:16]})")
             elif ctype.split(";")[0].strip() != kind.split(";")[0]:
                 problems.append(f"{where}: served as {ctype or 'no type'}")
         if FHIR_JSON in variants and len(variants) > 1:
             status, _, body = fetch(f"{origin}/{path}?_format=json", "text/html")
-            if status != 200 or body != variants[FHIR_JSON]:
+            if status != 200 or sha256(body) != variants[FHIR_JSON]:
                 problems.append(f"/{path}?_format=json: not the definition's JSON")
     return problems
+
+
+def build_digests(folder):
+    """A build's paths and their variants' digests ({path: {content type: hex SHA-256}}), from its routes.json and
+    files, for check_digests; refuses a folder that isn't a build."""
+    folder = pathlib.Path(folder)
+    if not (folder / "routes.json").is_file():
+        raise SiteError(f"{folder} isn't a build: no routes.json (build --out DIR makes one)")
+    routes = json.loads((folder / "routes.json").read_bytes())
+    return {route[1:]: {kind: sha256((folder / "files" / name).read_bytes()) for kind, name in variants.items()}
+            for route, variants in routes.items()}
 
 
 # --- Recording --------------------------------------------------------------------------------------------------
@@ -1010,6 +1030,8 @@ def main(argv=None):
     c.add_argument("--port", type=int, default=8123)
     c = commands.add_parser("host-plan")
     c.add_argument("folder")
+    c = commands.add_parser("digests")
+    c.add_argument("folder")
     c = commands.add_parser("check")
     c.add_argument("--at", help="fetch from this address instead of the canonical base")
     c = commands.add_parser("package-statement")
@@ -1068,6 +1090,8 @@ def main(argv=None):
         elif args.command == "host-plan":
             for name, kind in host_plan(args.folder):
                 print(f"{name}\t{kind}")
+        elif args.command == "digests":
+            sys.stdout.write(canonical_json({"paths": build_digests(args.folder)}).decode("utf-8"))
         elif args.command == "set-status":
             name, version, recorded = set_status(pathlib.Path(args.statement).read_bytes(), args.signer, folder)
             print(f"set {name}@{version} {'recorded, the same content and signer' if recorded else 'not recorded'}")
