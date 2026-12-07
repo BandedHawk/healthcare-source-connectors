@@ -5,7 +5,7 @@ The content's source is provenance-site/ in this repository: append-only, review
 only through these commands. From it, `build` renders the site for the package's canonical base, and `check` fetches
 every hosted URL and compares each response with what the source gives, byte for byte.
 
-  provenance-site.py record-package TGZ [--sig SIG]        # a signed FHIR package, after sign-release.sh
+  provenance-site.py record-package TGZ [--sig SIG] [--bundle BUNDLE]   # a signed FHIR package, after sign-release.sh
   provenance-site.py record-key PEM --since DATE           # a vendor set-signing public key, active
   provenance-site.py key-status HEX STATUS --since DATE    # retired or revoked; never undone
   provenance-site.py record-release VERSION --package VERSION --images FILE --changes TEXT
@@ -16,6 +16,10 @@ every hosted URL and compares each response with what the source gives, byte for
   provenance-site.py serve DIR [--port N]                  # serve a build locally, as a host must
   provenance-site.py check [--at URL]                      # fetch every URL and compare; exit 1 on a difference
   provenance-site.py host-plan DIR                         # a build's files and content types, for the host
+  provenance-site.py package-statement TGZ --out FILE [--tool TEXT]  # the registry's statement, and FILE.pae to sign
+  provenance-site.py package-bundle STATEMENT --sig SIG --pub PEM --out BUNDLE  # the signed statement, as a bundle
+  provenance-site.py package-verify TGZ BUNDLE --pub PEM   # check a bundle as the FHIR package registry does
+  provenance-site.py feed-signing PEM                      # the feed's signing block for package-feeds.json
 
 Everything served is in the source or rendered from it: packages as signed, keys as given, release and set records
 as recorded. A package is recorded only if it holds, file for file, the transformer's
@@ -27,6 +31,14 @@ A host serves each path of the build's routes.json. A path with two variants is 
 whose Accept names application/fhir+json or application/json, or whose _format is json, application/json or
 application/fhir+json; the HTML one otherwise. `serve` does exactly that. `check --at` fetches from another address
 (a local `serve`, a staging host) while comparing with the paths under the base.
+
+A package's registry signature (PROVENANCE-RUNBOOKS.md Gap 2) is the FHIR package registry's form, as the HL7 IG
+Publisher makes it (org.hl7.fhir.utilities.npm.NpmPackageSigner) and the registry checks it (FHIRsmith's
+packages/npm-signing.js): <package>.tgz.sigstore.json, a Sigstore bundle (v0.3) holding a DSSE envelope whose
+payload is an in-toto statement naming pkg:npm/<name>@<version> and the .tgz's sha512, signed ECDSA P-256 / SHA-256
+over the DSSE pre-authentication encoding. sign-release.sh signs that encoding with the release key through cosign,
+so a key in a KMS still never leaves it; the feed links the bundle (fhir:signature), and the feed's entry in
+package-feeds.json lists the release key (feed-signing).
 
 Prints paths, versions and digests only. Run with python3 -I.
 """
@@ -66,6 +78,12 @@ HEX = re.compile(r"^[0-9a-f]{64}$")
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# The FHIR package registry's package signature (see the module's description)
+BUNDLE_SUFFIX = ".sigstore.json"
+BUNDLE_MEDIA_TYPE = "application/vnd.dev.sigstore.bundle.v0.3+json"
+IN_TOTO_PAYLOAD = "application/vnd.in-toto+json"
+IN_TOTO_STATEMENT = "https://in-toto.io/Statement/v1"
+PACKAGE_SIGNATURE_PREDICATE = "http://hl7.org/fhir/package-signature/v1"
 
 
 class SiteError(Exception):
@@ -185,9 +203,13 @@ class Source:
             if not tgz.is_file():
                 raise SiteError(f"packages/{version} has no {tgz.name}")
             sig = folder / (tgz.name + ".sig")
+            bundle = folder / (tgz.name + BUNDLE_SUFFIX)
             data = tgz.read_bytes()
             base, definitions = check_package(version, data, self.transformer)
+            if bundle.is_file():
+                check_bundle(data, bundle.read_bytes(), PACKAGE_NAME, version)
             self.packages[version] = {"tgz": data, "sig": sig.read_bytes() if sig.is_file() else None,
+                                      "bundle": bundle.read_bytes() if bundle.is_file() else None,
                                       "base": base, "definitions": definitions,
                                       "manifest": package_files(data)[1]}
         bases = {p["base"] for p in self.packages.values()}
@@ -346,6 +368,8 @@ def build(source):
         site.add(f"{version}/package.tgz", {"application/gzip": package["tgz"]}, immutable=True)
         if package["sig"] is not None:
             site.add(f"{version}/package.tgz.sig", {"text/plain; charset=utf-8": package["sig"]}, immutable=True)
+        if package["bundle"] is not None:
+            site.add(f"{version}/package.tgz{BUNDLE_SUFFIX}", {JSON: package["bundle"]}, immutable=True)
     keys = sorted(source.keys, key=lambda k: (k["history"][0]["since"], k["sha256"]))
     for key in keys:
         site.add(f"keys/sha256-{key['sha256']}.pem", {"application/x-pem-file": source.key_pems[key["sha256"]]},
@@ -402,9 +426,11 @@ def build(source):
         + table(["Definition", "Version", "Status"],
                 [[link(p, p), e["resource"].get("version", ""), e["resource"].get("status", "")]
                  for p, e in current_defs])
-        + "<h2>Package</h2>" + table(["Version", "Package", "Signature"],
+        + "<h2>Package</h2>" + table(["Version", "Package", "Signature", "Registry signature"],
                                      [[v + (" (current)" if v == current else ""), link(f"{v}/package.tgz", "package.tgz"),
-                                       link(f"{v}/package.tgz.sig", "signature") if source.packages[v]["sig"] else "-"]
+                                       link(f"{v}/package.tgz.sig", "signature") if source.packages[v]["sig"] else "-",
+                                       link(f"{v}/package.tgz{BUNDLE_SUFFIX}", "bundle")
+                                       if source.packages[v]["bundle"] else "-"]
                                       for v in sorted(source.packages, key=version_key, reverse=True)])
         + "<p>" + link("package-feed.xml", "The package feed")[1] + " (RSS), which the FHIR package registry"
         " reads.</p><h2>Also</h2><ul><li>" + link("keys/", "Set-signing keys")[1] + "</li><li>"
@@ -450,7 +476,8 @@ def package_feed(source):
             f"<dc:creator>{html.escape(package['manifest'].get('author', ''))}</dc:creator>"
             f"<fhir:version>{html.escape(', '.join(package['manifest'].get('fhirVersions', [])))}</fhir:version>"
             f"<fhir:kind>{html.escape(feed_kind(package))}</fhir:kind>"
-            f"<pubDate>{date}</pubDate></item>")
+            + (f"<fhir:signature>{url}{BUNDLE_SUFFIX}</fhir:signature>" if package["bundle"] is not None else "")
+            + f"<pubDate>{date}</pubDate></item>")
     latest = feed_date(source.packages[source.current])[1]
     return ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             "<rss xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
@@ -618,8 +645,10 @@ def check(site, base, at):
 
 # --- Recording --------------------------------------------------------------------------------------------------
 
-def record_package(tgz, sig, folder=SITE, transformer=None):
-    """Records a signed package; refuses one not recorded in the transformer, or a version recorded differently."""
+def record_package(tgz, sig, folder=SITE, transformer=None, bundle=None):
+    """Records a signed package, with its registry signature (bundle) if given; refuses one not recorded in the
+    transformer, a bundle that isn't for it, or a version recorded differently. A recorded version without a
+    bundle may be given one later (a path added, none changed); one with a bundle never gets another."""
     data = pathlib.Path(tgz).read_bytes()
     _, manifest = package_files(data)
     version = manifest.get("version", "")
@@ -628,15 +657,25 @@ def record_package(tgz, sig, folder=SITE, transformer=None):
     target = pathlib.Path(folder) / "packages" / version
     name = f"{PACKAGE_NAME}-{version}.tgz"
     signature = pathlib.Path(sig).read_bytes() if sig else None
+    signed = pathlib.Path(bundle).read_bytes() if bundle else None
+    if signed is not None:
+        check_bundle(data, signed, PACKAGE_NAME, version)
     if (target / name).exists():
         same_sig = signature is None or (target / (name + ".sig")).read_bytes() == signature
-        if (target / name).read_bytes() != data or not same_sig:
+        recorded = target / (name + BUNDLE_SUFFIX)
+        new_bundle = signed is not None and not recorded.exists()
+        same_bundle = signed is None or new_bundle or recorded.read_bytes() == signed
+        if (target / name).read_bytes() != data or not same_sig or not same_bundle:
             raise SiteError(f"package {version} is recorded already, differently: a released version never changes")
-        return version, False
+        if new_bundle:
+            recorded.write_bytes(signed)
+        return version, new_bundle
     target.mkdir(parents=True)
     (target / name).write_bytes(data)
     if signature is not None:
         (target / (name + ".sig")).write_bytes(signature)
+    if signed is not None:
+        (target / (name + BUNDLE_SUFFIX)).write_bytes(signed)
     return version, True
 
 
@@ -765,6 +804,118 @@ def verify_signature(statement, signature, pem):
         return subprocess.run(command, capture_output=True).returncode == 0
 
 
+# --- The FHIR package registry's package signature ---------------------------------------------------------------
+
+def purl(name, version):
+    """A package version's npm package URL, as the statement's subject names it."""
+    return "pkg:npm/" + (("%40" + name[1:]) if name.startswith("@") else name) + "@" + version
+
+
+def pae(payload_type, payload):
+    """The DSSE pre-authentication encoding of a payload: the bytes the signature is over."""
+    kind = payload_type.encode("utf-8")
+    return b"DSSEv1 %d %s %d " % (len(kind), kind, len(payload)) + payload
+
+
+def key_id(spki):
+    """A public key's id as the registry and npm write it: SHA256: and the base64 sha256 of its SPKI DER."""
+    return "SHA256:" + base64.b64encode(hashlib.sha256(spki).digest()).decode("ascii")
+
+
+def feed_key(pem_text, expires=None):
+    """A key as package-feeds.json lists it for a feed."""
+    spki = pem_spki(pem_text)
+    return {"keyid": key_id(spki), "key": base64.b64encode(spki).decode("ascii"), "expires": expires}
+
+
+def package_statement(tgz_bytes, tool=None, signed_at=None):
+    """The in-toto statement a package's registry signature is over (compact JSON, as the IG Publisher writes it),
+    naming the package by its own package.json and its bytes by their sha512."""
+    _, manifest = package_files(tgz_bytes)
+    name, version = manifest.get("name", ""), manifest.get("version", "")
+    if not name or not version:
+        raise SiteError("the package's package.json has no name or version")
+    predicate = {"tool": tool} if tool else {}
+    predicate["signedAt"] = signed_at or datetime.datetime.now(datetime.timezone.utc).isoformat(
+        timespec="milliseconds").replace("+00:00", "Z")
+    statement = {"_type": IN_TOTO_STATEMENT,
+                 "subject": [{"name": purl(name, version),
+                              "digest": {"sha512": hashlib.sha512(tgz_bytes).hexdigest()}}],
+                 "predicateType": PACKAGE_SIGNATURE_PREDICATE, "predicate": predicate}
+    return json.dumps(statement, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def package_bundle(statement, signature, pem_text):
+    """The Sigstore bundle of a statement and the signature over its pre-authentication encoding (cosign's base64
+    or DER), naming the key by its id; refuses a signature that the key doesn't verify."""
+    raw = signature.strip()
+    try:
+        raw = base64.b64decode(raw, validate=True)
+    except ValueError:
+        raw = signature
+    if not verify_signature(pae(IN_TOTO_PAYLOAD, statement), base64.b64encode(raw), pem_text.encode("ascii")):
+        raise SiteError("the signature isn't the key's over this statement's encoding")
+    kid = key_id(pem_spki(pem_text))
+    bundle = {"mediaType": BUNDLE_MEDIA_TYPE,
+              "verificationMaterial": {"publicKey": {"hint": kid}, "tlogEntries": []},
+              "dsseEnvelope": {"payload": base64.b64encode(statement).decode("ascii"),
+                               "payloadType": IN_TOTO_PAYLOAD,
+                               "signatures": [{"sig": base64.b64encode(raw).decode("ascii"), "keyid": kid}]}}
+    return (json.dumps(bundle, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def check_bundle(tgz_bytes, bundle_bytes, name, version, keys=None, published=None):
+    """Checks a package's registry signature as the registry does (FHIRsmith's verifyPackageSignature): with keys
+    (package-feeds.json's [{keyid, key, expires}]), its signature too, and returns the key id that verified it;
+    without, only that it is a bundle whose statement names this package and these bytes. Raises SiteError."""
+    try:
+        bundle = json.loads(bundle_bytes)
+    except ValueError:
+        raise SiteError("the signature file is not JSON") from None
+    if not isinstance(bundle, dict) or not str(bundle.get("mediaType", "")).startswith(
+            "application/vnd.dev.sigstore.bundle"):
+        raise SiteError("not a Sigstore bundle")
+    envelope = bundle.get("dsseEnvelope") or {}
+    if envelope.get("payloadType") != IN_TOTO_PAYLOAD or not isinstance(envelope.get("payload"), str):
+        raise SiteError("the bundle has no in-toto DSSE envelope")
+    payload = base64.b64decode(envelope["payload"])
+    signed_by = None
+    if keys is not None:
+        hint = ((bundle.get("verificationMaterial") or {}).get("publicKey") or {}).get("hint")
+        tried = []
+        for sig in envelope.get("signatures") or []:
+            kid = sig.get("keyid") or hint
+            tried.append(str(kid))
+            key = next((k for k in keys if k["keyid"] == kid), None)
+            if key is None or not isinstance(sig.get("sig"), str):
+                continue
+            if key.get("expires") and published and not published < key["expires"]:
+                continue
+            pem = ("-----BEGIN PUBLIC KEY-----\n" + key["key"] + "\n-----END PUBLIC KEY-----\n").encode("ascii")
+            if verify_signature(pae(IN_TOTO_PAYLOAD, payload), sig["sig"].encode("ascii"), pem):
+                signed_by = kid
+                break
+        if signed_by is None:
+            raise SiteError("the bundle has no signatures" if not tried else
+                            f"no signature verifies against a key this feed lists (signed by {', '.join(tried)})")
+    try:
+        statement = json.loads(payload)
+    except ValueError:
+        raise SiteError("the signed payload is not JSON") from None
+    if statement.get("_type") != IN_TOTO_STATEMENT:
+        raise SiteError(f"the signed payload is not an in-toto v1 statement (_type is {statement.get('_type')})")
+    if statement.get("predicateType") != PACKAGE_SIGNATURE_PREDICATE:
+        raise SiteError("the signed statement is not a FHIR package signature")
+    expected = purl(name, version)
+    named = [s for s in statement.get("subject") or [] if isinstance(s, dict) and s.get("name") == expected]
+    if not named:
+        raise SiteError(f"the signature is not for {expected}")
+    digest = hashlib.sha512(tgz_bytes).hexdigest()
+    if not any(str((s.get("digest") or {}).get("sha512", "")).lower() == digest for s in named):
+        raise SiteError("the signature is for different content: the package's sha512 doesn't match")
+    return signed_by
+
+
 def record_set(set_path, signature, signer, changes, date, folder=SITE, statement=None):
     """Records a standards set version's page, after checking its signature with a published key."""
     source = Source(folder)
@@ -826,6 +977,7 @@ def main(argv=None):
     c = commands.add_parser("record-package")
     c.add_argument("tgz")
     c.add_argument("--sig")
+    c.add_argument("--bundle", help="its registry signature, <package>.tgz.sigstore.json")
     c = commands.add_parser("record-key")
     c.add_argument("pem")
     c.add_argument("--since", required=True)
@@ -860,12 +1012,47 @@ def main(argv=None):
     c.add_argument("folder")
     c = commands.add_parser("check")
     c.add_argument("--at", help="fetch from this address instead of the canonical base")
+    c = commands.add_parser("package-statement")
+    c.add_argument("tgz")
+    c.add_argument("--out", required=True, help="the statement; FILE.pae, beside it, is what to sign")
+    c.add_argument("--tool", help="what signed it, for the statement's predicate")
+    c = commands.add_parser("package-bundle")
+    c.add_argument("statement")
+    c.add_argument("--sig", required=True, help="the signature over STATEMENT.pae (cosign's base64, or DER)")
+    c.add_argument("--pub", required=True, help="the signing key's public key (PEM)")
+    c.add_argument("--out", required=True)
+    c = commands.add_parser("package-verify")
+    c.add_argument("tgz")
+    c.add_argument("bundle")
+    c.add_argument("--pub", required=True, help="the key the feed lists (PEM)")
+    c = commands.add_parser("feed-signing")
+    c.add_argument("pem", nargs="+")
+    c.add_argument("--required", action="store_true", help="the registry refuses an unsigned package")
     args = parser.parse_args(argv)
     folder = pathlib.Path(args.source)
     try:
         if args.command == "record-package":
-            version, added = record_package(args.tgz, args.sig, folder)
+            version, added = record_package(args.tgz, args.sig, folder, bundle=args.bundle)
             print(f"package {version} {'recorded' if added else 'already recorded, the same'}")
+        elif args.command == "package-statement":
+            statement = package_statement(pathlib.Path(args.tgz).read_bytes(), args.tool)
+            pathlib.Path(args.out).write_bytes(statement)
+            pathlib.Path(args.out + ".pae").write_bytes(pae(IN_TOTO_PAYLOAD, statement))
+            print(f"statement {args.out}; sign {args.out}.pae")
+        elif args.command == "package-bundle":
+            bundle = package_bundle(pathlib.Path(args.statement).read_bytes(), pathlib.Path(args.sig).read_bytes(),
+                                    pathlib.Path(args.pub).read_text())
+            pathlib.Path(args.out).write_bytes(bundle)
+            print(f"bundle {args.out}, signed by {key_id(pem_spki(pathlib.Path(args.pub).read_text()))}")
+        elif args.command == "package-verify":
+            data = pathlib.Path(args.tgz).read_bytes()
+            _, manifest = package_files(data)
+            kid = check_bundle(data, pathlib.Path(args.bundle).read_bytes(), manifest.get("name", ""),
+                               manifest.get("version", ""), [feed_key(pathlib.Path(args.pub).read_text())])
+            print(f"valid ({kid}): {purl(manifest.get('name', ''), manifest.get('version', ''))}")
+        elif args.command == "feed-signing":
+            print(json.dumps({"required": args.required,
+                              "keys": [feed_key(pathlib.Path(p).read_text()) for p in args.pem]}, indent=2))
         elif args.command == "record-key":
             print(f"key {record_key(args.pem, args.since, folder)} recorded, active from {args.since}")
         elif args.command == "key-status":

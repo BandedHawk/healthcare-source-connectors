@@ -52,7 +52,8 @@ hour, plus the host's deploy and the registry's crawl.
    ```bash
    PS="python3 -I scripts/provenance-site.py"
    $PS record-package target/release/com.smiledigitalhealth.sdh-<version>.tgz \
-     --sig target/release/com.smiledigitalhealth.sdh-<version>.tgz.sig
+     --sig target/release/com.smiledigitalhealth.sdh-<version>.tgz.sig \
+     --bundle target/release/com.smiledigitalhealth.sdh-<version>.tgz.sigstore.json
    ```
    Expected: `package <version> recorded`, or, when the release ships the package version the last one did,
    `package <version> already recorded, the same`. A refusal that it "differs from the transformer's record" or
@@ -122,13 +123,19 @@ hour, plus the host's deploy and the registry's crawl.
    Expected: the same line as step 4, ending `; recorded as published`.
 9. **The registry.** The FHIR package registry crawls `https://www.smiledigitalhealth.com/fhir/sdh/package-feed.xml`
    once the feed is registered ([Gaps](#gaps-these-runbooks-depend-on), 2). Before the first registration, and
-   whenever the crawl misses a version, check the feed as the crawler reads it:
+   whenever the crawl misses a version, check the feed as the crawler reads it. Before the feed is registered,
+   give the signing block `sign-release.sh` printed last (registered, the registry uses the keys it lists):
    ```bash
-   curl -s 'https://npm.fhir.org/packages/feed-check?url=https://www.smiledigitalhealth.com/fhir/sdh/package-feed.xml'
+   curl -s -G https://npm.fhir.org/packages/feed-check \
+     --data-urlencode 'url=https://www.smiledigitalhealth.com/fhir/sdh/package-feed.xml' \
+     --data-urlencode "signing=$(python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)))' \
+       < signing.json)"    # the block, saved; leave this line out once registered
    curl -s https://npm.fhir.org/packages/feed-check/<id from the first answer> | python3 -I -m json.tool
    ```
-   Expected, once `"state": "done"`: `"errors": []`, and each item's `"problems": []`. After the crawl (allow a
-   day):
+   Expected, once `"state": "done"`: `"errors": []`, and each item's `"status": "ok"`, `"problems": []` and
+   `"signature"` `"state": "confirmed"`. A `rejected` signature with `"required": true` is the crawler refusing the
+   version: the feed's entry doesn't list the key that signed it (Gaps 2, the key's change). After the crawl
+   (allow a day):
    ```bash
    curl -s https://packages.fhir.org/com.smiledigitalhealth.sdh | python3 -I -m json.tool | grep '"<version>"'
    ```
@@ -356,12 +363,25 @@ change to a standards set (the US Core set today) that ships in a release.
      returns gives the result. On the host's copy of the feed (2026-12-06) it read the feed and its item without a
      complaint but for one error: the package's canonical address answered `404`. It must report the item without
      problems before the pull request.
-   - **Signatures, not yet:** the registry checks a publisher's signature if the feed links one
-     (`fhir:signature`, a `package.tgz.sigstore.json` beside the package: a Sigstore bundle, ECDSA P-256, of an
-     in-toto statement naming `pkg:npm/com.smiledigitalhealth.sdh@<version>` and the `.tgz`'s sha512) and the
-     entry lists the key (`signing`). The release's cosign `.sig` isn't that form, so the registry shows the
-     package unsigned; readers check the `.sig` against the release key as now. Making the bundle is future work,
-     optional for the registry (`"required": false` in HL7's own entries).
+   - **Signatures, built 2026-12-06:** the registry checks a publisher's signature in its own form, the one the
+     HL7 IG Publisher makes: `package.tgz.sigstore.json` beside the package, a Sigstore bundle holding an ECDSA
+     P-256 signature of an in-toto statement naming `pkg:npm/com.smiledigitalhealth.sdh@<version>` and the
+     `.tgz`'s sha512, linked from the feed's item (`fhir:signature`), checked against the keys the feed's entry
+     lists (`signing`). `sign-release.sh` makes it with the release key, through cosign as the rest (a Key Vault
+     key never leaves the vault), checks it as the registry does, and prints, last, the entry's `signing` block:
+     `{"required": true, "keys": [{"keyid": "SHA256:<base64>", "key": "<base64 DER>", "expires": null}]}`. The
+     entry carries it. `"required": true` (HL7's own entries say `false`) makes the crawler refuse a version the
+     release key didn't sign, so a write to the site's bucket alone can't publish one under the vendor's name.
+     The registry shows the check on each version (`dist.fhir-signature`, `confirmed`).
+   - **The release key's change:** a new release key is added to the entry, by pull request, and merged before a
+     release is signed with it; the old one stays, its `expires` set to the date of the change (the registry
+     counts a key only for versions published before it expired). With `"required": true` a version signed by a
+     key the entry doesn't list yet isn't taken, and R1 step 9 shows it as `rejected`.
+   - **Checked 2026-12-06** on the host, with a throwaway key: the registry's feed-check, given the key, read a
+     copy of the feed linking the host's address, and reported the package `ok` and its signature `confirmed`;
+     given another key, `rejected`, and with `"required": true` the item became an error, "The crawler would
+     refuse this package". The same bundle signed through cosign (v2.4.1, as `sign-release.sh` runs it)
+     verified as well.
 3. **The vendor's set-signing key doesn't exist** yet. `sign-release.sh` signs the standards sets with it
    (`SDH_SET_SIGNING_KEY`, a key of its own, decided and built 2026-12-06), so until R2.1 creates and publishes
    it, only a test run signs sets, with a throwaway key, and a release is refused.
@@ -429,8 +449,19 @@ was created wasn't recorded (its selectors take a few minutes to apply; the one 
 or recreated trail records nothing at first: deploy nothing for a quarter of an hour after creating it. A write
 shows in `writes` within about six minutes, and in the validation once the next hourly digest covers it.
 
+**2026-12-06, the registry's signature** (Gaps 2): the throwaway source's package given a registry signature by a
+throwaway key (`package-statement`, openssl, `package-bundle`), recorded (`record-package --bundle`), built and
+deployed: 15 paths, check `20 responses ... all as released`, the feed's item linking
+`0.1.0/package.tgz.sigstore.json`. The registry's feed-check, on a copy of the feed linking the host's address
+(removed after), reported the item `ok`, its signature `confirmed`; with another key `rejected`, and with
+`"required": true` an error. cosign's own `sign-blob`, alone in the sdh-it VM, made a signature the bundle
+verified with; then `sign-release.sh`'s whole test run (throwaway keys) made the package's bundle and ended
+`Signed and verified`, 39 checks `ok`, among them the registry signature with the release key, the set key
+rejecting it and a changed package failing it.
+
 **Not rehearsed:** the vault (R2.1 step 1, R2.2's and R2.3 step 3's `az` commands, `sign-release.sh` with
-`azurekms://` keys and two principals), the canonical base through Cloudflare, the registry (R1 step 9), telling
+`azurekms://` keys and two principals), the canonical base through Cloudflare, the registry (R1 step 9, but for
+the feed-check above), telling
 buyers, and R4 steps 1, 2 and 8 (a real set change and release). Each is rehearsed on the first real or rehearsal
 release that carries provenance, and recorded here, before these runbooks count as done for it
 (TRANSFORM-PROVENANCE.md §7.2).

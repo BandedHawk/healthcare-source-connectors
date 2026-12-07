@@ -22,7 +22,10 @@
 #   - the product's FHIR package (com.smiledigitalhealth.sdh-<v>.tgz, its own version, TRANSFORM-PROVENANCE.md
 #     §7.1), which the transform stage's -Pdist build packs: a detached signature, as a tarball's. A release
 #     (SDH_SIGNING_KEY set) is refused unless the package is recorded, file for file, in the transformer's
-#     fhir-package/released/<v>/package, which the next release's breaking-change check compares with.
+#     fhir-package/released/<v>/package, which the next release's breaking-change check compares with. It is also
+#     signed in the FHIR package registry's form (<package>.tgz.sigstore.json, PROVENANCE-RUNBOOKS.md Gap 2): the
+#     release key over an in-toto statement naming the package and its sha512, which the registry checks against
+#     the keys its package-feeds.json lists for the feed.
 #   - each standards WSTL set the release ships (STANDARDS_SETS, from the mapping project at the transformer's
 #     mapping.version, as installed in the local Maven repository): its statement, the line the transform stage's
 #     set-digest prints (<digest>  <name>@<version>), with the vendor's set-signing key, which is NOT the release
@@ -32,11 +35,12 @@
 #     set version is recorded there with other content or another signer (a new key means a new set version).
 # After a release, the signed package, the release's page and each new set version's page are recorded for hosting
 # with scripts/provenance-site.py, as the last lines it prints say (PROVENANCE-MAINTENANCE.md §4).
-# Writes to target/release/: the tarballs and their signatures, the public key (cosign.pub), the SBOMs (each jar,
-# customer image and service image), their vulnerability reports (*.vulns.json, not published),
-# image-digests.txt, and each set (<set>-<v>.tar.gz), its statement (<set>-<v>.statement), its signature
-# (<set>-<v>.tar.gz.sig, over the statement) and the set key's public key (set-signers.pem), which a buyer gives as
-# WSTL_SIGNATURE, WSTL_DIGEST and WSTL_SIGNERS to deploy/reference/k8s/render.sh.
+# Writes to target/release/: the tarballs and their signatures, the FHIR package's registry signature, the public
+# key (cosign.pub), the SBOMs (each jar, customer image and service image), their vulnerability reports
+# (*.vulns.json, not published), image-digests.txt, and each set (<set>-<v>.tar.gz), its statement
+# (<set>-<v>.statement), its signature (<set>-<v>.tar.gz.sig, over the statement) and the set key's public key
+# (set-signers.pem), which a buyer gives as WSTL_SIGNATURE, WSTL_DIGEST and WSTL_SIGNERS to
+# deploy/reference/k8s/render.sh.
 #
 # Environment:
 #   SDH_SIGNING_KEY   cosign key reference. Unset: a throwaway key pair is generated for this run (testing only).
@@ -335,6 +339,20 @@ for TAR_NAME in "${TAR_NAMES[@]}"; do
   chmod 0644 "$OUT/$TAR_NAME.sig"   # published alongside the tarball
   echo "   $TAR_NAME.sig"
 done
+# The FHIR package's registry signature: the release key over the statement's DSSE encoding, through cosign as the
+# rest, so a key in Key Vault never leaves it; provenance-site.py makes the statement and the bundle.
+FHIR_NAME="$(basename "$FHIR_PACKAGE")"
+python3 -I "$ROOT/scripts/provenance-site.py" package-statement "$OUT/$FHIR_NAME" --out "$OUT/.fhir-statement" \
+  --tool "sign-release.sh $TRANSFORM_VERSION" >/dev/null
+put "$OUT/.fhir-statement.pae" fhir-statement.pae
+cosign sign-blob --yes --key "$KEY" --tlog-upload=false --output-signature /work/fhir-statement.sig \
+  /work/fhir-statement.pae >/dev/null 2>&1
+get fhir-statement.sig "$OUT/.fhir-statement.sig"
+python3 -I "$ROOT/scripts/provenance-site.py" package-bundle "$OUT/.fhir-statement" --sig "$OUT/.fhir-statement.sig" \
+  --pub "$OUT/cosign.pub" --out "$OUT/$FHIR_NAME.sigstore.json" >/dev/null
+rm -f "$OUT/.fhir-statement" "$OUT/.fhir-statement.pae" "$OUT/.fhir-statement.sig"
+chmod 0644 "$OUT/$FHIR_NAME.sigstore.json"
+echo "   $FHIR_NAME.sigstore.json, the registry's form"
 for set in "${STANDARDS_SETS[@]}"; do
   base="$set-$MAPPING_VERSION"
   cp "${SET_FILE[$set]}" "$OUT/"
@@ -384,6 +402,21 @@ for set in "${STANDARDS_SETS[@]}"; do
   then bad "the release key rejects $base's signature"; else ok "the release key rejects $base's signature"; fi
   rm -f "$OUT/.sig.der"
 done
+# The registry's signature, as the registry checks it: against the release key, the package's sha512 and its name.
+registry_check() {  # tgz, public key
+  python3 -I "$ROOT/scripts/provenance-site.py" package-verify "$1" "$OUT/$FHIR_NAME.sigstore.json" --pub "$2" \
+    >/dev/null 2>&1
+}
+if registry_check "$OUT/$FHIR_NAME" "$OUT/cosign.pub"; then ok "$FHIR_NAME registry signature"
+else bad "$FHIR_NAME registry signature"; fi
+if registry_check "$OUT/$FHIR_NAME" "$OUT/set-signers.pem"; then
+  bad "the set key rejects $FHIR_NAME's registry signature"
+else ok "the set key rejects $FHIR_NAME's registry signature"; fi
+cp "$OUT/$FHIR_NAME" "$OUT/.tampered"
+printf 'x' >> "$OUT/.tampered"
+if registry_check "$OUT/.tampered" "$OUT/cosign.pub"; then bad "a changed package fails its registry signature"
+else ok "a changed package fails its registry signature"; fi
+rm -f "$OUT/.tampered"
 TAR_NAME="${TAR_NAMES[0]}"
 if base64 -d "$OUT/$TAR_NAME.sig" | openssl dgst -sha256 -verify "$OUT/set-signers.pem" -signature /dev/stdin \
   "$OUT/$TAR_NAME" >/dev/null 2>&1; then bad "the set key rejects $TAR_NAME's signature"
@@ -414,9 +447,9 @@ ls -1 "$OUT"
 if ((failures == 0)); then echo ">> Signed and verified"; else echo ">> $failures check(s) failed"; exit 1; fi
 if [[ -n "${SDH_SIGNING_KEY:-}" ]]; then
   # The hosted content is published from these signed files (PROVENANCE-MAINTENANCE.md §3, §4).
-  FHIR_NAME="$(basename "$FHIR_PACKAGE")"
   echo ">> Next, for the hosted provenance content (PROVENANCE-MAINTENANCE.md §4), recorded for review:"
-  echo "   python3 -I scripts/provenance-site.py record-package $OUT/$FHIR_NAME --sig $OUT/$FHIR_NAME.sig"
+  echo "   python3 -I scripts/provenance-site.py record-package $OUT/$FHIR_NAME --sig $OUT/$FHIR_NAME.sig" \
+    "--bundle $OUT/$FHIR_NAME.sigstore.json"
   echo "   python3 -I scripts/provenance-site.py record-release $TRANSFORM_VERSION" \
     "--package $FHIR_PACKAGE_VERSION --images $OUT/image-digests.txt --changes <what changed in the output>"
   for set in "${NEW_SETS[@]}"; do
@@ -424,4 +457,8 @@ if [[ -n "${SDH_SIGNING_KEY:-}" ]]; then
       "--signature $OUT/$set-$MAPPING_VERSION.tar.gz.sig --signer $SET_KEY_DIGEST" \
       "--changes <what changed in the mapping>"
   done
+  # The feed's entry in package-feeds.json lists the release key (PROVENANCE-RUNBOOKS.md Gap 2); a new release key
+  # is added there, the old one kept with its expiry, before a release signs with it.
+  echo ">> The release key as the feed's entry in package-feeds.json lists it (signing.keys):"
+  python3 -I "$ROOT/scripts/provenance-site.py" feed-signing "$OUT/cosign.pub" --required | sed 's/^/   /'
 fi

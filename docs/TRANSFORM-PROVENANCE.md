@@ -724,8 +724,14 @@ file, with who made it and from where (S3 data events, writes only, log file val
 FHIR/ig-registry's `package-feeds.json`, with a `package-restrictions` entry reserving `com.smiledigitalhealth.*`
 to this feed; the feed's `fhir:kind` is now the package's own type, `Conformance`, as fhir.org's feed lists
 definition packages that aren't guides; the registry's feed-check read the hosted feed with no complaint but the
-canonical address's `404`. The registry also checks publishers' signatures in its own form (a Sigstore bundle
-linked by `fhir:signature`), which the release's cosign `.sig` isn't: future work, optional for the registry.
+canonical address's `404`. The registry also checks publishers' signatures in its own form, the HL7 IG
+Publisher's: a Sigstore bundle beside the package (`package.tgz.sigstore.json`, ECDSA P-256 over an in-toto
+statement naming the package and its sha512), linked by `fhir:signature`, against keys the feed's entry lists.
+`sign-release.sh` now makes it with the release key, through cosign as the rest, and checks it as the registry
+does (`provenance-site.py package-statement`, `package-bundle`, `package-verify`); the site records it beside the
+package, serves it and links it from the feed; the entry lists the release key with `"required": true`, so the
+crawler refuses a version the key didn't sign. The registry's feed-check, given a throwaway key, confirmed a bundle
+made so on the host and rejected it with another key.
 
 **Next:** the corporate site's Cloudflare routing `/fhir/*` to the host (§7.2); and creating the vendor's
 set-signing key in the vault (PROVENANCE-RUNBOOKS.md R2.1).

@@ -71,7 +71,7 @@ the details:
 | Path | Content | Changes when |
 |---|---|---|
 | `/StructureDefinition/<id>`, `/CodeSystem/<id>`, `/ValueSet/<id>` | each definition, from the highest package holding it: JSON to `Accept: application/fhir+json` or `application/json` or `?_format=json`, a page to a browser | a definition's version is raised, or it is retired |
-| `/package.tgz`, `/<version>/package.tgz`, `/<version>/package.tgz.sig` | the current package, and every package as signed with its signature (verified with the release's public key, `cosign.pub`, given with the release) | each package version |
+| `/package.tgz`, `/<version>/package.tgz`, `/<version>/package.tgz.sig`, `/<version>/package.tgz.sigstore.json` | the current package, and every package as signed with its signature (verified with the release's public key, `cosign.pub`, given with the release) and the FHIR package registry's form of it (a Sigstore bundle the feed links, checked by the registry against the release key its `package-feeds.json` lists) | each package version |
 | `/keys/` | the vendor's set-signing public keys, one PEM each at `/keys/sha256-<hex>.pem`, `<hex>` the SHA-256 of the key's SPKI that the Device's identifier carries (TRANSFORM-PROVENANCE.md §2.2); a page and `/keys/index.json` giving each key's status (`active`, `retired`, `revoked`) and the dates it took effect | a key is added, retired or revoked |
 | `/releases/<version>/` | a page for each transformer release, and its record as `release.json`: the Device's transform-stage `version` for it (`<version>@<build time>`; a reader takes the part before `@`), the FHIR package, its images' digests, what changed in the output, a link to its release notes | each release |
 | `/sets/<name>/<version>/` | a page for each standards set version, and its record as `set.json`: its digest, its signer's key digest, what it reads and makes, its `sourceFormat` and `provenanceProfile`, and what changed in the mapping since the version before | each standards set version |
@@ -132,6 +132,8 @@ The set-signing key is a key of its own, never the release key that signs the im
 `sign-release.sh` signs the standards sets with it (`SDH_SET_SIGNING_KEY`) and refuses one key for both. A
 compromise of either leaves the other's signatures standing, and each is rotated on its own schedule
 (PROVENANCE-RUNBOOKS.md R2). Each recorded key says so (`purpose`: `set-signing`, in `/keys/index.json`).
+The release key isn't recorded here; the FHIR package registry lists it for the feed instead, and a new release
+key is added there before a release is signed with it (PROVENANCE-RUNBOOKS.md, Gaps 2).
 
 - **A new key** is published under `/keys/` as `active`, and given with the release, before any set it signs is
   released, so buyers can add it to `sdh.transform.wstl-signers` beside the old one (DESIGN.md (fz)).

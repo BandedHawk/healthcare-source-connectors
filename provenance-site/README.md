@@ -20,7 +20,7 @@ it. Nothing is recorded yet: the first release records the package 0.1.0.
 
 | Path | What | Recorded by |
 |---|---|---|
-| `packages/<version>/com.smiledigitalhealth.sdh-<version>.tgz` and `.tgz.sig` | each FHIR package as `sign-release.sh` signed it | `record-package` |
+| `packages/<version>/com.smiledigitalhealth.sdh-<version>.tgz`, `.tgz.sig` and `.tgz.sigstore.json` | each FHIR package as `sign-release.sh` signed it: the cosign signature, and the FHIR package registry's (a Sigstore bundle the feed links by `fhir:signature`; a version recorded without one may be given it later, never another) | `record-package` |
 | `keys/sha256-<hex>.pem`, `keys/keys.json` | each set-signing public key, its purpose (`set-signing`: the release key, which signs images and packages, is another key and isn't recorded here) and its status history (`active`, then `retired`, then `revoked`, forward only) | `record-key`, `key-status` |
 | `releases/<version>.json` | each transformer release: the Device's version for it, the FHIR package, its images' digests, what changed in the output | `record-release` |
 | `sets/<name>/<version>.json` | each standards set version: digest, signer's key, what it reads and makes, `sourceFormat`, `provenanceProfile`, what changed | `record-set` |

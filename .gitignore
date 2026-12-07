@@ -24,3 +24,6 @@ target/
 # Terraform's working folders, and the break-glass trigger's zip (deploy/reference/aws/terraform/platform)
 .terraform/
 .build/
+
+# Python bytecode (scripts/*.py run with python3 -I write none; a test run may)
+__pycache__/

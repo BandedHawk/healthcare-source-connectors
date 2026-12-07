@@ -6,6 +6,7 @@ either repository changes. Needs openssl, and the transformer beside this reposi
 
   python3 -I scripts/provenance_site_test.py
 """
+import base64
 import importlib.util
 import io
 import json
@@ -13,12 +14,15 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
 import unittest
+import xml.etree.ElementTree as ET
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.dont_write_bytecode = True  # loading provenance-site.py writes no __pycache__ into scripts/
 spec = importlib.util.spec_from_file_location("provenance_site", HERE / "provenance-site.py")
 ps = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ps)
@@ -136,7 +140,6 @@ class ProvenanceSiteTest(unittest.TestCase):
                      "releases/", "releases/1.0.0/", "releases/1.0.0/release.json", "sets/",
                      "sets/ccda-us-core-6.1/1.0/", "sets/ccda-us-core-6.1/1.0/set.json", ""):
             self.assertIn(path, site.paths)
-        import xml.etree.ElementTree as ET
         feed = ET.fromstring(site.paths["package-feed.xml"]["application/rss+xml"])
         item = feed.find("channel/item")
         self.assertEqual(item.findtext("title"), "com.smiledigitalhealth.sdh#0.1.0")
@@ -345,6 +348,94 @@ class ProvenanceSiteTest(unittest.TestCase):
         self.assertEqual(ps.choose(both, "text/html", "_format=application/fhir+json"), ps.FHIR_JSON)
         self.assertEqual(ps.choose(both, "text/html", "_format=application%2Ffhir%2Bjson"), ps.FHIR_JSON)
         self.assertEqual(ps.choose({"application/gzip": b"t"}, "text/html", ""), "application/gzip")
+
+    def registry_signature(self, tgz, private, public):
+        """A package's registry signature made as sign-release.sh makes it: the statement's encoding signed
+        ECDSA / SHA-256 (openssl here, cosign there), then put in a bundle."""
+        statement = ps.package_statement(tgz.read_bytes(), "test")
+        (self.work / "statement.pae").write_bytes(ps.pae(ps.IN_TOTO_PAYLOAD, statement))
+        signature = self.work / "statement.sig"
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(private), "-out", str(signature),
+                        str(self.work / "statement.pae")], check=True)
+        bundle = self.work / (tgz.name + ps.BUNDLE_SUFFIX)
+        bundle.write_bytes(ps.package_bundle(statement, signature.read_bytes(), public.read_text()))
+        return bundle
+
+    def test_a_key_is_named_as_the_registry_names_it(self):
+        # HL7's key and id, as package-feeds.json lists them for hl7.org's feed.
+        spki = ("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaoVLet5WG+OxjYVd7yFYCXUS6UI08g1tllYZIgwDEymj+lKmqntW84SgRoIB"
+                "Gu2DWDh8xg6V5OOd1s9g4loblw==")
+        pem = f"-----BEGIN PUBLIC KEY-----\n{spki}\n-----END PUBLIC KEY-----\n"
+        self.assertEqual(ps.feed_key(pem), {"keyid": "SHA256:Q3zDIk1TnsMiwZmHvpV3bLW7tfMW5ShJljB8qpnIbSc=",
+                                            "key": spki, "expires": None})
+        self.assertEqual(ps.purl("com.smiledigitalhealth.sdh", "0.1.0"), "pkg:npm/com.smiledigitalhealth.sdh@0.1.0")
+        self.assertEqual(ps.purl("@scope/pkg", "1.0.0"), "pkg:npm/%40scope/pkg@1.0.0")
+        self.assertEqual(ps.pae("a/b", b"xyz"), b"DSSEv1 3 a/b 3 xyz")
+
+    def test_a_registry_signature_is_checked_recorded_served_and_linked_from_the_feed(self):
+        tgz = self.work / f"{ps.PACKAGE_NAME}-0.1.0.tgz"
+        public, private = self.key("release")
+        bundle = self.registry_signature(tgz, private, public)
+        parsed = json.loads(bundle.read_bytes())
+        self.assertEqual(parsed["mediaType"], "application/vnd.dev.sigstore.bundle.v0.3+json")
+        statement = json.loads(base64.b64decode(parsed["dsseEnvelope"]["payload"]))
+        self.assertEqual(statement["subject"][0]["name"], "pkg:npm/com.smiledigitalhealth.sdh@0.1.0")
+        kid = ps.feed_key(public.read_text())["keyid"]
+        self.assertEqual(ps.check_bundle(tgz.read_bytes(), bundle.read_bytes(), ps.PACKAGE_NAME, "0.1.0",
+                                         [ps.feed_key(public.read_text())]), kid)
+        self.assertEqual(ps.main(["package-verify", str(tgz), str(bundle), "--pub", str(public)]), 0)
+        ps.record_package(tgz, str(tgz) + ".sig", self.source, self.transformer, bundle=bundle)
+        site = ps.build(ps.Source(self.source, self.transformer))
+        path = f"0.1.0/package.tgz{ps.BUNDLE_SUFFIX}"
+        self.assertEqual(site.paths[path], {ps.JSON: bundle.read_bytes()})
+        self.assertIn(path, site.immutable)
+        item = ET.fromstring(site.paths["package-feed.xml"]["application/rss+xml"]).find("channel/item")
+        self.assertEqual(item.findtext("{http://hl7.org/fhir/feed}signature"), f"{BASE}/{path}")
+        _, out = self.served(site)
+        self.assertEqual(dict(ps.host_plan(out))[path], ps.JSON)
+
+    def test_a_registry_signature_by_another_key_or_for_other_bytes_is_refused(self):
+        tgz = self.work / f"{ps.PACKAGE_NAME}-0.1.0.tgz"
+        public, private = self.key("release")
+        other, _ = self.key("other")
+        bundle = self.registry_signature(tgz, private, public)
+        with self.assertRaisesRegex(ps.SiteError, "no signature verifies against a key this feed lists"):
+            ps.check_bundle(tgz.read_bytes(), bundle.read_bytes(), ps.PACKAGE_NAME, "0.1.0",
+                            [ps.feed_key(other.read_text())])
+        with self.assertRaisesRegex(ps.SiteError, "sha512 doesn't match"):
+            ps.check_bundle(tgz.read_bytes() + b"x", bundle.read_bytes(), ps.PACKAGE_NAME, "0.1.0",
+                            [ps.feed_key(public.read_text())])
+        with self.assertRaisesRegex(ps.SiteError, "is not for pkg:npm/com.smiledigitalhealth.sdh@0.2.0"):
+            ps.check_bundle(tgz.read_bytes(), bundle.read_bytes(), ps.PACKAGE_NAME, "0.2.0")
+        # An expired key doesn't count for a package published after it expired.
+        expired = dict(ps.feed_key(public.read_text()), expires="2026-01-01T00:00:00Z")
+        with self.assertRaisesRegex(ps.SiteError, "no signature verifies"):
+            ps.check_bundle(tgz.read_bytes(), bundle.read_bytes(), ps.PACKAGE_NAME, "0.1.0", [expired],
+                            published="2026-12-06T00:00:00Z")
+        statement = ps.package_statement(tgz.read_bytes())
+        with self.assertRaisesRegex(ps.SiteError, "isn't the key's"):
+            ps.package_bundle(statement, (self.work / "statement.sig").read_bytes(), public.read_text())
+
+    def test_a_recorded_registry_signature_never_changes(self):
+        tgz = self.work / f"{ps.PACKAGE_NAME}-0.1.0.tgz"
+        public, private = self.key("release")
+        self.assertEqual(ps.record_package(tgz, str(tgz) + ".sig", self.source, self.transformer), ("0.1.0", True))
+        # A version recorded without one may be given one later: a path added, none changed.
+        bundle = self.registry_signature(tgz, private, public)
+        self.assertEqual(ps.record_package(tgz, str(tgz) + ".sig", self.source, self.transformer, bundle=bundle),
+                         ("0.1.0", True))
+        self.assertEqual(ps.record_package(tgz, str(tgz) + ".sig", self.source, self.transformer, bundle=bundle),
+                         ("0.1.0", False))
+        again = self.work / "again.json"
+        again.write_bytes(self.registry_signature(tgz, private, public).read_bytes())
+        with self.assertRaisesRegex(ps.SiteError, "a released version never changes"):
+            ps.record_package(tgz, str(tgz) + ".sig", self.source, self.transformer, bundle=again)
+        # A bundle for other bytes is never recorded, nor read back from the source.
+        broken = json.loads(bundle.read_bytes())
+        broken["dsseEnvelope"]["payload"] = base64.b64encode(b'{"_type":"x"}').decode()
+        (self.source / "packages" / "0.1.0" / (tgz.name + ps.BUNDLE_SUFFIX)).write_text(json.dumps(broken))
+        with self.assertRaisesRegex(ps.SiteError, "not an in-toto v1 statement"):
+            ps.Source(self.source, self.transformer)
 
 
 if __name__ == "__main__":
