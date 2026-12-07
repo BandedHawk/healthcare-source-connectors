@@ -326,7 +326,8 @@ change to a standards set (the US Core set today) that ships in a release.
 1. **The host answers only at its CloudFront address** (built 2026-12-06: S3 behind CloudFront on the proof of
    concept's account, `deploy/aws/provenance-site.sh`). The base's `/fhir/` path isn't yet agreed with the
    corporate site's owners (TRANSFORM-PROVENANCE.md §7.2): their Cloudflare must route `/fhir/*` to the
-   CloudFront address, pass `Accept` and the query through, and not cache it (the host sends `Vary: Accept`).
+   CloudFront address, pass `Accept` and the query through, and not cache it (the host sends `Vary: Accept`):
+   the request to them, with its tests, is [PROVENANCE-SITE-ROUTING.md](PROVENANCE-SITE-ROUTING.md).
    Until then `$PS check` without `--at` fails. The deployer that writes the bucket is the proof of concept's, not
    a release manager's own role, and it could also delete the trail's logs (validation would show it, not
    prevent it): both are settled when the host moves to the vendor's production account, with the trail's logs
