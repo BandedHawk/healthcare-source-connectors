@@ -142,6 +142,7 @@ class ProvenanceSiteTest(unittest.TestCase):
         self.assertEqual(item.findtext("title"), "com.smiledigitalhealth.sdh#0.1.0")
         self.assertEqual(item.findtext("link"), BASE + "/0.1.0/package.tgz")
         self.assertEqual(item.findtext("{http://hl7.org/fhir/feed}version"), "4.0.1")
+        self.assertEqual(item.findtext("{http://hl7.org/fhir/feed}kind"), "Conformance")
         self.assertEqual(item.findtext("pubDate"), "Sun, 06 Dec 2026 00:00:00 +0000")
         page = site.paths["sets/ccda-us-core-6.1/1.0/"][ps.HTML].decode()
         self.assertIn(digest, page)

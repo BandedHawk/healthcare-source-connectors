@@ -423,6 +423,16 @@ def feed_date(package):
     return when, when.strftime("%a, %d %b %Y %H:%M:%S +0000")
 
 
+def feed_kind(package):
+    """The feed item's fhir:kind: the package's own type, as fhir.org's feed lists Conformance packages (VSAC's,
+    DICOM's) apart from implementation guides; refuses a package without one."""
+    kind = package["manifest"].get("type", "")
+    if kind not in ("Conformance", "IG"):
+        raise SiteError(f"package {package['manifest'].get('version')}: package.json's type {kind!r} isn't"
+                        " Conformance or IG")
+    return kind
+
+
 def package_feed(source):
     """The package feed the FHIR package registry crawls (FHIR/ig-registry's package-feeds.json): RSS 2.0, an
     item for each package version, newest first, each dated from its package.json, so the feed is deterministic."""
@@ -439,7 +449,7 @@ def package_feed(source):
             f"<link>{url}</link><guid isPermaLink=\"true\">{url}</guid>"
             f"<dc:creator>{html.escape(package['manifest'].get('author', ''))}</dc:creator>"
             f"<fhir:version>{html.escape(', '.join(package['manifest'].get('fhirVersions', [])))}</fhir:version>"
-            "<fhir:kind>IG</fhir:kind>"
+            f"<fhir:kind>{html.escape(feed_kind(package))}</fhir:kind>"
             f"<pubDate>{date}</pubDate></item>")
     latest = feed_date(source.packages[source.current])[1]
     return ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"

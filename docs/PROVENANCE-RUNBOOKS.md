@@ -121,12 +121,19 @@ hour, plus the host's deploy and the registry's crawl.
    ```
    Expected: the same line as step 4, ending `; recorded as published`.
 9. **The registry.** The FHIR package registry crawls `https://www.smiledigitalhealth.com/fhir/sdh/package-feed.xml`
-   once the feed is registered ([Gaps](#gaps-these-runbooks-depend-on), 2). After the crawl (allow a day):
+   once the feed is registered ([Gaps](#gaps-these-runbooks-depend-on), 2). Before the first registration, and
+   whenever the crawl misses a version, check the feed as the crawler reads it:
+   ```bash
+   curl -s 'https://npm.fhir.org/packages/feed-check?url=https://www.smiledigitalhealth.com/fhir/sdh/package-feed.xml'
+   curl -s https://npm.fhir.org/packages/feed-check/<id from the first answer> | python3 -I -m json.tool
+   ```
+   Expected, once `"state": "done"`: `"errors": []`, and each item's `"problems": []`. After the crawl (allow a
+   day):
    ```bash
    curl -s https://packages.fhir.org/com.smiledigitalhealth.sdh | python3 -I -m json.tool | grep '"<version>"'
    ```
-   Expected: the new version listed. If not after two days, check the feed with the registry's feed-check
-   (`https://npm.fhir.org/packages/feed-check`) and escalate.
+   Expected: the new version listed. If not after two days, run the feed-check above and escalate on the
+   registry's chat (`https://chat.fhir.org/#narrow/stream/179239-tooling`, the registry README's channel).
 10. **Release notes** say whether the output changes for the same input and point to
     `https://www.smiledigitalhealth.com/fhir/sdh/releases/<version>/` (PROVENANCE-MAINTENANCE.md §4 item 5).
 
@@ -332,11 +339,29 @@ change to a standards set (the US Core set today) that ships in a release.
    a release manager's own role, and it could also delete the trail's logs (validation would show it, not
    prevent it): both are settled when the host moves to the vendor's production account, with the trail's logs
    in a separate log-archive account.
-2. **Registering the package feed** with the FHIR package registry: the registry crawls the feeds listed in
-   FHIR/ig-registry's `package-feeds.json` (read 2026-12-06), and says to check a feed with its feed-check first.
-   How a feed is added (a pull request to that file, it seems) wasn't confirmed, nor is the feed's `fhir:kind`
-   (`IG`, as HL7's feed gives) for a package of type `Conformance`. Confirm both with feed-check and the registry's
-   maintainers before the first release.
+2. **The package feed isn't registered** with the FHIR package registry, which crawls only the feeds listed in
+   FHIR/ig-registry's `package-feeds.json`; it waits on the canonical base answering (1). Settled 2026-12-06:
+   - **How:** a pull request to FHIR/ig-registry (its README: changes by pull request, or emailed to
+     fhir-director@hl7.org; the file's own note: check the feed with the feed-check first). It adds, in `feeds`,
+     `{"name": "Smile Digital Health FHIR packages", "url":
+     "https://www.smiledigitalhealth.com/fhir/sdh/package-feed.xml", "errors": "<mailbox>|<domain>_com"}`, the
+     address crawl failures are reported to, written as the other entries write theirs (`@` as `|`, the last `.`
+     as `_`; read from the entries, not documented); and, in `package-restrictions`, `{"mask":
+     "com.smiledigitalhealth.*", "feeds": ["https://www.smiledigitalhealth.com/fhir/sdh/package-feed.xml"]}`, so
+     no other feed can publish a package under the vendor's name. Which mailbox receives crawl failures is the
+     vendor's choice: one the release manager reads.
+   - **`fhir:kind`:** `Conformance`, the package's own type, as fhir.org's feed lists VSAC's and DICOM's
+     definition packages (`IG` is for implementation guides); the feed was changed to it.
+   - **The check:** `https://npm.fhir.org/packages/feed-check?url=<feed>` starts it, and the `report` address it
+     returns gives the result. On the host's copy of the feed (2026-12-06) it read the feed and its item without a
+     complaint but for one error: the package's canonical address answered `404`. It must report the item without
+     problems before the pull request.
+   - **Signatures, not yet:** the registry checks a publisher's signature if the feed links one
+     (`fhir:signature`, a `package.tgz.sigstore.json` beside the package: a Sigstore bundle, ECDSA P-256, of an
+     in-toto statement naming `pkg:npm/com.smiledigitalhealth.sdh@<version>` and the `.tgz`'s sha512) and the
+     entry lists the key (`signing`). The release's cosign `.sig` isn't that form, so the registry shows the
+     package unsigned; readers check the `.sig` against the release key as now. Making the bundle is future work,
+     optional for the registry (`"required": false` in HL7's own entries).
 3. **The vendor's set-signing key doesn't exist** yet. `sign-release.sh` signs the standards sets with it
    (`SDH_SET_SIGNING_KEY`, a key of its own, decided and built 2026-12-06), so until R2.1 creates and publishes
    it, only a test run signs sets, with a throwaway key, and a release is refused.

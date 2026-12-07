@@ -542,7 +542,7 @@ Each has its trigger; none blocks building.
 |---|---|---|
 | The base `https://www.smiledigitalhealth.com/fhir/sdh` (chosen 2026-12-06): agreed with the corporate site's owners: the `www` form served without a redirect, `/fhir/` routed through its Cloudflare to the host with the `Accept` header passed and the JSON and HTML answers cached apart, and the path never used for anything else (`/fhir/` answered 404 on 2026-12-06) | before the first output reaches a buyer | the user |
 | The check that refuses a breaking change under an existing URL (§7.1). **Done 2026-12-06** (§9), as is packing the package into the release and signing it | with the first release that carries provenance | engineering |
-| Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry. **Tooling built 2026-12-06** (§9): the site's source, its build and the check; **the host built 2026-12-06** (§9: S3 and CloudFront on the proof of concept's account, at its CloudFront address); left: the corporate Cloudflare routing `/fhir/*` to it, the first publish, the registry, and the check on a schedule | with the first release that carries provenance | engineering, then the standards implementation team |
+| Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry. **Tooling built 2026-12-06** (§9): the site's source, its build and the check; **the host built 2026-12-06** (§9: S3 and CloudFront on the proof of concept's account, at its CloudFront address); left: the corporate Cloudflare routing `/fhir/*` to it, the first publish, the registry (how to register settled 2026-12-06, PROVENANCE-RUNBOOKS.md Gaps 2), and the check on a schedule | with the first release that carries provenance | engineering, then the standards implementation team |
 | Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page). **Written 2026-12-06** (PROVENANCE-RUNBOOKS.md) and rehearsed locally against a stand-in host and throwaway keys, then R1 steps 6 and 7 and R3 on the host; left: rehearsing the vault, Cloudflare and registry steps on a real or rehearsal release | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
 | Hire or name the standards implementation team, owner of the definitions (§7.1) | before the first release that carries provenance | the user |
 | Read HL7's Basic Provenance guide again; follow a release that covers transformation (§1.1) | at each new release of it; checked at each US Core release otherwise | the standards implementation team |
@@ -687,7 +687,7 @@ for the host; every step but the vault's, the host's and the registry's ran as w
 the repository ignored `*.pem`, so a recorded key would have been left out of the commit (fixed), and four smaller
 faults, fixed. The site also serves a package feed (`package-feed.xml`, RSS 2.0, an item per package version) for
 the FHIR package registry, which crawls the feeds listed in FHIR/ig-registry's `package-feeds.json`; how a feed is
-registered there isn't confirmed. Not built, and named in the runbooks' gaps: the vendor's set-signing key and
+registered there was settled later the same day (below). Not built, and named in the runbooks' gaps: the vendor's set-signing key and
 signing standards sets in the release (WSTL-SET-KIT.md §9 said the release did; corrected), and how buyers are
 told (VENDOR-COMMITMENTS.md V4).
 
@@ -719,6 +719,13 @@ iam/README.md). The host found that `_format=application/fhir+json` sent unencod
 (PROVENANCE-RUNBOOKS.md, Rehearsals). A CloudTrail trail of its own then records every write and delete of a site
 file, with who made it and from where (S3 data events, writes only, log file validation on), which
 `provenance-site.sh writes` lists and validates, for R3 step 3.
+
+2026-12-06, **the registry** (PROVENANCE-RUNBOOKS.md, Gaps 2): a feed is registered by a pull request to
+FHIR/ig-registry's `package-feeds.json`, with a `package-restrictions` entry reserving `com.smiledigitalhealth.*`
+to this feed; the feed's `fhir:kind` is now the package's own type, `Conformance`, as fhir.org's feed lists
+definition packages that aren't guides; the registry's feed-check read the hosted feed with no complaint but the
+canonical address's `404`. The registry also checks publishers' signatures in its own form (a Sigstore bundle
+linked by `fhir:signature`), which the release's cosign `.sig` isn't: future work, optional for the registry.
 
 **Next:** the corporate site's Cloudflare routing `/fhir/*` to the host (§7.2); and creating the vendor's
 set-signing key in the vault (PROVENANCE-RUNBOOKS.md R2.1).
