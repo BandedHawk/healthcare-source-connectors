@@ -109,7 +109,7 @@ What each key is and who holds it is [KEYS.md](KEYS.md) (D3). The settings:
 | `sdh.control.auth.mtls.crl` | the client CAs' certificate revocation lists, current, one for each CA in the chain | a revoked client certificate is refused in the handshake (§1, `control-revocation`) |
 | `sdh.control.auth.mtls.ocsp` | `true` where the CA runs an OCSP responder | a client certificate the responder says is revoked, or whose status can't be had, is refused (§1, `control-revocation`) |
 | `sdh.landing.http.mtls.crl`, `sdh.landing.http.mtls.ocsp` | the producers' CAs' revocation lists, or `ocsp: true`, with `mtls` | a revoked producer certificate is refused in the handshake (§1, `push-revocation`) |
-| `sdh.control.permissions` | each permission mapped to the operator's roles, least privilege; `phi.export`, `phi.break-glass`, `keys.admin`, `data.admin` and `audit.admin` to few | who may do what (CONTROL-API-DESIGN.md §3) |
+| `sdh.control.permissions` | each permission mapped to the operator's roles, least privilege; `data.shape`, `phi.export`, `phi.break-glass`, `keys.admin`, `data.admin` and `audit.admin` to few | who may do what (CONTROL-API-DESIGN.md §3) |
 | `sdh.maintenance.retention-bounds.minimum`, `maximum` | what law and contract allow | the range an operator may set retention to through the API, so a mistake can't remove what must be kept |
 
 The API's network policy and Service come from each stage's README ("Control API"): reachable from the operators'

@@ -1,7 +1,8 @@
 # Scoped access for debugging the stages: intent
 
 Status: **Intent, decided 2026-12-07 with the user (permissions, review, grant rules and `phi.export` the same
-day, §2 items 8–11); not yet designed or built** · Companion to
+day, §2 items 8–11); DA1, tier 0 on a failed record, built 2026-12-07 (§13.1); the rest not yet designed or
+built** · Companion to
 [CONTROL-API.md](CONTROL-API.md), whose permissions and four eyes it builds on, to
 [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §5, the break-glass whose attestation it reuses, and to
 [HIPAA.md](HIPAA.md) §11.1 P15, which lists it as product work.
@@ -250,13 +251,14 @@ Tier 0 needs no attestation: it is handled as PHI under permission and audit.
 
 ## 10. Audit
 
-Every step is an audit event in the journal, with the caller as principal and no values. The names are proposed,
-to be settled in the design:
+Every step is an audit event in the journal, with the caller as principal and no values. Reads through an
+operation are named as every operation is: `control.<operation>` through the API, `admin.<command>` through the
+CLI ([AUDIT-EVENTS.md](security/AUDIT-EVENTS.md) §6). So tier 0 on a failed record is `control.shape` (DA1), and
+the lineage bundle and the replay will be named by their operations. The case's own events are proposed, to be
+settled in the design:
 
 - `debug.case_opened`, `debug.case_scope_changed`, `debug.case_reviewed`, `debug.case_closed`;
 - `debug.grant_requested`, `debug.grant_approved`, `debug.grant_expired`, `debug.grant_revoked`;
-- `debug.shape_read` (tier 0, per item or per summed view), `debug.lineage_read`, `debug.replay`, with the set's
-  digest;
 - `debug.attested`.
 
 ## 11. Permissions
@@ -268,8 +270,9 @@ to be settled in the design:
 | `debug.approve` | approve a case or a grant |
 | `phi.debug` | tier 1 and tier 2 reads, only inside an active grant naming the caller |
 
-None of these is in use (§2 item 8). They join the control API's set (CONTROL-API.md, "The API, as decided") and
-[IDENTITY.md](security/IDENTITY.md) when built, where `IdentityGuideTest` checks each is named.
+None of these was in use (§2 item 8). Each joins the control API's set (CONTROL-API.md, "The API, as decided")
+and [IDENTITY.md](security/IDENTITY.md) when built, where `IdentityGuideTest` checks each is named. `data.shape`
+is built (DA1); the other three come with DA5.
 
 ### 11.1 `phi.export` is not narrowed
 
@@ -304,7 +307,7 @@ official decides who holds `phi.export`.
 
 | # | Step | Needs |
 |---|---|---|
-| DA1 | Tier 0 on one failed item, convert and transform: structure and text features, through the control API under `data.shape`, audited | nothing new in the access model |
+| DA1 | Tier 0 on one failed item, convert and transform: structure and text features, through the control API under `data.shape`, audited. **Built 2026-12-07** (§13.1) | nothing new in the access model |
 | DA2 | Read coverage per item in the transform stage, from `ReadTracking`; counts | DA1 |
 | DA3 | Tier 0 summed over many items (an intake, a span), small counts suppressed; items found by resource and by patient (§4) | DA2 |
 | DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
@@ -312,3 +315,38 @@ official decides who holds `phi.export`.
 | DA6 | The lineage bundle, tiers 1 and 2 | DA5 |
 | DA7 | The replay, with the unsigned set for a fix check | DA5 |
 | DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure | DA5–DA7 |
+
+### 13.1 DA1, as built (2026-12-07)
+
+DESIGN.md revision (ht).
+
+- **The operation:** `shape`, on the convert and transform stages (every stage built on `connector-record-stage`):
+  `POST /failures/{itemId}/{seq}/shape` on the control API, `shape --item-id <id> --seq <n>` on the CLI.
+  Permission `data.shape`. Like `export`, it reads the failed record as the stage kept it (the record's read is a
+  `reader.record_read`), and gives its view as JSON sealed to one of the caller's registered keys. Audited as
+  `control.shape` or `admin.shape`, with the record's size, its format and the number of paths in the view.
+- **The view** (`connector-stage`, `com.sdh.healthcare.connector.stage.shape`):
+  - the format is told from the first character: XML, JSON, or text read a line at a time;
+  - each path, how often it occurs, and the forms of its values, each with a count: digits as `9` (a run over 12
+    as `9{n}`), a run of letters as `A`, spaces collapsed, punctuation and symbols kept, invisible characters by
+    name, OIDs as `oid` and UUIDs as `uuid`; a value over 64 characters has no form, only its features;
+  - each value's length bucket and text features as §5.1's table lists them, with `cdata`, `blank`,
+    `leading-space`, `trailing-space`, `crlf` and `number` besides; and for the record, a byte order mark and
+    invalid UTF-8;
+  - shown as written: template IDs (`templateId`, `typeId`), HL7's structural attributes (`classCode`,
+    `moodCode`, `nullFlavor`, `negationInd`, `xsi:type` and the like), OIDs under HL7's public arcs (.1, .4, .5,
+    .6, .10, .12), and JSON's `true`, `false` and `null`. Terminology codes are masked: they are tier 1;
+  - a record that isn't well formed gives the paths read up to where it stopped, and the line, column and the
+    parser's class there, never its message, which can quote the text. The XML parser is set up as the
+    converter's: no DTDs, no external entities;
+  - bounded: at most 5,000 paths and 20 forms a path, the rest counted.
+- **Restricted records are refused:** a confidentiality code of `R` or `V` (`confidentialityCode`, or a FHIR
+  `security`), or a DS4P privacy template, refuses the view, audited with `outcome` `restricted`. They wait for a
+  debug case (DA5).
+- **Limits:** element names in XML and keys in JSON are taken as structure. A JSON key that doesn't look like a
+  name is shown by its form, but an XML element name is shown as written, which is wrong for custom XML whose
+  names are data. Delimited, X12, EDIFACT and HL7 v2 records are shown a line at a time, their separators in the
+  forms, until each has a rule of its own. The window around a failure's own place (its line and column) isn't
+  shown: the fail store keeps no place.
+- **Tests:** `RecordShapeTest` (10) and `FailureCommandsTest.givesAFailedRecordsShapeSealed`; the guides'
+  checks (`IdentityGuideTest`, `AuditEventsCatalogueTest`).

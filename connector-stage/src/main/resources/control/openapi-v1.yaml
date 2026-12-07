@@ -952,6 +952,24 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
+  /failures/{itemId}/{seq}/shape:
+    post:
+      operationId: failureShape
+      summary: A failed record's shape, every value masked, sealed
+      description: >-
+        Record stages. The record's tier 0 view (DEBUG-ACCESS.md §5.1) as
+        JSON: each path, how often it occurs, and its values' forms, length
+        buckets and text features, every value masked but template IDs,
+        HL7's structural attributes and OIDs under HL7's public arcs. A
+        record with a restrictive security label (DS4P) is refused. Handled
+        as PHI. Permission `data.shape`. One sealed part.
+      parameters:
+        - {$ref: "#/components/parameters/itemIdPath"}
+        - {$ref: "#/components/parameters/seqPath"}
+      requestBody: {$ref: "#/components/requestBodies/Sealed"}
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
   /patients/lookup:
     post:
       operationId: patientsLookup

@@ -62,6 +62,7 @@ public interface Target extends AutoCloseable
     {
         return Map.of("pipeline.view", List.of("pipeline.view"),
                 "pipeline.operate", List.of("pipeline.operate"),
+                "data.shape", List.of("data.shape"),
                 "phi.export", List.of("phi.export"),
                 "phi.break-glass", List.of("phi.break-glass"),
                 "audit.read", List.of("audit.read"),

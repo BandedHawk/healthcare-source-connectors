@@ -25,6 +25,13 @@ public enum Permission
     /** Acts on the pipeline: pause, reprocess, failures, resubmit. */
     PIPELINE_OPERATE("pipeline.operate"),
 
+    /**
+     * Reads a record's tier 0 view, its shape with every value masked
+     * (DEBUG-ACCESS.md §5.1): handled as PHI, so sealed to the caller's
+     * registered key.
+     */
+    DATA_SHAPE("data.shape"),
+
     /** Reads PHI, sealed to the caller's registered key. */
     PHI_EXPORT("phi.export"),
 

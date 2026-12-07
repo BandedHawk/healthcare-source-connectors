@@ -36,6 +36,7 @@ the caller's identity the product's own record.
   |---|---|
   | `pipeline.view` | status, stuck items, drain check, versions, health, settings with secrets removed, the compliance outcome, failures listed (counts and codes, no content) |
   | `pipeline.operate` | pause, resume, drain; reprocess; failures retried, corrected, declined or released; resubmit |
+  | `data.shape` | a failed record's tier 0 view: its shape, every value masked, **sealed** (DEBUG-ACCESS.md §5.1) |
   | `phi.export` | failures exported, patients looked up, items restored: each **sealed** to the caller's registered key |
   | `phi.break-glass` | restore in plaintext, with a ticket (HIPAA-OPERATIONS.md §5) |
   | `audit.read` | audit verify, audit export |

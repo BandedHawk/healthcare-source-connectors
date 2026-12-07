@@ -75,8 +75,8 @@ Decide, and write down in the change record:
 1. **The audience:** one identifier for the control API, such as `sdh-control` or `api://sdh-control`. Some
    providers choose it for you (§4).
 2. **The groups or app roles**, one for each line of the approved mapping (IDENTITY.md §4.2). The examples use
-   `sdh-viewers`, `sdh-operators`, `sdh-phi-export`, `sdh-break-glass`, `sdh-auditors`, `sdh-audit-admins`,
-   `sdh-key-admins` and `sdh-data-admins`. Each permission that needs four eyes needs at least two people.
+   `sdh-viewers`, `sdh-operators`, `sdh-data-shape`, `sdh-phi-export`, `sdh-break-glass`, `sdh-auditors`,
+   `sdh-audit-admins`, `sdh-key-admins` and `sdh-data-admins`. Each permission that needs four eyes needs at least two people.
 3. **The principal claim:** the claim that names each person uniquely and is never given to anyone else. It is
    how the audit names them, and how their sealing keys are registered, so changing it later orphans both. Never
    an e-mail address or a login name that can be reused.
@@ -248,6 +248,7 @@ federate it through one that issues them. Where the pods can't reach the discove
          "[pipeline.view]": [sdh-viewers, sdh-operators]
          "[pipeline.operate]": [sdh-operators]
          "[phi.export]": [sdh-phi-export]
+         "[data.shape]": [sdh-data-shape]
          "[phi.break-glass]": [sdh-break-glass]
          "[audit.read]": [sdh-auditors]
          "[audit.admin]": [sdh-audit-admins]

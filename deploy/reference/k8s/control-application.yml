@@ -14,6 +14,7 @@ sdh:
       "[pipeline.view]": [sdh-viewers, sdh-operators]
       "[pipeline.operate]": [sdh-operators]
       "[phi.export]": [sdh-phi-export]
+      "[data.shape]": [sdh-data-shape]
       "[phi.break-glass]": [sdh-break-glass]
       "[audit.read]": [sdh-auditors]
       "[audit.admin]": [sdh-audit-admins]

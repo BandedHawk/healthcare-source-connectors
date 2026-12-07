@@ -55,6 +55,7 @@ import com.sdh.healthcare.connector.stage.admin.PatientsCommand;
 import com.sdh.healthcare.connector.stage.admin.PatientsIndexCommand;
 import com.sdh.healthcare.connector.stage.admin.ReprocessCommand;
 import com.sdh.healthcare.connector.stage.admin.RestoreCommands;
+import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
 import com.sdh.healthcare.connector.stage.admin.StageAdmin;
 import com.sdh.healthcare.connector.stage.admin.StageStatusCommand;
 import com.sdh.healthcare.connector.stage.admin.StuckCommand;
@@ -191,6 +192,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         new PatientsCommand<>(),
                         new PatientsIndexCommand<>()));
         commands.addAll(FailureCommands.<RecordStageAdmin<P>>all());
+        commands.add(new ShapeCommand<>());
         commands.addAll(KeyCommands.<RecordStageAdmin<P>>all());
         commands.addAll(DataCommands.<RecordStageAdmin<P>>all());
         commands.addAll(RestoreCommands.<RecordStageAdmin<P>>all());

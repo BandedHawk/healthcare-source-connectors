@@ -15,10 +15,12 @@ import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
+import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
 import com.sdh.healthcare.connector.stage.admin.FailureAdmin;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
+import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -60,6 +62,9 @@ class FailureCommandsTest
 
     /** What the failure failed on, synthetic. */
     static final String FAILED_CONTENT = "<synthetic failed record/>";
+
+    /** What the stage gives as the failed record, for the next command. */
+    static volatile String failed = FAILED_CONTENT;
 
     /** What the next command reads as its standard input. */
     static volatile byte[] input = new byte[0];
@@ -203,7 +208,7 @@ class FailureCommandsTest
         @Override
         public byte[] failedContent(UUID itemId, long seq)
         {
-            return FAILED_CONTENT.getBytes(UTF_8);
+            return failed.getBytes(UTF_8);
         }
 
         @Override
@@ -251,6 +256,7 @@ class FailureCommandsTest
                                 "TEST_FAILED", 10, "v1"))));
         CHANGED.clear();
         input = new byte[0];
+        failed = FAILED_CONTENT;
     }
 
     /**
@@ -289,11 +295,24 @@ class FailureCommandsTest
                         Configuration.class, TestSettings.class,
                         TestSettings::telemetry, Context::new,
                         StageAdminTest::audit),
-                FailureCommands.<Context>all()).run(all,
+                commands()).run(all,
                         new PrintStream(out, true, UTF_8),
                         new PrintStream(err, true, UTF_8),
                         Map.of(AdminCli.OPERATOR_ENV, "alice"));
         return new Result(status, out.toString(UTF_8), err.toString(UTF_8));
+    }
+
+    /**
+     * The commands run: the fail store's, and {@code shape}.
+     *
+     * @return them
+     */
+    static List<AdminCommand<Context>> commands()
+    {
+        List<AdminCommand<Context>> commands =
+                new ArrayList<>(FailureCommands.<Context>all());
+        commands.add(new ShapeCommand<>());
+        return commands;
     }
 
     /**
@@ -568,6 +587,59 @@ class FailureCommandsTest
         assertThat(admin("", "export", "--item-id", item.toString(), "--seq",
                 "2").status()).isEqualTo(2);
         assertThat(admin(pem, "export", "--item-id", item.toString(),
+                "--seq", "9").status()).isEqualTo(1);
+    }
+
+    /**
+     * {@code shape} prints the failed record's tier 0 view, sealed to the
+     * key given: its paths and its values' forms, no value. It audits the
+     * format, the number of paths and the key; a restricted record is
+     * refused, and audited as such (DEBUG-ACCESS.md §5.1).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void givesAFailedRecordsShapeSealed() throws Exception
+    {
+        java.security.KeyPair operator = StageTestSupport.ec();
+        String pem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getMimeEncoder().encodeToString(
+                        operator.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----\n";
+        failed = "<doc><name>Synthetica</name><born v=\"19800101\"/></doc>";
+        Result shaped = admin(pem, "shape", "--item-id", item.toString(),
+                "--seq", "2");
+        assertThat(shaped.status()).as(shaped.out() + shaped.err())
+                .isZero();
+        String line = shaped.out().lines()
+                .filter(each -> each.startsWith("sdh-export: "))
+                .findFirst().orElseThrow();
+        com.nimbusds.jose.JWEObject jwe = com.nimbusds.jose.JWEObject.parse(
+                line.substring("sdh-export: ".length()));
+        jwe.decrypt(new com.nimbusds.jose.crypto.ECDHDecrypter(
+                (java.security.interfaces.ECPrivateKey) operator
+                        .getPrivate()));
+        String view = jwe.getPayload().toString();
+        assertThat(view).contains("\"/doc/name/#text\"",
+                "\"form\":\"A\"", "\"form\":\"99999999\"")
+                .doesNotContain("Synthetica", "19800101");
+        assertThat(audit.attributes("admin.shape"))
+                .containsEntry("sdh.format", "xml")
+                .containsEntry("sdh.result", "ok")
+                .containsKey("sdh.recipient_key")
+                .containsKey("sdh.count");
+
+        failed = "<doc><confidentialityCode code=\"R\"/></doc>";
+        Result refused = admin(pem, "shape", "--item-id", item.toString(),
+                "--seq", "2");
+        assertThat(refused.status()).isEqualTo(1);
+        assertThat(refused.out()).doesNotContain("sdh-export: ");
+        assertThat(refused.err()).contains("debug case");
+        assertThat(audit.all("admin.shape").get(1))
+                .containsEntry("sdh.outcome", "restricted")
+                .containsEntry("sdh.result", "failed");
+
+        assertThat(admin(pem, "shape", "--item-id", item.toString(),
                 "--seq", "9").status()).isEqualTo(1);
     }
 }
