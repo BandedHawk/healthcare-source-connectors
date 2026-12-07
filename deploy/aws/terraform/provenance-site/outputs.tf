@@ -18,3 +18,8 @@ output "function_name" {
 output "base_url" {
   value = "https://${aws_cloudfront_distribution.site.domain_name}/${var.base_path}"
 }
+
+output "trail_arn" {
+  description = "The trail recording every write to the origin bucket's files (R3 step 3)"
+  value       = aws_cloudtrail.writes.arn
+}

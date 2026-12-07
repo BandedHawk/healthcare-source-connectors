@@ -245,8 +245,20 @@ work it.
    ```
    (`<origin_bucket>` from `deploy/aws/provenance-site.sh status`; `<file>` is the path, with `.json` or `.html`
    for a definition.) CloudFront's access logs, in the logs bucket under `cloudfront/` for 400 days, say who
-   fetched it since. Who wrote it isn't recorded yet ([Gaps](#gaps-these-runbooks-depend-on), 1). Was any changed
-   file a definition, a package or a key? Then readers may have trusted altered content from
+   fetched it since. Who wrote it, from where, and when, the site's own trail records (every write and delete of
+   a file, kept 400 days); this lists them and then validates the trail's logs against CloudTrail's signed digests:
+   ```bash
+   deploy/aws/provenance-site.sh writes <date before the last passing check, YYYY-MM-DD>
+   ```
+   Expected: one line a write (`<time> <PutObject|DeleteObject|...> <file> <who> <address>`), each matching a
+   deploy (`>> Deployed.` in the release's record) or not: one that doesn't is how it changed. Then
+   `<n>/<n> digest files valid` and `<n>/<n> log files valid`; anything `INVALID` or missing means the logs were
+   tampered with too: say so in the incident. A stopped or changed trail shows in the account's event history:
+   ```bash
+   aws cloudtrail lookup-events --profile claude-poc --region us-east-2 \
+     --lookup-attributes AttributeKey=ResourceName,AttributeValue=sdh-poc-provenance-writes
+   ```
+   Was any changed file a definition, a package or a key? Then readers may have trusted altered content from
    the last passing check to now: that span is the incident's exposure. The security lead decides whether buyers
    are told, and tells them through the vendor's channel ([Gaps](#gaps-these-runbooks-depend-on), 4).
 4. **Put it right** from the source, never by hand on the host: build (R1 step 4, the source as last published:
@@ -315,10 +327,10 @@ change to a standards set (the US Core set today) that ships in a release.
    concept's account, `deploy/aws/provenance-site.sh`). The base's `/fhir/` path isn't yet agreed with the
    corporate site's owners (TRANSFORM-PROVENANCE.md §7.2): their Cloudflare must route `/fhir/*` to the
    CloudFront address, pass `Accept` and the query through, and not cache it (the host sends `Vary: Accept`).
-   Until then `$PS check` without `--at` fails. Who writes to the origin bucket isn't recorded (S3 writes need
-   CloudTrail data events on it, not set up), so R3 step 3 has when, not who; and the deployer that writes it is
-   the proof of concept's, not a release manager's own role. Both are settled when the host moves to the vendor's
-   production account.
+   Until then `$PS check` without `--at` fails. The deployer that writes the bucket is the proof of concept's, not
+   a release manager's own role, and it could also delete the trail's logs (validation would show it, not
+   prevent it): both are settled when the host moves to the vendor's production account, with the trail's logs
+   in a separate log-archive account.
 2. **Registering the package feed** with the FHIR package registry: the registry crawls the feeds listed in
    FHIR/ig-registry's `package-feeds.json` (read 2026-12-06), and says to check a feed with its feed-check first.
    How a feed is added (a pull request to that file, it seems) wasn't confirmed, nor is the feed's `fhir:kind`
@@ -382,6 +394,14 @@ function serves (`…/provenance-agent-device.json`), not the address readers us
 function's rewrite. `deploy` clears `/fhir/sdh/*`, so it is right; the point is for anyone changing the bucket by
 hand. A change in the bucket shows to readers, and to `check`, within the cache's five minutes at most. A missing
 path's `404` carries S3's XML error body (no bucket name), not a page of its own.
+
+**2026-12-06, the trail of writes** (R3 step 3's who): the site's trail created, then the definition altered in
+the bucket again. `provenance-site.sh writes` listed it, `PutObject` on the definition's `.json` with the time,
+the deployer's ARN and its address, and CloudTrail's validation said `1/1 digest files valid`; the site then
+deployed again from the build and checked `all as released`. **Found:** a write made four seconds after the trail
+was created wasn't recorded (its selectors take a few minutes to apply; the one 22 minutes later was), so a new
+or recreated trail records nothing at first: deploy nothing for a quarter of an hour after creating it. A write
+shows in `writes` within about six minutes, and in the validation once the next hourly digest covers it.
 
 **Not rehearsed:** the vault (R2.1 step 1, R2.2's and R2.3 step 3's `az` commands, `sign-release.sh` with
 `azurekms://` keys and two principals), the canonical base through Cloudflare, the registry (R1 step 9), telling

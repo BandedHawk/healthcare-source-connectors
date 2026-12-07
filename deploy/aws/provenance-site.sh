@@ -2,13 +2,17 @@
 # The provenance site's host on the AWS proof of concept's account (terraform/provenance-site; PROVENANCE-RUNBOOKS.md
 # R1 step 6, R3): an S3 bucket behind CloudFront, whose function applies the site's host rule.
 #
-#   provenance-site.sh apply            create or update the host (its own Terraform layer; poc.sh never touches it)
+#   provenance-site.sh apply            create or update the host, after showing the plan and asking (its own
+#                                       Terraform layer; poc.sh never touches it)
 #   provenance-site.sh test-function DIR
 #                                       ask CloudFront's TestFunction, for every path of a build and four kinds of
 #                                       request, which file the live function serves; compare with the site's rule
 #   provenance-site.sh deploy DIR       upload a build (provenance-site.py build --out DIR), remove what it doesn't
 #                                       hold (the bucket keeps every earlier version), and clear CloudFront's cache
 #   provenance-site.sh status           the address to check the site at, and the buckets
+#   provenance-site.sh writes [DATE]    every write and delete of a site file since DATE (YYYY-MM-DD, default 7 days
+#                                       ago): when, what, the file, who and from where (R3 step 3), from the
+#                                       site's own trail; then CloudTrail's validation of those logs
 #
 # After a deploy, check what is served:
 #   python3 -I scripts/provenance-site.py check --at "$(deploy/aws/provenance-site.sh status | sed -n 's/^base_url //p')"
@@ -36,13 +40,13 @@ build_dir() {
 }
 
 apply() {
-  tf apply -input=false
+  tf apply   # shows the plan and asks before changing anything
   status
 }
 
 status() {
   local key
-  for key in base_url distribution_id origin_bucket logs_bucket function_name; do
+  for key in base_url distribution_id origin_bucket logs_bucket function_name trail_arn; do
     printf '%s %s\n' "$key" "$(out "$key")"
   done
 }
@@ -85,11 +89,44 @@ deploy() {
   say "Deployed. Check it: python3 -I scripts/provenance-site.py check --at $(out base_url)"
 }
 
-[[ "${1:-}" =~ ^(apply|test-function|deploy|status)$ ]] && tf init -input=false -upgrade=false >/dev/null
+writes() {
+  local since="${1:-$(date -u -d '7 days ago' +%F)}" trail account tmp
+  [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "give the date as YYYY-MM-DD"
+  trail="$(out trail_arn)"
+  account="$(cut -d: -f5 <<<"$trail")"
+  tmp="$(mktemp -d)"
+  trap "rm -rf '$tmp'" EXIT
+  aws s3 cp "s3://$(out logs_bucket)/cloudtrail/AWSLogs/$account/CloudTrail/$AWS_REGION/" "$tmp" --recursive \
+    --only-show-errors
+  say "Writes to s3://$(out origin_bucket)/ since $since (UTC; the trail delivers within about 5 minutes)"
+  python3 -I - "$tmp" "$since" "$(out origin_bucket)" <<'EOF'
+import gzip, json, pathlib, sys
+folder, since, bucket = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+rows = []
+for log in folder.rglob("*.json.gz"):
+    for event in json.loads(gzip.decompress(log.read_bytes())).get("Records", []):
+        if event["eventTime"] < since:
+            continue
+        who = event.get("userIdentity", {}).get("arn") or event.get("userIdentity", {}).get("invokedBy", "?")
+        for resource in event.get("resources", []):
+            if resource.get("type") == "AWS::S3::Object":
+                key = resource["ARN"].split(":::" + bucket + "/", 1)[-1]
+                rows.append((event["eventTime"], event["eventName"], key, who, event.get("sourceIPAddress", "?"),
+                             event.get("errorCode", "")))
+for row in sorted(rows):
+    print("\t".join(row).rstrip())
+print(f"{len(rows)} writes")
+EOF
+  say "Validating the trail's logs since $since (digests are hourly, so the last hour may not be covered yet)"
+  aws cloudtrail validate-logs --trail-arn "$trail" --start-time "${since}T00:00:00Z"
+}
+
+[[ "${1:-}" =~ ^(apply|test-function|deploy|status|writes)$ ]] && tf init -input=false -upgrade=false >/dev/null
 case "${1:-}" in
   apply) apply ;;
   test-function) test_function "${2:-}" ;;
   deploy) deploy "${2:-}" ;;
   status) status ;;
-  *) sed -n '2,15p' "$0" >&2; exit 2 ;;
+  writes) writes "${2:-}" ;;
+  *) sed -n '2,19p' "$0" >&2; exit 2 ;;
 esac

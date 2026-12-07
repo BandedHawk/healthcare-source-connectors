@@ -716,7 +716,9 @@ bucket of their own. A CloudFront Function applies the site's rule (JSON or HTML
 CloudFront's TestFunction about every path. The deployer got a policy of its own for it (`sdh-poc-deployer-site`,
 iam/README.md). The host found that `_format=application/fhir+json` sent unencoded was answered with HTML by
 `serve` and `check` (the `+` read as a space); fixed in both. R1 steps 6 and 7 and R3 rehearsed on it
-(PROVENANCE-RUNBOOKS.md, Rehearsals).
+(PROVENANCE-RUNBOOKS.md, Rehearsals). A CloudTrail trail of its own then records every write and delete of a site
+file, with who made it and from where (S3 data events, writes only, log file validation on), which
+`provenance-site.sh writes` lists and validates, for R3 step 3.
 
 **Next:** the corporate site's Cloudflare routing `/fhir/*` to the host (§7.2); and creating the vendor's
 set-signing key in the vault (PROVENANCE-RUNBOOKS.md R2.1).

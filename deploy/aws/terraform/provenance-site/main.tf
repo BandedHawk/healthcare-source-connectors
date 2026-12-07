@@ -8,7 +8,8 @@
 # holds under a megabyte, and CloudFront's traffic is within its free tier.
 #
 # Nothing here is secret or PHI: the site is public, and rebuilt from provenance-site/ in git. The bucket keeps
-# every earlier version of a file, and CloudFront's access logs are kept, for R3's evidence.
+# every earlier version of a file, CloudFront's access logs are kept, and a trail records every write and delete of
+# a file with who made it, for R3's evidence.
 
 terraform {
   required_version = ">= 1.10"
@@ -30,7 +31,9 @@ provider "aws" {
 }
 
 locals {
-  name = "sdh-poc-provenance-site"
+  name       = "sdh-poc-provenance-site"
+  trail_name = "sdh-poc-provenance-writes"
+  trail_arn  = "arn:aws:cloudtrail:${var.region}:${var.account_id}:trail/${local.trail_name}"
 }
 
 # --- The origin bucket ---------------------------------------------------------------------------------------------
@@ -157,6 +160,64 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "logs" {
   }
 }
 
+# CloudTrail writes its logs here too (the trail below), under cloudtrail/, only for this account's trail.
+data "aws_iam_policy_document" "logs" {
+  statement {
+    sid       = "CloudTrailAclCheck"
+    actions   = ["s3:GetBucketAcl"]
+    resources = [aws_s3_bucket.logs.arn]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudtrail.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceArn"
+      values   = [local.trail_arn]
+    }
+  }
+  statement {
+    sid       = "CloudTrailWrites"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.logs.arn}/cloudtrail/AWSLogs/${var.account_id}/*"]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudtrail.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceArn"
+      values   = [local.trail_arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "s3:x-amz-acl"
+      values   = ["bucket-owner-full-control"]
+    }
+  }
+  statement {
+    sid       = "TlsOnly"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.logs.arn, "${aws_s3_bucket.logs.arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "logs" {
+  bucket     = aws_s3_bucket.logs.id
+  policy     = data.aws_iam_policy_document.logs.json
+  depends_on = [aws_s3_bucket_public_access_block.logs]
+}
+
 resource "aws_s3_bucket_lifecycle_configuration" "logs" {
   bucket = aws_s3_bucket.logs.id
   rule {
@@ -242,4 +303,42 @@ resource "aws_cloudfront_distribution" "site" {
   }
 
   depends_on = [aws_s3_bucket_ownership_controls.logs]
+}
+
+# --- Who writes the site -------------------------------------------------------------------------------------------
+# Every write and delete of a file in the origin bucket, with who made it, from where and when (R3 step 3): S3 data
+# events, writes only (CloudFront's logs have the reads), and no management events, so it costs only its own events
+# (cents) whether or not the account has another trail. Log file validation signs an hourly digest of the logs, so
+# a log deleted or changed afterwards shows (provenance-site.sh writes). Stopping or changing the trail is a
+# management event, kept 90 days in the account's event history regardless. A new trail records nothing for its
+# first few minutes, while its selectors apply (seen 2026-12-06).
+
+resource "aws_cloudtrail" "writes" {
+  name                          = local.trail_name
+  s3_bucket_name                = aws_s3_bucket.logs.id
+  s3_key_prefix                 = "cloudtrail"
+  is_multi_region_trail         = false
+  include_global_service_events = false
+  enable_log_file_validation    = true
+  depends_on                    = [aws_s3_bucket_policy.logs]
+
+  advanced_event_selector {
+    name = "Writes to the origin bucket's files"
+    field_selector {
+      field  = "eventCategory"
+      equals = ["Data"]
+    }
+    field_selector {
+      field  = "resources.type"
+      equals = ["AWS::S3::Object"]
+    }
+    field_selector {
+      field       = "resources.ARN"
+      starts_with = ["${aws_s3_bucket.origin.arn}/"]
+    }
+    field_selector {
+      field  = "readOnly"
+      equals = ["false"]
+    }
+  }
 }
