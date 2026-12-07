@@ -6,13 +6,14 @@ readers of its FHIR output, and what to do at each release, set change, key chan
 provenance from 2026-12-06 (TRANSFORM-PROVENANCE.md §9); the extensions' definitions and their package are in
 healthcare-data-transformer's `fhir-package/` (0.1.0), packed and signed with each release
 (`com.smiledigitalhealth.sdh-<version>.tgz`). The hosted content's source and its tooling are built
-(`provenance-site/`, `scripts/provenance-site.py`, 2026-12-06), but nothing is hosted yet: the host isn't chosen
-nor `/fhir/` agreed with the corporate site's owners (KNOWN-GAPS §5). The duties start with the first release that adds it.
+(`provenance-site/`, `scripts/provenance-site.py`, 2026-12-06), and so is the host (S3 and CloudFront,
+`deploy/aws/provenance-site.sh`), but nothing real is hosted yet, and the host answers only at its CloudFront
+address until `/fhir/` is agreed with the corporate site's owners (KNOWN-GAPS §5). The duties start with the first release that adds it.
 
 **A guide, not a runbook:** it says what is owed and what happens at each event; the commands, checks, undo and
 escalation for each are in [PROVENANCE-RUNBOOKS.md](PROVENANCE-RUNBOOKS.md): release publishing (R1), set-signing key
-changes (R2), a failed hosted-content check (R3) and a standards set version (R4), rehearsed locally 2026-12-06; the
-vault, host and registry steps wait on a real or rehearsal release (TRANSFORM-PROVENANCE.md §7.2).
+changes (R2), a failed hosted-content check (R3) and a standards set version (R4), rehearsed locally and on the host
+2026-12-06; the vault, Cloudflare and registry steps wait on a real or rehearsal release (TRANSFORM-PROVENANCE.md §7.2).
 
 **For:** the vendor's standards implementation team (not yet hired; engineering until then), engineering and
 release, and product management with the security official (§1); and, in §7, a buyer's operators who deploy WSTL

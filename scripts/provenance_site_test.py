@@ -314,6 +314,26 @@ class ProvenanceSiteTest(unittest.TestCase):
         with self.assertRaisesRegex(ps.SiteError, "url isn't"):
             ps.record_package(tgz, None, self.source, self.transformer)
 
+    def test_the_host_rule_gives_every_route_its_file(self):
+        self.populated()
+        site = ps.build(ps.Source(self.source, self.transformer))
+        _, out = self.served(site)
+        plan = dict(ps.host_plan(out))
+        self.assertEqual(plan["StructureDefinition/device-set-signature.json"], ps.FHIR_JSON)
+        self.assertEqual(plan["StructureDefinition/device-set-signature.html"], ps.HTML)
+        self.assertEqual(plan["index.html"], ps.HTML)
+        self.assertEqual(plan["keys/index.html"], ps.HTML)
+        self.assertEqual(plan["keys/index.json"], ps.JSON)
+        self.assertEqual(plan["package.tgz"], "application/gzip")
+        self.assertEqual(ps.host_key("", True), "index.html")
+        self.assertEqual(ps.host_key("ValueSet/transform-cause", False), "ValueSet/transform-cause.html")
+        self.assertEqual(ps.host_key("releases/1.0.0/release.json", True), "releases/1.0.0/release.json")
+        routes = json.loads((out / "routes.json").read_text())
+        routes["/package.tgz"] = {"application/gzip": "packages/current.tgz"}
+        (out / "routes.json").write_text(json.dumps(routes))
+        with self.assertRaisesRegex(ps.SiteError, "the host would serve package.tgz"):
+            ps.host_plan(out)
+
     def test_negotiation(self):
         both = {ps.FHIR_JSON: b"j", ps.HTML: b"h"}
         self.assertEqual(ps.choose(both, "application/fhir+json", ""), ps.FHIR_JSON)
@@ -321,6 +341,8 @@ class ProvenanceSiteTest(unittest.TestCase):
         self.assertEqual(ps.choose(both, "text/html,application/xhtml+xml,*/*;q=0.8", ""), ps.HTML)
         self.assertEqual(ps.choose(both, None, ""), ps.HTML)
         self.assertEqual(ps.choose(both, "text/html", "_format=json"), ps.FHIR_JSON)
+        self.assertEqual(ps.choose(both, "text/html", "_format=application/fhir+json"), ps.FHIR_JSON)
+        self.assertEqual(ps.choose(both, "text/html", "_format=application%2Ffhir%2Bjson"), ps.FHIR_JSON)
         self.assertEqual(ps.choose({"application/gzip": b"t"}, "text/html", ""), "application/gzip")
 
 

@@ -13,7 +13,7 @@ PROFILE="${1:-poc-admin}"
 ACCT=493469777520
 DEPLOYER=claude-poc-deployer
 PATH_PREFIX=/sdh-poc-admin/
-POLICIES=(sdh-poc-boundary sdh-poc-deployer-infra sdh-poc-deployer-iam)
+POLICIES=(sdh-poc-boundary sdh-poc-deployer-infra sdh-poc-deployer-iam sdh-poc-deployer-site)
 DIR="$(cd "$(dirname "$0")" && pwd)"
 export AWS_PROFILE="$PROFILE" AWS_REGION=us-east-2 AWS_PAGER=""
 
@@ -69,7 +69,7 @@ for p in "${POLICIES[@]}"; do
 done
 
 step "4. Attach the deployer policies to $DEPLOYER"
-for p in sdh-poc-deployer-infra sdh-poc-deployer-iam; do
+for p in sdh-poc-deployer-infra sdh-poc-deployer-iam sdh-poc-deployer-site; do
   aws iam attach-user-policy --user-name "$DEPLOYER" --policy-arn "$(arn "$p")"
   echo "$p: attached"
 done

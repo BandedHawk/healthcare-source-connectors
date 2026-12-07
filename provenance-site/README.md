@@ -36,5 +36,7 @@ build; a difference is an incident (docs/PROVENANCE-RUNBOOKS.md R3). Tests: `pyt
 be recorded here and active, and a set version recorded already must be the same content signed by the same key.
 
 What to run at each release, key change, failed check and set version: docs/PROVENANCE-RUNBOOKS.md.
-The host isn't chosen yet, nor is the base's `/fhir/` path agreed with the corporate site's owners
-(TRANSFORM-PROVENANCE.md §7.2).
+The host is S3 behind CloudFront on the proof of concept's AWS account (`deploy/aws/provenance-site.sh`, its own
+Terraform layer in `deploy/aws/terraform/provenance-site/`): a CloudFront Function applies the rule above, which
+`host-plan DIR` checks a build against before each deploy. It answers at its CloudFront address until the corporate
+site's Cloudflare routes `/fhir/*` to it, which isn't agreed yet (TRANSFORM-PROVENANCE.md §7.2).

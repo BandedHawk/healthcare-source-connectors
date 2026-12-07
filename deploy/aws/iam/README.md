@@ -11,10 +11,12 @@ PoC with Terraform.
 | `sdh-poc-boundary.json` | The permissions boundary. Every role the deployer creates must carry it, and it caps what those roles can ever do: EC2, ELB and autoscaling in us-east-2, pulling images, `sdh-poc-*` buckets, KMS keys tagged `Project=sdh-poc`, logs and metrics, and (for the auto-down guard) deleting the `sdh-poc` cluster and starting its state machine. There is no IAM write access except service-linked roles. |
 | `sdh-poc-deployer-infra.json` | The deployer's rights over the infrastructure: read-only in the region; full rights over `sdh-poc*` EKS clusters, S3 buckets, ECR repositories `sdh-poc/*` and logs; security groups, VPC endpoints, EBS volumes and snapshots it creates (tagged `Project=sdh-poc`); KMS keys it creates (tagged); the auto-down state machine and its schedule; cost and pricing read access; Access Analyzer validation. It is 6,038 of IAM's 6,144 characters: put new statements in a third policy. |
 | `sdh-poc-deployer-iam.json` | IAM rights: roles and policies only under the path `/sdh-poc/`, only with the boundary attached, only the listed AWS managed policies, and PassRole only to EKS, EC2, EKS Pod Identity, Step Functions and EventBridge Scheduler. It also holds the guardrails, which are below. |
+| `sdh-poc-deployer-site.json` | The provenance site's host (`../terraform/provenance-site`, `../provenance-site.sh`; added 2026-12-06): CloudFront read access; create, update, publish, test and delete CloudFront Functions named `sdh-poc-*`; create, update and delete this account's distributions and origin access controls, tag them, and invalidate their caches. No roles: the site's bucket is an `sdh-poc*` bucket, under the infra policy's S3 rights. |
 
 ## Guardrails, all explicit denies
 
-- **Nothing outside us-east-2,** except the global IAM, STS, Budgets, Pricing and Cost Explorer.
+- **Nothing outside us-east-2,** except the global IAM, STS, Budgets, Pricing, Cost Explorer and CloudFront
+  (the provenance site's distribution; CloudFront's API is global).
 - **The deployer can't assume any `sdh-poc` role,** even if a trust policy names it. So creating a role can't give
   it more rights.
 - **The deployer can't remove a role's boundary, or edit or delete the boundary policy.** The boundary lives under
@@ -52,7 +54,7 @@ for f in sdh-poc-boundary sdh-poc-deployer-infra sdh-poc-deployer-iam; do aws ac
 aws iam create-policy --path /sdh-poc-admin/ --policy-name sdh-poc-boundary --policy-document file://sdh-poc-boundary.json
 ```
 
-3. Create the two deployer policies.
+3. Create the three deployer policies.
 
 ```bash
 aws iam create-policy --path /sdh-poc-admin/ --policy-name sdh-poc-deployer-infra --policy-document file://sdh-poc-deployer-infra.json
@@ -62,7 +64,11 @@ aws iam create-policy --path /sdh-poc-admin/ --policy-name sdh-poc-deployer-infr
 aws iam create-policy --path /sdh-poc-admin/ --policy-name sdh-poc-deployer-iam --policy-document file://sdh-poc-deployer-iam.json
 ```
 
-4. Attach both deployer policies to the deployer user.
+```bash
+aws iam create-policy --path /sdh-poc-admin/ --policy-name sdh-poc-deployer-site --policy-document file://sdh-poc-deployer-site.json
+```
+
+4. Attach the three deployer policies to the deployer user.
 
 ```bash
 aws iam attach-user-policy --user-name claude-poc-deployer --policy-arn arn:aws:iam::$ACCT:policy/sdh-poc-admin/sdh-poc-deployer-infra
@@ -70,6 +76,10 @@ aws iam attach-user-policy --user-name claude-poc-deployer --policy-arn arn:aws:
 
 ```bash
 aws iam attach-user-policy --user-name claude-poc-deployer --policy-arn arn:aws:iam::$ACCT:policy/sdh-poc-admin/sdh-poc-deployer-iam
+```
+
+```bash
+aws iam attach-user-policy --user-name claude-poc-deployer --policy-arn arn:aws:iam::$ACCT:policy/sdh-poc-admin/sdh-poc-deployer-site
 ```
 
 5. Recommended, if not already on: turn on S3 Block Public Access for the whole account. The deployer has

@@ -136,7 +136,8 @@
         "budgets:*",
         "pricing:*",
         "ce:*",
-        "s3:ListAllMyBuckets"
+        "s3:ListAllMyBuckets",
+        "cloudfront:*"
       ],
       "Resource": "*",
       "Condition": {

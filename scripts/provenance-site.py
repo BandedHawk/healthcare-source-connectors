@@ -15,6 +15,7 @@ every hosted URL and compares each response with what the source gives, byte for
   provenance-site.py build --out DIR [--publish]           # render; --publish records what was published
   provenance-site.py serve DIR [--port N]                  # serve a build locally, as a host must
   provenance-site.py check [--at URL]                      # fetch every URL and compare; exit 1 on a difference
+  provenance-site.py host-plan DIR                         # a build's files and content types, for the host
 
 Everything served is in the source or rendered from it: packages as signed, keys as given, release and set records
 as recorded. A package is recorded only if it holds, file for file, the transformer's
@@ -494,10 +495,50 @@ def choose(variants, accept, query):
     """The variant a request gets: JSON for JSON in Accept or _format, else HTML; a single variant always."""
     if len(variants) == 1:
         return next(iter(variants))
-    fmt = urllib.parse.parse_qs(query).get("_format", [""])[0]
+    # A literal "+" is kept: FHIR clients send _format=application/fhir+json unencoded.
+    fmt = urllib.parse.parse_qs((query or "").replace("+", "%2B")).get("_format", [""])[0]
     wants_json = fmt in ("json", JSON, FHIR_JSON) or any(
         t.split(";")[0].strip() in (FHIR_JSON, JSON) for t in (accept or "").split(","))
     return FHIR_JSON if wants_json and FHIR_JSON in variants else HTML
+
+
+# The host's rule, which the CloudFront Function (deploy/aws/terraform/provenance-site/site.js) applies without
+# routes.json: under the base, a directory's file is its index.html, a definition's is <path>.json or <path>.html as
+# choose() picks, and any other path's is the path itself. host_plan refuses a build whose routes break it.
+NEGOTIATED = re.compile(r"^(" + "|".join(sorted(TYPES)) + r")/[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def host_key(path, wants_json):
+    """The file the host serves for a path under the base ('' or 'keys/' or 'StructureDefinition/x')."""
+    if path == "" or path.endswith("/"):
+        return path + "index.html"
+    if NEGOTIATED.match(path):
+        return path + (".json" if wants_json else ".html")
+    return path
+
+
+def host_plan(folder):
+    """A build's files for a host following host_key: [(file name, content type)], after checking every route,
+    for every request kind, gets the file routes.json names."""
+    folder = pathlib.Path(folder)
+    if not (folder / "routes.json").is_file():
+        raise SiteError(f"{folder} isn't a build: no routes.json (build --out DIR makes one)")
+    routes = json.loads((folder / "routes.json").read_bytes())
+    plan = {}
+    for route_path, variants in routes.items():
+        path = route_path[1:]
+        if (len(variants) > 1) != bool(NEGOTIATED.match(path)) and not (path == "" or path.endswith("/")):
+            raise SiteError(f"{route_path}: has {len(variants)} variants, which the host's rule doesn't give it")
+        for accept, query in ((FHIR_JSON, ""), ("text/html", ""), ("*/*", ""), ("text/html", "_format=json")):
+            kind = choose(variants, accept, query)
+            key = host_key(path, kind == FHIR_JSON)
+            if variants[kind] != key:
+                raise SiteError(f"{route_path}: the host would serve {key}, routes.json names {variants[kind]}")
+        for kind, name in variants.items():
+            if not (folder / "files" / name).is_file():
+                raise SiteError(f"{route_path}: no file {name}")
+            plan[name] = kind
+    return sorted(plan.items())
 
 
 def serve(folder, port):
@@ -805,6 +846,8 @@ def main(argv=None):
     c = commands.add_parser("serve")
     c.add_argument("folder")
     c.add_argument("--port", type=int, default=8123)
+    c = commands.add_parser("host-plan")
+    c.add_argument("folder")
     c = commands.add_parser("check")
     c.add_argument("--at", help="fetch from this address instead of the canonical base")
     args = parser.parse_args(argv)
@@ -825,6 +868,9 @@ def main(argv=None):
         elif args.command == "record-set":
             name, version, added = record_set(args.set, args.signature, args.signer, args.changes, args.date, folder)
             print(f"set {name}@{version} {'recorded' if added else 'already recorded, the same'}")
+        elif args.command == "host-plan":
+            for name, kind in host_plan(args.folder):
+                print(f"{name}\t{kind}")
         elif args.command == "set-status":
             name, version, recorded = set_status(pathlib.Path(args.statement).read_bytes(), args.signer, folder)
             print(f"set {name}@{version} {'recorded, the same content and signer' if recorded else 'not recorded'}")

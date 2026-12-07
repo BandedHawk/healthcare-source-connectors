@@ -542,8 +542,8 @@ Each has its trigger; none blocks building.
 |---|---|---|
 | The base `https://www.smiledigitalhealth.com/fhir/sdh` (chosen 2026-12-06): agreed with the corporate site's owners: the `www` form served without a redirect, `/fhir/` routed through its Cloudflare to the host with the `Accept` header passed and the JSON and HTML answers cached apart, and the path never used for anything else (`/fhir/` answered 404 on 2026-12-06) | before the first output reaches a buyer | the user |
 | The check that refuses a breaking change under an existing URL (§7.1). **Done 2026-12-06** (§9), as is packing the package into the release and signing it | with the first release that carries provenance | engineering |
-| Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry. **Tooling built 2026-12-06** (§9): the site's source, its build and the check; left: choosing the host and serving `routes.json` there, the first publish, the registry, and the check on a schedule | with the first release that carries provenance | engineering, then the standards implementation team |
-| Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page). **Written 2026-12-06** (PROVENANCE-RUNBOOKS.md) and rehearsed locally against a stand-in host and throwaway keys; left: rehearsing the vault, host and registry steps on a real or rehearsal release | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
+| Stand up hosting for §7.1 (definitions, package, keys, release and set pages) and its check, and publish the first package to the registry. **Tooling built 2026-12-06** (§9): the site's source, its build and the check; **the host built 2026-12-06** (§9: S3 and CloudFront on the proof of concept's account, at its CloudFront address); left: the corporate Cloudflare routing `/fhir/*` to it, the first publish, the registry, and the check on a schedule | with the first release that carries provenance | engineering, then the standards implementation team |
+| Write the runbooks PROVENANCE-MAINTENANCE.md calls for, with exact commands, expected output, checks, undo and escalation, each rehearsed before it counts as done: (1) release publishing (package, registry, pages, the hosted-content check), as part of `sign-release.sh`'s runbook; (2) set-signing key changes (add, retire, revoke on compromise, telling buyers); (3) a failed hosted-content check (a file differing from its release, a URL not resolving), an incident procedure under HIPAA-OPERATIONS.md §6; (4) a standards set version (mapping repository steps and the set's page). **Written 2026-12-06** (PROVENANCE-RUNBOOKS.md) and rehearsed locally against a stand-in host and throwaway keys, then R1 steps 6 and 7 and R3 on the host; left: rehearsing the vault, Cloudflare and registry steps on a real or rehearsal release | written with the tooling they run, rehearsed on a real or rehearsal release; all four before the first release that carries provenance | engineering, with the standards implementation team for (4) |
 | Hire or name the standards implementation team, owner of the definitions (§7.1) | before the first release that carries provenance | the user |
 | Read HL7's Basic Provenance guide again; follow a release that covers transformation (§1.1) | at each new release of it; checked at each US Core release otherwise | the standards implementation team |
 | Read the US Core release after 6.1 the product adopts, PDex's next release, and AU Core's and HL7 Europe's for a Provenance profile (§1.1, §1.2, §2.8) | at each adoption or release | the standards implementation team |
@@ -706,8 +706,20 @@ nothing was released: the package's definitions and `package.json`, the stage's 
 (`OutputProvenance.EXTENSIONS`), the site's tests and these documents. Package 0.1.0 keeps its version, as no
 release recorded it.
 
-**Next:** hosting itself (§7.2): the host, once `/fhir/` is agreed with the corporate site's owners; and creating the
-vendor's set-signing key in the vault (PROVENANCE-RUNBOOKS.md R2.1).
+2026-12-06, **the host** (healthcare-source-connectors, `deploy/aws/provenance-site.sh` and
+`deploy/aws/terraform/provenance-site/`): S3 behind CloudFront on the proof of concept's AWS account, its own
+Terraform layer that `poc.sh` never touches, for cents a month. The origin bucket is private (CloudFront's origin
+access control only, TLS only), versioned, with every earlier version kept 400 days; access logs 400 days in a
+bucket of their own. A CloudFront Function applies the site's rule (JSON or HTML per path, by `Accept` or
+`_format`; `404` outside `/fhir/sdh`) and adds `Vary: Accept`, so a cache in front keeps the two apart;
+`provenance-site.py host-plan` refuses a build it wouldn't serve as `routes.json` says, and `test-function` asks
+CloudFront's TestFunction about every path. The deployer got a policy of its own for it (`sdh-poc-deployer-site`,
+iam/README.md). The host found that `_format=application/fhir+json` sent unencoded was answered with HTML by
+`serve` and `check` (the `+` read as a space); fixed in both. R1 steps 6 and 7 and R3 rehearsed on it
+(PROVENANCE-RUNBOOKS.md, Rehearsals).
+
+**Next:** the corporate site's Cloudflare routing `/fhir/*` to the host (§7.2); and creating the vendor's
+set-signing key in the vault (PROVENANCE-RUNBOOKS.md R2.1).
 
 ## 8. Sources
 

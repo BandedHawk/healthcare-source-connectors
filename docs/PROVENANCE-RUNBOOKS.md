@@ -1,10 +1,10 @@
 # Provenance runbooks
 
-Status: **written and rehearsed locally 2026-12-06; not yet run for real** (no release has carried provenance) ·
-For the vendor's release manager, the set-signing key's custodian, the standards implementation team (engineering
-until it is hired) and the vendor's security lead · Companion to [PROVENANCE-MAINTENANCE.md](PROVENANCE-MAINTENANCE.md),
-which says what is owed and why; these say exactly what to run. Internal: buyers' operators use
-PROVENANCE-MAINTENANCE.md §7 and [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md).
+Status: **written and rehearsed 2026-12-06, locally and on the host at its CloudFront address; not yet run for
+real** (no release has carried provenance) · For the vendor's release manager, the set-signing key's custodian, the
+standards implementation team (engineering until it is hired) and the vendor's security lead · Companion to
+[PROVENANCE-MAINTENANCE.md](PROVENANCE-MAINTENANCE.md), which says what is owed and why; these say exactly what to
+run. Internal: buyers' operators use PROVENANCE-MAINTENANCE.md §7 and [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md).
 
 | Runbook | When |
 |---|---|
@@ -93,17 +93,27 @@ hour, plus the host's deploy and the registry's crawl.
    stop, find the commit that did it (`git log -p -- provenance-site`), and restore it.
 5. **Open the pull request** with the new files and the build's line, for the second person's review. They check
    step 3's output, the release record's text, and that `--changes` says no more than the release notes.
-6. **Deploy the build to the host,** once merged: `target/provenance-site/files/` as the content and
-   `target/provenance-site/routes.json` as its routing (each path's variants; JSON to an `Accept` of
-   `application/fhir+json` or `application/json` or a `_format` of `json`, HTML otherwise). How depends on the host,
-   which isn't chosen ([Gaps](#gaps-these-runbooks-depend-on), 1). A build from the same source is byte for byte the
-   same, so building again on another machine gives the same site.
+6. **Deploy the build to the host,** once merged. The host is S3 behind CloudFront on the proof of concept's AWS
+   account (`deploy/aws/provenance-site.sh`, as the `claude-poc` profile; its own Terraform layer). Test the live
+   CloudFront Function against the build, then deploy it:
+   ```bash
+   deploy/aws/provenance-site.sh test-function target/provenance-site
+   deploy/aws/provenance-site.sh deploy target/provenance-site
+   ```
+   Expected: `>> <n> cases, 0 failed`; then `>> <n> files uploaded, <m> removed; clearing CloudFront's cache` and
+   `>> Deployed.` `deploy` first runs `$PS host-plan`, which refuses a build the function wouldn't serve as
+   `routes.json` says (JSON to an `Accept` of `application/fhir+json` or `application/json` or a `_format` of
+   `json`, HTML otherwise). A build from the same source is byte for byte the same, so building again on another
+   machine gives the same site.
 7. **Check what is hosted.**
    ```bash
+   $PS check --at "$(deploy/aws/provenance-site.sh status | sed -n 's/^base_url //p')"
    $PS check
    ```
-   Expected: `<n> responses checked at https://www.smiledigitalhealth.com/fhir/sdh: all as released`, exit 0. Any
-   `FAILED` line: run R3 before announcing the release.
+   The first checks the host itself; the second, the canonical base, which answers only once the corporate
+   Cloudflare routes `/fhir/*` to the host ([Gaps](#gaps-these-runbooks-depend-on), 1): until then it fails with
+   `HTTP 404`, and the first is the check. Expected: `<n> responses checked at <address>: all as released`, exit 0.
+   Any `FAILED` line: run R3 before announcing the release.
 8. **Record it as published,** and commit `provenance-site/published.json` to the release's branch in a second,
    reviewed pull request.
    ```bash
@@ -228,7 +238,15 @@ work it.
    | `unreachable: <reason>` | the host or DNS is down, or blocked from here | availability; check from a second network first |
 
 3. **For integrity:** find how it changed: the host's own access and change logs for the path, and who can write to
-   it. Was any changed file a definition, a package or a key? Then readers may have trusted altered content from
+   it. On the host, the origin bucket keeps every version of every file for 400 days, with its time:
+   ```bash
+   aws s3api list-object-versions --profile claude-poc --bucket <origin_bucket> --prefix fhir/sdh/<file> \
+     --query '[Versions[].[LastModified,IsLatest,ETag],DeleteMarkers[].[LastModified,IsLatest]]'
+   ```
+   (`<origin_bucket>` from `deploy/aws/provenance-site.sh status`; `<file>` is the path, with `.json` or `.html`
+   for a definition.) CloudFront's access logs, in the logs bucket under `cloudfront/` for 400 days, say who
+   fetched it since. Who wrote it isn't recorded yet ([Gaps](#gaps-these-runbooks-depend-on), 1). Was any changed
+   file a definition, a package or a key? Then readers may have trusted altered content from
    the last passing check to now: that span is the incident's exposure. The security lead decides whether buyers
    are told, and tells them through the vendor's channel ([Gaps](#gaps-these-runbooks-depend-on), 4).
 4. **Put it right** from the source, never by hand on the host: build (R1 step 4, the source as last published:
@@ -293,10 +311,14 @@ change to a standards set (the US Core set today) that ships in a release.
 
 ## Gaps these runbooks depend on
 
-1. **The host isn't chosen**, nor the base's `/fhir/` path agreed with the corporate site's owners
-   (TRANSFORM-PROVENANCE.md §7.2): the site is behind Cloudflare, which must route `/fhir/*` to the host. R1
-   step 6 and R3 steps 3 and 4 name no host's commands; whichever is chosen must serve `routes.json` exactly
-   (`serve` is the reference), keep access logs, and let only the release manager's deploy write.
+1. **The host answers only at its CloudFront address** (built 2026-12-06: S3 behind CloudFront on the proof of
+   concept's account, `deploy/aws/provenance-site.sh`). The base's `/fhir/` path isn't yet agreed with the
+   corporate site's owners (TRANSFORM-PROVENANCE.md §7.2): their Cloudflare must route `/fhir/*` to the
+   CloudFront address, pass `Accept` and the query through, and not cache it (the host sends `Vary: Accept`).
+   Until then `$PS check` without `--at` fails. Who writes to the origin bucket isn't recorded (S3 writes need
+   CloudTrail data events on it, not set up), so R3 step 3 has when, not who; and the deployer that writes it is
+   the proof of concept's, not a release manager's own role. Both are settled when the host moves to the vendor's
+   production account.
 2. **Registering the package feed** with the FHIR package registry: the registry crawls the feeds listed in
    FHIR/ig-registry's `package-feeds.json` (read 2026-12-06), and says to check a feed with its feed-check first.
    How a feed is added (a pull request to that file, it seems) wasn't confirmed, nor is the feed's `fhir:kind`
@@ -346,8 +368,23 @@ two file names (compared by public key); a set key not published. The set key's 
 only with a stand-in for cosign. After the Guava finding was accepted (DESIGN.md §14.5), the unchanged script's
 test run passed the scan and ended `Signed and verified`, the set's checks among the rest.
 
+**2026-12-06, on the host** (S3 and CloudFront, at its CloudFront address; nothing real published): a throwaway
+source holding the packed 0.1.0 package and a throwaway set key, built (14 paths, 19 files).
+
+| Runbook | Ran | Result |
+|---|---|---|
+| R1 | steps 6, 7 (`--at`) | TestFunction `59 cases, 0 failed`; `19 files uploaded`; check `19 responses ... all as released`; `Vary: Accept`, HSTS and `nosniff` on responses; `http://` redirected; a path outside `/fhir/sdh` `404` |
+| R3 | a definition changed and the key file deleted in the bucket; steps 1 to 5 | three `FAILED` lines (`differs`, `?_format=json`, `HTTP 404`); evidence kept; the bucket's versions gave both changes' times; rebuilt and deployed; check `all as released`, the served digest back to the release's (`969f6340…`) |
+
+**Found by it:** the policy let the deployer tag the distribution but not the function (fixed); `host-plan` gave a
+traceback for a folder that isn't a build (it refuses now); and a cache invalidation must name the file the
+function serves (`…/provenance-agent-device.json`), not the address readers use: CloudFront caches after the
+function's rewrite. `deploy` clears `/fhir/sdh/*`, so it is right; the point is for anyone changing the bucket by
+hand. A change in the bucket shows to readers, and to `check`, within the cache's five minutes at most. A missing
+path's `404` carries S3's XML error body (no bucket name), not a page of its own.
+
 **Not rehearsed:** the vault (R2.1 step 1, R2.2's and R2.3 step 3's `az` commands, `sign-release.sh` with
-`azurekms://` keys and two principals), a real host (R1 step 6, R3 step 3), the registry (R1 step 9), telling
+`azurekms://` keys and two principals), the canonical base through Cloudflare, the registry (R1 step 9), telling
 buyers, and R4 steps 1, 2 and 8 (a real set change and release). Each is rehearsed on the first real or rehearsal
 release that carries provenance, and recorded here, before these runbooks count as done for it
 (TRANSFORM-PROVENANCE.md §7.2).
