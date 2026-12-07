@@ -1073,12 +1073,14 @@ Before a bundle leaves the organization:
 
 A support engineer of the vendor is never given a role on the API, nor a sealing key.
 
-**Diagnosing a failed record without its content:** `shape` (`data.shape`, on the convert and transform stages)
-gives a failed record's structure and the forms of its values, every value masked, sealed to the caller's key
+**Diagnosing a record without its content:** `shape` (`data.shape`, on the convert and transform stages) gives a
+failed record's structure and the forms of its values, every value masked, sealed to the caller's key
 ([DEBUG-ACCESS.md](DEBUG-ACCESS.md) §5.1, §13.1). It is how a record that breaks a stage is diagnosed first, before
-anyone needs `export`. It can still be PHI: keep it inside the organization, and don't add it to a support case;
-the form it may leave in is still to come (DEBUG-ACCESS.md §5.2, DA4). A record with a restrictive security label
-is refused.
+anyone needs `export`. For a record mapped wrongly without failing, `coverage` (`data.shape`, the transform stage)
+maps an item's records again, storing nothing, and says which input paths were read, where their values went, and
+what the output holds, no value shown (§13.2). Both can still be PHI: keep what they give inside the organization,
+and don't add it to a support case; the form it may leave in is still to come (DEBUG-ACCESS.md §5.2, DA4). A record
+with a restrictive security label is refused.
 
 ## 10. What stays the customer's, with no product feature
 

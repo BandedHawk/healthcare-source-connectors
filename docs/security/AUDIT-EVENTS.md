@@ -368,6 +368,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `restore-check`, `restore-repair`, `restore-release` | all | `restore-repair`, `restore-release`: yes | `control_scope`, `tables`, `files`, `objects`, `ticket`, `result` |
 | `failures`, `decline`, `reopen`, `retry`, `correct`, `export` | all | | `stage`, `item_id`, `seq`, `state`, `from_state`, `correction`, `count`, `bytes`; `export`: `recipient_key` |
 | `shape` | convert, transform | | `stage`, `item_id`, `seq`, `bytes` (the record's), `format` (`xml`, `json`, `text`), `count` (paths in the view), `recipient_key`; `outcome` (`restricted`) when a record with a restrictive security label is refused. The record's read is a `reader.record_read`. **Review:** the view is handled as PHI (DEBUG-ACCESS.md §5.1) |
+| `coverage` | transform | | `stage`, `item_id`, `seq` (if one record was asked for), `count` (records mapped again), `recipient_key`; `outcome` (`restricted`) when an item with a restrictive security label is refused. Each record's read is a `reader.record_read`. **Review:** the report is handled as PHI (DEBUG-ACCESS.md §5.1) |
 | `reprocess` | all | | `stage`, `run_id`, `selector`, `state`, `count` |
 | `patients` | all | | `stage`, `item_id`, `count`, `outcome` (`list`, `find`, `find-indexed`), `recipient_key`. **Review:** each run must match a request on the privacy official's log |
 | `patients-index` | transform | | `stage`, `count` (records read; each read is a `reader.record_read`). **Review:** each run must match a change ticket |

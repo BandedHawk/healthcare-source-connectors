@@ -7,7 +7,6 @@
 package com.sdh.healthcare.connector.stage.shape;
 
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Reads a JSON record (RFC 8259) into its tier 0 view: each member's path
@@ -27,10 +26,6 @@ final class JsonShape
 
     /** The deepest nesting read, as parsers limit it. */
     static final int MAX_DEPTH = 1_000;
-
-    /** A key that looks like a name, and is shown. */
-    private static final Pattern NAME = Pattern.compile(
-            "[A-Za-z_$@#][A-Za-z0-9_$@#:.\\-]{0,63}");
 
     /** The literals, shown as written. */
     private static final Set<String> LITERALS = Set.of("true", "false",
@@ -184,7 +179,7 @@ final class JsonShape
             space();
             expect(':');
             space();
-            value(path + "/" + shownKey(key), name, key, depth + 1);
+            value(path + "/" + ShapeKeys.shown(key), name, key, depth + 1);
             space();
             char next = peek();
             position++;
@@ -341,24 +336,6 @@ final class JsonShape
         }
         position = start;
         throw new Unreadable("BadValue");
-    }
-
-    /**
-     * A key as its path shows it.
-     *
-     * @param key the key
-     * @return the key, if it looks like a name; else its form in angle
-     *         brackets
-     */
-    private static String shownKey(String key)
-    {
-        if (NAME.matcher(key).matches())
-        {
-            return key;
-        }
-        ValueForm form = ValueForm.of(key);
-        return "⟨" + (form.form() == null ? "length " + form.length()
-                : form.form()) + "⟩";
     }
 
     /**

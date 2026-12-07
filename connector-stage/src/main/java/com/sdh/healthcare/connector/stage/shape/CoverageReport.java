@@ -1,0 +1,393 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.stage.shape;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * An item's read coverage (DEBUG-ACCESS.md §5.1, build step DA2): what a
+ * stage's mapping did with each part of its input, with no value shown.
+ * Built as a stage maps the item's records again, with nothing kept:
+ * <ul>
+ * <li><b>input:</b> each path of the input, as a general path ({@code [*]}
+ * for every index), with how many values it held and how many the mapping
+ * read; a path whose values were never read is where data was
+ * dropped;</li>
+ * <li><b>pairs:</b> where read values went, found by equal value: each
+ * input path with each output path holding the same text, and how often.
+ * A value the mapping changes (a date reformatted, a code translated) is
+ * read but has no pair;</li>
+ * <li><b>resources:</b> the output's resources by type;</li>
+ * <li><b>duplicates:</b> identifiers that occur more than once on
+ * resources of one type, by type and identifier system, counted, never
+ * shown;</li>
+ * <li><b>records:</b> each record mapped, with its outcome.</li>
+ * </ul>
+ * Paths name keys as {@link ShapeKeys} shows them, and an object with a
+ * {@code resourceType} as {@code <Type>} after its key. A value marking
+ * the input or output restricted (as {@link Vocabulary} decides) is
+ * noted, and the caller refuses the report.
+ * <p>
+ * It is bounded whatever the item: at most {@value #MAX_ENTRIES} input
+ * paths, pairs and duplicates each, the rest counted.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+public final class CoverageReport
+{
+
+    /** The most entries kept in each part; further ones are counted. */
+    static final int MAX_ENTRIES = 5_000;
+
+    /** The shortest value paired: shorter ones match by chance. */
+    public static final int PAIR_MIN_LENGTH = 4;
+
+    /** The arcs and prefixes of identifier systems shown as written. */
+    private static final List<String> PUBLIC_SYSTEMS = List.of(
+            "http://hl7.org/", "https://hl7.org/",
+            "http://terminology.hl7.org/", "https://terminology.hl7.org/");
+
+    /** The version of the mapping that made the report. */
+    private final String version;
+
+    /** Each record mapped, by number: its outcome. */
+    private final Map<Long, String> records = new TreeMap<>();
+
+    /** Each input path: values held, values read. */
+    private final Map<String, long[]> input = new TreeMap<>();
+
+    /** Each pair of input and output path: how often. */
+    private final Map<String, Long> pairs = new TreeMap<>();
+
+    /** Each resource type: how many. */
+    private final Map<String, Long> resources = new TreeMap<>();
+
+    /**
+     * Each identifier, by its resource type, its system as shown and a
+     * digest of its system and value: how often. Held only while the
+     * report is built; only repeated ones are written, counted.
+     */
+    private final Map<String, Long> identifiers = new LinkedHashMap<>();
+
+    /** Entries not kept, past {@link #MAX_ENTRIES}. */
+    private long notKept;
+
+    /** Whether a value marks the input or output restricted. */
+    private boolean restricted;
+
+    /**
+     * Starts a report.
+     *
+     * @param version the version of the mapping, such as its set's
+     */
+    public CoverageReport(String version)
+    {
+        this.version = version;
+    }
+
+    /**
+     * Notes a record mapped.
+     *
+     * @param seq     its number in its item
+     * @param outcome {@code mapped}, or the failure's class or code; never
+     *                a message
+     */
+    public void record(long seq, String outcome)
+    {
+        records.put(seq, outcome);
+    }
+
+    /**
+     * Counts a value of the input.
+     *
+     * @param path   its general path
+     * @param parent the key of the object it is in; null at the top
+     * @param name   its key; null for an array's item
+     * @param value  the value, which is only tested
+     * @param read   whether the mapping read it
+     */
+    public void input(String path, String parent, String name, String value,
+            boolean read)
+    {
+        note(parent, name, value);
+        long[] counts = input.get(path);
+        if (counts == null)
+        {
+            if (input.size() >= MAX_ENTRIES)
+            {
+                notKept++;
+                return;
+            }
+            counts = new long[2];
+            input.put(path, counts);
+        }
+        counts[0]++;
+        if (read)
+        {
+            counts[1]++;
+        }
+    }
+
+    /**
+     * Notes a value of the output, which is only tested for a restrictive
+     * label.
+     *
+     * @param parent the key of the object it is in; null at the top
+     * @param name   its key; null for an array's item
+     * @param value  the value
+     */
+    public void output(String parent, String name, String value)
+    {
+        note(parent, name, value);
+    }
+
+    /**
+     * Counts a value found at an input path and an output path.
+     *
+     * @param from the input's general path
+     * @param to   the output's general path
+     */
+    public void pair(String from, String to)
+    {
+        count(pairs, from + " -> " + to);
+    }
+
+    /**
+     * Counts a resource of the output.
+     *
+     * @param type its {@code resourceType}
+     */
+    public void resource(String type)
+    {
+        resources.merge(ShapeKeys.shown(type), 1L, Long::sum);
+    }
+
+    /**
+     * Counts an identifier on a resource of the output.
+     *
+     * @param type   the resource's type
+     * @param system the identifier's system; null if none
+     * @param value  its value, which is only digested
+     */
+    public void identifier(String type, String system, String value)
+    {
+        String key = ShapeKeys.shown(type) + "\t" + system(system) + "\t"
+                + digest((system == null ? "" : system) + "|" + value);
+        count(identifiers, key);
+    }
+
+    /**
+     * Whether a value marks the input or output restricted (DS4P), so the
+     * report needs a debug case.
+     *
+     * @return true if one does
+     */
+    public boolean restricted()
+    {
+        return restricted;
+    }
+
+    /**
+     * How many input paths the report holds.
+     *
+     * @return the number
+     */
+    public int pathCount()
+    {
+        return input.size();
+    }
+
+    /**
+     * The report as JSON, UTF-8.
+     *
+     * @return the JSON
+     */
+    public byte[] toJson()
+    {
+        StringBuilder json = new StringBuilder(4096);
+        json.append("{\"tier\":0,\"kind\":\"coverage\",\"version\":")
+                .append(version == null ? "null"
+                        : ShapeReport.quote(version))
+                .append(",\"records\":[");
+        String separator = "";
+        for (Map.Entry<Long, String> each : records.entrySet())
+        {
+            json.append(separator).append("{\"seq\":").append(each.getKey())
+                    .append(",\"outcome\":")
+                    .append(ShapeReport.quote(each.getValue())).append('}');
+            separator = ",";
+        }
+        json.append("],\"input\":[");
+        separator = "";
+        for (Map.Entry<String, long[]> each : input.entrySet())
+        {
+            long[] counts = each.getValue();
+            json.append(separator).append("{\"path\":")
+                    .append(ShapeReport.quote(each.getKey()))
+                    .append(",\"values\":").append(counts[0])
+                    .append(",\"read\":").append(counts[1]).append('}');
+            separator = ",";
+        }
+        json.append("],\"pairs\":[");
+        separator = "";
+        for (Map.Entry<String, Long> each : pairs.entrySet())
+        {
+            int arrow = each.getKey().indexOf(" -> ");
+            json.append(separator).append("{\"from\":")
+                    .append(ShapeReport.quote(each.getKey()
+                            .substring(0, arrow)))
+                    .append(",\"to\":")
+                    .append(ShapeReport.quote(each.getKey()
+                            .substring(arrow + 4)))
+                    .append(",\"count\":").append(each.getValue())
+                    .append('}');
+            separator = ",";
+        }
+        json.append("],\"resources\":[");
+        separator = "";
+        for (Map.Entry<String, Long> each : resources.entrySet())
+        {
+            json.append(separator).append("{\"type\":")
+                    .append(ShapeReport.quote(each.getKey()))
+                    .append(",\"count\":").append(each.getValue())
+                    .append('}');
+            separator = ",";
+        }
+        json.append("],\"duplicates\":[");
+        separator = "";
+        for (Map.Entry<String, Long> each : duplicates().entrySet())
+        {
+            String[] parts = each.getKey().split("\t", 2);
+            json.append(separator).append("{\"type\":")
+                    .append(ShapeReport.quote(parts[0]))
+                    .append(",\"system\":")
+                    .append(ShapeReport.quote(parts[1]))
+                    .append(",\"repeated\":").append(each.getValue())
+                    .append('}');
+            separator = ",";
+        }
+        json.append("],\"notKept\":").append(notKept).append('}');
+        return json.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * The identifiers that repeat, by resource type and system: how many
+     * distinct values repeat.
+     *
+     * @return them, sorted
+     */
+    private Map<String, Long> duplicates()
+    {
+        Map<String, Long> repeated = new TreeMap<>();
+        for (Map.Entry<String, Long> each : identifiers.entrySet())
+        {
+            if (each.getValue() > 1)
+            {
+                String key = each.getKey();
+                repeated.merge(key.substring(0, key.lastIndexOf('\t')), 1L,
+                        Long::sum);
+            }
+        }
+        return repeated;
+    }
+
+    /**
+     * Counts an entry, if there is room for it.
+     *
+     * @param counts the part
+     * @param key    the entry
+     */
+    private void count(Map<String, Long> counts, String key)
+    {
+        Long count = counts.get(key);
+        if (count != null)
+        {
+            counts.put(key, count + 1);
+        }
+        else if (counts.size() < MAX_ENTRIES)
+        {
+            counts.put(key, 1L);
+        }
+        else
+        {
+            notKept++;
+        }
+    }
+
+    /**
+     * Notes whether a value restricts the record.
+     *
+     * @param parent the key of the object it is in; null at the top
+     * @param name   its key; null for an array's item
+     * @param value  the value
+     */
+    private void note(String parent, String name, String value)
+    {
+        if (Vocabulary.restricts(parent, name == null ? "" : name, value))
+        {
+            restricted = true;
+        }
+    }
+
+    /**
+     * An identifier system as the report shows it: as written under HL7's
+     * public arcs and URLs, else {@code local}, as another can name the
+     * organization that issued it.
+     *
+     * @param system the system; null if none
+     * @return how it is shown
+     */
+    static String system(String system)
+    {
+        if (system == null)
+        {
+            return "none";
+        }
+        if (system.startsWith("urn:oid:"))
+        {
+            return Vocabulary.publicOid(system.substring(8)) ? system
+                    : "local";
+        }
+        for (String prefix : PUBLIC_SYSTEMS)
+        {
+            if (system.startsWith(prefix) && system.length() <= 200)
+            {
+                return system;
+            }
+        }
+        return "local";
+    }
+
+    /**
+     * A digest of text, to count equal values without keeping them.
+     *
+     * @param text the text
+     * @return its SHA-256, hex
+     */
+    private static String digest(String text)
+    {
+        try
+        {
+            return HexFormat.of().formatHex(MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8)));
+        }
+        catch (NoSuchAlgorithmException missing)
+        {
+            throw new IllegalStateException("SHA-256 is always present",
+                    missing);
+        }
+    }
+}

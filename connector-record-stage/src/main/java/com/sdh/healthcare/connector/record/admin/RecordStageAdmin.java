@@ -60,6 +60,7 @@ import com.sdh.healthcare.connector.stage.admin.StageAdmin;
 import com.sdh.healthcare.connector.stage.admin.StageStatusCommand;
 import com.sdh.healthcare.connector.stage.admin.StuckCommand;
 import com.sdh.healthcare.connector.stage.admin.VersionCommand;
+import com.sdh.healthcare.connector.stage.shape.CoverageReport;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -193,6 +194,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         new PatientsIndexCommand<>()));
         commands.addAll(FailureCommands.<RecordStageAdmin<P>>all());
         commands.add(new ShapeCommand<>());
+        commands.add(new CoverageCommand<>());
         commands.addAll(KeyCommands.<RecordStageAdmin<P>>all());
         commands.addAll(DataCommands.<RecordStageAdmin<P>>all());
         commands.addAll(RestoreCommands.<RecordStageAdmin<P>>all());
@@ -539,6 +541,68 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                     (int) Math.min(Integer.MAX_VALUE - 8,
                             maxCorrectionBytes()));
         }
+    }
+
+    /**
+     * Maps an item's records again, with no side effect, to add their read
+     * coverage to a report (DEBUG-ACCESS.md §5.1, build step DA2): each
+     * current record of the item's newest generation in the source, read
+     * as the stage reads it, through an audited reader
+     * ({@link AdminCli#ADMIN_READER}), wiped once mapped. A record the
+     * stage before failed has nothing to map, and is left out.
+     *
+     * @param itemId the item
+     * @param seq    the one record to map; null for all of them
+     * @param report where their coverage is added
+     * @return how many records were mapped
+     * @throws IllegalStateException if the stage's step gives no coverage,
+     *                               or the source doesn't exist
+     * @throws Exception             if the source can't be read
+     */
+    public int cover(UUID itemId, Long seq, CoverageReport report)
+            throws Exception
+    {
+        RecordTransform step = transform();
+        if (!step.covers())
+        {
+            throw new IllegalStateException("The " + stage()
+                    + " stage gives no read coverage: only a stage that"
+                    + " maps does");
+        }
+        RecordTable source = tables().existingSource();
+        List<ReprocessInputs.Input> inputs =
+                new SourceInputs(source, messages).current(itemId);
+        int covered = 0;
+        try (QueueReader reader = QueueReader.builder()
+                .catalog(tables().sourceCatalog())
+                .expectedCatalogName(source.catalogName())
+                .keyProvider(keys().wrap())
+                // An operator's read of PHI, in the command's journal.
+                .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
+                .audit(new TelemetryReadAudit()).build())
+        {
+            for (ReprocessInputs.Input each : inputs)
+            {
+                if (each.failed()
+                        || seq != null && each.chosen().seq() != seq)
+                {
+                    continue;
+                }
+                byte[] bytes = reader.readRecord(each.message(),
+                        (int) Math.min(Integer.MAX_VALUE - 8,
+                                step.maxBytes()));
+                try
+                {
+                    step.cover(each.message(), bytes, report);
+                }
+                finally
+                {
+                    Arrays.fill(bytes, (byte) 0);
+                }
+                covered++;
+            }
+        }
+        return covered;
     }
 
     @Override

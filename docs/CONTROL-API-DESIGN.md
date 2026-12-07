@@ -179,6 +179,7 @@ travel only in request bodies.
 | | `POST /version/accept` | accept the running version | action | `version --accept` |
 | `pipeline.operate` + `phi.export` | `POST /failures/{itemId}/{seq}/correct` | submit a corrected record (body: the record) | action | `failures correct` |
 | `data.shape` | `POST /failures/{itemId}/{seq}/shape` | a failed record's tier 0 view, every value masked, sealed (DEBUG-ACCESS.md §5.1, DA1) | sealed | `shape` |
+| | `POST /items/{itemId}/coverage` | an item's read coverage, its records mapped again, no value shown, sealed (DEBUG-ACCESS.md §5.1, DA2) | sealed | `coverage` |
 | `phi.export` | `POST /failures/export` | failures' content, sealed | sealed | `failures export` |
 | | `POST /patients/lookup` | the patient lookup (body: identifiers or item IDs), sealed | sealed | `patients` |
 | | `POST /items/{itemId}/restore` | a landed item, sealed | sealed | `restore` |

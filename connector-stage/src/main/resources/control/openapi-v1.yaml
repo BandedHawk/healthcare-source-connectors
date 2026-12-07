@@ -970,6 +970,34 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
+  /items/{itemId}/coverage:
+    post:
+      operationId: itemCoverage
+      summary: An item's read coverage, no value shown, sealed
+      description: >-
+        The transform stage. Maps the item's records again, with no side
+        effect, and gives their read coverage (DEBUG-ACCESS.md §5.1) as
+        JSON: each input path with how many values it held and how many
+        were read, pairs of input and output paths holding equal values,
+        the output's resources by type and repeated identifiers by type
+        and system, counted. `seq` in the body maps one record only. An
+        item with a restrictive security label (DS4P) is refused. Handled
+        as PHI. Permission `data.shape`. One sealed part.
+      parameters:
+        - {$ref: "#/components/parameters/itemIdPath"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  properties:
+                    seq: {type: integer, minimum: 0}
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
   /patients/lookup:
     post:
       operationId: patientsLookup

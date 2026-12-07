@@ -1,8 +1,8 @@
 # Scoped access for debugging the stages: intent
 
 Status: **Intent, decided 2026-12-07 with the user (permissions, review, grant rules and `phi.export` the same
-day, §2 items 8–11); DA1, tier 0 on a failed record, built 2026-12-07 (§13.1); the rest not yet designed or
-built** · Companion to
+day, §2 items 8–11); DA1, tier 0 on a failed record, built 2026-12-07 (§13.1); DA2, an item's read coverage,
+built 2026-12-07 (§13.2); the rest not yet designed or built** · Companion to
 [CONTROL-API.md](CONTROL-API.md), whose permissions and four eyes it builds on, to
 [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §5, the break-glass whose attestation it reuses, and to
 [HIPAA.md](HIPAA.md) §11.1 P15, which lists it as product work.
@@ -308,7 +308,7 @@ official decides who holds `phi.export`.
 | # | Step | Needs |
 |---|---|---|
 | DA1 | Tier 0 on one failed item, convert and transform: structure and text features, through the control API under `data.shape`, audited. **Built 2026-12-07** (§13.1) | nothing new in the access model |
-| DA2 | Read coverage per item in the transform stage, from `ReadTracking`; counts | DA1 |
+| DA2 | Read coverage per item in the transform stage, from `ReadTracking`; counts. **Built 2026-12-07** (§13.2) | DA1 |
 | DA3 | Tier 0 summed over many items (an intake, a span), small counts suppressed; items found by resource and by patient (§4) | DA2 |
 | DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
 | DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit | DA1 |
@@ -350,3 +350,38 @@ DESIGN.md revision (ht).
   shown: the fail store keeps no place.
 - **Tests:** `RecordShapeTest` (10) and `FailureCommandsTest.givesAFailedRecordsShapeSealed`; the guides'
   checks (`IdentityGuideTest`, `AuditEventsCatalogueTest`).
+
+### 13.2 DA2, as built (2026-12-07)
+
+DESIGN.md revision (hu).
+
+- **The operation:** `coverage`, on every record stage whose step can map a record again, which is the transform
+  stage: `POST /items/{itemId}/coverage` (`seq` in the body for one record), `coverage --item-id <id> [--seq <n>]`
+  on the CLI. Permission `data.shape`. It reads each current record of the item's newest generation from the
+  stage's source, as a reprocess finds them, each read a `reader.record_read`; maps it again under the set in
+  force, with nothing stored or sent and no provenance added; wipes it; and gives the report as JSON sealed to the
+  caller's key. Audited as `control.coverage` or `admin.coverage`, with the number of records mapped.
+- **The report** (`CoverageReport` in `connector-stage`, filled by the transform stage's `ReadCoverage`):
+  - `input`: each input path, general (`[*]` for indexes, keys as `shape` shows them), with how many values it
+    held and how many the mapping read, from `ReadTracking`. A path with values never read is where data was
+    dropped. The converter's own positions (`#line`, `#col`) are left out;
+  - `pairs`: an input path and an output path holding the same text, with how often: where read values went. A
+    value is paired only if it has at least 4 characters and is found at no more than 3 input paths. Output paths
+    name a resource's type after its key (`.entry[*].resource<Patient>.name[*].given[*]`);
+  - `resources`: the output's resources by type;
+  - `duplicates`: by resource type and identifier system, how many identifier values occur more than once. Values
+    are compared by SHA-256 while the report is built and never written; a system is shown when under HL7's URLs
+    or public OID arcs, else `local`;
+  - `records`: each record's outcome: `mapped`, the class of what the mapping threw (with what was read before
+    it), or `TRANSFORM_UNSUPPORTED`; and `version`, the versions the stage's mapping stamps.
+- **Restricted items are refused** as `shape` refuses them, on the input's labels and the output's
+  (`meta.security`).
+- **Limits:**
+  - `ReadTracking`'s own: a value only tested in a condition counts as read, and one used only as a key as unread
+    (§12);
+  - pairs are by equal text only, so a value the set changes is read but has no pair;
+  - the mapping is the set in force now, so for an item mapped under an earlier version the report says what the
+    current set does with it; comparing with what is stored, and the resubmission and reprocess links, are DA3's.
+- **Tests:** `ReadCoverageTest` (4, in the transformer: a small set's reads, pairs, resources and repeated
+  identifier, failures and unsupported records, a restricted record, and a US Core document with no value in the
+  report); the guides' checks.

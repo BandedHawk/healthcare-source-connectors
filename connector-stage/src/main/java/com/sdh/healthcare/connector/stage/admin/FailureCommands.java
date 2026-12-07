@@ -110,7 +110,7 @@ public final class FailureCommands
      * @return the number
      * @throws AdminArgs.UsageException if it isn't one
      */
-    static long seq(String text)
+    public static long seq(String text)
     {
         try
         {

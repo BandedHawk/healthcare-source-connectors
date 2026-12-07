@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
+import com.sdh.healthcare.connector.stage.shape.CoverageReport;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.SortedSet;
@@ -351,5 +352,33 @@ public interface RecordTransform
             String digest, Finish finish)
     {
         return new Finished(made.bytes(), null);
+    }
+
+    /**
+     * Whether the step can map a record again to give its read coverage
+     * ({@link #cover}; DEBUG-ACCESS.md §5.1, build step DA2).
+     *
+     * @return false unless overridden
+     */
+    default boolean covers()
+    {
+        return false;
+    }
+
+    /**
+     * Maps a record again, with no side effect, to add its read coverage to
+     * a report: what was read, what wasn't, and where read values went,
+     * with no value kept. A record the mapping fails still gives what was
+     * read before the failure, and its outcome names the failure's class.
+     * Called only if {@link #covers}.
+     *
+     * @param input  the record's message
+     * @param bytes  the record; not kept, and wiped by the caller
+     * @param report where its coverage is added
+     */
+    default void cover(RecordInStorage input, byte[] bytes,
+            CoverageReport report)
+    {
+        throw new UnsupportedOperationException("The step gives no coverage");
     }
 }
