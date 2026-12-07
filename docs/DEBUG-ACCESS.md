@@ -238,6 +238,43 @@ each rule that fired, each output field written, and every issue with its values
 - **An unsigned WSTL set may be given** to a fix-check grant's replay, and only there: it lets a fix be tried on
   the real item without the item leaving the cluster. The set's digest is audited. Signed sets are still the only
   ones the stages run.
+- **Its engine is quickrun's report mode** (§8.3), so what the replay shows is what quickrun shows on a
+  workstation, with every error and its place in one pass, and there is one runner to keep right, not two.
+
+### 8.3 Quickrun
+
+Quickrun (whistle-quickrun, and ccda-quickrun for a C-CDA document) is how a mapping fault is diagnosed today: the
+record is exported and run in report mode on a workstation. It is fast to iterate with, and it lists every error at
+once. Its weakness is where it runs, not what it does: on a real record, the plaintext is on a laptop for as long
+as the work takes (§1). So it is kept, in three places, and only one of them uses a real record.
+
+| Where | On what | Under |
+|---|---|---|
+| In the replay (§8.2) | the real item, in the cluster; the result sealed | a tier 2 grant |
+| On a workstation | a synthetic copy built from tier 0 (below); no PHI | `data.shape` for the tier 0 it is built from; nothing for the copy |
+| On a workstation | the real record, exported | a tier 2 grant or `phi.export`, and attestation (§9); the exception, used only when the replay can't do the job |
+
+**The synthetic copy is the usual route.** The item's shape (§5.1) and read coverage give enough to write a stand-in
+by hand: the same paths and templates, values of the same forms (`99/99/9999`), and the same oddities (a no-break
+space, mixed scripts, markup in a text field). The debugger iterates on it with quickrun as freely as they like,
+and the copy becomes the regression test that goes with the signed fix. Whether the copy reproduces the fault is
+checked without seeing a value: its read coverage, run through quickrun, must match the real item's (the same paths
+read and unread, the same pairs, the same outcome). Quickrun needs an option for that (DA7a),
+giving the report DA2 gives.
+
+**Whatever the route, the run must match the stage's:**
+
+- **The same set.** ccda-quickrun's built-in set is not the deployed one. A diagnosis runs the set whose version
+  and digest the stage ran (both in the item's coverage report and in its Provenance), given with `-m`; quickrun is
+  to print the digest of the set it ran (DA7a), so the match can be shown in the case.
+- **The same runtime.** A quickrun jar from an incremental build of healthcare-data-harmonization can carry old
+  classes; it is built with `mvn clean install`, at the runtime version the stage reports.
+- **The mode.** The stage is fail-fast; report mode goes on past the first error, and the errors after it may be its
+  consequences. A finding says which mode it came from, and the fix is checked in fail-fast as well.
+- **The same reader.** ccda-quickrun and the converter both choose Woodstox by name (DESIGN.md §6.4, (ao)), so
+  lines and columns agree.
+
+A buyer may run quickrun on their own records on their own systems; that is theirs to govern, not this design's.
 
 ## 9. After a grant: attestation, as for the break-glass
 
@@ -313,7 +350,8 @@ official decides who holds `phi.export`.
 | DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
 | DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit | DA1 |
 | DA6 | The lineage bundle, tiers 1 and 2 | DA5 |
-| DA7 | The replay, with the unsigned set for a fix check | DA5 |
+| DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3) | DA5 |
+| DA7a | Quickrun gives an item's read coverage and the digest of the set it ran, for the synthetic copy (§8.3) | DA2 |
 | DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure | DA5–DA7 |
 
 ### 13.1 DA1, as built (2026-12-07)
