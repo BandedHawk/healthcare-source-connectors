@@ -1,0 +1,314 @@
+# Scoped access for debugging the stages: intent
+
+Status: **Intent, decided 2026-12-07 with the user (permissions, review, grant rules and `phi.export` the same
+day, §2 items 8–11); not yet designed or built** · Companion to
+[CONTROL-API.md](CONTROL-API.md), whose permissions and four eyes it builds on, to
+[HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §5, the break-glass whose attestation it reuses, and to
+[HIPAA.md](HIPAA.md) §11.1 P15, which lists it as product work.
+
+## 1. Why
+
+When a stage processes data wrongly, someone has to find out why, and the answer is often in the live data. This
+is a last resort: most faults are found from what the pipeline already keeps without values (a failure's class
+and place, counts, versions). When that isn't enough, access to the data has to be scoped to the problem, to the
+people working on it and to the time they need, and every read accounted for.
+
+Faults are raised by people on the buyer's side: an operator who sees failures, or a reader of gold or of the
+FHIR server it feeds who finds data missing, duplicated or in the wrong place. The product is operated by the
+buyer ([HIPAA.md](HIPAA.md) §8); faults in the standard WSTL sets are the vendor's to fix, faults in a kit set
+the buyer's delivery team's ([WSTL-SET-KIT.md](WSTL-SET-KIT.md)).
+
+What exists today, and where it stops:
+
+- Failures wait for a person, kept encrypted with their class and place and no values
+  ([STAGES.md](STAGES.md) §15.3). `failures export`, `restore` and `patients` need `phi.export` and are sealed to
+  the caller's key; a plaintext restore needs `phi.break-glass`, a ticket and four eyes.
+- **The access is by role, not by case.** A holder of `phi.export` can export any failure of the pipeline at any
+  time; nothing ties it to an incident, a set of items or a time.
+- **It is one stage at a time.** A fault in convert or transform is usually found by comparing the item's forms
+  across the stages (the landed document, the split record, convert's output, transform's), which today are three
+  operations under no common reference.
+- **Diagnosis is on a workstation.** Report mode is run on an exported record, so the plaintext sits wherever it
+  is run for as long as the work takes.
+- **There is no place for a trace with values.** Issue text never quotes a document's values, and values never
+  go to logs or telemetry, so the trace that would explain a mapping is never made in the cluster.
+- **Wrong output is not a failure.** Nothing is kept for a record that was processed without error but mapped
+  wrongly, which is the harder kind of fault.
+
+## 2. What is decided
+
+1. **Two kinds of problem are in scope** (§3): data whose shape breaks a stage, and a stage that gives unexpected
+   output (too much, dropped, or in the wrong place). **Silent failures, found only in gold or the FHIR server,
+   are in scope.**
+2. **Access is tiered** (§5), from a view with every value masked to the existing plaintext break-glass.
+3. **Tier 0, the masked view, can be PHI.** It is handled as PHI: gated by a standing permission and audited, with
+   no debug case needed.
+4. **A debug case lives until the buyer approves its completion** (§6): the signed fix is deployed, the buyer has
+   done the final test, and approves.
+5. **Nobody holds access for the case's life.** Access is by short grants, one person, one tier, one phase
+   (§7).
+6. **The buyer's final verifier is a different person from whoever diagnosed the fault** (§7.3).
+7. **Decrypted copies are dealt with by attestation, as for the break-glass** (§9): one process, not two.
+8. **The permissions are `data.shape`, `debug.request`, `debug.approve` and `phi.debug`** (§11). None is in use:
+   the control API's are `pipeline.view`, `pipeline.operate`, `phi.export`, `phi.break-glass`, `audit.read`,
+   `audit.admin`, `keys.admin` and `data.admin` (checked 2026-12-07).
+9. **An open case is reviewed at least every 30 days** (§6). The buyer's service levels for fixing a pipeline
+   fault are expected to be much shorter; 30 days is the longest a case goes unreviewed, not a target.
+10. **Whoever approves a grant in a case can't hold a grant in it later** (§7.2).
+11. **`phi.export` stays as it is** (§11.1): HIPAA doesn't require it to be narrowed to cases. It would be
+    narrowed if the regulations came to require it.
+
+## 3. The two kinds of problem
+
+**The data's shape breaks a stage.** The splitter, the converter or the transformer fails on an item. A failure is
+kept with its class and place. What broke it is usually the structure or the form of a value, not its content:
+an element nested where it wasn't expected, an empty element, a date like `20241301`, a decimal comma, an
+invisible character. Tier 0 (§5.1) is meant to settle these without a case.
+
+**A stage gives unexpected output.** The item is processed without error, but the output has too much in it (a
+duplicate, an extra resource), has dropped something, or has put data in the wrong place. Most of these are
+mapping faults in the transform stage, and many are found far downstream: a reader of the FHIR server doesn't see
+an allergy they expect, or sees a value in the wrong field. Tier 0 finds most of them too, and can find patterns
+across many items; a case is needed when the mapping depends on the values themselves (§5).
+
+Landing is out of scope: its failures come before there is an item, and are transport faults that the health
+check and the support bundle already cover.
+
+## 4. Finding the items
+
+Faults are reported in the reader's terms, so a case may start from any of these, each resolved to item IDs when
+the case is opened:
+
+| Reported as | Resolved through |
+|---|---|
+| a failure | its item ID and seq |
+| a FHIR resource in gold or the FHIR server (wrong field, too much) | its Provenance, which carries the item's content digest and the set's version ([TRANSFORM-PROVENANCE.md](TRANSFORM-PROVENANCE.md), DESIGN.md (hs)) |
+| a patient with data missing | the patient index (DESIGN.md (ha)), which lists the patient's items |
+| an item | itself |
+
+The resolved items, capped (a number to be set; §12), are what the case covers. The approver sees how many before
+approving. Adding items later, such as another example of the same pattern, is a change of scope and is
+approved again.
+
+## 5. The tiers
+
+| Tier | Shows | Gate |
+|---|---|---|
+| 0 | structure, text features, read coverage, counts (§5.1); one item, or summed over many | standing permission and audit, handled as PHI; a case for an item with a restrictive security label |
+| 0x | tier 0 in its export form (§5.2), for use outside the buyer's organization | as tier 0, and the export form signed off by the buyer's privacy official |
+| 1 | terminology: codes and code systems, with free text and identifiers removed | a grant in a debug case |
+| 2 | every value, free text included: the lineage bundle (§8.1) and the replay trace (§8.2), sealed | a grant in a debug case, four eyes |
+| 3 | plaintext | the existing break-glass (HIPAA-OPERATIONS.md §5), unchanged |
+
+Values are needed only where the mapping depends on them: a code that decides the resource type or a ConceptMap
+entry, units, date precision, a lookup, or the meaning of free text ("negative for …" mapped as a finding).
+
+### 5.1 Tier 0
+
+Every value is masked; what is kept is what a stage's code reacts to.
+
+- **Structure:** element and attribute names, nesting, how many of each, template IDs. Each format has its own
+  rule for what is structure. In C-CDA, element names are schema, and the OIDs of public code systems (LOINC,
+  SNOMED CT, RxNorm) are kept; an identifier's `root`, which names the facility that issued it, is masked, as are
+  narrative `ID` attributes. In CSV headers, JSON keys and custom XML, names may be data, and the format's rule
+  says which are kept.
+- **Text features,** for each text value:
+
+  | Feature | Kept as | A fault it explains |
+  |---|---|---|
+  | markup | tag names and nesting (`<content>`, `<br/>`, CDATA), the text masked | narrative markup read as plain text |
+  | delimiters | as written (`, ; \| ~ * ^ :`) | an X12 or CSV separator inside a value |
+  | control and invisible characters | by name (`⟨ZWSP⟩`, `⟨BOM⟩`, `⟨NBSP⟩`, `⟨TAB⟩`) | trimming or a comparison that fails |
+  | encoding | flags: invalid UTF-8, mojibake-shaped runs, mixed scripts | input read with the wrong codec |
+  | embedded payloads | a base64 run and its length, a MIME type, escaped XML or JSON inside text | an attachment or a nested document in a string |
+  | value-like tokens | the token's class: date, number with unit (`9 aa`), comparator (`<9`), code-like (`A99.9`), a narrative reference's `#id` | a unit or comparator left in a value; a reference resolved to the wrong text |
+  | length | bucketed (1–10, 11–50, 51–200, …) | truncation; empty against missing |
+
+- **Read coverage,** in the transform stage: which input values the mapping read, which it never read, and where
+  what it read went in the output. The mechanism is `ReadTracking`, tried in DESIGN.md (go): over 17 synthetic
+  documents it left the output byte for byte the same, at no measurable cost. Its limits stand: a value only
+  tested in a condition counts as read, and one used only as a key counts as unread.
+- **Counts:** resources by type, duplicates by identifier system, and the resubmission and reprocess links that
+  explain a second copy (a resubmission is linked to the first, never a replacement).
+
+**Why tier 0 can be PHI.** About one item, linked to it, it is health information about a person anyone who can
+follow the item ID can identify ("14 medications, a pregnancy observation, an implant"). The masks say things too:
+`999-99-9999` in a comment says an SSN is there, and lengths with a rare structure can narrow who it is. So tier 0
+is handled as PHI inside the buyer's organization: a permission, an audit event per read, never in logs or
+telemetry, and minimum necessary. It needs no case because it is the minimum necessary for the job, not because it
+isn't PHI. An item whose security labels restrict it (DS4P, DESIGN.md (ff); Part 2,
+[CLEARINGHOUSE-PART2.md](security/CLEARINGHOUSE-PART2.md)) needs a case even for tier 0, since its structure alone
+can disclose (a substance use section).
+
+### 5.2 Tier 0x: the export form
+
+For tier 0 to leave the buyer's organization, to the vendor for a fault in a standard set:
+
+- no item ID or other link to the item;
+- lengths bucketed, never exact;
+- facility OIDs masked;
+- items with a restrictive security label left out;
+- summed views with small counts suppressed.
+
+Whether that is de-identified (Safe Harbor, or Expert Determination) is for the buyer's privacy official to
+decide; the product makes no such claim. It goes through the support channel as the support bundle does
+(HIPAA-OPERATIONS.md §9): read or put through the buyer's DLP check first.
+
+From it, the vendor builds a synthetic document of the same structure and value forms, with made-up values, that
+reproduces the fault in its own lab. Nothing of the original values survives in it but their form and length
+bucket. Faults that depend on values don't reproduce this way, and go to a case.
+
+## 6. The debug case
+
+A case is the container: what may be looked at, why, and until when.
+
+- **Opened** through the control API with a ticket and a reason: the pipeline, the stages, and the items, given
+  as in §4. Opening it needs approval by the security official or their delegate.
+- **Its scope is fixed** when it is opened. The items' later forms are in it: an item reprocessed or resubmitted
+  under the case is reached through its links, so the fix can be checked on the same data.
+- **It gives no access by itself.** Access is by grants inside it (§7).
+- **Reviewed** by the security official at least every 30 days it stays open, whether or not a grant is active,
+  since a fix can wait on a release. The buyer may set a shorter period to match its service levels; 30 days is
+  the longest, not a target.
+- **Closed** when the buyer approves its completion: the signed fix is deployed, the item reprocessed, the final
+  test done. Closing revokes every grant, deletes every held result, and attaches the case's summary to the
+  ticket: every grant, every read under each, each attestation (§9), each waiver (§7.3). The summary serves the
+  accounting of disclosures (§ 164.528) where the vendor was a grantee.
+
+## 7. Grants
+
+A grant is one person, one tier, one phase of the case, for a short time, approved by someone else.
+
+### 7.1 By phase
+
+| Phase | Who | Access |
+|---|---|---|
+| Diagnose | the debugger | tier 0 always (by permission); tier 1 or 2 by grant: default 8 hours, renewed with a reason and approved again |
+| Reproduce | the debugger | none: from tier 0 they build the synthetic document, and the grant lapses |
+| Develop the fix | a developer | none: the work is against the synthetic document |
+| Check the fix on the real items, before signing | the debugger | a short tier 2 grant for a replay with the unsigned set (§8.2) |
+| Sign, release, deploy, reprocess | engineering, then the buyer's operators | none |
+| Final test | the buyer's verifier | tier 0 first: the coverage shows the path now read and where it went, the counts match; a short tier 2 grant only if values must be seen |
+| Close | the buyer's approver | none: the approval closes the case |
+
+Between grants, nobody in the case has any access beyond tier 0.
+
+### 7.2 Approval
+
+- Nobody approves their own grant.
+- A tier 1 grant needs one approver; a tier 2 grant needs four eyes, as the other PHI actions of the control API
+  do.
+- Whoever approves a grant in a case can't hold a grant in it later.
+
+### 7.3 Separation of duties
+
+- **The buyer's final verifier is a different person from whoever diagnosed the fault.** The API refuses a final
+  test grant to anyone who held a diagnose or fix-check grant in the case.
+- The debugger can't approve the case's completion; the verifier may, as the final test and the approval are the
+  buyer's together.
+- A vendor engineer gets grants only to diagnose and to check a fix, never to verify: the final test is the
+  buyer's.
+- **A buyer too small to have two qualified people:** a compliance rule, `debug-separate-verifier`, which the
+  security official may waive for one case, as `cli-four-eyes` is waived. The waiver and its reason are audited
+  and listed in the case's summary.
+
+### 7.4 Vendor engineers
+
+The product lets a vendor engineer be a grantee as anyone else is: a principal from the buyer's identity provider,
+with a sealing key registered by someone else. Whether to do so is the buyer's decision, under a BAA, or under the
+managed service agreement where there is one. A support engineer is otherwise given no role
+(HIPAA-OPERATIONS.md §9).
+
+## 8. What a grant gives
+
+### 8.1 The lineage bundle
+
+One call gives an item's form at every stage the case covers, from the landed document to the failure or the
+gold record, with the links between them and the versions that made each. Sealed to the grantee. At tier 1, only
+codes and code systems; at tier 2, everything.
+
+### 8.2 The replay
+
+The stage's code run again on the item, in the cluster, in a Job of its own, with a full trace: each value read,
+each rule that fired, each output field written, and every issue with its values.
+
+- **No side effects:** nothing committed, nothing sent to a queue, nothing in logs or telemetry. The result is
+  sealed to the grantee and held for one fetch, as a break-glass result is.
+- **An unsigned WSTL set may be given** to a fix-check grant's replay, and only there: it lets a fix be tried on
+  the real item without the item leaving the cluster. The set's digest is audited. Signed sets are still the only
+  ones the stages run.
+
+## 9. After a grant: attestation, as for the break-glass
+
+A grant's end stops new reads; it can't take back what was decrypted. So it is dealt with exactly as a
+break-glass result is (HIPAA-OPERATIONS.md §5): at the end of each grant that returned values (tier 1 or 2), the
+grantee deletes their copies and the security official checks that they did, recorded against the ticket with the
+time of the grant's audit event. The case's summary lists one check per such grant.
+
+This relies on trust, as the break-glass does; the risk is documented once, with the break-glass, not again here.
+Tier 0 needs no attestation: it is handled as PHI under permission and audit.
+
+## 10. Audit
+
+Every step is an audit event in the journal, with the caller as principal and no values. The names are proposed,
+to be settled in the design:
+
+- `debug.case_opened`, `debug.case_scope_changed`, `debug.case_reviewed`, `debug.case_closed`;
+- `debug.grant_requested`, `debug.grant_approved`, `debug.grant_expired`, `debug.grant_revoked`;
+- `debug.shape_read` (tier 0, per item or per summed view), `debug.lineage_read`, `debug.replay`, with the set's
+  digest;
+- `debug.attested`.
+
+## 11. Permissions
+
+| Permission | Gives |
+|---|---|
+| `data.shape` | tier 0 and the tier 0x export form |
+| `debug.request` | open a case, ask for a grant |
+| `debug.approve` | approve a case or a grant |
+| `phi.debug` | tier 1 and tier 2 reads, only inside an active grant naming the caller |
+
+None of these is in use (§2 item 8). They join the control API's set (CONTROL-API.md, "The API, as decided") and
+[IDENTITY.md](security/IDENTITY.md) when built, where `IdentityGuideTest` checks each is named.
+
+### 11.1 `phi.export` is not narrowed
+
+The question was whether standing `phi.export`, which reaches any failure's content at any time, should be
+narrowed to debug cases under the hipaa profile. Decided 2026-12-07: only if HIPAA requires it, and it doesn't:
+
+- **Minimum necessary for uses** (§ 164.514(d)(2)) is by role: the covered entity names the people or classes of
+  its workforce who need access, the PHI they need and the conditions, and limits their access to it. A
+  permission held by named operators, sealed to each and audited, is that model; who holds it is the buyer's
+  policy ([HIPAA.md](HIPAA.md) §4.1).
+- **Information access management** (§ 164.308(a)(4)(ii)(B)–(C)) and **access control** (§ 164.312(a)(1)) ask
+  for access granted by policy to those who need it, which a role does. Neither asks for access per incident.
+- **The 2026 Privacy Rule changes** (91 FR 74848, HIPAA.md §4.7) leave § 164.514(d) as it was, and **the
+  proposed Security Rule** (HIPAA.md §7) adds MFA, which the control API already requires, not per-incident
+  access.
+
+So a debug case is an addition: the route for people who don't hold `phi.export`, and for what it doesn't reach
+(other stages' forms, read coverage, the replay). If the regulations change, or a buyer's policy is stricter,
+narrowing it is the first change to make. This is the vendor's reading, not legal advice; the buyer's privacy
+official decides who holds `phi.export`.
+
+## 12. Open questions
+
+- **The numbers:** the most items a case may cover; a grant's default and longest time; the review period's
+  setting.
+- **The codes tier's line:** in each format, which coded values are terminology and which are identifiers.
+- **Read coverage's limits:** whether the condition-only and key-only cases of `ReadTracking` need closing before
+  it is relied on for "dropped".
+- **Other stages:** read coverage is for the transform stage; whether convert needs an equivalent.
+
+## 13. Build steps (proposed)
+
+| # | Step | Needs |
+|---|---|---|
+| DA1 | Tier 0 on one failed item, convert and transform: structure and text features, through the control API under `data.shape`, audited | nothing new in the access model |
+| DA2 | Read coverage per item in the transform stage, from `ReadTracking`; counts | DA1 |
+| DA3 | Tier 0 summed over many items (an intake, a span), small counts suppressed; items found by resource and by patient (§4) | DA2 |
+| DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
+| DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit | DA1 |
+| DA6 | The lineage bundle, tiers 1 and 2 | DA5 |
+| DA7 | The replay, with the unsigned set for a fix check | DA5 |
+| DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure | DA5–DA7 |
