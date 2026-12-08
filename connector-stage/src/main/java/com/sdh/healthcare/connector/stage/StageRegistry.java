@@ -10,6 +10,7 @@ import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.MessageType;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.maintenance.JdbcReplacedFiles;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
@@ -408,23 +409,28 @@ public final class StageRegistry
 
     /**
      * Lets each role given {@code USAGE} on the registry's schema read its
-     * items table, and nothing else in it. With a role per stage
+     * items table, and of its records table the columns saying which
+     * records it took up, and nothing else in it. With a role per stage
      * (deploy/reference/postgres.sql, IDENTITY.md §2.3), the stage before
      * reads this stage's items to find those whose end it should send
-     * again; the database's administrator says which role that is by
-     * giving it {@code USAGE} on the schema, and this stage, which owns
-     * the table, grants the rest when it makes the table. Where the roles
-     * all act as one, there is no such role and nothing is granted.
+     * again, and its records to know when a file its compaction replaced
+     * was taken up here and may be deleted (DESIGN.md (hk), (hz)); the
+     * database's administrator says which role that is by giving it
+     * {@code USAGE} on the schema, and this stage, which owns the tables,
+     * grants the rest when it makes them. Where the roles all act as one,
+     * there is no such role and nothing is granted.
      *
      * @param connection the connection
      * @param statement  a statement on it, its query timeout set
      * @throws SQLException if the roles can't be read or a grant fails
      */
-    private void grantItemReaders(Connection connection, Statement statement)
+    private void grantReaders(Connection connection, Statement statement)
             throws SQLException
     {
         SchemaReaders.grant(connection, statement, schema(), items,
                 queryTimeoutSeconds);
+        SchemaReaders.grant(connection, statement, schema(), records,
+                JdbcReplacedFiles.TakenUp.COLUMNS, queryTimeoutSeconds);
     }
 
     /**
@@ -611,7 +617,7 @@ public final class StageRegistry
             {
                 SchemaChanges.apply(statement, ddl);
             }
-            grantItemReaders(connection, statement);
+            grantReaders(connection, statement);
         }
         catch (SQLException failure)
         {

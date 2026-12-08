@@ -1,11 +1,13 @@
 # The harness pipeline's control APIs' settings (scripts/sandbox.sh harness-up), read after each stage's own, as
 # each stage README's "Control API" describes: TLS with the certificate made for the three, and tokens from the
 # harness's issuer, whose key set the pod jwks serves. Each permission is granted to the role of the same name,
-# so a scenario's principal has exactly the permissions it names (control-harness, Target.permissions). Filled
-# in by scripts/sandbox.sh (${K8S_NS}).
+# so a scenario's principal has exactly the permissions it names (control-harness, Target.permissions). The
+# sealing keys and debug cases in the pipeline's shared control schema, so every stage's control API knows them
+# (DEBUG-ACCESS.md §13.8). Filled in by scripts/sandbox.sh (${K8S_NS}, ${CONTROL_SCHEMA}).
 sdh:
   control:
     tls: { certificate: /run/control/tls.crt, key: /run/control/tls.key }
+    shared-schema: "${CONTROL_SCHEMA}"
     auth:
       mode: jwt
       jwt:

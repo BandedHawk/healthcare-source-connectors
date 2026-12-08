@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Tries debug access, DA1 to DA5 (docs/DEBUG-ACCESS.md §13), on a transform stage's control API through the
-sandbox's gateway (scripts/sandbox.sh gateway-up), as a buyer's rehearsal would (SUPPORT-AND-DEBUG-ROLES.md §8).
+"""Tries debug access, DA1 to DA6 (docs/DEBUG-ACCESS.md §13), on a transform stage's control API through the
+sandbox's gateway (scripts/sandbox.sh gateway-up), and on its pipeline's split and convert stages' control APIs
+when given, as a buyer's rehearsal would (SUPPORT-AND-DEBUG-ROLES.md §8).
 
 With tokens signed by the control harness's test issuer, each principal holding only the permissions its role
 names, it:
@@ -37,7 +38,7 @@ from cryptography.hazmat.primitives.keywrap import aes_key_unwrap
 
 ISSUER = "https://sdh-test-issuer.invalid"
 AUDIENCE = "sdh-control"
-REASON = "Sandbox rehearsal OPS-1: debug access DA1 to DA5"
+REASON = "Sandbox rehearsal OPS-1: debug access DA1 to DA6"
 # A sample patient's identifier (myra-jones-*.xml) and what none of the answers or events may hold.
 PATIENT = "urn:oid:1.3.6.1.4.1.22812.3.2009316.3|160920144139807"
 NEVER = ["160920144139807", "Myra", "Jones", "Newman", "111223333"]
@@ -143,6 +144,19 @@ def unsealed(private, payload):
     return b"".join(open_jwe(private, part["jwe"])[1] for part in parts), trailer
 
 
+def sealed_parts(private, payload):
+    """A sealed answer's parts, each opened on its own, checked against its trailer."""
+    lines = [json.loads(line) for line in payload.decode().splitlines() if line.strip()]
+    parts = [line["jwe"] for line in lines if "jwe" in line]
+    trailer = lines[-1] if lines else {}
+    if not trailer.get("end"):
+        raise ValueError("no trailer: " + json.dumps(trailer)[:200])
+    digest = hashlib.sha256("".join(parts).encode("ascii")).hexdigest()
+    if trailer.get("parts") != len(parts) or trailer.get("sha256") != digest:
+        raise ValueError("the trailer doesn't match the parts")
+    return [open_jwe(private, part)[1] for part in parts]
+
+
 def leaks(text):
     return [word for word in NEVER if word in text]
 
@@ -161,6 +175,153 @@ def find_failures(value, found):
     return found
 
 
+def lineage(stage_api, bearer, item, tier, case_id, seal, seq=None):
+    """A lineage call; its status, and the problem's JSON when refused."""
+    body = {"reason": REASON, "sealTo": seal, "caseId": case_id, "tier": tier}
+    if seq is not None:
+        body["seq"] = seq
+    status, payload = stage_api.call("POST", f"/items/{item}/lineage", bearer, body, key=False)
+    if status == 200:
+        return status, payload
+    try:
+        return status, json.loads(payload)
+    except ValueError:
+        return status, {"raw": payload.decode(errors="replace")[:300]}
+
+
+def lineage_section(api, stages, private, fingerprint, public, keyadmin, dana, sam, item, seq, records, found):
+    """DA6: a case over the failed item and a sample patient's item, naming every stage given; each item's forms
+    at each stage, tiers 1 and 2; the refusals; every read in the case's summary. False when it can't go on."""
+    names = [name for name, _ in stages]
+    patient_item = next((str(r["item"]) for r in records if r.get("item") and str(r["item"]) != item), None)
+    covered = [item] + ([patient_item] if patient_item else [])
+    status, case = api.json("POST", "/debug-cases", dana, {
+        "reason": REASON, "ticket": "OPS-2", "stages": names, "items": covered})
+    case_id = case.get("id")
+    report(status == 200 and case_id, f"a case over {len(covered)} items at {', '.join(names)} ({status})")
+    if not case_id:
+        print("     answer: " + json.dumps(case)[:300])
+        return False
+    status, _ = api.json("POST", f"/debug-cases/{case_id}/approve", sam, {"reason": REASON})
+    report(status == 200, f"approved ({status})")
+    status, answer = lineage(api, dana, item, 1, case_id, fingerprint)
+    report(status == 403 and answer.get("title") == "no-active-grant",
+           f"refused before a grant ({status} {answer.get('title')})")
+    status, grant = api.json("POST", f"/debug-cases/{case_id}/grants", dana,
+                             {"reason": REASON, "tier": 2, "phase": "diagnose", "hours": 1})
+    grant_id = grant.get("id")
+    status2, _ = api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/approve", sam, {"reason": REASON})
+    report(status == 200 and status2 == 200, f"a tier 2 grant asked for and approved ({status}, {status2})")
+    # Each stage's case and grant: the one above where the stage's control API knows it; else, since a case is kept
+    # where the stage keeps it, a case of the stage's own, so its forms are still read.
+    under = {}
+    own = []
+    for name, stage_api in stages:
+        if stage_api is api:
+            under[name] = (case_id, grant_id)
+            continue
+        status, _ = stage_api.json("GET", f"/debug-cases/{case_id}", dana)
+        report(status == 200, f"the case is known at {name} too ({status})")
+        if status == 200:
+            under[name] = (case_id, grant_id)
+            continue
+        expires = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)) \
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+        status, _ = stage_api.json("POST", "/operator-keys", keyadmin, {
+            "reason": REASON, "principal": dana_name(dana), "publicKey": public, "expiresAt": expires})
+        status1, stage_case = stage_api.json("POST", "/debug-cases", dana, {
+            "reason": REASON, "ticket": "OPS-2", "stages": [name], "items": covered})
+        status2, _ = stage_api.json("POST", f"/debug-cases/{stage_case.get('id')}/approve", sam, {"reason": REASON})
+        status3, stage_grant = stage_api.json("POST", f"/debug-cases/{stage_case.get('id')}/grants", dana,
+                                              {"reason": REASON, "tier": 2, "phase": "diagnose", "hours": 1})
+        status4, _ = stage_api.json("POST", f"/debug-cases/{stage_case.get('id')}/grants/{stage_grant.get('id')}"
+                                    "/approve", sam, {"reason": REASON})
+        report((status, status1, status2, status3, status4) == (200,) * 5,
+               f"  so a key, a case and a tier 2 grant of {name}'s own ({status}, {status1}, {status2}, {status3},"
+               f" {status4})")
+        under[name] = (stage_case.get("id"), stage_grant.get("id"))
+        own.append((name, stage_api))
+    read = {name: 0 for name, _ in stages}
+    for each in covered:
+        which = "the failed item" if each == item else "the sample patient's item"
+        for name, stage_api in stages:
+            for tier in (1, 2):
+                case_id_here, grant_here = under[name]
+                status, payload = lineage(stage_api, dana, each, tier, case_id_here, fingerprint)
+                if status != 200:
+                    report(False, f"{which} at {name}, tier {tier} ({status}): {json.dumps(payload)[:300]}")
+                    continue
+                try:
+                    opened = sealed_parts(private, payload)
+                except Exception as failure:
+                    report(False, f"{which} at {name}, tier {tier}: {failure.__class__.__name__}: {failure}")
+                    continue
+                index = json.loads(opened[-1])
+                forms = [json.loads(part) for part in opened[:-1]]
+                read[name] += len(forms)
+                kinds = {}
+                for form in forms:
+                    kinds[form.get("kind")] = kinds.get(form.get("kind"), 0) + 1
+                report(index.get("stage") == name and index.get("tier") == tier and forms
+                       and len(index.get("forms", [])) == len(forms) and index.get("grantId") == grant_here,
+                       f"{which} at {name}, tier {tier}: {len(forms)} forms {kinds},"
+                       f" {len(index.get('failures', []))} failures listed")
+                if tier == 1:
+                    text = "".join(form.get("content", "") for form in forms)
+                    views = {}
+                    for form in forms:
+                        views[form.get("view")] = views.get(form.get("view"), 0) + 1
+                    shown = sum(form.get("shown", 0) for form in forms)
+                    masked = sum(form.get("masked", 0) for form in forms)
+                    found_words = leaks(text) + leaks(json.dumps(index))
+                    report(not found_words and masked > 0,
+                           f"  views {views}, {shown} values shown, {masked} masked; no sample name or identifier"
+                           + (f" (found {found_words})" if found_words else ""))
+                else:
+                    sizes = [len(base64.b64decode(form.get("content", ""))) for form in forms]
+                    whole = all(form.get("encoding") == "base64" for form in forms) and all(
+                        form.get("bytes") in (None, size) for form, size in zip(forms, sizes))
+                    held = leaks("".join(base64.b64decode(form.get("content", "")).decode("utf-8", "replace")
+                                         for form in forms))
+                    report(whole, f"  {sum(sizes)} bytes as stored, each its stated length"
+                           + (f"; holds {held}, as stored" if held else ""))
+    status, payload = lineage(api, dana, item, 1, case_id, fingerprint, seq=seq)
+    if status == 200:
+        forms = [json.loads(part) for part in sealed_parts(private, payload)[:-1]]
+        read["transform"] += len(forms)
+        report(forms and all(form.get("seq") == seq for form in forms),
+               f"one record (seq {seq}) at transform: {len(forms)} forms, all of it")
+    else:
+        report(False, f"one record at transform ({status}): {json.dumps(payload)[:300]}")
+    other = next((f for f, _ in found if f not in covered), None)
+    if other:
+        status, answer = lineage(api, dana, other, 1, case_id, fingerprint)
+        report(status == 403 and answer.get("title") == "no-active-grant",
+               f"an item the case doesn't cover refused ({status} {answer.get('title')})")
+    api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/revoke", sam, {"reason": REASON})
+    status, answer = api.json("POST", f"/debug-cases/{case_id}/close", sam, {"reason": REASON})
+    report(status != 200, f"not closed with the grant's reads unattested ({status} {answer.get('title')})")
+    api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/attest", sam, {"reason": REASON})
+    status, answer = api.json("POST", f"/debug-cases/{case_id}/close", sam, {"reason": REASON})
+    listed = sum(len(g.get("readList", [])) for g in answer.get("summary", {}).get("grants", []))
+    shared = sum(read[name] for name in read if under[name][0] == case_id)
+    report(status == 200 and listed == shared, f"closed; its summary lists {listed} reads of the {shared} forms read")
+    for name, stage_api in own:
+        here, grant_here = under[name]
+        stage_api.json("POST", f"/debug-cases/{here}/grants/{grant_here}/revoke", sam, {"reason": REASON})
+        stage_api.json("POST", f"/debug-cases/{here}/grants/{grant_here}/attest", sam, {"reason": REASON})
+        status, answer = stage_api.json("POST", f"/debug-cases/{here}/close", sam, {"reason": REASON})
+        listed = sum(len(g.get("readList", [])) for g in answer.get("summary", {}).get("grants", []))
+        report(status == 200 and listed == read[name],
+               f"{name}'s own case closed; its summary lists {listed} reads of the {read[name]} forms read")
+    return True
+
+
+def dana_name(bearer):
+    """The subject a token names."""
+    return json.loads(unb64(bearer.split(".")[1]))["sub"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
@@ -169,10 +330,16 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--kid", required=True)
     parser.add_argument("--days", type=int, default=2, help="the span summed, ending now")
+    parser.add_argument("--split-url", help="the same pipeline's split stage's control API, for lineage")
+    parser.add_argument("--convert-url", help="the same pipeline's convert stage's control API, for lineage")
     args = parser.parse_args()
     with open(args.key, "rb") as pem:
         issuer = serialization.load_pem_private_key(pem.read(), password=None)
     api = Api(args.url, args.prefix, args.ca)
+    # The stages lineage is read at, in the pipeline's order.
+    stages = [(name, Api(url, "", args.ca)) for name, url in (("split", args.split_url),
+                                                              ("convert", args.convert_url)) if url]
+    stages.append(("transform", api))
     run = uuid.uuid4().hex[:8]
 
     def who(name, *roles):
@@ -201,6 +368,16 @@ def main():
     status, answer = api.json("POST", "/operator-keys", keyadmin, {
         "reason": REASON, "principal": "dana-" + run, "publicKey": public, "expiresAt": expires})
     report(status == 200 and answer.get("fingerprint") == fingerprint, f"key registered ({status})")
+    vera_private = ec.generate_private_key(ec.SECP256R1())
+    vera_der = vera_private.public_key().public_bytes(serialization.Encoding.DER,
+                                                      serialization.PublicFormat.SubjectPublicKeyInfo)
+    vera_fingerprint = hashlib.sha256(vera_der).hexdigest()
+    status, answer = api.json("POST", "/operator-keys", keyadmin, {
+        "reason": REASON, "principal": "vera-" + run, "expiresAt": expires,
+        "publicKey": vera_private.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()})
+    report(status == 200 and answer.get("fingerprint") == vera_fingerprint,
+           f"the verifier's key registered ({status})")
 
     print(">> Tier 0 on one failed record (DA1) and one item (DA2)")
     status, listed = api.json("GET", "/failures?all=true", viewer)
@@ -321,7 +498,30 @@ def main():
     status2, answer = api.json("POST", f"/debug-cases/{case_id}/grants/{verify.get('id')}/approve", sam,
                                {"reason": REASON})
     report(status == 200 and status2 == 200, f"a verifier's grant asked for and approved ({status}, {status2})")
+    # DA6's refusals under a live grant: a stage the case doesn't name, and a tier above the grant's.
+    for name, stage_api in stages:
+        if name == "transform":
+            continue
+        status, answer = lineage(stage_api, vera, items[0], 1, case_id, vera_fingerprint)
+        report(status == 403 and answer.get("title") == "no-active-grant",
+               f"lineage at {name}, which the case doesn't name, refused ({status} {answer.get('title')})")
+    status, answer = lineage(api, vera, items[0], 2, case_id, vera_fingerprint)
+    report(status == 403 and answer.get("title") == "no-active-grant",
+           f"lineage at tier 2 under a tier 1 grant refused ({status} {answer.get('title')})")
+    status, payload = api.call("POST", f"/items/{items[0]}/lineage", vera,
+                               {"reason": REASON, "sealTo": vera_fingerprint, "caseId": case_id, "tier": 1},
+                               key=False)
+    try:
+        parts = sealed_parts(vera_private, payload)
+        report(status == 200 and parts, f"the verifier's tier 1 lineage at transform: {len(parts) - 1} forms")
+    except Exception as failure:
+        report(False, f"the verifier's lineage ({status}): {failure.__class__.__name__}: {payload[:300]!r}")
     status, answer = api.json("POST", f"/debug-cases/{case_id}/close", sam, {"reason": REASON})
+    if status != 200:
+        # The verifier's grant read (DA6, above): revoked and attested before the case closes.
+        api.json("POST", f"/debug-cases/{case_id}/grants/{verify.get('id')}/revoke", sam, {"reason": REASON})
+        api.json("POST", f"/debug-cases/{case_id}/grants/{verify.get('id')}/attest", sam, {"reason": REASON})
+        status, answer = api.json("POST", f"/debug-cases/{case_id}/close", sam, {"reason": REASON})
     summary = answer.get("summary", {})
     report(status == 200 and answer.get("state") == "closed" and len(summary.get("grants", [])) == 2,
            f"closed with its summary: {len(summary.get('grants', []))} grants ({status})")
@@ -329,6 +529,11 @@ def main():
     report(status == 200 and shown.get("state") == "closed"
            and all(g.get("state") == "revoked" for g in shown.get("grants", [])),
            f"a viewer reads it closed, every grant revoked ({status})")
+
+    print(">> An item's lineage under a debug grant (DA6)")
+    if not lineage_section(api, stages, private, fingerprint, public, keyadmin, dana, sam, item, seq, records,
+                           found):
+        return 1
 
     print(">> The audit journal")
     time.sleep(5)
@@ -345,7 +550,7 @@ def main():
     for name in ("control.operator_key_register", "control.shape", "control.coverage", "control.find_items",
                  "control.debug_case_open", "control.debug_case_approve", "control.debug_grant_request",
                  "control.debug_grant_approve", "control.debug_grant_revoke", "control.debug_grant_attest",
-                 "control.debug_case_close"):
+                 "control.debug_case_close", "control.lineage"):
         full = "sdh.audit." + name
         report(names.get(full, 0) > 0, f"{full}: {names.get(full, 0)}")
     report(not leaks(payload.decode(errors="replace")), "no event holds a sample name or identifier")

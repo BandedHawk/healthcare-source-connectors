@@ -227,7 +227,8 @@ deploy_harness() {
   # Under the hipaa profile the control APIs refuse the issuer's key set over plain HTTP (transport-plaintext): the
   # harness's issuer stands in for the customer's, which serves HTTPS. Waived here alone, with that reason; the
   # waiver is audited with the setting it covers (compliance.waived). Serving it over TLS would need none.
-  envsubst '$K8S_NS' < "$SANDBOX_HARNESS/control-application.yml" \
+  CONTROL_SCHEMA="control_${P//-/_}" envsubst '$K8S_NS $CONTROL_SCHEMA' \
+    < "$SANDBOX_HARNESS/control-application.yml" \
     | awk '{ print } $0 == "sdh:" { print "  compliance:"; print "    waive:"
         print "      transport-plaintext: \"the harness issuer key set, a stand-in for the customer IdP over HTTPS\"" }' \
     > "$work/control-application.yml"

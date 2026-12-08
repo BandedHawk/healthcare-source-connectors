@@ -49,6 +49,13 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                    the paths the API answers ({@code Location},
  *                    {@code resultAt}); unset for none
  * @param debug       the debug cases' settings (DEBUG-ACCESS.md §6)
+ * @param sharedSchema the schema in the pipeline's database where every
+ *                    stage's control API keeps the principals' sealing
+ *                    keys and the debug cases, so that a key registered
+ *                    or a case opened at one stage is known at each
+ *                    (DEBUG-ACCESS.md §13.8); unset, this stage's own
+ *                    schema, beside its audit journal, where no other
+ *                    stage finds them
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -57,7 +64,8 @@ public record ControlSettings(@DefaultValue("8443") int port,
         @DefaultValue("8081") int probePort, @DefaultValue Tls tls,
         @DefaultValue Auth auth, Map<String, List<String>> permissions,
         @DefaultValue Approval approval, String address,
-        String probeAddress, String publicBasePath, @DefaultValue Debug debug)
+        String probeAddress, String publicBasePath, @DefaultValue Debug debug,
+        String sharedSchema)
 {
 
     /**
@@ -66,6 +74,10 @@ public record ControlSettings(@DefaultValue("8443") int port,
      */
     private static final Pattern BASE_PATH = Pattern.compile(
             "(/[A-Za-z0-9._~-]+)+");
+
+    /** A plain SQL identifier, for the shared schema. */
+    private static final Pattern SCHEMA = Pattern.compile(
+            "[a-z_][a-z0-9_]{0,62}");
 
     /**
      * The path put before the paths the API answers.
@@ -309,6 +321,12 @@ public record ControlSettings(@DefaultValue("8443") int port,
     public void check()
     {
         List<String> wrong = new ArrayList<>();
+        if (sharedSchema != null && !SCHEMA.matcher(sharedSchema).matches())
+        {
+            wrong.add("sdh.control.shared-schema must be a plain SQL name:"
+                    + " lower-case letters, digits and _, from a letter"
+                    + " or _");
+        }
         if (!basePath().isEmpty() && (!BASE_PATH.matcher(basePath())
                 .matches() || basePath().contains("/../")
                 || basePath().endsWith("/..")

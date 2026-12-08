@@ -257,6 +257,7 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.approval.ttl` | `24h` | a four-eyes request not decided within this expires |
 | `sdh.control.approval.break-glass-ttl` | `1h` | the same for a plaintext break-glass restore, and how long its result is held; no longer than `ttl` |
 | `sdh.control.debug.review` | `30d` | how long a debug case may go between its security official's reviews (DEBUG-ACCESS.md §6); at most 30 days, set shorter to match the buyer's service levels. A case past it gives no grant until reviewed. A debug case and a grant in one wait for approval as long as `approval.ttl` |
+| `sdh.control.shared-schema` | none | the schema in the pipeline's database where every stage's control API keeps the principals' sealing keys and the debug cases, so a key registered or a case opened at one stage is known at each (DEBUG-ACCESS.md §13.8): `control_<pipeline>`, which `deploy/reference/postgres.sql` makes, with its tables, for every stage's role. Unset, each stage keeps its own beside its audit journal, a case can't span stages, and the control API logs a warning as it starts |
 
 ## 5. Mapping the permissions
 

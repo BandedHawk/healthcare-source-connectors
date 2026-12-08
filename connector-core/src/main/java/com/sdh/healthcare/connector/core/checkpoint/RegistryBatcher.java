@@ -307,6 +307,8 @@ public final class RegistryBatcher<I, O>
     /**
      * A request's output, or its failure thrown.
      *
+     * @param <I>     the request's input
+     * @param <O>     the request's output
      * @param request the request, done
      * @return its output
      */

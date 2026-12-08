@@ -73,9 +73,10 @@ stage logs in as its own role (`deploy/reference/postgres.sql`, since DESIGN.md 
 
 | Reaches | How |
 |---|---|
-| Its own tables: registry, leases, checkpoints, failures, control state, operators' sealing keys, audit journal | it owns its schema (`landing_<p>`, `split_<p>`, `convert_<p>`, `transform_<p>`) and makes them there at startup |
+| Its own tables: registry, leases, checkpoints, failures, control state, audit journal | it owns its schema (`landing_<p>`, `split_<p>`, `convert_<p>`, `transform_<p>`) and makes them there at startup |
+| The pipeline's shared control schema `control_<p>`: the operators' sealing keys and the debug cases, which every stage's control API keeps there (`sdh.control.shared-schema`; DEBUG-ACCESS.md §13.8) | `USAGE` on the schema and `SELECT`, `INSERT`, `UPDATE` on its five tables, from `postgres.sql`, which makes them, owned by the catalog role; no `DELETE`, and nothing may be created there |
 | The Iceberg JDBC catalog's two tables in `public` | `SELECT`, `INSERT`, `UPDATE`, `DELETE`; they are made by `postgres.sql` and owned by the catalog role, which no one logs in as |
-| The next stage's `stage_item`, read only (split reads convert's, convert reads transform's) | `USAGE` on that schema from `postgres.sql`; the next stage grants `SELECT` on that table alone when it makes it |
+| The next stage's `stage_item`, read only (split reads convert's, convert reads transform's), and of its `stage_record` the columns `stage`, `item_id`, `record_id` and `state`, which say what it took up of a file compaction replaced (DESIGN.md (hk), (hz)) | `USAGE` on that schema from `postgres.sql`; the next stage grants `SELECT` on that table and those columns alone when it makes them (`SchemaReaders`) |
 | The landing node's `sdh_control_purges`, read only, for the pipeline's purges (every stage after it) | `USAGE` on its schema from `postgres.sql`; the landing node grants `SELECT` on that table alone (`SchemaReaders`) |
 | Nothing else | no right to create a schema, or anything in `public`; nothing of the other stages' schemas |
 
@@ -307,7 +308,7 @@ On the day a person leaves or changes role:
 | Token lifetime, MFA, CLI four eyes | `ComplianceCheck` (`control-token-lifetime`, `control-mfa`, `cli-four-eyes`); `ControlConfiguration.mfa` |
 | The restricted CLI and its break-glass | `connector-stage` `AdminCli` (`viewsOnly`, `--break-glass`); `ComplianceRules.cliRestricted` |
 | Push authentication | DESIGN.md §5.3.15 |
-| Database roles | `deploy/reference/postgres.sql`, `postgres-layout.sql`; `StageRegistry` (the `stage_item` grant), `PurgeRequests` (the purges' grant), `SchemaReaders`; file-connector `StageRolesIT` |
+| Database roles | `deploy/reference/postgres.sql`, `postgres-layout.sql`; `StageRegistry` (the `stage_item` and `stage_record` columns' grants), `PurgeRequests` (the purges' grant), `SchemaReaders`; file-connector `StageRolesIT` |
 | Broker rights | `deploy/reference/kafka-acls.sh`; DEPLOYMENT.md, "Broker rights" |
 | Control pods' rights | each kit's README, "Control API" |
 | Workload identity on the PoC | `deploy/aws/terraform/compute/main.tf` (`aws_eks_pod_identity_association`), `persistent/iam.tf` |

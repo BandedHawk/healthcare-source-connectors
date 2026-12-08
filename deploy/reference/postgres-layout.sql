@@ -5,6 +5,7 @@
 \set split_schema split_:pipeline
 \set convert_schema convert_:pipeline
 \set transform_schema transform_:pipeline
+\set control_schema control_:pipeline
 
 -- No stage creates anything in public. Postgres 15 and later already refuse it to all but the database's owner.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
@@ -46,9 +47,95 @@ ALTER SCHEMA :"split_schema" OWNER TO :"splitter";
 ALTER SCHEMA :"convert_schema" OWNER TO :"convert";
 ALTER SCHEMA :"transform_schema" OWNER TO :"fhir";
 
--- The stage before may look into the next stage's schema; the next stage grants it SELECT on stage_item alone.
+-- The stage before may look into the next stage's schema; the next stage grants it SELECT on stage_item and on four
+-- columns of stage_record alone.
 GRANT USAGE ON SCHEMA :"convert_schema" TO :"splitter";
 GRANT USAGE ON SCHEMA :"transform_schema" TO :"convert";
 -- Every stage after the landing node reads its purges, the pipeline's (sdh.maintenance.purges-from); the landing node
 -- grants SELECT on sdh_control_purges alone.
 GRANT USAGE ON SCHEMA :"landing_schema" TO :"splitter", :"convert", :"fhir";
+
+-- The pipeline's shared control schema (sdh.control.shared-schema, control-application.yml): every stage's control
+-- API keeps the principals' sealing keys and the debug cases here, so a key registered or a case opened at one stage
+-- is known at each (DEBUG-ACCESS.md §13.8). Its tables are made here, as OperatorKeys and DebugCases make them,
+-- owned by the catalog role, and every stage reads and writes them; none may create anything in the schema.
+CREATE SCHEMA IF NOT EXISTS :"control_schema" AUTHORIZATION :"catalog";
+ALTER SCHEMA :"control_schema" OWNER TO :"catalog";
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_operator_keys (
+  fingerprint   text        NOT NULL PRIMARY KEY,
+  principal     text        NOT NULL,
+  public_key    text        NOT NULL,
+  registered_by text        NOT NULL,
+  registered_at timestamptz NOT NULL,
+  expires_at    timestamptz NOT NULL,
+  revoked_by    text,
+  revoked_at    timestamptz
+);
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_debug_cases (
+  id            uuid        NOT NULL PRIMARY KEY,
+  ticket        text        NOT NULL,
+  reason        text        NOT NULL,
+  stages        text        NOT NULL,
+  items         text        NOT NULL,
+  opened_by     text        NOT NULL,
+  opened_at     timestamptz NOT NULL,
+  approve_by    timestamptz NOT NULL,
+  state         text        NOT NULL,
+  decided_by    text,
+  decided_at    timestamptz,
+  review_due    timestamptz,
+  reviewed_by   text,
+  reviewed_at   timestamptz,
+  overdue_noted boolean     NOT NULL,
+  waivers       text        NOT NULL,
+  closed_by     text,
+  closed_at     timestamptz,
+  summary       text
+);
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_debug_grants (
+  id             uuid        NOT NULL PRIMARY KEY,
+  case_id        uuid        NOT NULL,
+  grantee        text        NOT NULL,
+  tier           integer     NOT NULL,
+  phase          text        NOT NULL,
+  length_minutes integer     NOT NULL,
+  requested_by   text        NOT NULL,
+  reason         text        NOT NULL,
+  requested_at   timestamptz NOT NULL,
+  approve_by     timestamptz NOT NULL,
+  state          text        NOT NULL,
+  decided_by     text,
+  decided_at     timestamptz,
+  until          timestamptz,
+  ended_by       text,
+  ended_at       timestamptz,
+  read_count     integer     NOT NULL,
+  attested_by    text,
+  attested_at    timestamptz
+);
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_debug_reads (
+  grant_id  uuid        NOT NULL,
+  case_id   uuid        NOT NULL,
+  operation text        NOT NULL,
+  item_id   uuid        NOT NULL,
+  seq       bigint,
+  read_at   timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_debug_roles (
+  case_id   uuid NOT NULL,
+  principal text NOT NULL,
+  role      text NOT NULL,
+  PRIMARY KEY (case_id, principal, role)
+);
+CREATE INDEX IF NOT EXISTS sdh_debug_grants_case ON :"control_schema".sdh_debug_grants (case_id);
+CREATE INDEX IF NOT EXISTS sdh_debug_reads_case ON :"control_schema".sdh_debug_reads (case_id);
+ALTER TABLE :"control_schema".sdh_operator_keys OWNER TO :"catalog";
+ALTER TABLE :"control_schema".sdh_debug_cases OWNER TO :"catalog";
+ALTER TABLE :"control_schema".sdh_debug_grants OWNER TO :"catalog";
+ALTER TABLE :"control_schema".sdh_debug_reads OWNER TO :"catalog";
+ALTER TABLE :"control_schema".sdh_debug_roles OWNER TO :"catalog";
+GRANT USAGE ON SCHEMA :"control_schema" TO :"landing", :"splitter", :"convert", :"fhir";
+-- Nothing is deleted: a case, its grants and reads, and a key are kept, ended or revoked, for the audit.
+GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_operator_keys, :"control_schema".sdh_debug_cases,
+  :"control_schema".sdh_debug_grants, :"control_schema".sdh_debug_reads, :"control_schema".sdh_debug_roles
+  TO :"landing", :"splitter", :"convert", :"fhir";

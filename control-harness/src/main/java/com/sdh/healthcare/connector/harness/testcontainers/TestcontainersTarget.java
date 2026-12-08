@@ -206,7 +206,10 @@ public final class TestcontainersTarget implements Target
         }
         pushPort = freePort();
         configure();
-        for (String stage : List.of(CONVERT, SPLIT, LANDING))
+        // In the pipeline's order: each stage makes the tables it writes
+        // when it first starts, and the stage after waits for them before
+        // it starts (DESIGN.md revision (hm)).
+        for (String stage : List.of(LANDING, SPLIT, CONVERT))
         {
             start(stage, false);
         }
@@ -399,6 +402,7 @@ public final class TestcontainersTarget implements Target
             each.put("sdh.control.tls.certificate",
                     serverCertificate.toString());
             each.put("sdh.control.tls.key", serverKey.toString());
+            each.put("sdh.control.shared-schema", "control_" + PIPELINE);
             each.put("sdh.control.auth.jwt.jwk-set-uri", issuer.jwksUri());
             each.put("sdh.control.auth.jwt.issuer-uri", TestIssuer.ISSUER);
             each.put("sdh.control.auth.jwt.audience", TestIssuer.AUDIENCE);

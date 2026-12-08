@@ -8,10 +8,11 @@
 --     can't keep one stage's tables from another's, nor one pipeline from another inside a database (SANDBOX.md,
 --     "Not yet as in production"). A database each keeps pipelines apart; the refusal across databases is tried by
 --     file-connector's PipelineIsolationIT.
---   - The stage before reads one table of the next stage's: split reads convert's stage_item, and convert reads
---     transform's, for items whose end it should send again. It has USAGE on that schema here, and the next stage
---     grants it SELECT on stage_item when it makes the table (StageRegistry). Nothing else of the schema is
---     granted.
+--   - The stage before reads one table and a part of another of the next stage's: split reads convert's
+--     stage_item, and convert reads transform's, for items whose end it should send again; and of stage_record the
+--     columns stage, item_id, record_id and state, to know when a file its compaction replaced was taken up. It has
+--     USAGE on that schema here, and the next stage grants it SELECT on those when it makes the tables
+--     (StageRegistry). Nothing else of the schema is granted.
 --   - No stage may create schemas, or anything in public.
 --
 -- Run it as a superuser, or as a managed service's administrator role that may act as each role it makes:

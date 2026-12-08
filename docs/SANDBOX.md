@@ -184,7 +184,7 @@ stage, whose workers it holds at none (KEDA's `paused-replicas: "0"`) until `gat
 
 | In place of the two transform pods (2 × 1,920) | MiB |
 |---|---|
-| The transform stage's control API, one pod (its README says two) | 1,024 |
+| The transform stage's control API, one pod (its README says two, of 1,536; `gateway-up` sets 1,024) | 1,024 |
 | Its second control API, in `mtls` mode, one pod | 1,024 |
 | Envoy Gateway's controller (it asks for 256 and may grow to 1,024: held to 384) | 384 |
 | The gateway's Envoy pod: Envoy, and its shutdown manager (which asks for 32 and sets no limit) | 256 + 32 |
@@ -211,7 +211,7 @@ scripts/sandbox.sh images-before 4be6a88   # build the same images from an earli
 scripts/sandbox.sh going-back   # current release, then the release before over its tables, then current again
 scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its control API behind Envoy Gateway
 scripts/sandbox.sh gateway-check  # try the control API through the gateway
-scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA5, through the gateway
+scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA6, through the gateway
 scripts/sandbox.sh gateway-down   # remove the gateway and the control API, let the transform stage scale again
 scripts/sandbox.sh grafana   # http://localhost:3000, user admin, password in state/secrets/grafana
 scripts/sandbox.sh stop      # stop the VMs; `up` starts them again with everything kept
@@ -324,16 +324,21 @@ port-forward would end at the first handshake refused). The certificate served m
 transform pod to start, and `gateway-up` holds them at none. The gateway holds no state; `gateway-down` removes it
 whole, Envoy Gateway and its CRDs included.
 
-**Debug access** (`debug-access-check`, with the gateway up; DEBUG-ACCESS.md §13.5): `scripts/debug-access-check.py`
-drives the transform stage's control API through the gateway as a buyer's rehearsal would
-(SUPPORT-AND-DEBUG-ROLES.md §8), with tokens from the harness's test issuer, each principal holding only its
-role's permissions: a key admin registers the debugger's sealing key; the debugger reads a failed record's shape
-and an item's coverage, sums both over the last two days, and finds a sample patient's records, each sealed and
-opened, and none holding a sample's name or identifier; the same is refused without `data.shape`; then a debug
-case runs from opening to its summary, each separation of duties refused with its own code; and the audit journal
-holds each step's event and no sample's name or identifier. It needs open transform failures, at least 11 in the span
-for their sum, and more than 11 items stored in it: `scale-demo` before `gateway-up` gives the items. All passed on
-2026-12-07 after `scale-demo 150`, over 50 open failures.
+**Debug access** (`debug-access-check`, with the gateway up; DEBUG-ACCESS.md §13.5, §13.7):
+`scripts/debug-access-check.py` drives the transform stage's control API through the gateway as a buyer's rehearsal
+would (SUPPORT-AND-DEBUG-ROLES.md §8), with tokens from the harness's test issuer, each principal holding only its
+role's permissions: a key admin registers the debugger's sealing key; the debugger reads a failed record's shape and
+an item's coverage, sums both over the last two days, and finds a sample patient's records, each sealed and opened,
+and none holding a sample's name or identifier; the same is refused without `data.shape`; then a debug case runs
+from opening to its summary, each separation of duties refused with its own code; an item's lineage is read at the
+split, convert and transform stages, tier 1 holding no sample's name or identifier, and each read is listed in the
+case's summary; and the audit journal holds each step's event and no sample's name or identifier. For lineage, the
+check gives the pipeline's split and convert stages a control API each for its length (768 MiB, one replica, from
+their READMEs, reached through port-forwards), in the room of their workers, which KEDA holds at none meanwhile;
+their items are already through. It needs open transform failures, at least 11 in the span for their sum, and more
+than 11 items stored in it: `scale-demo` before `gateway-up` gives the items. All passed on 2026-12-07 after
+`scale-demo 150`, over 50 open failures, and with lineage on 2026-12-08, once cases and keys were shared across the
+pipeline (DEBUG-ACCESS.md §13.7, §13.8).
 
 **Two control Deployments on one stage** (`control-modes-check`, after `harness-up`; CONTROL-API-DEPLOYMENT.md §1,
 §3.2): the harness pipeline's split stage keeps its token control API, and gains `sdh-control-split-mtls`, made from

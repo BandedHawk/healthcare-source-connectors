@@ -3,10 +3,13 @@
 # from sdh-control-<stage>-tls (secrets.sh), for the name the ingress reaches the Service by; tokens from the
 # customer's identity provider, with MFA (IDENTITY-PROVIDER.md). Each permission is granted to the groups named,
 # and nothing unlisted is granted: replace the example groups with the identity provider's, as the security
-# official decides who holds which (IDENTITY.md). ${...} are filled in by render.sh from values.env.
+# official decides who holds which (IDENTITY.md). Every stage keeps the principals' sealing keys and the debug
+# cases in the pipeline's shared control schema, which postgres.sql makes, so a key or case is known at each stage
+# (DEBUG-ACCESS.md §13.8). ${...} are filled in by render.sh from values.env.
 sdh:
   control:
     tls: { certificate: /run/control/tls.crt, key: /run/control/tls.key }
+    shared-schema: control_${PIPELINE}
     auth:
       mode: jwt
       jwt: { issuer-uri: "${IDP_ISSUER_URI}", audience: "${IDP_AUDIENCE}", mfa: { acr: [mfa] } }

@@ -31,6 +31,11 @@ import org.junit.jupiter.api.Test;
 class RegistryBatcherTest
 {
 
+    /** Creates the tests; JUnit runs each test on a new instance. */
+    RegistryBatcherTest()
+    {
+    }
+
     /** The callers. */
     private final ExecutorService callers =
             Executors.newVirtualThreadPerTaskExecutor();

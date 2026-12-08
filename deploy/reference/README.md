@@ -30,12 +30,15 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
   each stage's `application.yml`, for its ConfigMap. Each follows its AWS PoC counterpart in
   `deploy/aws/k8s/pipeline/` with the PoC's tuning left out. Add tuning back from there, or from
   PERFORMANCE.md, as load needs.
-- `postgres.sql`: the pipeline's database, its catalog role, which owns the Iceberg catalog's tables, and a login
-  role per stage that owns a schema of its own and reaches nothing of the others' but the next stage's item list
-  (docs/security/IDENTITY.md §2.3).
+- `postgres.sql`: the pipeline's database, its catalog role, which owns the Iceberg catalog's tables and the
+  pipeline's shared control schema (`control_<pipeline>`: the sealing keys and debug cases every stage's control
+  API keeps), and a login role per stage that owns a schema of its own and reaches nothing of the others' but the
+  next stage's item list (docs/security/IDENTITY.md §2.3).
   Only the pipeline's stages may connect. It includes `postgres-layout.sql`, so keep the two together.
 - `postgres-stage-roles.sql`: changes a database laid out before 2026-11-28, every stage acting as the catalog
   role, to that (docs/security/UPGRADES.md §3.6).
+- `postgres-relayout.sql`: lays a database already a role per stage out again as `postgres-layout.sql` has it now,
+  making what a release adds, such as the shared control schema (docs/security/UPGRADES.md §3.8).
 - `kafka-acls.sh`: each stage's rights on the broker (DEPLOYMENT.md, "Broker rights"), and each approved gold
   reader's (`GOLD_READERS`), for the broker team to apply.
 - `network-policies.yaml`: the pipeline namespace's network policies, default-deny and then only what a stage needs

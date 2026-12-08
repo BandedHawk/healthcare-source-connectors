@@ -32,16 +32,17 @@ import java.util.regex.Pattern;
  * once on a new table may both run one; its {@code IF NOT EXISTS} settles
  * that, with nothing yet using the table.
  * <p>
- * {@code CREATE SCHEMA IF NOT EXISTS} is looked for too, for another
- * reason: Postgres asks for the right to create schemas in the database
- * before it looks whether the schema is there. A stage whose login role
- * owns its schema, made for it beforehand, and has no such right
- * (deploy/reference/postgres.sql, IDENTITY.md §2.3) could otherwise not
- * start.
+ * {@code CREATE SCHEMA IF NOT EXISTS} and {@code CREATE TABLE IF NOT
+ * EXISTS} are looked for too, for another reason: Postgres asks for the
+ * right to create in the database, or in the schema, before it looks
+ * whether the schema or table is there. A stage whose login role owns its
+ * schema, made for it beforehand, and has no right to create schemas, or
+ * that uses tables made for it in a schema it may not create in (the
+ * pipeline's shared control schema), could otherwise not start
+ * (deploy/reference/postgres.sql, IDENTITY.md §2.3).
  * <p>
- * Other statements ({@code CREATE TABLE IF NOT EXISTS}, which looks first,
- * a {@code DO} block that looks in the catalogs itself) are run as they
- * are.
+ * Other statements (a {@code DO} block that looks in the catalogs itself)
+ * are run as they are.
  */
 public final class SchemaChanges
 {
@@ -84,9 +85,19 @@ public final class SchemaChanges
                     + "\\s*",
             Pattern.CASE_INSENSITIVE);
 
+    /** {@code CREATE TABLE IF NOT EXISTS} and its table's name. */
+    private static final Pattern TABLE = Pattern.compile(
+            "\\s*CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+" + NAME
+                    + "\\s*\\(.*",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
     /** Whether the schema is there. */
     private static final String HAS_SCHEMA =
             "SELECT 1 FROM pg_namespace WHERE nspname = ?";
+
+    /** Looks for a table, by its name, qualified or not. */
+    private static final String HAS_TABLE =
+            "SELECT 1 WHERE to_regclass(?) IS NOT NULL";
 
     /** Whether the table has an index of the name. */
     private static final String HAS_INDEX = """
@@ -136,6 +147,11 @@ public final class SchemaChanges
         {
             return runUnlessFound(statement, ddl, HAS_SCHEMA,
                     schema.group(1));
+        }
+        Matcher table = TABLE.matcher(ddl);
+        if (table.matches())
+        {
+            return runUnlessFound(statement, ddl, HAS_TABLE, table.group(1));
         }
         Matcher index = INDEX.matcher(ddl);
         if (index.matches())

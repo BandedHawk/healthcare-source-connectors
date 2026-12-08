@@ -13,26 +13,36 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
+import com.sdh.healthcare.connector.core.maintenance.JdbcReplacedFiles;
+import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.StageRegistry;
+import com.sdh.healthcare.connector.stage.control.DebugCases;
+import com.sdh.healthcare.connector.stage.control.OperatorKeys;
 import com.zaxxer.hikari.HikariDataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
+import java.security.spec.ECGenParameterSpec;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.jdbc.JdbcCatalog;
@@ -48,7 +58,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * as it is, run on Postgres, and each stage making its tables as its own role,
  * as it does at startup. Each reaches its own schema and the Iceberg catalog's
  * tables; the stage before reads the next stage's {@code stage_item}, and
- * nothing else of it; no stage reads or writes another's tables, creates a
+ * of its {@code stage_record} which records it took up, and nothing else of
+ * it; no stage reads or writes another's tables, creates a
  * schema, or creates anything in {@code public}. Then
  * deploy/reference/postgres-stage-roles.sql, run on a database laid out as
  * before 2026-11-28, gives the same layout, with nothing lost.
@@ -97,7 +108,7 @@ class StageRolesIT
         requireDocker();
         postgres = new PostgreSQLContainer("postgres:18.4");
         for (String file : List.of("postgres.sql", "postgres-layout.sql",
-                "postgres-stage-roles.sql"))
+                "postgres-stage-roles.sql", "postgres-relayout.sql"))
         {
             postgres.withCopyToContainer(Transferable.of(Files.readString(
                     REFERENCE.resolve(file), UTF_8)), "/tmp/sdh/" + file);
@@ -163,12 +174,21 @@ class StageRolesIT
         {
             assertThat(count(split, "convert_alpha.stage_item")).isZero();
             assertThat(count(convert, "transform_alpha.stage_item")).isZero();
-            for (String table : List.of("convert_alpha.stage_record",
-                    "convert_alpha.stage_failure", "convert_alpha.sdh_lease",
-                    "landing_alpha.sdh_lease", "transform_alpha.stage_item"))
+            for (String table : List.of("convert_alpha.stage_failure",
+                    "convert_alpha.sdh_lease", "landing_alpha.sdh_lease",
+                    "transform_alpha.stage_item",
+                    "transform_alpha.stage_record"))
             {
                 assertRefused(split, "SELECT 1 FROM " + table);
             }
+            for (String column : List.of("owner", "output_digest",
+                    "message_key", "pending_message"))
+            {
+                assertRefused(split, "SELECT " + column
+                        + " FROM convert_alpha.stage_record");
+            }
+            assertRefused(split, "UPDATE convert_alpha.stage_record"
+                    + " SET state = 'STORED'");
             assertRefused(split, "UPDATE convert_alpha.stage_item"
                     + " SET total_wanted_at = now()");
             assertRefused(convert, "SELECT 1 FROM split_alpha.stage_record");
@@ -228,6 +248,109 @@ class StageRolesIT
     }
 
     /**
+     * Every stage's control API keeps the sealing keys and debug cases in
+     * the pipeline's shared control schema, as its own role, which may not
+     * create there: a key registered at one stage and a case opened at
+     * another are known at each, and none may delete them or make a table
+     * there (DEBUG-ACCESS.md §13.8). The layout run again by
+     * postgres-relayout.sql changes nothing of it.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void everyStageKeepsKeysAndCasesInTheSharedControlSchema() throws Exception
+    {
+        psql("postgres-relayout.sql", PIPELINE);
+        String shared = "control_" + PIPELINE;
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        byte[] pem = ("-----BEGIN PUBLIC KEY-----\n"
+                + Base64.getMimeEncoder().encodeToString(generator
+                        .generateKeyPair().getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----\n").getBytes(UTF_8);
+        UUID item = UUID.randomUUID();
+        String fingerprint;
+        UUID caseId;
+        try (HikariDataSource landing = pool("landing", PIPELINE);
+                HikariDataSource split = pool("split", PIPELINE))
+        {
+            fingerprint = new OperatorKeys(landing, shared).register("dana",
+                    pem, Instant.now().plus(Duration.ofDays(1)), "kim")
+                    .fingerprint();
+            caseId = new DebugCases(split, shared, Duration.ofHours(24),
+                    Duration.ofDays(30)).open("OPS-1", "A rehearsal",
+                    List.of("split", "convert", "transform"),
+                    List.of(new DebugCases.Item(item, null)), "dana").id();
+        }
+        for (String stage : List.of("landing", "split", "convert",
+                "transform"))
+        {
+            try (HikariDataSource pool = pool(stage, PIPELINE))
+            {
+                assertThat(new OperatorKeys(pool, shared).find(fingerprint))
+                        .as("the key, at %s", stage).isPresent();
+                assertThat(new DebugCases(pool, shared, Duration.ofHours(24),
+                        Duration.ofDays(30)).find(caseId))
+                        .as("the case, at %s", stage).isPresent();
+                assertRefused(pool, "DELETE FROM " + shared
+                        + ".sdh_debug_cases");
+                assertRefused(pool, "DELETE FROM " + shared
+                        + ".sdh_operator_keys");
+                assertRefused(pool, "CREATE TABLE " + shared + ".x (a int)");
+            }
+        }
+        assertThat(owners(PIPELINE, shared)).containsOnly(
+                "catalog_" + PIPELINE);
+        psql("postgres-relayout.sql", PIPELINE);
+        try (HikariDataSource transform = pool("transform", PIPELINE))
+        {
+            assertThat(new DebugCases(transform, shared, Duration.ofHours(24),
+                    Duration.ofDays(30)).find(caseId)).isPresent();
+        }
+    }
+
+    /**
+     * The split stage's maintenance, as its own role, reads which of the
+     * records in a file its compaction replaced the convert stage took up,
+     * so the file is deleted once they all were (DESIGN.md (hk), (hz)).
+     * Without the grant every maintenance run of the split stage failed,
+     * and with it every item purge.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void theStageBeforeReadsWhichRecordsTheNextTookUp() throws Exception
+    {
+        startStages(PIPELINE);
+        UUID item = UUID.randomUUID();
+        String table = "sdh.alpha_split.split_records";
+        String location = "s3://bucket/split/replaced.parquet";
+
+        try (HikariDataSource split = pool("split", PIPELINE);
+                HikariDataSource convert = pool("convert", PIPELINE))
+        {
+            JdbcReplacedFiles replaced = new JdbcReplacedFiles(split,
+                    schema("split", PIPELINE),
+                    JdbcReplacedFiles.TakenUp.records(
+                            schema("convert", PIPELINE), "convert"),
+                    Duration.ZERO, Duration.ofDays(30),
+                    Duration.ofSeconds(10)).createTablesIfMissing();
+            replaced.hold(table, List.of(new ReplacedFiles.Replaced(location,
+                    LocalDate.now(), Set.of(new ReplacedFiles.RecordKey(item,
+                            "r1")))));
+
+            assertThat(replaced.releasable(table)).as("not yet taken up")
+                    .isEmpty();
+            execute(convert, "INSERT INTO convert_alpha.stage_record (stage,"
+                    + " item_id, record_id, state, owner, attempts)"
+                    + " VALUES ('convert', '" + item + "', 'r1', 'STORED',"
+                    + " 'pod', 1)");
+            assertThat(replaced.releasable(table)).as("taken up")
+                    .containsExactly(location);
+        }
+    }
+
+    /**
      * A database laid out as before 2026-11-28, every stage acting as the
      * catalog role and the landing node's tables in {@code public}, is
      * changed by postgres-stage-roles.sql to a role per stage, nothing
@@ -270,7 +393,9 @@ class StageRolesIT
         try (HikariDataSource split = pool("split", OLD))
         {
             assertThat(count(split, "convert_beta.stage_item")).isZero();
-            assertRefused(split, "SELECT 1 FROM convert_beta.stage_record");
+            assertThat(count(split, "convert_beta.stage_record")).isZero();
+            assertRefused(split, "SELECT pending_message"
+                    + " FROM convert_beta.stage_record");
             assertRefused(split, "SELECT 1 FROM landing_beta.sdh_lease");
         }
     }

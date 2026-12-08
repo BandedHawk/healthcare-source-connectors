@@ -26,6 +26,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.catalina.connector.Connector;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.http.converter.autoconfigure.HttpMessageConvertersAutoConfiguration;
@@ -121,6 +123,10 @@ public class ControlConfiguration
 
     /** The SSL bundle the API's server uses. */
     static final String BUNDLE = "sdh-control";
+
+    /** Logs where the sealing keys and debug cases are kept, if unshared. */
+    private static final Logger LOG =
+            LoggerFactory.getLogger(ControlConfiguration.class);
 
     /** The liveness probe's path. */
     static final String LIVE = "/livez";
@@ -265,29 +271,29 @@ public class ControlConfiguration
     }
 
     /**
-     * The principals' sealing keys, in the pipeline's database beside the
-     * stage's audit journal, which every stage of the pipeline shares.
+     * The principals' sealing keys, in the pipeline's shared control schema
+     * ({@code sdh.control.shared-schema}), or, unset, beside the stage's
+     * audit journal.
      *
      * @param controlDatabase the pool
      * @param commands        the stage's operator commands
      * @param context         the context, for the stage's settings
+     * @param control         the control API's settings
      * @return the keys
      */
     @Bean
     OperatorKeys operatorKeys(HikariDataSource controlDatabase,
-            ControlServer.Commands commands, ApplicationContext context)
+            ControlServer.Commands commands, ApplicationContext context,
+            ControlSettings control)
     {
-        try (AuditTarget target = commands.cli().stage().audit()
-                .apply(stageSettings(commands, context)))
-        {
-            return new OperatorKeys(controlDatabase,
-                    target.tables().schema());
-        }
+        return new OperatorKeys(controlDatabase,
+                sharedSchema(commands, context, control));
     }
 
     /**
-     * The debug cases and their grants, in the pipeline's database beside
-     * the stage's audit journal, which every stage of the pipeline shares.
+     * The debug cases and their grants, in the pipeline's shared control
+     * schema ({@code sdh.control.shared-schema}), where every stage's
+     * control API finds them, or, unset, beside the stage's audit journal.
      *
      * @param controlDatabase the pool
      * @param commands        the stage's operator commands
@@ -300,11 +306,38 @@ public class ControlConfiguration
             ControlServer.Commands commands, ApplicationContext context,
             ControlSettings control)
     {
+        if (control.sharedSchema() == null)
+        {
+            LOG.warn("sdh.control.shared-schema is unset: this stage's"
+                    + " control API keeps its sealing keys and debug cases"
+                    + " to itself, so a case or key made here isn't known"
+                    + " at the pipeline's other stages");
+        }
+        return new DebugCases(controlDatabase,
+                sharedSchema(commands, context, control),
+                control.approval().ttl(), control.debug().review());
+    }
+
+    /**
+     * The schema the sealing keys and debug cases are kept in: the
+     * pipeline's shared control schema, or, unset, the stage's own.
+     *
+     * @param commands the stage's operator commands
+     * @param context  the context, for the stage's settings
+     * @param control  the control API's settings
+     * @return the schema; null for none
+     */
+    static String sharedSchema(ControlServer.Commands commands,
+            ApplicationContext context, ControlSettings control)
+    {
+        if (control.sharedSchema() != null)
+        {
+            return control.sharedSchema();
+        }
         try (AuditTarget target = commands.cli().stage().audit()
                 .apply(stageSettings(commands, context)))
         {
-            return new DebugCases(controlDatabase, target.tables().schema(),
-                    control.approval().ttl(), control.debug().review());
+            return target.tables().schema();
         }
     }
 

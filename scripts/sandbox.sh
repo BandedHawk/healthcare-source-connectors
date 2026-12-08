@@ -35,8 +35,8 @@
 #   scripts/sandbox.sh gateway-up  hold the first pipeline's transform stage at none, and put its control API behind
 #                                  Envoy Gateway (namespace envoy-gateway-system), as CONTROL-API-DEPLOYMENT.md §2.2
 #                                  describes; gateway-check tries it through the gateway, debug-access-check tries
-#                                  debug access (DEBUG-ACCESS.md §13.5) through it; gateway-down removes it all and
-#                                  lets the transform stage scale again
+#                                  debug access (DEBUG-ACCESS.md §13.5, §13.7) through it; gateway-down removes it
+#                                  all and lets the transform stage scale again
 #   scripts/sandbox.sh grafana     port-forward Grafana to http://localhost:3000 (until interrupted)
 #   scripts/sandbox.sh stop        stop the cluster's VMs; `up` starts them again, with everything kept
 #   scripts/sandbox.sh delete --yes
@@ -1144,7 +1144,8 @@ deploy_controls() {
   envsubst '$K8S_NS' < "$DEPLOY/harness/issuer.yaml" | kc apply -f - >/dev/null
   kc -n "$n" create configmap jwks --from-file=jwks.json="$STATE/keys/$p-issuer-jwks.json" \
     --dry-run=client -o yaml | kc apply -f - >/dev/null
-  envsubst '$K8S_NS' < "$DEPLOY/harness/control-application.yml" > "$work/control-application.yml"
+  CONTROL_SCHEMA="control_$(prefix "$p")" envsubst '$K8S_NS $CONTROL_SCHEMA' \
+    < "$DEPLOY/harness/control-application.yml" > "$work/control-application.yml"
   for stage in landing split convert; do
     kc -n "$n" create configmap "sdh-control-$stage" --from-file=application.yml="$work/control-application.yml" \
       --dry-run=client -o yaml | kc apply -f - >/dev/null
@@ -1204,7 +1205,9 @@ control_modes_check() {
     --from-file=ca.crl="$clients/ca.crl" --dry-run=client -o yaml | kc apply -f - >/dev/null
   kc -n "$n" create secret tls "$mtls-tls" --cert="$STATE/pki/control-$p.crt" --key="$STATE/pki/control-$p.key" \
     --dry-run=client -o yaml | kc apply -f - >/dev/null
-  kc -n "$n" create configmap "$mtls" --from-file=application.yml="$DEPLOY/harness/control-mtls-application.yml" \
+  CONTROL_SCHEMA="control_$(prefix "$p")" envsubst '$CONTROL_SCHEMA' \
+    < "$DEPLOY/harness/control-mtls-application.yml" > "$work/mtls-application.yml"
+  kc -n "$n" create configmap "$mtls" --from-file=application.yml="$work/mtls-application.yml" \
     --dry-run=client -o yaml | kc apply -f - >/dev/null
   # The clients' CA and revocation list, mounted beside the pod's own TLS files.
   local mount="            - { name: clients, mountPath: /run/control-clients, readOnly: true }"
@@ -1336,7 +1339,8 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
   K8S_NS=sdh-fhir envsubst '$K8S_NS' < "$DEPLOY/harness/issuer.yaml" | kc apply -f - >/dev/null
   kc -n sdh-fhir create configmap jwks --from-file=jwks.json="$STATE/keys/$HARNESS-issuer-jwks.json" \
     --dry-run=client -o yaml | kc apply -f - >/dev/null
-  K8S_NS=sdh-fhir envsubst '$K8S_NS' < "$DEPLOY/harness/control-application.yml" > "$work/application.yml"
+  K8S_NS=sdh-fhir CONTROL_SCHEMA="control_$(prefix "$p")" envsubst '$K8S_NS $CONTROL_SCHEMA' \
+    < "$DEPLOY/harness/control-application.yml" > "$work/application.yml"
   # Behind the gateway, its Location and resultAt carry the route's prefix.
   printf '    public-base-path: /pipelines/%s/stages/transform\n' "$p" >> "$work/application.yml"
   kc -n sdh-fhir create configmap "$control" --from-file=application.yml="$work/application.yml" \
@@ -1347,7 +1351,9 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
     --dry-run=client -o yaml | kc apply -f - >/dev/null
 
   # The README's Deployment, Service and network policy, as the workers' are made from it, for the pipeline: one
-  # replica, requests for the namespace's quota, and the gateway's namespace let in.
+  # replica, requests for the namespace's quota, and the gateway's namespace let in. 1,024 MiB, not the README's
+  # limit (1,536 since 2026-12-02, room for a restore repair, which nothing here runs): two of those and the
+  # gateway's pods don't fit in the transform pods' room however they're placed (docs/SANDBOX.md "Memory").
   wstl_sha="$(wstl_digest "$STATE/wstl-us-core.tar.gz")"
   # The control API mounts the workers' set, by the name the set's digest gives it (deploy makes it).
   kc -n sdh-fhir get configmap "transform-$p-wstl-${wstl_sha:0:12}" >/dev/null 2>&1 \
@@ -1359,9 +1365,9 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
           -e "s/transform-stage-\(env\|keys\|config\|wstl\)/transform-$p-\1/g" \
           -e "s/<set id>/${wstl_sha:0:12}/g" -e "s/<set digest>/$wstl_sha/g" \
           -e "s/sdh-control-transform/$control/g" \
-          -e 's/resources: { limits: { memory: \([0-9]*[MG]i\) } }/resources: { requests: { cpu: 100m, memory: \1 }, limits: { memory: \1 } }/' \
+          -e 's/resources: { limits: { memory: [0-9]*[MG]i } }/resources: { requests: { cpu: 100m, memory: 1024Mi }, limits: { memory: 1024Mi } }/' \
     > "$work/control.yaml"
-  grep -qE 'requests: \{ cpu: 100m, memory: [0-9]+[MG]i \}' "$work/control.yaml" \
+  grep -qE 'requests: \{ cpu: 100m, memory: 1024Mi \}' "$work/control.yaml" \
     || { echo "The transform stage README's control Deployment isn't as gateway-up expects" >&2; exit 1; }
   kc -n sdh-fhir apply -f "$work/control.yaml" >/dev/null
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" | kc apply -f - >/dev/null
@@ -1374,9 +1380,10 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
     --from-file=ca.crl="$clients/ca.crl" --dry-run=client -o yaml | kc apply -f - >/dev/null
   kc -n sdh-fhir create secret tls "$mtls-tls" --cert="$STATE/pki/$mtls.crt" --key="$STATE/pki/$mtls.key" \
     --dry-run=client -o yaml | kc apply -f - >/dev/null
-  kc -n sdh-fhir create configmap "$mtls" \
-    --from-file=application.yml="$DEPLOY/harness/control-mtls-application.yml" --dry-run=client -o yaml \
-    | kc apply -f - >/dev/null
+  CONTROL_SCHEMA="control_$(prefix "$p")" envsubst '$CONTROL_SCHEMA' \
+    < "$DEPLOY/harness/control-mtls-application.yml" > "$work/mtls-application.yml"
+  kc -n sdh-fhir create configmap "$mtls" --from-file=application.yml="$work/mtls-application.yml" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
   local mount="            - { name: clients, mountPath: /run/control-clients, readOnly: true }"
   local volume="        - { name: clients, secret: { secretName: $mtls-clients, defaultMode: 0440 } }"
   sed -e "s/$control/$mtls/g" -e "/name: tls, mountPath: \/run\/control,/a\\$mount" \
@@ -1413,20 +1420,100 @@ gateway_ready() {
        -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]]
 }
 
-# debug_access_check: tries debug access, DA1 to DA5 (docs/DEBUG-ACCESS.md §13), on the transform stage's control
-# API through the gateway (scripts/debug-access-check.py), from a port-forward to the gateway's Service. Needs
-# failures and more than 11 stored items in the last two days: scale-demo before gateway-up gives both.
+# lineage_controls_up: for debug-access-check's lineage (DA6), a control API for the gateway pipeline's split and
+# convert stages, from their READMEs, as harness-up makes the harness's: one replica of 768 MiB each, the harness's
+# issuer and its key set, reached through port-forwards. They take the room of the stages' workers, which KEDA holds
+# at none meanwhile (docs/SANDBOX.md "Memory"); the items they read are already through.
+lineage_controls_up() {
+  local p="$GATEWAY_PIPELINE" n work stage
+  n="$(ns "$p")"
+  need_images
+  say "Holding pipeline $p's split and convert stages at none while their control APIs run"
+  kc -n "$n" annotate scaledobject/splitter autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+  kc -n "$n" annotate scaledobject/convert autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+  wait_for 300 lineage_workers_held "$n" || { echo "Pipeline $p's split and convert pods didn't stop" >&2; return 1; }
+  issue "$STATE/pki/control-$p" "/O=SDH Sandbox/CN=sdh-control.$n.svc" "extendedKeyUsage=serverAuth
+subjectAltName=DNS:sdh-control-split.$n.svc,DNS:sdh-control-convert.$n.svc,DNS:localhost,IP:127.0.0.1"
+  work="$(mktemp -d)"
+  K8S_NS="$n" envsubst '$K8S_NS' < "$DEPLOY/harness/issuer.yaml" | kc apply -f - >/dev/null
+  kc -n "$n" create configmap jwks --from-file=jwks.json="$STATE/keys/$HARNESS-issuer-jwks.json" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+  K8S_NS="$n" CONTROL_SCHEMA="control_$(prefix "$p")" envsubst '$K8S_NS $CONTROL_SCHEMA' \
+    < "$DEPLOY/harness/control-application.yml" > "$work/control-application.yml"
+  for stage in split convert; do
+    kc -n "$n" create configmap "sdh-control-$stage" --from-file=application.yml="$work/control-application.yml" \
+      --dry-run=client -o yaml | kc apply -f - >/dev/null
+    kc -n "$n" create secret tls "sdh-control-$stage-tls" --cert="$STATE/pki/control-$p.crt" \
+      --key="$STATE/pki/control-$p.key" --dry-run=client -o yaml | kc apply -f - >/dev/null
+  done
+  local common=(-e 's/replicas: 2 /replicas: 1 /' -e 's/memory: 1536Mi/memory: 768Mi/g'
+    -e 's/<ingress-namespace>/sdh-ingress/' -e "s/<pipeline>/$p/g")
+  {
+    readme_control_yaml "$ROOT/file-connector/src/dist/README.md" \
+      | sed "${common[@]}" -e "s#<registry>/split-stage:<version>#$split_stage#" \
+            -e 's/file-connector-\(env\|keys\|config\)/splitter-\1/g'
+    echo "---"
+    readme_control_yaml "$ROOT/convert-stage/src/dist/README.md" \
+      | sed "${common[@]}" -e "s#<registry>/convert-stage:<version>#$convert_stage#" \
+            -e 's/convert-stage-\(env\|keys\|config\)/convert-\1/g'
+  } > "$work/controls.yaml"
+  kc -n "$n" apply -f "$work/controls.yaml" >/dev/null
+  rm -rf "$work"
+  kc -n "$n" rollout status deploy/jwks --timeout=120s >/dev/null || { kc -n "$n" get pods -o wide; return 1; }
+  for stage in split convert; do
+    if ! kc -n "$n" rollout status "deploy/sdh-control-$stage" --timeout=300s >/dev/null; then
+      kc -n "$n" get pods -o wide; kc -n "$n" logs "deploy/sdh-control-$stage" --tail=60; return 1
+    fi
+  done
+}
+
+# lineage_workers_held <namespace>: none of its split or convert workers left.
+lineage_workers_held() { [[ -z "$(kc -n "$1" get pods -l 'app in (splitter,convert)' -o name)" ]]; }
+
+# lineage_controls_down: removes what lineage_controls_up made, and lets KEDA scale the stages again.
+lineage_controls_down() {
+  local p="$GATEWAY_PIPELINE" n stage
+  n="$(ns "$p")"
+  pkill -f "kubectl.* port-forward svc/sdh-control-split 18453:8443" 2>/dev/null || true
+  pkill -f "kubectl.* port-forward svc/sdh-control-convert 18454:8443" 2>/dev/null || true
+  for stage in split convert; do
+    kc -n "$n" delete --ignore-not-found deploy/"sdh-control-$stage" svc/"sdh-control-$stage" \
+      networkpolicy/"sdh-control-$stage" configmap/"sdh-control-$stage" secret/"sdh-control-$stage-tls" >/dev/null
+  done
+  K8S_NS="$n" envsubst '$K8S_NS' < "$DEPLOY/harness/issuer.yaml" | kc delete --ignore-not-found -f - >/dev/null
+  kc -n "$n" delete --ignore-not-found configmap/jwks >/dev/null
+  kc -n "$n" annotate scaledobject/splitter autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
+  kc -n "$n" annotate scaledobject/convert autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
+  say "Pipeline $p's split and convert control APIs removed; the stages scale again"
+}
+
+# debug_access_check: tries debug access, DA1 to DA6 (docs/DEBUG-ACCESS.md §13), on the transform stage's control
+# API through the gateway (scripts/debug-access-check.py), from a port-forward to the gateway's Service, and lineage
+# on the pipeline's split and convert stages too, through control APIs made for the check (lineage_controls_up).
+# Needs failures and more than 11 stored items in the last two days: scale-demo before gateway-up gives both.
 debug_access_check() {
-  local svc port=18443 forward status=0
+  local svc port=18443 forward status=0 n tries p
   svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
     -o jsonpath='{.items[0].metadata.name}')"
   [[ -n "$svc" ]] || { echo "No gateway: run scripts/sandbox.sh gateway-up" >&2; exit 1; }
+  n="$(ns "$GATEWAY_PIPELINE")"
+  trap 'lineage_controls_down; trap - RETURN' RETURN
+  lineage_controls_up || return 1
   kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
   forward=$!
-  sleep 3
+  kc -n "$n" port-forward svc/sdh-control-split 18453:8443 >/dev/null 2>&1 &
+  kc -n "$n" port-forward svc/sdh-control-convert 18454:8443 >/dev/null 2>&1 &
+  for p in "$port" 18453 18454; do
+    tries=0
+    until (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; do
+      (( ++tries < 60 )) || { echo "The forward on port $p didn't open" >&2; kill "$forward"; return 1; }
+      sleep 0.5
+    done
+  done
   python3 -I "$ROOT/scripts/debug-access-check.py" --url "https://localhost:$port" \
     --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
-    --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" || status=$?
+    --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
+    --split-url https://localhost:18453 --convert-url https://localhost:18454 || status=$?
   kill "$forward" 2>/dev/null || true
   return "$status"
 }

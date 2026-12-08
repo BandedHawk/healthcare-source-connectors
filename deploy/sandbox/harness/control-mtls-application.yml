@@ -3,10 +3,12 @@
 # these settings in place of control-application.yml's. Client certificates from a CA for the clients alone, made
 # by scripts/control-modes-check.py with its revocation list, and only the subjects listed here let in, each with
 # its roles; harness-stranger is left out, and harness-revoked is revoked. Each permission is granted to the role
-# of the same name, as for the token one.
+# of the same name, as for the token one. Its sealing keys and debug cases are the pipeline's, as the token one's
+# (${CONTROL_SCHEMA}, filled in by scripts/sandbox.sh).
 sdh:
   control:
     tls: { certificate: /run/control/tls.crt, key: /run/control/tls.key }
+    shared-schema: "${CONTROL_SCHEMA}"
     auth:
       mode: mtls
       mtls:

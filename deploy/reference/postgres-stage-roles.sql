@@ -11,8 +11,8 @@
 -- and start the stages again. Nothing is deleted. The landing node's tables move from public to its own schema; a
 -- table already there by the same name (a landing node whose lease table was named there already) stays in public,
 -- owned by the catalog role and no longer reached by any stage. Every table in a stage's schema becomes its
--- role's. Each stage grants the stage before it SELECT on its stage_item when it starts; this grants it at once
--- too.
+-- role's. Each stage grants the stage before it SELECT on its stage_item, and on the four columns of its
+-- stage_record that say which records it took up, when it starts; this grants them at once too.
 \set ON_ERROR_STOP on
 \set database sdh_:pipeline
 \set catalog catalog_:pipeline
@@ -60,4 +60,11 @@ SELECT format('GRANT SELECT ON %I.%I TO %I', s.schema, s.tablename, s.reader)
                (:'landing_schema', 'sdh_control_purges', :'convert'),
                (:'landing_schema', 'sdh_control_purges', :'fhir')) AS s (schema, tablename, reader)
  WHERE to_regclass(format('%I.%I', s.schema, s.tablename)) IS NOT NULL
+\gexec
+
+-- And of the next stage's stage_record, which records it took up, for the files compaction replaced (DESIGN.md
+-- (hk), (hz)); no other column.
+SELECT format('GRANT SELECT (stage, item_id, record_id, state) ON %I.stage_record TO %I', s.schema, s.reader)
+  FROM (VALUES (:'convert_schema', :'splitter'), (:'transform_schema', :'convert')) AS s (schema, reader)
+ WHERE to_regclass(format('%I.stage_record', s.schema)) IS NOT NULL
 \gexec

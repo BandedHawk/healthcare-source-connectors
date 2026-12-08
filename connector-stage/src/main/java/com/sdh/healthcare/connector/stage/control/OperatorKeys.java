@@ -118,7 +118,7 @@ public final class OperatorKeys implements AutoCloseable
                 SchemaChanges.apply(statement,
                         "CREATE SCHEMA IF NOT EXISTS " + schema);
             }
-            statement.execute("""
+            SchemaChanges.apply(statement, """
                     CREATE TABLE IF NOT EXISTS %s (
                       fingerprint   text        NOT NULL PRIMARY KEY,
                       principal     text        NOT NULL,

@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.core.storage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.core.TestPostgres;
 import java.sql.Connection;
@@ -29,6 +30,11 @@ import org.junit.jupiter.api.Test;
  */
 class SchemaChangesTest
 {
+
+    /** Creates the tests; JUnit runs each test on a new instance. */
+    SchemaChangesTest()
+    {
+    }
 
     /** The database. */
     private DataSource database;
@@ -152,6 +158,48 @@ class SchemaChangesTest
         }
         assertThat(apply("CREATE INDEX IF NOT EXISTS t_b ON " + table
                 + " (b)")).isFalse();
+    }
+
+    /**
+     * A table is made if it is missing, and left out if it is there.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aTableIsMadeOnlyIfMissing() throws Exception
+    {
+        assertThat(apply("CREATE TABLE IF NOT EXISTS " + table
+                + "_other (\n  id bigint\n)")).isTrue();
+        assertThat(apply("create table if not exists " + table
+                + "_OTHER (id bigint)")).isFalse();
+    }
+
+    /**
+     * A role that may use a schema but not create in it, as a stage uses the
+     * pipeline's shared control schema, finds a table made for it there,
+     * which Postgres alone would refuse it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aTableMadeForARoleIsFoundWithoutTheRightToCreate() throws Exception
+    {
+        String role = "r_" + table.substring(3, 15);
+        String ddl = "CREATE TABLE IF NOT EXISTS " + table + " (id bigint)";
+        try (Connection connection = database.getConnection();
+                Statement statement = connection.createStatement())
+        {
+            statement.execute("CREATE ROLE " + role + " NOLOGIN");
+            statement.execute("GRANT USAGE ON SCHEMA "
+                    + table.substring(0, table.indexOf('.')) + " TO " + role);
+            statement.execute("SET ROLE " + role);
+            assertThatThrownBy(() -> statement.execute(ddl))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("permission denied");
+            statement.setQueryTimeout(10);
+            assertThat(SchemaChanges.apply(statement, ddl)).isFalse();
+            statement.execute("RESET ROLE");
+        }
     }
 
     /**

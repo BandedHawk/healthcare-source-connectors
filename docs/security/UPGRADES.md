@@ -271,6 +271,27 @@ from the time `patients` prints ("holds every record from"), with the first span
 plan it as a reprocess of that span is planned: off the busiest hours. Going back to a release without the index
 leaves the index as it is; records stored meanwhile aren't indexed, so index their span after coming forward again.
 
+
+### 3.8 Sharing sealing keys and debug cases across a pipeline's stages
+
+Before 2026-12-08 (DESIGN.md revision (hy)), each stage's control API kept the principals' sealing keys and the
+debug cases beside its own audit journal, so a case opened at one stage was unknown at the others
+(DEBUG-ACCESS.md §13.7). Now they're kept in the pipeline's shared control schema, `control_<p>`, which every
+stage's control API reads and writes. Nothing stops: the stages' workers don't use it.
+
+1. **Close any open debug case** at the stage it was opened at: one left open stays where it is, unreached, with
+   its grants and reads, for the audit.
+2. **Lay the database out again:** run `deploy/reference/postgres-relayout.sql` with `-v pipeline=<p>`, as a
+   superuser or the managed service's administrator. It makes `control_<p>` and its tables, owned by the catalog
+   role, and grants every stage's role their use; it changes nothing else.
+3. **Set `sdh.control.shared-schema: control_<p>`** in the control APIs' settings (`deploy/reference/k8s/
+   control-application.yml` has it), and restart each stage's control pods.
+4. **Register the sealing keys again** (`POST /operator-keys`, `keys.admin`): those registered before stay in each
+   stage's schema, where no control API reads them now.
+
+Going back: unset `sdh.control.shared-schema` and restart the control pods; the keys and cases made since stay in
+`control_<p>`.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

@@ -486,10 +486,11 @@ DESIGN.md revision (hv).
 
 DESIGN.md revision (hw).
 
-- **Where:** the control API's own operations (`DebugCaseCommands`), on `DebugCases`, in four tables in the
-  pipeline's database beside the operator keys: `sdh_debug_cases`, `sdh_debug_grants`, `sdh_debug_reads` and
-  `sdh_debug_roles`. A case spans the pipeline's stages, so any stage's control API serves it. None of them holds
-  PHI: items by ID, people by principal, reasons as checked text.
+- **Where:** the control API's own operations (`DebugCaseCommands`), on `DebugCases`, in four tables beside the
+  operator keys: `sdh_debug_cases`, `sdh_debug_grants`, `sdh_debug_reads` and `sdh_debug_roles`. None of them holds
+  PHI: items by ID, people by principal, reasons as checked text. As built here they were in each stage's own
+  schema, so a case was known only at the stage it was opened at (§13.7); since §13.8 they're in the pipeline's
+  shared control schema, and any stage's control API serves a case.
 - **A case** (`POST /debug-cases`, `debug.request`): a ticket, a reason, the stages, and at most 100 items, each
   an item or one of its records, as `find-items` gives them (§4). Its scope is fixed. It waits for someone other
   than its opener with `debug.approve` as long as `sdh.control.approval.ttl`; approved, its review falls due after
@@ -617,3 +618,81 @@ DESIGN.md revision (hx).
   naming no value), `ControlLineageTest` (2: refused before the grant, at a tier above it, for an item or a stage
   the case doesn't cover, without `phi.debug`, once revoked; tier 1 and tier 2 parts and their index; reads
   counted under the grant; audited, no value in any event); the guides' checks.
+
+### 13.7 DA6 on the sandbox (2026-12-07)
+
+`scripts/sandbox.sh debug-access-check` (SANDBOX.md, "Debug access"), with images built from the DA6 commit, over
+the items of §13.5's run. The check puts up a control API for the pipeline's split and convert stages for its
+length, reached through port-forwards, beside the transform stage's behind the gateway. It opens a second case
+over two items: a failed one, and one holding a sample patient (from `find-items`). It names all three stages.
+
+- **What each stage gave**, at tiers 1 and 2:
+  - **split:** the landed document and its record (`landed`, `output`), as XML;
+  - **convert:** its record (`output`), as FHIR JSON;
+  - **transform:** the failed item's input as it came (`failed-input`) with its failure listed, and the other
+    item's gold record (`output`).
+- **Tier 1:** between 46% and 79% of each item's values were masked at each stage, and no sample's name or
+  identifier was in any part, though the item holds the sample patient's.
+- **Tier 2:** gave every form as stored, each of its stated length, the names and identifiers in it.
+- **Read by record:** one record (`seq`) gave only that record's forms.
+- **Refusals:**
+  - before the grant, for an item the case doesn't cover, and above the grant's tier: `no-active-grant`;
+  - the close, while the grant's reads were unattested: `409 attestation-owed`.
+- **Case summaries:** each listed every form read, one read a form.
+- **Audit:** `control.lineage` was in the transform stage's journal, with no sample's name or identifier.
+- **Found: a case and an operator key are held at one stage, not across the pipeline.**
+  - **Where they live:** `OperatorKeys` and `DebugCases` keep their tables beside the stage's audit journal, in
+    the stage's own registry schema (`split_<pipeline>`, `convert_<pipeline>`, `transform_<pipeline>`), as each
+    stage's journal is.
+  - **What failed:** a case opened at the transform stage was unknown at split and convert (`404`), and so was
+    the debugger's key (`403 sealing-key-not-yours`).
+  - **What §13.4 got wrong:** it says a case spans the pipeline's stages and any stage's control API serves it.
+    It doesn't, as built.
+  - **How the check went on:** it registered the key and ran a case of each stage's own at split and convert, to
+    read their forms. 4 checks failed, all of this cause: the case unknown at split and at convert, and, in §13.5's
+    case, the refusals for an unnamed stage, which came back as the key's refusal instead of the case's.
+  - **What's open:** where cases and keys should be kept. The user chose one schema the pipeline shares
+    (2026-12-08): §13.8.
+- **Not yet tried:** an item past 1,000 forms, a grant ending mid-call, and a restricted record (none in the
+  samples).
+
+### 13.8 Cases and keys shared across a pipeline (2026-12-08)
+
+DESIGN.md revision (hy), after §13.7's finding and the user's choice: one place per pipeline.
+
+- **The setting:** `sdh.control.shared-schema` names the schema in the pipeline's database where every stage's
+  control API keeps the principals' sealing keys (`OperatorKeys`) and the debug cases, grants, reads and roles
+  (`DebugCases`). A key registered or a case opened at one stage is known at each; one case gives one summary, and
+  separation of duties is checked across the pipeline. Unset, each control API keeps its own beside its audit
+  journal, as before, and logs a warning as it starts; a case can't then span stages.
+- **The layout:** `deploy/reference/postgres.sql` (through `postgres-layout.sql`) makes `control_<pipeline>` and
+  its five tables, owned by the catalog role, and gives every stage's role `USAGE` and `SELECT`, `INSERT`,
+  `UPDATE`: no `DELETE`, since a case, its grants and reads, and a key are kept, ended or revoked, for the audit;
+  and no right to create there. A database laid out before is given it by `postgres-relayout.sql`
+  (UPGRADES.md §3.8).
+- **Starting without the right to create:** Postgres asks for the right to create in a schema before it looks
+  whether a `CREATE TABLE IF NOT EXISTS`'s table is there, so a stage's role would be refused tables made for it.
+  `SchemaChanges` now looks for the table first, as it does for schemas and indexes, and both stores make their
+  tables through it.
+- **Where it's set:** the reference `control-application.yml` (`control_${PIPELINE}`), the sandbox's and the AWS
+  harness's control settings (`${CONTROL_SCHEMA}`, the token and mtls ones), and the Testcontainers harness.
+  Each stage's audit journal stays its own: a stage's `control.*` events, a lineage read included, are in its
+  journal.
+- **Tests:** `SchemaChangesTest` (a table made only if missing; Postgres's refusal of a role that may not create,
+  and the table found without it), `StageRolesIT` (each stage's role, without the right to create, opening the
+  stores on `control_<p>`: a key registered at the landing node and a case opened at split found at every stage;
+  `DELETE` and `CREATE TABLE` there refused; `postgres-relayout.sql` run twice changing nothing).
+- **On the sandbox (2026-12-08):** `debug-access-check` passed all 81 checks.
+  - **One case, three stages:** opened at the transform stage, the case was known at split and convert, and
+    gave each stage's forms under one grant.
+  - **Its summary:** listed all 17 forms read across the three stages.
+  - **The unnamed-stage refusals:** in §13.5's case, they came back `no-active-grant`, as they should.
+  - **Each stage's journal:** `control.lineage` was in each stage's own journal.
+- **Found on the way:**
+  - **The Testcontainers harness hadn't started since 2026-12-04:** it started convert before split, and since
+    DESIGN.md revision (hm) convert waits for split's table before it's up. It now starts the workers in the
+    pipeline's order. Its scenarios then passed but `erasure`: split adopts the pipeline's purge and fails each
+    run with rows left. It fails the same on the commit before this change, so it isn't this change's; it's open.
+  - **`gateway-up` didn't always fit:** it took the README's 1,536 MiB for the transform stage's two control pods,
+    which with the gateway's pods fit in the transform pods' room only when the scheduler split them across the
+    workers. It now gives them 1,024 MiB, as SANDBOX.md's memory table has them.

@@ -481,7 +481,7 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                 SchemaChanges.apply(statement,
                         "CREATE SCHEMA IF NOT EXISTS " + schema);
             }
-            statement.execute("""
+            SchemaChanges.apply(statement, """
                     CREATE TABLE IF NOT EXISTS %s (
                       id            uuid        NOT NULL PRIMARY KEY,
                       ticket        text        NOT NULL,
@@ -503,7 +503,7 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                       closed_at     timestamptz,
                       summary       text
                     )""".formatted(cases));
-            statement.execute("""
+            SchemaChanges.apply(statement, """
                     CREATE TABLE IF NOT EXISTS %s (
                       id             uuid        NOT NULL PRIMARY KEY,
                       case_id        uuid        NOT NULL,
@@ -525,7 +525,7 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                       attested_by    text,
                       attested_at    timestamptz
                     )""".formatted(grants));
-            statement.execute("""
+            SchemaChanges.apply(statement, """
                     CREATE TABLE IF NOT EXISTS %s (
                       grant_id  uuid        NOT NULL,
                       case_id   uuid        NOT NULL,
@@ -534,7 +534,7 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                       seq       bigint,
                       read_at   timestamptz NOT NULL
                     )""".formatted(reads));
-            statement.execute("""
+            SchemaChanges.apply(statement, """
                     CREATE TABLE IF NOT EXISTS %s (
                       case_id   uuid NOT NULL,
                       principal text NOT NULL,

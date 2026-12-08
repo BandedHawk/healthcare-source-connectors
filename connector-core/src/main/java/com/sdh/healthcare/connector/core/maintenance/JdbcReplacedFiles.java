@@ -75,6 +75,15 @@ public final class JdbcReplacedFiles implements ReplacedFiles
     {
 
         /**
+         * The columns of the stage after's records registry that are read
+         * to know a file taken up, and all of it the stage after lets this
+         * stage read: with a role per stage it grants {@code SELECT} on
+         * these alone (IDENTITY.md §2.3).
+         */
+        public static final List<String> COLUMNS = List.of("stage",
+                "item_id", "record_id", "state");
+
+        /**
          * No stage follows: a file is held the floor alone.
          *
          * @return the rule
