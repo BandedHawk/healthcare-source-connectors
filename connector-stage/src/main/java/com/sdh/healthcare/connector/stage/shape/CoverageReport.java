@@ -210,6 +210,53 @@ public final class CoverageReport
     }
 
     /**
+     * The versions the stage's mapping stamps, as given.
+     *
+     * @return them; null if not known
+     */
+    public String version()
+    {
+        return version;
+    }
+
+    /**
+     * Gives this view's entries to a sum ({@link TierZeroSum}): its
+     * records' outcomes, each input path with its values and reads, each
+     * pair, each resource type and each repeated identifier system.
+     *
+     * @param facts where they go
+     */
+    void facts(TierZeroSum.Facts facts)
+    {
+        Map<String, Long> outcomes = new TreeMap<>();
+        for (String outcome : records.values())
+        {
+            outcomes.merge(outcome, 1L, Long::sum);
+        }
+        for (Map.Entry<String, Long> each : outcomes.entrySet())
+        {
+            facts.fact("outcome", each.getKey(), each.getValue(), 0);
+        }
+        for (Map.Entry<String, long[]> each : input.entrySet())
+        {
+            facts.fact("input", each.getKey(), each.getValue()[0],
+                    each.getValue()[1]);
+        }
+        for (Map.Entry<String, Long> each : pairs.entrySet())
+        {
+            facts.fact("pair", each.getKey(), each.getValue(), 0);
+        }
+        for (Map.Entry<String, Long> each : resources.entrySet())
+        {
+            facts.fact("resource", each.getKey(), each.getValue(), 0);
+        }
+        for (Map.Entry<String, Long> each : duplicates().entrySet())
+        {
+            facts.fact("duplicate", each.getKey(), each.getValue(), 0);
+        }
+    }
+
+    /**
      * The report as JSON, UTF-8.
      *
      * @return the JSON

@@ -998,6 +998,103 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
+  /failures/shape:
+    post:
+      operationId: failuresShapeSum
+      summary: The shapes of a span's open failures, summed, sealed
+      description: >-
+        Record stages. Sums the tier 0 views (DEBUG-ACCESS.md §5.1, build
+        step DA3) of the stage's open failures that failed from `from` to
+        `to` (at most 31 days), with `errorCode` if given, at most 1,000:
+        each format, size, feature, path and form with how many records it
+        was seen in and how often. An entry seen in fewer than 11 records
+        is left out, only how many were left out being said; records with
+        a restrictive security label (DS4P) are left out and counted. Fewer
+        than 11 records give no sum. Handled as PHI. Permission
+        `data.shape`. One sealed part.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  required: [from, to]
+                  properties:
+                    from: {type: string, description: A date or instant.}
+                    to: {type: string, description: A date or instant.}
+                    errorCode: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
+  /items/coverage:
+    post:
+      operationId: itemsCoverageSum
+      summary: The read coverage of a span's items, summed, sealed
+      description: >-
+        The transform stage. Maps again, with no side effect, the items
+        whose output the stage stored from `from` to `to` (at most 31
+        days), at most 200, and sums their read coverage (DEBUG-ACCESS.md
+        §5.1, build step DA3): each input path, pair, resource type,
+        repeated identifier system and outcome with how many items it was
+        seen in. An entry seen in fewer than 11 items is left out; items
+        with a restrictive security label (DS4P) are left out and counted.
+        Fewer than 11 items give no sum. Handled as PHI. Permission
+        `data.shape`. One sealed part.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  required: [from, to]
+                  properties:
+                    from: {type: string, description: A date or instant.}
+                    to: {type: string, description: A date or instant.}
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
+  /items/find:
+    post:
+      operationId: itemsFind
+      summary: The records behind a reported fault, sealed
+      description: >-
+        Records-holding stages (DEBUG-ACCESS.md §4, build step DA3). With
+        `identifiers`, the records naming that patient: at the transform
+        stage through its patient index, over `from` to `to` if given,
+        else all time; at a stage without one, `from` and `to` at most 31
+        days apart. With `resource` (`Type/id`), the FHIR records holding
+        that resource from `from` to `to` (at most 31 days). One of the
+        two. Gives each record's item, seq and record ID as JSON, at most
+        10,000. The identifiers are never audited or answered. Handled as
+        PHI. Permission `data.shape`. One sealed part.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  properties:
+                    from: {type: string, description: A date or instant.}
+                    to: {type: string, description: A date or instant.}
+                    resource:
+                      type: string
+                      pattern: "^[A-Z][A-Za-z]{1,63}/[A-Za-z0-9.-]{1,64}$"
+                    identifiers:
+                      type: array
+                      maxItems: 1000
+                      items:
+                        type: string
+                        maxLength: 512
+                        description: "system|value, or a value for any system"
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
   /patients/lookup:
     post:
       operationId: patientsLookup

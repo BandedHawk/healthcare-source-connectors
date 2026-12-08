@@ -203,7 +203,7 @@ public final class PatientsCommand<C extends PatientAdmin>
      * @throws IOException if standard input can't be read
      * @throws AdminArgs.UsageException if no key is given
      */
-    private static Lookup lookup(InputStream in) throws IOException
+    static Lookup lookup(InputStream in) throws IOException
     {
         byte[] input = FailureCommands.input(in, MAX_INPUT,
                 "key and identifiers");

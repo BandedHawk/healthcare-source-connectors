@@ -158,7 +158,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 |---|---|---|
 | `pipeline.view` | `status`, `stuck`, `drain-check`, `version`, `control-state`, `health`, `settings`, `compliance`, `support-bundle`, `failures` (the list), `reprocess` (a run's status); the operations list | — |
 | `pipeline.operate` | `pause`, `resume`, `drain`, `reprocess` (start and cancel), `retry`, `decline`, `reopen`, `correct` (with `phi.export`), `release` (split), `resubmit` (landing), `version` (to accept one) | — |
-| `data.shape` | `shape` (a failed record's tier 0 view, every value masked, sealed; convert and transform), `coverage` (an item's read coverage, its records mapped again, no value shown, sealed; transform); DEBUG-ACCESS.md §5.1 | — |
+| `data.shape` | `shape` (a failed record's tier 0 view, every value masked, sealed; or a span's open failures' views summed, small counts left out; convert and transform), `coverage` (an item's read coverage, its records mapped again, no value shown, sealed; or a span's items' summed; transform), `find-items` (the records naming a patient, or holding a FHIR resource, by item, seq and record ID, sealed); DEBUG-ACCESS.md §4, §5.1 | — |
 | `phi.export` | `export` (failures' content), `patients` (the patient lookup), `restore` (sealed, split), `correct` (with `pipeline.operate`, since whoever corrects a record has read it) | — |
 | `phi.break-glass` | `restore` in plaintext (split) | yes |
 | `audit.read` | `audit-verify`, `audit-export` | — |
@@ -168,7 +168,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 
 - **Approving** an operation needs the same permissions as asking for it, from another principal. Principals are
   compared as authenticated, so one person must map to one principal through JWT and mTLS alike.
-- **A sealed result** (`export`, `shape`, `coverage`, `patients`, `restore`) is sealed to one of the caller's own
+- **A sealed result** (`export`, `shape`, `coverage`, `find-items`, `patients`, `restore`) is sealed to one of the caller's own
   registered keys (`sealTo`); one registered for someone else is refused (`403 sealing-key-not-yours`).
 - **A break-glass result** is fetched once, by its requester only, within an hour.
 - **Registering a sealing key** for oneself is refused: a `keys.admin` registers keys for others only.

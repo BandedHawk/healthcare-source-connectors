@@ -180,6 +180,9 @@ travel only in request bodies.
 | `pipeline.operate` + `phi.export` | `POST /failures/{itemId}/{seq}/correct` | submit a corrected record (body: the record) | action | `failures correct` |
 | `data.shape` | `POST /failures/{itemId}/{seq}/shape` | a failed record's tier 0 view, every value masked, sealed (DEBUG-ACCESS.md §5.1, DA1) | sealed | `shape` |
 | | `POST /items/{itemId}/coverage` | an item's read coverage, its records mapped again, no value shown, sealed (DEBUG-ACCESS.md §5.1, DA2) | sealed | `coverage` |
+| | `POST /failures/shape` | the views of a span's open failures summed (`from`, `to`, `errorCode`), small counts left out, sealed (DEBUG-ACCESS.md §13.3, DA3) | sealed | `shape` |
+| | `POST /items/coverage` | the read coverage of a span's items summed (`from`, `to`), small counts left out, sealed (DA3) | sealed | `coverage` |
+| | `POST /items/find` | the records naming a patient (`identifiers`) or holding a FHIR resource (`resource`), sealed (DEBUG-ACCESS.md §4, DA3) | sealed | `find-items` |
 | `phi.export` | `POST /failures/export` | failures' content, sealed | sealed | `failures export` |
 | | `POST /patients/lookup` | the patient lookup (body: identifiers or item IDs), sealed | sealed | `patients` |
 | | `POST /items/{itemId}/restore` | a landed item, sealed | sealed | `restore` |

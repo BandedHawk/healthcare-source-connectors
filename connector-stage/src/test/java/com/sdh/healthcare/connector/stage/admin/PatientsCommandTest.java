@@ -287,6 +287,89 @@ class PatientsCommandTest
     }
 
     /**
+     * {@code find-items} lists the records naming a patient, or holding a
+     * FHIR resource, by item, seq and record only, sealed; the clear
+     * output and the audit show counts only.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void findsTheItemsOfAPatientOrAResource() throws Exception
+    {
+        UUID item = UUID.randomUUID();
+        stored.add(new Stored(new PatientAdmin.StoredRecord(item, 3, "r3",
+                PatientsCommand.FHIR_JSON), """
+                {"resourceType":"Bundle","entry":[
+                 {"fullUrl":"urn:uuid:5a1e0b9c-0000-4000-8000-000000000001",
+                  "resource":{"resourceType":"AllergyIntolerance",
+                   "id":"5a1e0b9c-0000-4000-8000-000000000001"}}]}"""));
+        AuditRecord audit = new AuditRecord("alice");
+        String byPatient = find(audit, "111-00-2330\n", "--from",
+                "2026-11-01", "--to", "2026-11-02");
+        assertThat(byPatient).contains("records read 3, found 1")
+                .doesNotContain("111-00-2330");
+        assertThat(unseal(byPatient)).contains("\"record\":\"r0\"",
+                "\"kind\":\"found-items\"")
+                .doesNotContain("998991", "\"record\":\"r1\"");
+        assertThat(audit.fields().toStrings())
+                .containsEntry("sdh.outcome", "patient")
+                .containsEntry("sdh.rows", "1")
+                .doesNotContainValue("111-00-2330");
+
+        String byResource = unseal(find(new AuditRecord("alice"), "",
+                "--from", "2026-11-01", "--to", "2026-11-02", "--resource",
+                "AllergyIntolerance/5a1e0b9c-0000-4000-8000-000000000001"));
+        assertThat(byResource).contains("\"record\":\"r3\"",
+                "\"item\":\"" + item + "\"")
+                .doesNotContain("\"record\":\"r0\"");
+        byte[] patient = "{\"resourceType\":\"Patient\",\"id\":\"p1\"}"
+                .getBytes(UTF_8);
+        assertThat(FindItemsCommand.holds(patient, "Patient/p1")).isTrue();
+        assertThat(FindItemsCommand.holds(patient, "Condition/p1"))
+                .isFalse();
+
+        assertThatThrownBy(() -> find(new AuditRecord("alice"), "",
+                "--from", "2026-11-01", "--to", "2026-11-02"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("not both");
+        assertThatThrownBy(() -> find(new AuditRecord("alice"),
+                "111-00-2330\n", "--resource", "Patient/p1", "--from",
+                "2026-11-01", "--to", "2026-11-02"))
+                .isInstanceOf(AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> find(new AuditRecord("alice"), "",
+                "--resource", "not a resource"))
+                .isInstanceOf(AdminArgs.UsageException.class);
+        assertThat(new FindItemsCommand<Context>().permission())
+                .isEqualTo(Permission.DATA_SHAPE);
+    }
+
+    /**
+     * Runs {@code find-items}.
+     *
+     * @param audit       the audit event
+     * @param identifiers what follows the key on standard input
+     * @param args        its options
+     * @return what it printed
+     * @throws Exception if it fails
+     */
+    private String find(AuditRecord audit, String identifiers,
+            String... args) throws Exception
+    {
+        String pem = "-----BEGIN PUBLIC KEY-----\n"
+                + Base64.getMimeEncoder().encodeToString(
+                        operator.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----\n";
+        List<String> all = new ArrayList<>(List.of("find-items"));
+        all.addAll(List.of(args));
+        FindItemsCommand<Context> command = new FindItemsCommand<>();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        command.run(AdminArgs.parse(all, command.flags()),
+                new Context((pem + identifiers).getBytes(UTF_8)), audit,
+                new PrintStream(out, true, UTF_8));
+        return out.toString(UTF_8);
+    }
+
+    /**
      * Runs the command.
      *
      * @param audit       the audit event

@@ -642,4 +642,66 @@ class FailureCommandsTest
         assertThat(admin(pem, "shape", "--item-id", item.toString(),
                 "--seq", "9").status()).isEqualTo(1);
     }
+
+    /**
+     * {@code shape} over a span sums the open failures' shapes, every
+     * value masked, and refuses a span with too few to sum.
+     *
+     * @throws Exception if the test's stage can't be run
+     */
+    @Test
+    void sumsTheShapesOfASpansFailuresSealed() throws Exception
+    {
+        java.security.KeyPair operator = StageTestSupport.ec();
+        String pem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getMimeEncoder().encodeToString(
+                        operator.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----\n";
+        StageRegistry registry = StageTestSupport.registry(schema, "pod-a");
+        for (int each = 0; each < 11; each++)
+        {
+            UUID other = UUID.randomUUID();
+            registry.expect(other, 1);
+            registry.claim("f" + each, other, Duration.ofMinutes(5));
+            registry.store(List.of(new StageRegistry.Entry("f" + each,
+                    other, "d-f" + each, "v1", true, null,
+                    new FailureStore.Failure(other, 1, "f" + each,
+                            "TEST_FAILED", 0, "v1"))));
+        }
+        failed = "<doc><name>Synthetica</name></doc>";
+        String from = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+                .minusDays(1).toString();
+        String to = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+                .plusDays(1).toString();
+        Result summed = admin(pem, "shape", "--from", from, "--to", to);
+        assertThat(summed.status()).as(summed.out() + summed.err())
+                .isZero();
+        String line = summed.out().lines()
+                .filter(each -> each.startsWith("sdh-export: "))
+                .findFirst().orElseThrow();
+        com.nimbusds.jose.JWEObject jwe = com.nimbusds.jose.JWEObject.parse(
+                line.substring("sdh-export: ".length()));
+        jwe.decrypt(new com.nimbusds.jose.crypto.ECDHDecrypter(
+                (java.security.interfaces.ECPrivateKey) operator
+                        .getPrivate()));
+        String view = jwe.getPayload().toString();
+        assertThat(view).contains("\"kind\":\"shape-sum\"",
+                "\"views\":12", "\"/doc/name/#text\"",
+                "\"form\":\"A\"").doesNotContain("Synthetica");
+        assertThat(audit.attributes("admin.shape"))
+                .containsEntry("sdh.kind", "sum")
+                .containsKey("sdh.count")
+                .containsEntry("sdh.result", "ok");
+
+        Result few = admin(pem, "shape", "--from", from, "--to", to,
+                "--error-code", "NO_SUCH_CODE");
+        assertThat(few.status()).isEqualTo(1);
+        assertThat(few.out()).doesNotContain("sdh-export: ");
+        assertThat(few.err()).contains("at least 11");
+        assertThat(audit.all("admin.shape").get(1))
+                .containsEntry("sdh.outcome", "too-few");
+
+        assertThat(admin(pem, "shape", "--from", from, "--to", to,
+                "--item-id", item.toString()).status()).isEqualTo(2);
+    }
 }

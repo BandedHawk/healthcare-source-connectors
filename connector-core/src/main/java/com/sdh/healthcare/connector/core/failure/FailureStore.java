@@ -19,6 +19,8 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -802,6 +804,62 @@ public final class FailureStore
     public record Event(int event, Instant at, String operator, String from,
             String to, FailureReason reason, Lineage lineage, UUID resentBy)
     {
+    }
+
+    /**
+     * The stage's open failures that failed in a span, oldest first, for
+     * a sum of their shapes (DEBUG-ACCESS.md §5.1, build step DA3).
+     *
+     * @param from      the span's start, inclusive
+     * @param to        its end, exclusive
+     * @param errorCode only failures with this code; null for any
+     * @param limit     the most listed
+     * @return the failures, with when each failed
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public List<Listed> listOpenBetween(Instant from, Instant to,
+            String errorCode, int limit)
+    {
+        String sql = """
+                SELECT item_id, seq, record_id, error_code, source_offset,
+                       failed_version, state, failed_at, changed_at,
+                       changed_by, generation, line, resent_count, resent_at
+                  FROM %s
+                 WHERE stage = ? AND state IN %s
+                   AND failed_at >= ? AND failed_at < ?%s
+                 ORDER BY failed_at, item_id, seq
+                 LIMIT ?""".formatted(table, State.OPEN_SQL,
+                        errorCode == null ? "" : " AND error_code = ?");
+        List<Listed> found = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement select = connection.prepareStatement(sql))
+        {
+            select.setQueryTimeout(queryTimeoutSeconds);
+            int parameter = 1;
+            select.setString(parameter++, stage);
+            select.setObject(parameter++, OffsetDateTime.ofInstant(from,
+                    ZoneOffset.UTC));
+            select.setObject(parameter++, OffsetDateTime.ofInstant(to,
+                    ZoneOffset.UTC));
+            if (errorCode != null)
+            {
+                select.setString(parameter++, errorCode);
+            }
+            select.setInt(parameter, limit);
+            try (ResultSet rows = select.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(listed(rows));
+                }
+            }
+            return found;
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Fail store unavailable",
+                    failure);
+        }
     }
 
     /**

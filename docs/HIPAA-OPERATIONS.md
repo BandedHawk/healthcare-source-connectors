@@ -1080,7 +1080,10 @@ anyone needs `export`. For a record mapped wrongly without failing, `coverage` (
 maps an item's records again, storing nothing, and says which input paths were read, where their values went, and
 what the output holds, no value shown (§13.2). Both can still be PHI: keep what they give inside the organization,
 and don't add it to a support case; the form it may leave in is still to come (DEBUG-ACCESS.md §5.2, DA4). A record
-with a restrictive security label is refused.
+with a restrictive security label is refused. For a pattern across many items, both take a span instead (`--from`,
+`--to`, at most 31 days) and sum it, leaving out what fewer than 11 records or items have (§13.3). To start from a
+reader's report, `find-items` (`data.shape`) gives the records naming a patient, or holding a FHIR resource, by item
+and record number, sealed. Run it for a reported fault only: which items name a patient is PHI.
 
 ## 10. What stays the customer's, with no product feature
 

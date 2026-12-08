@@ -51,6 +51,7 @@ import com.sdh.healthcare.connector.stage.admin.DrainCommand;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.KeyCommands;
 import com.sdh.healthcare.connector.stage.admin.PatientAdmin;
+import com.sdh.healthcare.connector.stage.admin.FindItemsCommand;
 import com.sdh.healthcare.connector.stage.admin.PatientsCommand;
 import com.sdh.healthcare.connector.stage.admin.PatientsIndexCommand;
 import com.sdh.healthcare.connector.stage.admin.ReprocessCommand;
@@ -191,7 +192,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         new ReprocessCommand<>(), new DrainCheckCommand<>(),
                         new DrainCommand<>(), new VersionCommand<>(),
                         new PatientsCommand<>(),
-                        new PatientsIndexCommand<>()));
+                        new PatientsIndexCommand<>(),
+                        new FindItemsCommand<>()));
         commands.addAll(FailureCommands.<RecordStageAdmin<P>>all());
         commands.add(new ShapeCommand<>());
         commands.add(new CoverageCommand<>());

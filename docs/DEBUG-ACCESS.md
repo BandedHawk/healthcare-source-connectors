@@ -346,7 +346,7 @@ official decides who holds `phi.export`.
 |---|---|---|
 | DA1 | Tier 0 on one failed item, convert and transform: structure and text features, through the control API under `data.shape`, audited. **Built 2026-12-07** (§13.1) | nothing new in the access model |
 | DA2 | Read coverage per item in the transform stage, from `ReadTracking`; counts. **Built 2026-12-07** (§13.2) | DA1 |
-| DA3 | Tier 0 summed over many items (an intake, a span), small counts suppressed; items found by resource and by patient (§4) | DA2 |
+| DA3 | Tier 0 summed over many items (an intake, a span), small counts suppressed; items found by resource and by patient (§4). **Built 2026-12-07** (§13.3) | DA2 |
 | DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
 | DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit | DA1 |
 | DA6 | The lineage bundle, tiers 1 and 2 | DA5 |
@@ -423,3 +423,47 @@ DESIGN.md revision (hu).
 - **Tests:** `ReadCoverageTest` (4, in the transformer: a small set's reads, pairs, resources and repeated
   identifier, failures and unsupported records, a restricted record, and a US Core document with no value in the
   report); the guides' checks.
+
+### 13.3 DA3, as built (2026-12-07)
+
+DESIGN.md revision (hv).
+
+- **An intake is a stage's own:** a pipeline carries one intake, so a stage's failures and records are already one
+  intake's, and a sum is chosen by a span within it.
+- **Summed shape:** `shape --from T --to T [--error-code C]` (`POST /failures/shape`), on the convert and transform
+  stages. The stage's open failures that failed in the span (at most 31 days), at most 1,000, each record read as
+  for `shape`; their views summed by `TierZeroSum` (`connector-stage`'s `shape` package).
+- **Summed coverage:** `coverage --from T --to T` (`POST /items/coverage`), on the transform stage. The items whose
+  output the stage stored in the span (at most 31 days), at most 200, each mapped again as for `coverage`.
+- **The sum** gives, for each entry, how many views it was seen in (`views`: records for shape, items for coverage)
+  and how often in all (`count`; for an input path, also `read`):
+  - for shape: each view's format, size bucket and whether it parsed whole; its record features; the class of a
+    parser's error; each path; each path's value forms;
+  - for coverage: each record's outcome; each input path; each pair; each resource type; each repeated identifier
+    system; and the versions the mapping stamps.
+- **Small counts are left out:** an entry seen in fewer than 11 views is not shown, only how many were left out in
+  each section (`suppressed`). 11 is the CMS cell-size rule, which suppresses counts of 1 to 10. Where a section's
+  entries split the views between them (format, size, parsed whole), one entry left out alone could be had from the
+  total less the others, so the next smallest is left out with it. Fewer than 11 views give no sum at all, refused
+  and audited with `outcome` `too-few`. The minimum is fixed, not a setting: lowering it is a privacy decision, and
+  §12's numbers are still open.
+- **Restricted views are left out** of a sum, not refused: how many is given, as `1-10` when below the minimum, and
+  audited as `refused_count`. Summing them needs a debug case (DA5).
+- **Finding the items** (§4): `find-items` (`POST /items/find`), `data.shape`, on every record stage. With a
+  patient's identifiers on standard input after the key, as `patients` takes them: their records through the
+  patient index over any span, or without one over at most 31 days. With `--resource Type/id`: the FHIR records in
+  the span (at most 31 days) holding that resource, as a resource itself or as a Bundle entry by `id` or by
+  `fullUrl` `urn:uuid:<id>`. Gives each record's item, seq and record ID, at most 10,000, sealed; shows counts only.
+  The identifiers and the resource are never audited. A reader of the FHIR server can usually skip it: the stage's
+  Provenance names the item (TRANSFORM-PROVENANCE.md §2.5). `patients` already gave a patient's records under
+  `phi.export`, with the identifiers each names; `find-items` gives only where they are, which is what a debugger
+  needs, under the tier 0 permission.
+- **Limits:**
+  - a summed coverage maps again under the set in force, as one item's does; comparing with what is stored, and
+    the resubmission and reprocess links §5.1 counts, are not yet given;
+  - the 1,000 failures and 200 items are the first in the span; a span with more says nothing of the rest;
+  - finding by resource reads every FHIR record in the span: no index finds a resource;
+  - a failure of a whole item, with no record of its own, isn't summed.
+- **Tests:** `TierZeroSumTest` (4: what few records have left out, the second entry in a split section, too few and
+  the restricted, coverage summed), `FailureCommandsTest.sumsTheShapesOfASpansFailuresSealed`,
+  `PatientsCommandTest.findsTheItemsOfAPatientOrAResource`; the guides' checks.

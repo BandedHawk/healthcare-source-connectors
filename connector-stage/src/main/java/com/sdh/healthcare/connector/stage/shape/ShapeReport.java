@@ -278,6 +278,38 @@ public final class ShapeReport
     }
 
     /**
+     * Gives this view's entries to a sum ({@link TierZeroSum}): its
+     * format, size, whether it parsed whole, its features, the class of
+     * the parser's error, and each path and each form with its count.
+     *
+     * @param facts where they go
+     */
+    void facts(TierZeroSum.Facts facts)
+    {
+        facts.fact("format", format, 1, 0);
+        facts.fact("size", size, 1, 0);
+        facts.fact("complete", String.valueOf(parseError == null), 1, 0);
+        for (String feature : documentFeatures)
+        {
+            facts.fact("feature", feature, 1, 0);
+        }
+        if (parseError != null)
+        {
+            facts.fact("parse-error", parseError.error(), 1, 0);
+        }
+        for (Map.Entry<String, Path> each : paths.entrySet())
+        {
+            facts.fact("path", each.getKey(), each.getValue().count, 0);
+            for (Map.Entry<String, Long> form
+                    : each.getValue().forms.entrySet())
+            {
+                facts.fact("form", each.getKey() + "\t" + form.getKey(),
+                        form.getValue(), 0);
+            }
+        }
+    }
+
+    /**
      * The report as JSON, UTF-8.
      *
      * @return the JSON
