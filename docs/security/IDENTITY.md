@@ -178,7 +178,8 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
   for it; whoever acts as an approver in a case (approving, reviewing, waiving, attesting) holds no grant in it, and
   whoever held one acts in it as no approver; the final verifier held no diagnose or fix-check grant, unless the
   case waives `debug-separate-verifier`; and whoever diagnosed or checked the fix doesn't close the case. So
-  `debug.request` and `debug.approve` need at least two holders between them, and a separate verifier a third.
+  `debug.request` and `debug.approve` need at least two holders between them, and a separate verifier a third
+  ([SUPPORT-AND-DEBUG-ROLES.md](SUPPORT-AND-DEBUG-ROLES.md) §3).
 - **A break-glass result** is fetched once, by its requester only, within an hour.
 - **Registering a sealing key** for oneself is refused: a `keys.admin` registers keys for others only.
 
@@ -196,11 +197,14 @@ A starting point, from the roles of HIPAA-OPERATIONS.md §1; the security offici
 | Security official, for audit retention (at least two) | `audit.admin` | `sdh-audit-admins` |
 | Key admins (at least two; not the key custodians, §5) | `keys.admin` | `sdh-key-admins` |
 | Data admins, for retention, purges and erasure (at least two) | `data.admin` | `sdh-data-admins` |
-| Debuggers, the buyer's or a vendor engineer under a BAA (DEBUG-ACCESS.md §7.4) | `data.shape`, `debug.request`, `phi.debug` | `sdh-debuggers` |
-| Security official or delegate, for debug cases (at least one besides the debuggers) | `debug.approve`, `pipeline.view` | `sdh-debug-approvers` |
-| The buyer's final verifier of a debug case | `debug.request`, `debug.approve`, `phi.debug` | `sdh-debug-verifiers` |
+| Debuggers: who diagnoses a record by its masked shape (tier 0) | `data.shape` | `sdh-data-shape` |
+| Debuggers and verifiers in debug cases, the buyer's own (which is which is decided per case) | `debug.request`, `phi.debug`, `pipeline.view` | `sdh-debuggers` |
+| A vendor engineer in a debug case, only under a BAA and while the case needs them; never a verifier | `debug.request`, `phi.debug`, `pipeline.view` | `sdh-vendor-debuggers` |
+| Security official or named delegates, for debug cases (at least two) | `debug.approve`, `pipeline.view` | `sdh-debug-approvers` |
 
-Each permission that needs four eyes needs at least two holders, or its operations can never be approved.
+Each permission that needs four eyes needs at least two holders, or its operations can never be approved. For
+support and debugging, which groups to fill, how many people a debug case needs, and when a vendor engineer may be
+in one, see [SUPPORT-AND-DEBUG-ROLES.md](SUPPORT-AND-DEBUG-ROLES.md).
 
 ## 5. Separation of duties
 

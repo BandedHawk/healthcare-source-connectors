@@ -11,7 +11,7 @@ sdh:
       mode: jwt
       jwt: { issuer-uri: "${IDP_ISSUER_URI}", audience: "${IDP_AUDIENCE}", mfa: { acr: [mfa] } }
     permissions:                       # the brackets keep each name whole
-      "[pipeline.view]": [sdh-viewers, sdh-operators]
+      "[pipeline.view]": [sdh-viewers, sdh-operators, sdh-debuggers, sdh-vendor-debuggers, sdh-debug-approvers]
       "[pipeline.operate]": [sdh-operators]
       "[phi.export]": [sdh-phi-export]
       "[data.shape]": [sdh-data-shape]
@@ -20,3 +20,6 @@ sdh:
       "[audit.admin]": [sdh-audit-admins]
       "[keys.admin]": [sdh-key-admins]
       "[data.admin]": [sdh-data-admins]
+      "[debug.request]": [sdh-debuggers, sdh-vendor-debuggers]
+      "[phi.debug]": [sdh-debuggers, sdh-vendor-debuggers]
+      "[debug.approve]": [sdh-debug-approvers]

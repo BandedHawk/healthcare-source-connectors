@@ -1071,7 +1071,9 @@ Before a bundle leaves the organization:
    kept under an unusual setting name could remain. Remove anything that should not go.
 3. Send it over the channel the support agreement names, and record the case in the ticket.
 
-A support engineer of the vendor is never given a role on the API, nor a sealing key.
+A support engineer of the vendor is never given a role on the API, nor a sealing key, except as a debugger in a
+debug case the buyer has decided needs them, under a BAA ([SUPPORT-AND-DEBUG-ROLES.md](security/SUPPORT-AND-DEBUG-ROLES.md)
+§4).
 
 **Diagnosing a record without its content:** `shape` (`data.shape`, on the convert and transform stages) gives a
 failed record's structure and the forms of its values, every value masked, sealed to the caller's key
@@ -1085,7 +1087,8 @@ with a restrictive security label is refused. For a pattern across many items, b
 reader's report, `find-items` (`data.shape`) gives the records naming a patient, or holding a FHIR resource, by item
 and record number, sealed. Run it for a reported fault only: which items name a patient is PHI.
 
-**Debug cases** ([DEBUG-ACCESS.md](DEBUG-ACCESS.md) §6, §7, §13.4) are where access beyond tier 0 will be given,
+**Debug cases** ([DEBUG-ACCESS.md](DEBUG-ACCESS.md) §6, §7, §13.4; who holds which role,
+[SUPPORT-AND-DEBUG-ROLES.md](security/SUPPORT-AND-DEBUG-ROLES.md)) are where access beyond tier 0 will be given,
 once the lineage bundle and the replay are built (DA6, DA7); the cases and grants themselves work now. The
 security official, or a delegate with `debug.approve`:
 1. **Approves each case** opened with `debug.request`: its ticket, reason and items (at most 100). Nobody approves

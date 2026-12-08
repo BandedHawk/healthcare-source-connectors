@@ -76,7 +76,9 @@ Decide, and write down in the change record:
    providers choose it for you (§4).
 2. **The groups or app roles**, one for each line of the approved mapping (IDENTITY.md §4.2). The examples use
    `sdh-viewers`, `sdh-operators`, `sdh-data-shape`, `sdh-phi-export`, `sdh-break-glass`, `sdh-auditors`,
-   `sdh-audit-admins`, `sdh-key-admins` and `sdh-data-admins`. Each permission that needs four eyes needs at least two people.
+   `sdh-audit-admins`, `sdh-key-admins` and `sdh-data-admins`, and for debug cases `sdh-debuggers`,
+   `sdh-vendor-debuggers` and `sdh-debug-approvers` (SUPPORT-AND-DEBUG-ROLES.md §2). Each permission that needs four
+   eyes needs at least two people.
 3. **The principal claim:** the claim that names each person uniquely and is never given to anyone else. It is
    how the audit names them, and how their sealing keys are registered, so changing it later orphans both. Never
    an e-mail address or a login name that can be reused.
@@ -245,7 +247,8 @@ federate it through one that issues them. Where the pods can't reach the discove
            max-lifetime: 1h                      # §4.1: 90m for Entra ID's default lifetimes
            mfa: { amr: [mfa] }                   # §4: what shows an MFA sign-in, acr or amr
        permissions:                              # the approved mapping; nothing is granted unless listed
-         "[pipeline.view]": [sdh-viewers, sdh-operators]
+         "[pipeline.view]": [sdh-viewers, sdh-operators, sdh-debuggers,
+                             sdh-vendor-debuggers, sdh-debug-approvers]
          "[pipeline.operate]": [sdh-operators]
          "[phi.export]": [sdh-phi-export]
          "[data.shape]": [sdh-data-shape]
@@ -254,6 +257,9 @@ federate it through one that issues them. Where the pods can't reach the discove
          "[audit.admin]": [sdh-audit-admins]
          "[keys.admin]": [sdh-key-admins]
          "[data.admin]": [sdh-data-admins]
+         "[debug.request]": [sdh-debuggers, sdh-vendor-debuggers]
+         "[phi.debug]": [sdh-debuggers, sdh-vendor-debuggers]
+         "[debug.approve]": [sdh-debug-approvers]
    ```
 
    The values in `permissions` are those the roles claim carries: role values, group names, or (for Entra ID

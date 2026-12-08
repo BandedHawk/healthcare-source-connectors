@@ -268,7 +268,7 @@ the API from starting. Write each permission in brackets, so that its dot is kep
 sdh:
   control:
     permissions:
-      "[pipeline.view]": [sdh-viewers, sdh-operators]
+      "[pipeline.view]": [sdh-viewers, sdh-operators, sdh-debuggers, sdh-vendor-debuggers, sdh-debug-approvers]
       "[pipeline.operate]": [sdh-operators]
       "[phi.export]": [sdh-phi-export]
       "[data.shape]": [sdh-data-shape]
@@ -277,6 +277,9 @@ sdh:
       "[audit.admin]": [sdh-audit-admins]
       "[keys.admin]": [sdh-key-admins]
       "[data.admin]": [sdh-data-admins]
+      "[debug.request]": [sdh-debuggers, sdh-vendor-debuggers]
+      "[phi.debug]": [sdh-debuggers, sdh-vendor-debuggers]
+      "[debug.approve]": [sdh-debug-approvers]
 ```
 
 - **What each permission allows,** operation by operation, and the suggested groups, are IDENTITY.md §4. The
