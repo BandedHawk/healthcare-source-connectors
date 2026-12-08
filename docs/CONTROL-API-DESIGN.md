@@ -998,6 +998,16 @@ depends on neither of the others.
   - `breakglass`: a plaintext restore refused without the permission and without a ticket; four eyes (the
     requester can't approve); the result refused to another, fetched once by the requester, then `410`; the ticket
     audited.
+  - `debug` (since 2026-12-08, DEBUG-ACCESS.md DA8, §13.11): a failed record's shape at convert, sealed and with
+    no value, refused to a viewer; a debug case over its item at split and convert, its opener refused as approver;
+    a tier 1 grant (an approver refused one, the debugger refused approving their own), the item's forms at each
+    stage masked, none holding the record's value, a form that isn't well-formed withheld; refused above the
+    grant's tier, for an item the case doesn't cover, and replay at split (`404`) and at convert (`409`, no set);
+    a tier 2 grant, the forms as stored; the debugger refused as verifier; the close refused while a grant's reads
+    are unattested; each grant revoked and attested; a verifier's grant, another person's; the case closed with
+    every grant and every form read in its summary, read closed by a viewer at split; a read refused after it; each
+    stage's journal with its events and no value of the record. The replay is the transform stage's, which no
+    harness pipeline has: `scripts/sandbox.sh debug-access-check` tries it (DEBUG-ACCESS.md §13.10).
   - `pause`: a paused intake answers `503`, and takes pushes again once resumed; a paused convert stage completes
     nothing for 30 s, then completes what waited; a drain of split ends, takes nothing after, and resume completes
     it.

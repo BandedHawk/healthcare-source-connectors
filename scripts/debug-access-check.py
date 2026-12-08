@@ -26,6 +26,7 @@ import json
 import ssl
 import struct
 import sys
+import threading
 import time
 import uuid
 import zlib
@@ -393,6 +394,19 @@ def replay_section(api, private, fingerprint, dana, sam, item, fix):
            and index.get("setDigest") == own_digest,
            f"an unsigned set replayed under a fix check's grant: {len(opened) - 1} records, its digest"
            f" {index.get('setDigest', '')[:12]} (the deployed set's, given as the fix)")
+    # One replay at a time in a pod: two asked for together, the one that comes second is refused.
+    answers = []
+    threads = [threading.Thread(target=lambda: answers.append(replay(api, dana, item, case_id, fingerprint,
+                                                                     fix=fix)))
+               for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    statuses = sorted(status for status, _ in answers)
+    titles = [answer.get("title") for status, answer in answers if status != 200]
+    report(statuses == [200, 409] and titles == ["replay-refused"],
+           f"two replays at once: one given, one refused ({statuses} {titles})")
     for key in ((2, "diagnose"), (2, "fix-check")):
         grant_id = grants[key]
         api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/revoke", sam, {"reason": REASON})

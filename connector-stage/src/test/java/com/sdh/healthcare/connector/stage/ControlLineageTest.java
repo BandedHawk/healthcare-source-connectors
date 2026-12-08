@@ -313,6 +313,40 @@ class ControlLineageTest
     }
 
     /**
+     * At tier 1 a form that isn't well-formed, as a landed item with an
+     * undeclared entity isn't, is withheld, naming no value, and the
+     * other forms are still given (DEBUG-ACCESS.md §13.11).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void withholdsAFormThatDoesNotParseAtTierOne() throws Exception
+    {
+        UUID item = UUID.randomUUID();
+        FORMS.put(item, List.of(TierOneViewTest.CDA.getBytes(UTF_8),
+                "<a><title>Zed&nbsp;(amended)</title></a>".getBytes(UTF_8)));
+        String dana = "dana-" + UUID.randomUUID();
+        KeyPair pair = ControlSealedTest.ec();
+        String fingerprint = String.valueOf(JSONObjectUtils.parse(
+                register(ControlServerTest.token("alice",
+                        "keyadmins"), dana, ControlSealedTest.pem(pair),
+                        Instant.now().plus(Duration.ofDays(1))).body())
+                .get("fingerprint"));
+        String debugger = ControlServerTest.token(dana, "debuggers");
+        String caseId = grant(debugger, "convert", item, 1);
+        HttpResponse<String> given = lineage("/api/v1/items/" + item
+                + "/lineage", debugger, caseId, 1, fingerprint, null);
+        assertThat(given.statusCode()).as(given.body()).isEqualTo(200);
+        List<Map<String, Object>> parts = opened(given.body(), pair);
+        assertThat(parts).hasSize(3);
+        assertThat(parts.get(0)).containsEntry("view", "xml");
+        assertThat(parts.get(1)).containsEntry("view", "withheld")
+                .doesNotContainKey("content");
+        assertThat(String.valueOf(parts.get(1).get("withheld")))
+                .contains("well-formed").doesNotContain("Zed");
+    }
+
+    /**
      * At tier 2 each form comes as stored, base64, in a case naming the
      * stage; a case naming only another stage gives nothing here.
      *

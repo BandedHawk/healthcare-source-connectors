@@ -36,7 +36,8 @@ public final class Scenarios
     {
         return List.of(new SupportScenario(), new AccessScenario(),
                 new LoadScenario(), new FailuresScenario(),
-                new BreakGlassScenario(), new PauseScenario(),
+                new BreakGlassScenario(), new DebugScenario(),
+                new PauseScenario(),
                 new KeysScenario(), new OutagesScenario(),
                 new FailoverScenario(), new RestoreScenario(),
                 new RetentionRunScenario(), new RetentionScenario());

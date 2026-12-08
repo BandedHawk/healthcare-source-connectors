@@ -1008,7 +1008,8 @@ paths:
         with what it is, the versions that made it and its links; the split
         stage's begins with the item as landed. At tier 1 only codes, code
         systems and units are shown, every other value written as its form
-        (a format with no tier 1 rule is withheld); at tier 2, each form as
+        (a format with no tier 1 rule, or a form that can't be read as its
+        format, is withheld, the other forms given); at tier 2, each form as
         stored, base64. Needs `phi.debug` and an active grant naming the
         caller, of `tier` or above, in an open case whose review isn't
         overdue, naming this stage and covering the item, or the record
@@ -1031,6 +1032,50 @@ paths:
                     caseId: {type: string, format: uuid}
                     tier: {type: integer, enum: [1, 2]}
                     seq: {type: integer, minimum: 0}
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
+  /items/{itemId}/replay:
+    post:
+      operationId: itemReplay
+      summary: An item's records mapped again with a full trace, sealed
+      description: >-
+        The transform stage (DEBUG-ACCESS.md §8.2, build step DA7): the
+        landing node and split stage answer `404 not-on-this-stage`, and
+        convert, once the grant is checked, `409 replay-refused`, having no
+        set to run. Maps each record of the
+        item, or the one with `seq`, again in the control API's pod: as the
+        stage maps it, fail-fast, and in report mode, with each function
+        called, each value read and never read, the issues and the output.
+        With the stage's own set, or, with `set`, an unsigned set (its
+        `.tar.gz`, base64, at most 8 MiB) used for this call only. Needs
+        `phi.debug` and an active tier 2 grant naming the caller in an open
+        case whose review isn't overdue, naming this stage and covering the
+        item or record, and, with `set`, a fix check's grant (`403
+        no-active-grant`). A set that won't load is `422 set-not-loaded`;
+        another replay running in the pod, or the stage's set changed on
+        disk, `409 replay-refused`. Each record's read is recorded under
+        the grant first. One sealed part a record, then the index. At most
+        100 records: past it, give `seq`. Handled as PHI.
+      parameters:
+        - {$ref: "#/components/parameters/itemIdPath"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  required: [caseId]
+                  properties:
+                    caseId: {type: string, format: uuid}
+                    seq: {type: integer, minimum: 0}
+                    set:
+                      type: string
+                      format: byte
+                      maxLength: 11184812
+                      description: An unsigned set's .tar.gz, base64.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}

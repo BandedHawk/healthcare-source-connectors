@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage.shape;
 
+import com.ctc.wstx.exc.WstxLazyException;
 import com.ctc.wstx.stax.WstxInputFactory;
 import com.ctc.wstx.stax.WstxOutputFactory;
 import java.io.ByteArrayInputStream;
@@ -338,8 +339,10 @@ public record TierOneView(String format, byte[] content, long shown,
             writer.writeEndDocument();
             writer.flush();
         }
-        catch (XMLStreamException unreadable)
+        catch (XMLStreamException | WstxLazyException unreadable)
         {
+            // Woodstox reads text lazily, and reports a fault found then,
+            // such as an undeclared entity, unchecked.
             throw new IllegalStateException("The record isn't well-formed"
                     + " XML", unreadable);
         }

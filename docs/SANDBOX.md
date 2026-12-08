@@ -333,7 +333,8 @@ and none holding a sample's name or identifier; the same is refused without `dat
 from opening to its summary, each separation of duties refused with its own code; an item's lineage is read at the
 split, convert and transform stages, tier 1 holding no sample's name or identifier, and each read is listed in the
 case's summary; the failed item is replayed at transform, refused under tier 1, under tier 2 with each record's
-outcome, rules, issues and values, and under a fix check's grant with the deployed set given as an unsigned fix;
+outcome, rules, issues and values, and under a fix check's grant with the deployed set given as an unsigned fix,
+and two replays asked for at once give one and refuse the other;
 and the audit journal holds each step's event and no sample's name or identifier. For lineage, the
 check gives the pipeline's split and convert stages a control API each for its length (768 MiB, one replica, from
 their READMEs, reached through port-forwards), in the room of their workers, which KEDA holds at none meanwhile;

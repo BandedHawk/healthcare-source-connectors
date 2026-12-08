@@ -1107,9 +1107,53 @@ official, or a delegate with `debug.approve`:
    break-glass result (§5): `POST .../grants/{id}/attest`. The case can't close until each is attested.
 5. **Waives `debug-separate-verifier`** for a case only where the buyer has no second qualified person, with the
    reason; the waiver is in the case's summary.
-6. The buyer's verifier, not whoever diagnosed or checked the fix, **closes the case** once the signed fix is
-   deployed and the final test done. Attach the summary (`GET /debug-cases/{id}`) to the ticket: it lists every
-   grant, read, attestation and waiver, for the accounting of disclosures where the vendor was a grantee.
+6. **Closes the case** once the signed fix is deployed and the buyer's verifier has done the final test: a holder
+   of `debug.approve`, which may be the verifier, never whoever diagnosed or checked the fix. Attach the summary
+   (`GET /debug-cases/{id}`) to the ticket: it lists every grant, read, attestation and waiver, for the accounting
+   of disclosures where the vendor was a grantee.
+
+### 9.1 A debug case, step by step
+
+For a record a stage fails, or maps wrongly, that tier 0 can't explain. Each step is a control API call, through
+any stage's control API (a case and the sealing keys are the pipeline's), or a person's decision; nobody has more
+than tier 0 between grants ([DEBUG-ACCESS.md](DEBUG-ACCESS.md) §7.1). The harness's `debug` scenario runs it on the
+split and convert stages at each of its levels, and `scripts/sandbox.sh debug-access-check` on the transform stage
+with the replay (§13.10, §13.11).
+
+1. **Tier 0 first** (`data.shape`, no case): `shape` of the failed record, or `coverage` of the item mapped wrongly;
+   `find-items` to go from a reader's report to the items. Stop here if it explains the fault.
+2. **The debugger opens a case** (`debug.request`): `POST /debug-cases` with the ticket, the reason, the stages and
+   the items (at most 100). A sealing key of their own is registered first, by a `keys.admin` holder (§2.3).
+3. **An approver approves it** (`debug.approve`, not the opener): `POST /debug-cases/{id}/approve`.
+4. **Diagnose:** the debugger asks for a grant, `POST /debug-cases/{id}/grants` with tier 1 (codes only) unless
+   values must be seen, phase `diagnose`, and the fewest hours that will do; another approver approves it. Under it,
+   `lineage` at each stage the case names gives the item's forms, and at tier 2 the transform stage's `replay` maps
+   the records again with every call and value traced. Everything comes sealed to the debugger's key: open it on
+   their own machine, keep it there, and nowhere else.
+5. **End the grant** as soon as it has served: the approver revokes it (`.../grants/{id}/revoke`), the debugger
+   deletes every copy of what was read, and the approver attests that (`.../grants/{id}/attest`). One grant a person
+   at a time in a case: a next phase's grant is asked for only once this one has ended.
+6. **Reproduce and fix with no access:** from what was read, the debugger writes a synthetic document showing the
+   fault; the developer fixes the WSTL set against it.
+7. **Check the fix on the real records** before it is signed: a tier 2 grant, phase `fix-check`, for the debugger,
+   and `replay` with the unsigned set (`set`, its `.tar.gz`, base64). The set is used for that call only; its digest
+   is audited. End the grant as in step 5.
+8. **Sign, release, deploy, reprocess** through the usual release ([security/UPGRADES.md](security/UPGRADES.md)); no grant.
+9. **The final test is the verifier's,** a person who held no diagnose or fix-check grant in the case: `coverage`
+   at tier 0 first; a `verify` grant (tier 1 unless values must be seen) only if it isn't enough. End it as in
+   step 5. Where the buyer has no second qualified person, the security official waives
+   `debug-separate-verifier` for this case, with the reason, before the verifier's grant is asked for.
+10. **Close the case** (`POST /debug-cases/{id}/close`, `debug.approve`; item 6 above): refused while a grant's
+    reads are unattested (`409`). Attach the summary to the ticket.
+
+What each refusal means: `403 no-active-grant` (no active grant naming the caller, of the tier, in an open case
+naming the stage and covering the item; or, for an unsigned set, not a fix check's), `403 not-for-yourself` (an
+approval of one's own case or grant), `403 separation-of-duties` (an approver asking for a grant, or someone who
+approved in the case), `403 separate-verifier` (the debugger asking to verify), `409 grant-pending` (a grant of
+that person's still waiting or active in the case), `409 attestation-owed` (a close before every read is attested).
+
+The whole path, from a reported problem to a verified fix in service, stage by stage and for the transform stage
+in detail, is [DATA-FAULT-RUNBOOK.md](DATA-FAULT-RUNBOOK.md).
 
 ## 10. What stays the customer's, with no product feature
 

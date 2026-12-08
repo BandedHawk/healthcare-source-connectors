@@ -230,7 +230,9 @@ public final class LineageCommand<C extends LineageAdmin>
 
     /**
      * A form's part: what it is, and its content at the tier. At tier 1 a
-     * format with no codes rule gives none, and says so.
+     * format with no codes rule gives none, and says so, as does a form
+     * that can't be read as its format (a landed item that isn't
+     * well-formed, say): the other forms are still given.
      *
      * @param form    the form
      * @param entry   what it is, as the index lists it; gains the tier 1
@@ -245,7 +247,23 @@ public final class LineageCommand<C extends LineageAdmin>
         Map<String, Object> part = new LinkedHashMap<>(entry);
         if (tier == 1)
         {
-            TierOneView view = TierOneView.of(content);
+            TierOneView view;
+            try
+            {
+                view = TierOneView.of(content);
+            }
+            catch (IllegalStateException unreadable)
+            {
+                entry.put("view", "withheld");
+                entry.put("shown", 0L);
+                entry.put("masked", 0L);
+                part.putAll(entry);
+                // The message names the format, never a value.
+                part.put("withheld", unreadable.getMessage()
+                        + ": tier 2 shows it as stored");
+                return JSONObjectUtils.toJSONString(part)
+                        .getBytes(StandardCharsets.UTF_8);
+            }
             entry.put("view", view.refused() ? "withheld" : view.format());
             entry.put("shown", view.shown());
             entry.put("masked", view.masked());

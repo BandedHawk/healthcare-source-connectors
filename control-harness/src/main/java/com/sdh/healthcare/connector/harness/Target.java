@@ -10,6 +10,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -60,15 +61,15 @@ public interface Target extends AutoCloseable
      */
     static Map<String, List<String>> permissions()
     {
-        return Map.of("pipeline.view", List.of("pipeline.view"),
-                "pipeline.operate", List.of("pipeline.operate"),
-                "data.shape", List.of("data.shape"),
-                "phi.export", List.of("phi.export"),
-                "phi.break-glass", List.of("phi.break-glass"),
-                "audit.read", List.of("audit.read"),
-                "audit.admin", List.of("audit.admin"),
-                "keys.admin", List.of("keys.admin"),
-                "data.admin", List.of("data.admin"));
+        Map<String, List<String>> permissions = new LinkedHashMap<>();
+        for (String permission : List.of("pipeline.view",
+                "pipeline.operate", "data.shape", "phi.export",
+                "phi.break-glass", "audit.read", "audit.admin", "keys.admin",
+                "data.admin", "debug.request", "debug.approve", "phi.debug"))
+        {
+            permissions.put(permission, List.of(permission));
+        }
+        return permissions;
     }
 
     /**

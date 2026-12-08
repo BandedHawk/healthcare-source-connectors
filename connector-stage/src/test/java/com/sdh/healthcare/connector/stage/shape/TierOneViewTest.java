@@ -174,5 +174,11 @@ public class TierOneViewTest
         assertThatThrownBy(() -> TierOneView.of("<a><b>Zed</a>"
                 .getBytes(UTF_8))).isInstanceOf(IllegalStateException.class)
                 .hasMessageNotContaining("Zed");
+        // An undeclared entity is found only as the text is read, which
+        // Woodstox reports unchecked (DEBUG-ACCESS.md §13.11).
+        assertThatThrownBy(() -> TierOneView.of(
+                "<a><title>Zed&nbsp;(amended)</title></a>".getBytes(UTF_8)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageNotContaining("Zed");
     }
 }

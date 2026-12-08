@@ -74,6 +74,28 @@ public final class Harness
     public static final Operator DATA_2 = Operator.of("dirk-data",
             "pipeline.view", "data.admin");
 
+    /**
+     * Debugs in a debug case: shapes, asks for cases and grants, reads
+     * under them. Also holds {@code debug.approve}, so the case's rules,
+     * not a missing permission, keep them from approving their own
+     * (DEBUG-ACCESS.md §6).
+     */
+    public static final Operator DEBUGGER = Operator.of("dee-debugger",
+            "pipeline.view", "data.shape", "debug.request", "debug.approve",
+            "phi.debug");
+
+    /** Verifies a fix in a debug case, a person other than its debugger. */
+    public static final Operator VERIFIER = Operator.of("val-verifier",
+            "pipeline.view", "debug.request", "phi.debug");
+
+    /**
+     * Approves debug cases and grants, as the security official or a
+     * delegate. Also holds {@code debug.request}, so the case's rules keep
+     * them from holding a grant.
+     */
+    public static final Operator APPROVER = Operator.of("sal-approver",
+            "pipeline.view", "debug.request", "debug.approve");
+
     /** Authenticated, with no role at all. */
     public static final Operator NOBODY = Operator.of("nemo-nobody");
 

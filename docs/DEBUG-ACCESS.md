@@ -162,6 +162,8 @@ bucket. Faults that depend on values don't reproduce this way, and go to a case.
 ## 6. The debug case
 
 A case is the container: what may be looked at, why, and until when.
+How an operator works a case from a reported problem to a verified fix in service, stage by stage, is
+[DATA-FAULT-RUNBOOK.md](DATA-FAULT-RUNBOOK.md); HIPAA-OPERATIONS.md §9.1 gives the calls in order.
 
 - **Opened** through the control API with a ticket and a reason: the pipeline, the stages, and the items, given
   as in §4. Opening it needs approval by the security official or their delegate.
@@ -368,7 +370,7 @@ official decides who holds `phi.export`.
 | DA6 | The lineage bundle, tiers 1 and 2. **Built 2026-12-07** (§13.6) | DA5 |
 | DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3). **Built 2026-12-08** (§13.9), tried on the sandbox (§13.10) | DA5 |
 | DA7a | Quickrun gives an item's read coverage and the digest of the set it ran, for the synthetic copy (§8.3) | DA2 |
-| DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure | DA5–DA7 |
+| DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure. **Built 2026-12-08** (§13.11): Testcontainers and sandbox levels pass; AWS level tried, stopped at `harness-up` (the harness landing exits 1) | DA5–DA7 |
 
 ### 13.1 DA1, as built (2026-12-07)
 
@@ -597,7 +599,8 @@ DESIGN.md revision (hx).
     digits' count, or, past 64 characters, as its length's bucket: names, identifiers' values, `displayName`,
     `display`, `text` and narrative among them. XML comments and processing instructions are left out;
   - delimited, X12, EDIFACT and HL7 v2 records have no rule yet: tier 1 withholds them, saying so, and tier 2
-    shows them;
+    shows them; so is a form that can't be read as its format, such as a landed item that isn't well-formed, the
+    other forms still given (since §13.11);
   - a record with a restrictive security label (DS4P) is given, and marked so: the grant is what its label asks
     for (§5.1).
 - **Tier 2:** each form as stored, base64.
@@ -783,3 +786,62 @@ and the replay asked for in each way the gate allows or refuses.
     than one delayed task per mode left waiting out its 60 seconds.
 - **Not yet tried:** a replay stopped at its time limit, two replays at once in a pod, more than one record, and a
   fix that changes the outcome (the samples' failed item fails for its data, not the set).
+
+### 13.11 DA8, the harness scenario and the procedure (2026-12-08)
+
+DESIGN.md revision (ib).
+
+- **The scenario:** `debug` in the control harness (`DebugScenario`; CONTROL-API-DESIGN.md §14's list), on the
+  split and convert stages, as a buyer's people would use debug access on a failed record. Its steps:
+  1. A batch with an unconvertible document is pushed; the failed record's `shape` at convert is sealed, tier 0,
+     holds no value of the record, and is refused to a viewer.
+  2. A case over the item at split and convert is opened at convert and approved at split (a case is the
+     pipeline's); its opener is refused as approver.
+  3. A tier 1 grant: an approver is refused one, and the debugger approving their own is refused. The item's
+     forms at each stage, masked, none holding the record's value.
+  4. Refused: above the grant's tier, an item the case doesn't cover, and `replay` at split (`404
+     not-on-this-stage`).
+  5. A tier 2 grant: convert's forms as stored, each its stated length, the record's value in them, the failure in
+     the index; `replay` at convert refused `409 replay-refused`, having no set; the debugger refused as verifier
+     (`separate-verifier`); the close refused (`409`) while the grant's reads are unattested.
+  6. A verifier's tier 1 grant, another person's: the forms at split.
+  7. Each grant revoked and attested; the case closed, its summary listing the three grants and every form read;
+     a viewer at split reads it closed; a read after the close refused.
+  8. Each stage's journal holds its events (`control.lineage`, and the case's open or approval) and no value of
+     the record; the harness's own checks: every call audited with its principal, each answer as the contract
+     describes, the journal unchanged.
+
+  The roles are three operators of the harness's: a debugger (who also holds `data.shape` and `debug.approve`, so
+  the case's rules and not a missing permission refuse their approvals), a verifier and an approver. The
+  Testcontainers target now maps `debug.request`, `debug.approve` and `phi.debug` (the sandbox's and AWS's harness
+  settings had them).
+- **The replay** is the transform stage's, which no harness pipeline has: the connectors repository doesn't run
+  the transformer. `scripts/sandbox.sh debug-access-check` tries it (§13.10), and now also asks for two replays
+  at once: one given, the other `409 replay-refused`.
+- **The procedure:** [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §9.1, a debug case step by step, from tier 0 to
+  the close, with what each refusal means; §9's item 6 now says a holder of `debug.approve` closes the case (the
+  verifier may be one), as §7.1 has it.
+- **Found on the way:**
+  - **A form that isn't well-formed failed the whole lineage** (`500`, at tier 1). The failed item's landed
+    batch holds `&nbsp;`, an entity XML doesn't declare; Woodstox reads text lazily and reports such a fault
+    unchecked (`WstxLazyException`), which `TierOneView` didn't catch. It now reads as the record not being
+    well-formed, and `lineage` withholds that form at tier 1, saying tier 2 shows it, and gives the others. The
+    sandbox's samples hold no such entity, so §13.7's run didn't meet it; a malformed item is what a debug case is
+    often for.
+  - **`replay` wasn't in the OpenAPI description** (DA7 missed it). It is now, and `ControlOpenApiTest` checks
+    that every route the control API serves is described, with its method.
+  - **The sdh-it VM's disk was full** (Postgres couldn't start): pruned, as on 2026-11-03.
+- **Runs (2026-12-08):**
+  - Testcontainers: all 13 scenarios pass, `debug` in 19 s;
+  - sandbox, the harness pipeline (`scripts/harness.sh sandbox debug`, images built with this change): `debug`
+    passes in 19 s;
+  - sandbox, `debug-access-check`: all 94 checks pass, the two replays at once included;
+  - AWS, tried 2026-12-08: no scenario ran. `up` and the images went through, and the main pipeline's landing
+    started, but the harness pipeline's landing exited 1 about 8 s after each start (6 restarts) and `harness-up`
+    stopped ("deploy/landing in sdh-harness didn't start"); its log came back empty. The session was taken down;
+    about 40 minutes, under $1 before tax (AWS-POC.md §3). The cause is not yet known: the next try needs the
+    container's log, read while the session is still up.
+- **Tests:** `TierOneViewTest` (an undeclared entity refused, naming no value), `ControlLineageTest` (1 more: a
+  form that doesn't parse withheld at tier 1, the other given), `ControlOpenApiTest` (1).
+- **Still not tried:** a replay stopped at its time limit, a replay of more than one record, and a fix that
+  changes the outcome on the sandbox (`SetReplayTest` covers the last two's code).

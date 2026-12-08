@@ -18,7 +18,9 @@ import java.io.ByteArrayOutputStream;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.interfaces.ECPrivateKey;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 
 /**
  * Opens a sealed result (CONTROL-API-DESIGN.md §7) with a test
@@ -52,6 +54,26 @@ public final class Unsealer
      */
     public static byte[] unseal(String ndjson, PrivateKey key)
     {
+        ByteArrayOutputStream plain = new ByteArrayOutputStream();
+        for (byte[] part : parts(ndjson, key))
+        {
+            plain.writeBytes(part);
+        }
+        return plain.toByteArray();
+    }
+
+    /**
+     * Opens a sealed result part by part: a lineage's forms and its index,
+     * say, each on its own.
+     *
+     * @param ndjson the answer's body
+     * @param key    the private half of the key it was sealed to
+     * @return each part's plaintext, in order
+     * @throws HarnessFailure if it is cut off, its trailer doesn't match,
+     *                        or a part can't be opened with the key
+     */
+    public static List<byte[]> parts(String ndjson, PrivateKey key)
+    {
         String[] lines = ndjson.strip().split("\n");
         try
         {
@@ -62,7 +84,7 @@ public final class Unsealer
             HarnessFailure.check(trailer.path("end").asBoolean(false),
                     "A sealed result cut off: no trailer");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            ByteArrayOutputStream plain = new ByteArrayOutputStream();
+            List<byte[]> plain = new ArrayList<>();
             JWEDecrypter decrypter = key instanceof ECPrivateKey ec
                     ? new ECDHDecrypter(ec) : new RSADecrypter(key);
             int parts = 0;
@@ -75,7 +97,7 @@ public final class Unsealer
                 digest.update(jwe.getBytes(US_ASCII));
                 JWEObject object = JWEObject.parse(jwe);
                 object.decrypt(decrypter);
-                plain.writeBytes(object.getPayload().toBytes());
+                plain.add(object.getPayload().toBytes());
                 parts++;
             }
             HarnessFailure.check(trailer.path("parts").asInt() == parts,
@@ -85,7 +107,7 @@ public final class Unsealer
             HarnessFailure.check(HexFormat.of().formatHex(digest.digest())
                     .equals(trailer.path("sha256").asText()),
                     "A sealed result's parts don't match its trailer");
-            return plain.toByteArray();
+            return plain;
         }
         catch (HarnessFailure failure)
         {
