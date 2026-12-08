@@ -370,7 +370,7 @@ official decides who holds `phi.export`.
 | DA6 | The lineage bundle, tiers 1 and 2. **Built 2026-12-07** (§13.6) | DA5 |
 | DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3). **Built 2026-12-08** (§13.9), tried on the sandbox (§13.10) | DA5 |
 | DA7a | Quickrun gives an item's read coverage and the digest of the set it ran, for the synthetic copy (§8.3) | DA2 |
-| DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure. **Built 2026-12-08** (§13.11): Testcontainers and sandbox levels pass; AWS level tried, stopped at `harness-up` (the harness landing exits 1) | DA5–DA7 |
+| DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure. **Built 2026-12-08** (§13.11): Testcontainers and sandbox levels pass; AWS: all 13 pass (`restore` and `erasure` rerun after a harness fix) | DA5–DA7 |
 
 ### 13.1 DA1, as built (2026-12-07)
 
@@ -836,11 +836,16 @@ DESIGN.md revision (ib).
   - sandbox, the harness pipeline (`scripts/harness.sh sandbox debug`, images built with this change): `debug`
     passes in 19 s;
   - sandbox, `debug-access-check`: all 94 checks pass, the two replays at once included;
-  - AWS, tried 2026-12-08: no scenario ran. `up` and the images went through, and the main pipeline's landing
-    started, but the harness pipeline's landing exited 1 about 8 s after each start (6 restarts) and `harness-up`
-    stopped ("deploy/landing in sdh-harness didn't start"); its log came back empty. The session was taken down;
-    about 40 minutes, under $1 before tax (AWS-POC.md §3). The cause is not yet known: the next try needs the
-    container's log, read while the session is still up.
+  - AWS, 2026-12-08: `debug` passes in 25 s, with 11 other scenarios; `erasure` failed, then passed after a harness
+    fix (below). The first try stopped at `harness-up`: under the `hipaa` profile the harness pipeline's landing
+    node refused its push intake for checking no producer certificate's revocation (`push-revocation`), a check
+    added after the last AWS harness run. Fixed in `deploy/aws/k8s/harness/apply.sh` with a check, not a waiver: the
+    harness CA issues an empty revocation list each apply, and the landing node checks the producer's certificate
+    against it, as the sandbox's control API in mtls mode does. `erasure`, run straight after `restore`, failed its
+    first push with a TLS handshake error: the intake's port-forward had attached to the landing pod `restore` had
+    just stopped. `AwsTarget.restartWorkers` now starts the intake's forward again on the new pod, as the control
+    APIs' already were after a restore; a third session ran `restore` then `erasure` with it, and both pass (248 s,
+    169 s). The three sessions took about 2 hours 30 minutes, about $1.25 before tax (AWS-POC.md §3).
 - **Tests:** `TierOneViewTest` (an undeclared entity refused, naming no value), `ControlLineageTest` (1 more: a
   form that doesn't parse withheld at tier 1, the other given), `ControlOpenApiTest` (1).
 - **Still not tried:** a replay stopped at its time limit, a replay of more than one record, and a fix that

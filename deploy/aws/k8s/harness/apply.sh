@@ -90,6 +90,20 @@ subjectAltName=DNS:landing.$n.svc,DNS:landing.$n.svc.cluster.local,DNS:localhost
   issue "$d/control" "/O=SDH PoC Harness/CN=sdh-control.$n.svc" "extendedKeyUsage=serverAuth
 subjectAltName=DNS:sdh-control-landing.$n.svc,DNS:sdh-control-split.$n.svc,DNS:sdh-control-convert.$n.svc,\
 DNS:localhost,IP:127.0.0.1"
+  harness_crl
+}
+
+# harness_crl: the harness CA's revocation list, revoking nothing, made afresh each apply and good for 30 days. The
+# hipaa profile refuses a push intake that doesn't check producer certificates' revocation (push-revocation,
+# NETWORK.md §5), so the landing node checks the producer's against it, as a customer's would against theirs.
+harness_crl() {
+  local d="$H/pki" ca="$H/pki/crl-ca"
+  mkdir -p "$ca"; : > "$ca/index.txt"; [[ -s "$ca/crlnumber" ]] || echo 1000 > "$ca/crlnumber"
+  printf '%s\n' '[ ca ]' 'default_ca = harness' '[ harness ]' "database = $ca/index.txt" \
+    "crlnumber = $ca/crlnumber" "certificate = $d/ca.crt" "private_key = $d/ca.key" 'default_md = sha256' \
+    > "$ca/openssl.cnf"
+  openssl ca -config "$ca/openssl.cnf" -gencrl -crldays 30 -out "$d/ca.crl" 2>/dev/null \
+    || die "couldn't make the harness CA's revocation list"
 }
 
 # The harness's token-signing key (EC P-256, PKCS#8) and its key set, as scripts/sandbox.sh harness_issuer.
@@ -162,8 +176,8 @@ deploy_harness() {
   local d="$H/pki" infra_ca="$STATE/pki/ca.crt"
   [[ -s "$infra_ca" ]] || die "no PoC CA at $infra_ca: poc.sh up makes it"
   apply_secret "$n" landing-keys --from-file=tls.crt="$d/landing.crt" --from-file=tls.key="$d/landing.key" \
-    --from-file=producers-ca.pem="$d/ca.crt" --from-file=splitter-inbox.pem="$k-inbox-public.pem" \
-    --from-file=kafka-ca.crt="$infra_ca" --from-file=postgres-ca.crt="$infra_ca"
+    --from-file=producers-ca.pem="$d/ca.crt" --from-file=producers-ca.crl="$d/ca.crl" \
+    --from-file=splitter-inbox.pem="$k-inbox-public.pem" --from-file=kafka-ca.crt="$infra_ca" --from-file=postgres-ca.crt="$infra_ca"
   apply_secret "$n" landing-env --from-literal=SDH_LEASE_JDBC_PASSWORD="$(secret "db-landing-$P")" \
     --from-literal=SDH_KAFKA_JAAS="$(kafka_jaas "landing-$P")" \
     --from-literal=SDH_MAINTENANCE_INTERVAL=20s

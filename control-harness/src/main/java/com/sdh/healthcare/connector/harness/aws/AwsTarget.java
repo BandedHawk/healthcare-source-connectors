@@ -564,10 +564,22 @@ public final class AwsTarget implements Target
         kubectl.given(JSON.writeValueAsBytes(policy), "apply", "-f", "-");
     }
 
+    /**
+     * Restarts the stage's workers. For the landing node the intake's
+     * forward is started again on the new pod: kept up by itself, it may
+     * have attached to the old one while it stopped, and the next push
+     * failed its handshake (the erasure scenario after the restore's,
+     * 2026-12-08).
+     */
     @Override
     public boolean restartWorkers(String stage) throws Exception
     {
-        return workers.restart(stage);
+        boolean started = workers.restart(stage);
+        if (started && LANDING.equals(stage))
+        {
+            intake.reconnect();
+        }
+        return started;
     }
 
     @Override
