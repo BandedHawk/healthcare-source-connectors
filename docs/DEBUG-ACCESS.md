@@ -216,8 +216,10 @@ Between grants, nobody in the case has any access beyond tier 0.
 ### 7.4 Vendor engineers
 
 The product lets a vendor engineer be a grantee as anyone else is: a principal from the buyer's identity provider,
-with a sealing key registered by someone else. Whether to do so is the buyer's decision, under a BAA, or under the
-managed service agreement where there is one. A support engineer is otherwise given no role
+with a sealing key registered by someone else. Whether to do so is the buyer's decision: access-based support,
+under a BAA, while the buyer still operates the pipeline (VENDOR-COMMITMENTS.md §1.3, V1a). Under a managed service
+the vendor operates the pipeline and its engineers are inside it already; their roles there are the agreement's
+(SUPPORT-AND-DEBUG-ROLES.md §6). A support engineer is otherwise given no role
 (HIPAA-OPERATIONS.md §9). How a buyer sets this up, and the groups for every role in a case:
 [SUPPORT-AND-DEBUG-ROLES.md](security/SUPPORT-AND-DEBUG-ROLES.md).
 

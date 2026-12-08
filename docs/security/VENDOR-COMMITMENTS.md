@@ -15,7 +15,9 @@ customer's data. It is HIPAA.md §11.2's document D11 (§8.2 item 8 there). How 
 
 **It is written for a customer that operates the product.** The vendor will also offer managed services using
 this pipeline, under separate agreements: there the vendor operates the pipeline and holds the customer's PHI, and
-the vendor's and the customer's obligations are reshaped around that relationship (§1.3, V1). This document is
+the vendor's and the customer's obligations are reshaped around that relationship (§1.3, V1b). Between the two,
+a customer that operates the product may give a vendor engineer access for one debug case, as access-based
+support (§1.3, V1a). This document is
 meant to shape that offering's commitments too. The gaps it leaves are kept in [KNOWN-GAPS.md](KNOWN-GAPS.md).
 
 **The project is a proof of concept.** Its builds are outside the company's standard development process and CI
@@ -59,13 +61,25 @@ another key refused.
   So the vendor is not the customer's business associate by supporting the product (HIPAA.md §1).
 - **No access to the customer's keys.** Every key is the customer's, in their KMS ([KEYS.md](KEYS.md)).
 
+**Access-based support is the exception the customer chooses,** and it is not a managed service. The customer
+still operates the pipeline and holds every key; for one debug case it gives a named vendor engineer a guest
+account in its identity provider, a sealing key and time-limited grants, each approved by the customer's own
+people (DEBUG-ACCESS.md §7.4, [SUPPORT-AND-DEBUG-ROLES.md](SUPPORT-AND-DEBUG-ROLES.md) §4). The vendor sees PHI
+under those grants, so for that work it is the customer's business associate, under a BAA; outside a case, the
+three points above still hold.
+
 **Under a managed service none of this holds:** the vendor operates the pipeline, so it creates, receives,
 maintains and transmits the customer's PHI, and is the customer's business associate (or subcontractor). That
 service's agreements say who holds the keys, which of the vendor's staff may reach PHI, and which of the operator's
 duties are the vendor's ([KNOWN-GAPS.md](KNOWN-GAPS.md) §4).
 
-> **For review (V1): the vendor's role.** The product's owner and counsel to confirm that, under this document,
-> the vendor offers no support that needs access to a customer's environment; and that managed services are
+> **For review (V1a): access-based support.** The product's owner and counsel to decide whether the vendor offers
+> it to a customer that operates the product, and if so under what BAA: its scope (debugging inside a case only),
+> the engineers it names, how their copies are deleted and attested, and its breach-notice terms. If it isn't
+> offered, the vendor gives no support that needs access to a customer's environment, and
+> SUPPORT-AND-DEBUG-ROLES.md §4 says so.
+>
+> **For review (V1b): managed services.** The product's owner and counsel to confirm that managed services are
 > offered only under agreements of their own (a BAA among them), which say how the commitments of §2 and §3 apply
 > when the vendor operates the pipeline and applies fixes itself.
 
@@ -140,7 +154,8 @@ SBOMs do the same (V5).
 
 | ID | Question | For | Answer |
 |---|---|---|---|
-| V1 | Under this document, does the vendor offer no support needing access to a customer's environment? Are managed services offered only under agreements of their own, saying how §2 and §3 apply to them? | product owner, counsel | *open* |
+| V1a | Does the vendor offer access-based support (a named engineer, inside one debug case, under the customer's grants) to a customer that operates the product, and under what BAA? If not, it offers no support needing access to a customer's environment | product owner, counsel | *open* |
+| V1b | Are managed services offered only under agreements of their own, saying how §2 and §3 apply to them? | product owner, counsel | *open* |
 | V2 | How quickly are fixes released, by severity? | product owner | *open* |
 | V3 | Which releases get fixes, and for how long? | product owner | *open* |
 | V4 | How are customers told: advisories, contacts, VEX? | product owner | *open* |

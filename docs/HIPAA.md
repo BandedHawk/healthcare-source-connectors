@@ -108,7 +108,9 @@ insurers, and the agents of either.
 - **We are not a covered entity or business associate just by selling software.** We become a business associate,
   and a subcontractor where the customer is itself one, only if we create, receive, maintain or transmit their PHI.
   - That happens if we host the product for them (the "service" images, DESIGN §14.1).
-  - It also happens if our support staff are given PHI.
+  - It also happens if our support staff are given PHI: a customer that operates the product may give a named
+    engineer access for one debug case, as access-based support, under a BAA (security/VENDOR-COMMITMENTS.md
+    §1.3, V1a). That is not a managed service: the customer still operates the pipeline and holds the keys.
 - **We will also offer managed services using this pipeline,** under separate agreements. There we operate the
   pipeline and are the customer's business associate, and our obligations and the customer's are reshaped around
   that relationship. This document and the security documents are written for a customer that operates the

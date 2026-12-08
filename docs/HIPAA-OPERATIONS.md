@@ -1072,7 +1072,7 @@ Before a bundle leaves the organization:
 3. Send it over the channel the support agreement names, and record the case in the ticket.
 
 A support engineer of the vendor is never given a role on the API, nor a sealing key, except as a debugger in a
-debug case the buyer has decided needs them, under a BAA ([SUPPORT-AND-DEBUG-ROLES.md](security/SUPPORT-AND-DEBUG-ROLES.md)
+debug case the buyer has decided needs them, as access-based support under a BAA ([SUPPORT-AND-DEBUG-ROLES.md](security/SUPPORT-AND-DEBUG-ROLES.md)
 §4).
 
 **Diagnosing a record without its content:** `shape` (`data.shape`, on the convert and transform stages) gives a

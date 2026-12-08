@@ -20,7 +20,7 @@ Start from the least access that does the job, and move down the table only when
 | 1 | **Routine support:** the pipeline is slow, stuck, refusing a setting, or the vendor asks for its state | the buyer's operators; the vendor gets a support bundle, never a role | `pipeline.view` (the bundle, `GET /support-bundle`) | none: IDs, counts, codes, settings with secrets removed | none; read the bundle before it leaves (HIPAA-OPERATIONS.md §9) |
 | 2 | **A record fails, or maps wrongly, and its structure tells why** | the buyer's debuggers | `data.shape`: `shape`, `coverage`, `find-items`, single or summed | tier 0: every value masked, sealed to the debugger's key; still handled as PHI | none; each read audited and to be matched to a reported fault |
 | 3 | **The fault needs codes or values seen**, by the buyer's own staff | a debugger, an approver and a verifier, three people | as 2, and `debug.request`, `phi.debug`; the approver `debug.approve` | tier 1 (codes) or tier 2 (values), only under an active grant in an approved case | the case, and each grant, by someone else (§3) |
-| 4 | **The fault needs the vendor's engineer** to see codes or values | a vendor engineer as debugger; the buyer's approver and verifier | as 3, for the engineer; the buyer keeps `debug.approve` and the verifying | as 3 | as 3, and an agreement first (§4) |
+| 4 | **The fault needs the vendor's engineer** to see codes or values: access-based support | a vendor engineer as debugger; the buyer's approver and verifier | as 3, for the engineer; the buyer keeps `debug.approve` and the verifying | as 3 | as 3, and an agreement first (§4) |
 | 5 | **A record's content is needed outside any fault:** a patient's request, a correction, an incident | people the privacy official names | `phi.export` (sealed); `phi.break-glass` (plaintext, four eyes) | the content, sealed or, in an emergency, plain | `phi.export`: none per use; break-glass: a second person (IDENTITY.md §6) |
 
 Scenario 5 is not debugging and isn't narrowed to debug cases (DEBUG-ACCESS.md §11.1). Keep `phi.export` to the few
@@ -105,12 +105,15 @@ and by the approvals they give:
 access to the buyer's environment ([VENDOR-COMMITMENTS.md](VENDOR-COMMITMENTS.md) §1.3): the buyer sends a support
 bundle, which holds no PHI, and works from tier 0 itself. Nothing in the product changes that.
 
-A buyer may decide that a fault needs the vendor's engineer to see what tier 0 can't. That makes the vendor its
-business associate for that work, so:
+A buyer may decide that a fault needs the vendor's engineer to see what tier 0 can't. This is **access-based
+support** (VENDOR-COMMITMENTS.md §1.3): the buyer still operates the pipeline and holds the keys, and gives the
+engineer access for one case. It is not a managed service, where the vendor operates the pipeline and its
+engineers are already inside it (§6). The vendor is the buyer's business associate for that work, so:
 
-1. **First, an agreement:** a BAA covering the vendor's access for debugging, or the managed service agreement where
-   there is one. Whether the vendor offers this outside a managed service, and on what terms, is open
-   (VENDOR-COMMITMENTS.md V1); ask before relying on it.
+1. **First, a BAA** covering access-based support: its scope, the engineers it names, how their copies are deleted
+   and attested, and breach notice. Whether the vendor offers it, and on what terms, is open
+   (VENDOR-COMMITMENTS.md V1a); ask before relying on it. If it isn't offered, a fault tier 0 can't explain is
+   diagnosed by the buyer's own debuggers, or under a managed service.
 2. **An identity in the buyer's identity provider,** with the buyer's MFA: a guest or partner account for the named
    engineer, never a shared one, with a principal claim no one else will get (IDENTITY-PROVIDER.md §3). Not a
    cluster account, and no `exec`.
@@ -182,5 +185,6 @@ When someone leaves or changes role, as well as IDENTITY.md §8:
 | What a case enforces | `connector-stage` `DebugCases`; tested by `DebugCasesTest`, `ControlDebugCasesTest` |
 | The tiers, the case, the grants, the vendor's engineers | DEBUG-ACCESS.md §5–§9, §13.4 |
 | The review period | `sdh.control.debug.review`, `ControlSettings.Debug` |
-| The vendor's support without access | VENDOR-COMMITMENTS.md §1.3, V1 (open) |
+| The vendor's support without access; access-based support | VENDOR-COMMITMENTS.md §1.3, V1a (open) |
+| Managed services | VENDOR-COMMITMENTS.md §1.3, V1b (open); KNOWN-GAPS.md §1, §4 |
 | Accounting of disclosures | 45 CFR § 164.528 |

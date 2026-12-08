@@ -13,6 +13,11 @@ by what has to happen first. Each row names where the gap was found, so the find
 - **The customer operates it.** The customer deploys a release in its own environment and is the covered entity
   or business associate; the vendor never has its data (HIPAA.md §1). The security documents are written for
   this case.
+- **The customer operates it, with access-based support.** The customer still runs the pipeline and holds the
+  keys, but for one debug case it gives a named vendor engineer a guest account in its identity provider, a
+  sealing key and time-limited grants (DEBUG-ACCESS.md §7.4, SUPPORT-AND-DEBUG-ROLES.md §4). The vendor operates
+  nothing and keeps nothing, but it sees PHI under those grants, so for that work it is the customer's business
+  associate, under a BAA. Whether the vendor offers it is V1a.
 - **The vendor operates it, as a managed service.** The vendor will also offer managed services using this
   pipeline, under separate agreements. There the vendor creates, receives, maintains and transmits the customer's
   PHI, so it is the customer's business associate (or subcontractor), and the vendor's and the customer's
@@ -37,7 +42,8 @@ changed. The questions are in [CLEARINGHOUSE-PART2.md](CLEARINGHOUSE-PART2.md) �
 | How Part 2 records are kept apart: an intake of their own, or labels in a shared pipeline | P2, counsel and the product's owner | D10 §2.3 |
 | Whether the product helps readers attach Part 2's redisclosure notice | P3, the product's owner | D10 §2.3 |
 | Confidentiality labels read only from C-CDA, not other formats | P2 and P3 first: whether labels are relied on at all | D10 §2.2, §4 |
-| The vendor's role, under this document and under a managed service | V1, the product's owner and counsel | D11 §1.3 |
+| Whether the vendor offers access-based support to a customer that operates the product, and under what BAA | V1a, the product's owner and counsel | D11 §1.3; SUPPORT-AND-DEBUG-ROLES.md §4 |
+| The vendor's role under a managed service: its own agreements, and how D11's commitments apply when the vendor operates the pipeline | V1b, the product's owner and counsel | D11 §1.3 |
 | Fix times, supported releases, advisories, rescans | V2–V5, the product's owner | D11 §2 |
 | A reporting channel and a disclosure policy | V6–V7, the product's owner and counsel | D11 §3 |
 | Where releases are published, and built in CI with provenance | V8; also §3 below | D11 §1.4 |
