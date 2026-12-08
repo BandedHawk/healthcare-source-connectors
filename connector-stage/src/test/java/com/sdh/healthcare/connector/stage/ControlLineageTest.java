@@ -17,6 +17,7 @@ import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.LineageCommand;
+import com.sdh.healthcare.connector.stage.admin.ReplayCommand;
 import com.sdh.healthcare.connector.stage.control.ControlServer;
 import com.sdh.healthcare.connector.stage.shape.TierOneViewTest;
 import com.sun.net.httpserver.HttpServer;
@@ -26,11 +27,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.security.KeyPair;
+import java.security.MessageDigest;
 import java.security.interfaces.ECPrivateKey;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,12 +48,14 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /**
- * The lineage bundle's slice under a debug grant (DEBUG-ACCESS.md §8.1,
- * build step DA6), through the control API of a test stage: nothing is
- * read without an active grant of the tier asked, in an open case naming
- * the stage and covering the item; at tier 1 only codes show, at tier 2
- * the forms as stored; each form's read is recorded under the grant, and
- * the call is audited with the case and grant, never a value.
+ * The lineage bundle's slice and the replay under a debug grant
+ * (DEBUG-ACCESS.md §8.1, §8.2, build steps DA6 and DA7), through the
+ * control API of a test stage: nothing is read without an active grant of
+ * the tier asked, in an open case naming the stage and covering the item;
+ * at tier 1 only codes show, at tier 2 the forms as stored; the replay
+ * needs tier 2, and an unsigned set a fix check's grant; each read is
+ * recorded under the grant, and the call is audited with the case and
+ * grant, never a value.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -60,6 +65,9 @@ class ControlLineageTest
 
     /** Each item's forms, as the test stage holds them. */
     static final Map<UUID, List<byte[]>> FORMS = new ConcurrentHashMap<>();
+
+    /** An unsigned set the test stage's replay won't load. */
+    static final byte[] BROKEN = "broken".getBytes(UTF_8);
 
     /** A reason, synthetic, within the reason's characters. */
     static final String REASON = "Ticket OPS-93: mapping fault";
@@ -158,6 +166,7 @@ class ControlLineageTest
         List<AdminCommand<FailureCommandsTest.Context>> commands =
                 new ArrayList<>(FailureCommands.all());
         commands.add(new LineageCommand<>());
+        commands.add(new ReplayCommand<>());
         return new AdminCli<>(new AdminCli.Stage<>("test-stage.jar",
                 "test-stage", FailureCommandsTest.Configuration.class,
                 FailureCommandsTest.TestSettings.class,
@@ -344,6 +353,187 @@ class ControlLineageTest
     }
 
     /**
+     * The replay under a tier 2 grant: each record's trace sealed to the
+     * caller, then the index naming the stage's own set by its digest;
+     * refused under tier 1, for an item the case doesn't cover, and with
+     * an unsigned set under a grant that isn't a fix check's. Each record's
+     * read is in the grant's count, and the call is audited with the set's
+     * digest, never a value.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void replaysUnderATierTwoGrantOnly() throws Exception
+    {
+        UUID item = UUID.randomUUID();
+        FORMS.put(item, List.of(TierOneViewTest.CDA.getBytes(UTF_8),
+                TierOneViewTest.FHIR.getBytes(UTF_8)));
+        String dana = "dana-" + UUID.randomUUID();
+        KeyPair pair = ControlSealedTest.ec();
+        String fingerprint = String.valueOf(JSONObjectUtils.parse(
+                register(ControlServerTest.token("alice",
+                        "keyadmins"), dana, ControlSealedTest.pem(pair),
+                        Instant.now().plus(Duration.ofDays(1))).body())
+                .get("fingerprint"));
+        String debugger = ControlServerTest.token(dana, "debuggers");
+        String path = "/api/v1/items/" + item + "/replay";
+
+        String tierOne = grant(debugger, "convert", item, 1);
+        HttpResponse<String> low = replay(path, debugger, tierOne,
+                fingerprint, null, null);
+        assertThat(low.statusCode()).isEqualTo(403);
+        assertThat(ControlServerTest.field(low.body(), "title"))
+                .isEqualTo("no-active-grant");
+
+        String caseId = grant(debugger, "convert", item, 2);
+        HttpResponse<String> given = replay(path, debugger, caseId,
+                fingerprint, null, null);
+        assertThat(given.statusCode()).as(given.body()).isEqualTo(200);
+        assertThat(given.body()).doesNotContain("Zed", "8480-6");
+        List<Map<String, Object>> parts = opened(given.body(), pair);
+        assertThat(parts).hasSize(3);
+        assertThat(parts.get(0)).containsEntry("seq", 1L)
+                .containsEntry("own", true)
+                .containsEntry("record", TierOneViewTest.CDA);
+        String own = HexFormat.of().formatHex(MessageDigest
+                .getInstance("SHA-256").digest("own".getBytes(UTF_8)));
+        assertThat(parts.get(2)).containsEntry("stage", "convert")
+                .containsEntry("caseId", caseId)
+                .containsEntry("phase", "diagnose")
+                .containsEntry("set", "test@1")
+                .containsEntry("setDigest", own)
+                .containsEntry("own", true);
+        assertThat((List<?>) parts.get(2).get("records")).hasSize(2);
+        assertThat(audit.all("control.replay").stream().filter(each ->
+                "ok".equals(each.get("sdh.result"))).findFirst())
+                .get().asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("sdh.case_id", caseId)
+                .containsEntry("sdh.tier", 2L)
+                .containsEntry("sdh.grant_phase", "diagnose")
+                .containsEntry("sdh.kind", "own")
+                .containsEntry("sdh.set_digest", own)
+                .containsEntry("sdh.count", 2L)
+                .containsEntry("sdh.permission", "phi.debug");
+        StringBuilder events = new StringBuilder();
+        for (String name : audit.names())
+        {
+            events.append(audit.all(name));
+        }
+        assertThat(events.toString()).doesNotContain("Zed", "998877",
+                "8480-6");
+        Map<String, Object> grant = (Map<String, Object>) ((List<?>)
+                JSONObjectUtils.parse(get("/api/v1/debug-cases/" + caseId,
+                        ControlServerTest.token("vic", "viewers")).body())
+                .get("grants")).get(0);
+        assertThat(grant).containsEntry("reads", 2L);
+
+        assertThat(opened(replay(path, debugger, caseId, fingerprint, 2L,
+                null).body(), pair)).hasSize(2);
+        assertThat(replay("/api/v1/items/" + UUID.randomUUID() + "/replay",
+                debugger, caseId, fingerprint, null, null).statusCode())
+                .isEqualTo(403);
+
+        byte[] fix = "a fixed set".getBytes(UTF_8);
+        HttpResponse<String> unsigned = replay(path, debugger, caseId,
+                fingerprint, null, fix);
+        assertThat(unsigned.statusCode()).isEqualTo(403);
+        assertThat(ControlServerTest.field(unsigned.body(), "detail"))
+                .contains("fix check");
+    }
+
+    /**
+     * An unsigned set is replayed under a fix check's grant: each trace
+     * says the set isn't the stage's, the index gives its digest, and the
+     * audit event too; a set that won't load is refused with what is
+     * wrong, and a set that isn't base64 is refused.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void replaysAnUnsignedSetUnderAFixCheck() throws Exception
+    {
+        UUID item = UUID.randomUUID();
+        FORMS.put(item, List.of(TierOneViewTest.FHIR.getBytes(UTF_8)));
+        String dana = "dana-" + UUID.randomUUID();
+        KeyPair pair = ControlSealedTest.ec();
+        String fingerprint = String.valueOf(JSONObjectUtils.parse(
+                register(ControlServerTest.token("alice",
+                        "keyadmins"), dana, ControlSealedTest.pem(pair),
+                        Instant.now().plus(Duration.ofDays(1))).body())
+                .get("fingerprint"));
+        String debugger = ControlServerTest.token(dana, "debuggers");
+        String path = "/api/v1/items/" + item + "/replay";
+        String caseId = grant(debugger, "convert", item, 2, "fix-check");
+
+        byte[] fix = "a fixed set".getBytes(UTF_8);
+        String digest = HexFormat.of().formatHex(MessageDigest
+                .getInstance("SHA-256").digest(fix));
+        HttpResponse<String> given = replay(path, debugger, caseId,
+                fingerprint, null, fix);
+        assertThat(given.statusCode()).as(given.body()).isEqualTo(200);
+        List<Map<String, Object>> parts = opened(given.body(), pair);
+        assertThat(parts).hasSize(2);
+        assertThat(parts.get(0)).containsEntry("own", false);
+        assertThat(parts.get(1)).containsEntry("phase", "fix-check")
+                .containsEntry("set", "fix@2")
+                .containsEntry("setDigest", digest)
+                .containsEntry("own", false);
+        assertThat(audit.all("control.replay").stream().filter(each ->
+                "ok".equals(each.get("sdh.result"))).findFirst())
+                .get().asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("sdh.kind", "unsigned")
+                .containsEntry("sdh.grant_phase", "fix-check")
+                .containsEntry("sdh.set_digest", digest);
+
+        HttpResponse<String> broken = replay(path, debugger, caseId,
+                fingerprint, null, BROKEN);
+        assertThat(broken.statusCode()).isEqualTo(422);
+        assertThat(ControlServerTest.field(broken.body(), "detail"))
+                .contains("doesn't load");
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("reason", REASON);
+        body.put("sealTo", fingerprint);
+        body.put("caseId", caseId);
+        body.put("set", "not base64!");
+        assertThat(send("POST", path, null, debugger,
+                JSONObjectUtils.toJSONString(body)).statusCode())
+                .isEqualTo(400);
+    }
+
+    /**
+     * Asks for an item's replay.
+     *
+     * @param path        the item's replay path
+     * @param token       the caller's token
+     * @param caseId      the case
+     * @param fingerprint the key to seal to
+     * @param seq         one record; null for all
+     * @param set         an unsigned set; null for the stage's own
+     * @return the answer
+     * @throws Exception if it can't be sent
+     */
+    private static HttpResponse<String> replay(String path, String token,
+            String caseId, String fingerprint, Long seq, byte[] set)
+            throws Exception
+    {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("reason", REASON);
+        body.put("sealTo", fingerprint);
+        body.put("caseId", caseId);
+        if (seq != null)
+        {
+            body.put("seq", seq);
+        }
+        if (set != null)
+        {
+            body.put("set", Base64.getEncoder().encodeToString(set));
+        }
+        return send("POST", path, null, token,
+                JSONObjectUtils.toJSONString(body));
+    }
+
+    /**
      * Opens a case over an item at a stage, approved, with an active
      * grant for the debugger, tier 2 approved by a second official.
      *
@@ -356,6 +546,24 @@ class ControlLineageTest
      */
     private static String grant(String debugger, String stage, UUID item,
             int tier) throws Exception
+    {
+        return grant(debugger, stage, item, tier, "diagnose");
+    }
+
+    /**
+     * Opens a case over an item at a stage, approved, with an active
+     * grant of a phase for the debugger, approved by a second official.
+     *
+     * @param debugger the debugger's token
+     * @param stage    the stage the case names
+     * @param item     the item
+     * @param tier     the grant's tier
+     * @param phase    the grant's phase
+     * @return the case's ID
+     * @throws Exception if a call fails
+     */
+    private static String grant(String debugger, String stage, UUID item,
+            int tier, String phase) throws Exception
     {
         String sam = ControlServerTest.token("sam", "officials");
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -373,7 +581,7 @@ class ControlLineageTest
                 "POST", "/api/v1/debug-cases/" + caseId + "/grants",
                 ControlSealedTest.key(), debugger, ControlSealedTest.body(
                         "reason", REASON, "tier", String.valueOf(tier),
-                        "phase", "diagnose")).body(), "id");
+                        "phase", phase)).body(), "id");
         HttpResponse<String> approved = send("POST",
                 "/api/v1/debug-cases/" + caseId + "/grants/" + grantId
                         + "/approve", ControlSealedTest.key(), sam,

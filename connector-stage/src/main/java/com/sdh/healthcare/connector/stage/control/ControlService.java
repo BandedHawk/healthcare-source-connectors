@@ -1658,6 +1658,11 @@ public final class ControlService implements AutoCloseable
                 sealTo = sealTo(fields);
                 input = identifiers(fields.remove(ControlRoute.IDENTIFIERS));
             }
+            case SEAL_SET ->
+            {
+                sealTo = sealTo(fields);
+                input = set(fields.remove(ControlRoute.SET));
+            }
             case NONE ->
             {
             }
@@ -1719,6 +1724,35 @@ public final class ControlService implements AutoCloseable
             lines.append(identifier).append('\n');
         }
         return lines.toString().getBytes(UTF_8);
+    }
+
+    /**
+     * The unsigned set a fix check's replay is given, as the command reads
+     * it after the key.
+     *
+     * @param value the field's value; null for none
+     * @return the set's {@code .tar.gz}; empty for none
+     * @throws AdminArgs.UsageException if it isn't base64
+     */
+    private static byte[] set(Object value)
+    {
+        if (value == null)
+        {
+            return new byte[0];
+        }
+        if (!(value instanceof String encoded) || encoded.isEmpty())
+        {
+            throw new AdminArgs.UsageException("set must be a WSTL set's"
+                    + " .tar.gz, base64");
+        }
+        try
+        {
+            return Base64.getDecoder().decode(encoded);
+        }
+        catch (IllegalArgumentException notBase64)
+        {
+            throw new AdminArgs.UsageException("set must be base64");
+        }
     }
 
     /**

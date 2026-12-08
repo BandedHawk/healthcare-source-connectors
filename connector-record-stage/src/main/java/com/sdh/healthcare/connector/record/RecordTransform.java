@@ -13,7 +13,9 @@ import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
+import com.sdh.healthcare.connector.stage.admin.ReplayAdmin;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.SortedSet;
@@ -380,5 +382,34 @@ public interface RecordTransform
             CoverageReport report)
     {
         throw new UnsupportedOperationException("The step gives no coverage");
+    }
+
+    /**
+     * Whether the step can run a record again under a full trace, its
+     * replay (DEBUG-ACCESS.md §8.2, build step DA7).
+     *
+     * @return false unless overridden
+     */
+    default boolean replays()
+    {
+        return false;
+    }
+
+    /**
+     * Readies a replay (DEBUG-ACCESS.md §8.2, build step DA7): the step's
+     * code made ready to run records again, in report mode, with a full
+     * trace, and with nothing stored, sent or logged. Called only if
+     * {@link #replays}.
+     *
+     * @param unsigned an unsigned set to replay with instead of the
+     *                 stage's, for a fix check; null for the stage's own
+     * @return the replay, closed after its records
+     * @throws IllegalArgumentException if the unsigned set won't load
+     * @throws IllegalStateException    if the stage's own set can't be
+     *                                  loaded again as it is running
+     */
+    default ReplayAdmin.Replay replay(Path unsigned)
+    {
+        throw new UnsupportedOperationException("The step gives no replay");
     }
 }

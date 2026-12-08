@@ -237,11 +237,13 @@ another's PHI, a trust path the stages don't have today, for nothing the debugge
 
 ### 8.2 The replay
 
-The stage's code run again on the item, in the cluster, in a Job of its own, with a full trace: each value read,
-each rule that fired, each output field written, and every issue with its values.
+The stage's code run again on the item, in the cluster, with a full trace: each value read, each rule that fired,
+each output field written, and every issue with its values. It runs in the stage's control API pod (decided
+2026-12-08, over a Job of its own: no new cluster privilege, and no record passed to a Job through the cluster's
+store), under limits there (§13.9).
 
 - **No side effects:** nothing committed, nothing sent to a queue, nothing in logs or telemetry. The result is
-  sealed to the grantee and held for one fetch, as a break-glass result is.
+  sealed to the grantee as it is made, as `lineage`'s is, and nothing is held.
 - **An unsigned WSTL set may be given** to a fix-check grant's replay, and only there: it lets a fix be tried on
   the real item without the item leaving the cluster. The set's digest is audited. Signed sets are still the only
   ones the stages run.
@@ -322,7 +324,7 @@ there is no scope event.
 
 None of these was in use (§2 item 8). Each joins the control API's set (CONTROL-API.md, "The API, as decided")
 and [IDENTITY.md](security/IDENTITY.md) when built, where `IdentityGuideTest` checks each is named. `data.shape`
-is built (DA1); the other three with DA5, and `phi.debug` gives `lineage` since DA6 (§13.6), the replay with DA7.
+is built (DA1); the other three with DA5, and `phi.debug` gives `lineage` since DA6 (§13.6), and `replay` since DA7 (§13.9).
 
 ### 11.1 `phi.export` is not narrowed
 
@@ -364,7 +366,7 @@ official decides who holds `phi.export`.
 | DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
 | DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit. **Built 2026-12-07** (§13.4) | DA1 |
 | DA6 | The lineage bundle, tiers 1 and 2. **Built 2026-12-07** (§13.6) | DA5 |
-| DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3) | DA5 |
+| DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3). **Built 2026-12-08** (§13.9), tried on the sandbox (§13.10) | DA5 |
 | DA7a | Quickrun gives an item's read coverage and the digest of the set it ran, for the synthetic copy (§8.3) | DA2 |
 | DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure | DA5–DA7 |
 
@@ -612,7 +614,7 @@ DESIGN.md revision (hx).
   - the tier 1 line is the vendor's for C-CDA and FHIR, not a de-identification: tier 1 is PHI, read under a
     grant, sealed and attested as tier 2 is (§9);
   - `shape` and `coverage` still refuse a restricted record or item at tier 0: `lineage` reads it under a grant,
-    and its coverage waits for the replay (DA7).
+    and `replay` gives what it read (DA7, §13.9).
 - **Tests:** `TierOneViewTest` (4: a C-CDA fragment's and a FHIR Observation's codes shown and the rest masked,
   well-formed; a sentence or an overlong value in a code's place masked; text withheld, a malformed record refused
   naming no value), `ControlLineageTest` (2: refused before the grant, at a tier above it, for an item or a stage
@@ -696,3 +698,88 @@ DESIGN.md revision (hy), after §13.7's finding and the user's choice: one place
   - **`gateway-up` didn't always fit:** it took the README's 1,536 MiB for the transform stage's two control pods,
     which with the gateway's pods fit in the transform pods' room only when the scheduler split them across the
     workers. It now gives them 1,024 MiB, as SANDBOX.md's memory table has them.
+
+### 13.9 DA7, as built (2026-12-08)
+
+DESIGN.md revision (ia). Run in the stage's control API pod, the user's choice (§8.2).
+
+- **The operation:** `replay` (`POST /items/{itemId}/replay`, `phi.debug`), on the transform stage (a stage whose
+  step maps: `RecordTransform.replays`), through the control API only. The body names the case and, if wanted, one
+  record (`seq`), and, for a fix check, the unsigned set (`set`: its `.tar.gz`, base64, at most 8 MiB); the key to
+  seal to is the caller's own.
+- **The gate:** an active **tier 2** grant naming the caller in an open case that names the stage and covers the
+  item or record (`DebugGrants.access`), as `lineage`'s; with an unsigned set, the grant must be a fix check's
+  (`DebugGrants.access` with a phase). Otherwise `403 no-active-grant`, audited, with nothing read. Signed sets are
+  still the only ones the stage runs: the unsigned set is used for this call and deleted after it.
+- **The engine:** quickrun's, in the stage: the set loaded again as quickrun's report mode loads it (`WstlSet.load`
+  with `Checks.Mode.REPORT`), in the same sandbox as the stage's (`SetSandbox`: no files outside the set, listed
+  plugins only, no clock, no chance, no debug target). The stage's own set is loaded again from where the stage
+  loaded it and must have the digest the stage runs, or the replay is refused (`409`): a set changed on disk since
+  the stage started is not replayed as the stage's. Each record is read as `coverage` reads it, through an audited
+  reader.
+- **What each record gives,** one sealed part a record (`SetReplay`):
+  - **`stage`:** the record mapped again as the stage maps it, fail-fast, by the same set loaded a second time: its
+    outcome (`mapped`, `TRANSFORM_CHECK_FAILED` with the check's line and column, `TRANSFORM_FAILED` with the
+    failure's class, `TRANSFORM_UNSUPPORTED`), so a fix is checked as it would run (§8.3, "the mode");
+  - **`report`:** the record in report mode: `mapped`, or the failure's class and message if it still stopped, and
+    every issue with its severity, place, text, line and column;
+  - **`calls`:** each function the set declares and each native function called, in order, with its depth, package
+    and name, file within the set and line (`ReplayTrace`, a runtime context wrapper; blocks and lambdas the
+    transpiler makes are left out); the first 10,000 kept, all counted;
+  - **`read`, `unread`:** each input value, with its path as read coverage writes it (§13.2), read or never read
+    (`ReadTracking`);
+  - **`output`:** what the set made, every field; the stage's provenance isn't added.
+  The last part is the index: the case, grant and phase, the set's name, version and digest, whether it is the
+  stage's own, and the records replayed. At most 100 records a call; past it, ask for one.
+- **Limits in the control API's pod:** one replay at a time in a pod (`409` while another runs); each mode of each
+  record stopped after 60 seconds (the runtime's cancellation, checked at each call: outcome `stopped`); no record
+  larger than `sdh.transform.max-bytes` (the read holds to it, as `coverage`'s). The pod loads the set twice for a
+  replay, so it needs room for two copies of the set and one record's mapping: the transform kit's README says so
+  (§13.10).
+- **Audit and reads:** each record's read is recorded under the grant before it is read, and each record is a
+  `reader.record_read`; the call is `control.replay` with the case, grant, phase, tier, `kind` (`own` or
+  `unsigned`), `set_digest`, records and bytes ([AUDIT-EVENTS.md](security/AUDIT-EVENTS.md) §6.1). A set that
+  won't load is refused `422 set-not-loaded` with the transpiler's complaint, which names the set, never a record.
+- **Not built:** the replay for convert, which has no set to run again (§12, "other stages"); quickrun's own read
+  coverage and digest (DA7a), which this didn't need: read tracking is the transformer's, and the harmonization
+  repo's quickrun can't depend on it.
+- **Tests:** `SetReplayTest` (7: a mapped record's outcome, rules with file and line, values read and not, and
+  output; a data check failing the stage while report mode maps and names the issue; an unsigned fix mapping the
+  record the stage fails; an unsigned set that won't load; the stage's set changed on disk; one replay at a time;
+  a record the set doesn't read), `ControlLineageTest` (2 more: refused under tier 1, for an item the case doesn't
+  cover, and with an unsigned set under a diagnose grant; each record's trace and the index; reads counted;
+  audited with the set's digest and no value; an unsigned set under a fix check's grant, one that won't load, and
+  one that isn't base64).
+
+### 13.10 DA7 on the sandbox (2026-12-08)
+
+`scripts/sandbox.sh debug-access-check`, with images built from (ia), over the items of §13.5's run: 93 checks, all
+passed on the fifth run. The check now ends with a DA7 section: a case over the failed item at the transform stage,
+and the replay asked for in each way the gate allows or refuses.
+
+- **Refused:** under a tier 1 grant, and with an unsigned set under a diagnose grant: `403 no-active-grant`.
+- **With the stage's set** (tier 2 diagnose grant): one record replayed. The stage outcome was
+  `TRANSFORM_CHECK_FAILED`, as the stage had failed it. The trace counted 317,285 calls, 6 issues, 900 values read
+  and 1,425 never read.
+- **With an unsigned set** (tier 2 fix-check grant, the diagnose grant revoked first: a person holds one grant a
+  case at a time): the deployed set's archive, sent as the fix, replayed with its digest given back.
+- **The case's summary:** listed the 2 replay reads. **Audit:** 4 `control.replay` events (2 refused, 2 made),
+  none holding a sample's name or identifier.
+- **Found on the way:**
+  - **`SetClosing` didn't pass `replays` and `replay` on** (run 1: `409`, the stage giving no replay):
+    `TransformAdmin`'s wrapper now passes each `RecordTransform` method on, and `TransformAdminTest` checks every
+    one by reflection.
+  - **The fix-check grant was refused `409 grant-pending`** (run 2) while the diagnose grant was active: the check
+    revokes it first, as a debugger would end one phase before asking for the next.
+  - **The control pod ran out of heap** (runs 3 and 4): with 1,024 MiB (a 512 MiB heap), the replay of the failed
+    record stopped the JVM (`ExitOnOutOfMemoryError`), and in run 3, a coverage sum after an earlier run's
+    replay thrashed in GC past the client's 600 s. Measured locally, a replay holds both of its sets (about 37 MiB
+    each) and, while it maps a 0.5 MB record with every call and value traced, about 200 MiB of heap above what
+    the pod holds without it; the replay's sets are freed when it closes. The release check loading the set at the
+    same time added to it. `gateway-up` now gives the control pod the README's 1,536 MiB (a 768 MiB heap), and
+    its mtls one 768 MiB, which runs no replay (SANDBOX.md, "Memory"); the transform kit's README says why the
+    1,536 is needed.
+  - **The replay's time limit** now runs on one daemon timer thread, cancelled when the record's mode ends, rather
+    than one delayed task per mode left waiting out its 60 seconds.
+- **Not yet tried:** a replay stopped at its time limit, two replays at once in a pod, more than one record, and a
+  fix that changes the outcome (the samples' failed item fails for its data, not the set).

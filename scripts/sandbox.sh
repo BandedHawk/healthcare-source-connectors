@@ -1351,9 +1351,9 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
     --dry-run=client -o yaml | kc apply -f - >/dev/null
 
   # The README's Deployment, Service and network policy, as the workers' are made from it, for the pipeline: one
-  # replica, requests for the namespace's quota, and the gateway's namespace let in. 1,024 MiB, not the README's
-  # limit (1,536 since 2026-12-02, room for a restore repair, which nothing here runs): two of those and the
-  # gateway's pods don't fit in the transform pods' room however they're placed (docs/SANDBOX.md "Memory").
+  # replica, requests for the namespace's quota, and the gateway's namespace let in. The README's 1,536 MiB, room
+  # for a replay (DEBUG-ACCESS.md §13.10); the mtls one below 768, as the harness's control APIs: so each fits in a
+  # transform pod's room on its own worker, the gateway's pods beside the mtls one (docs/SANDBOX.md "Memory").
   wstl_sha="$(wstl_digest "$STATE/wstl-us-core.tar.gz")"
   # The control API mounts the workers' set, by the name the set's digest gives it (deploy makes it).
   kc -n sdh-fhir get configmap "transform-$p-wstl-${wstl_sha:0:12}" >/dev/null 2>&1 \
@@ -1365,9 +1365,9 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
           -e "s/transform-stage-\(env\|keys\|config\|wstl\)/transform-$p-\1/g" \
           -e "s/<set id>/${wstl_sha:0:12}/g" -e "s/<set digest>/$wstl_sha/g" \
           -e "s/sdh-control-transform/$control/g" \
-          -e 's/resources: { limits: { memory: [0-9]*[MG]i } }/resources: { requests: { cpu: 100m, memory: 1024Mi }, limits: { memory: 1024Mi } }/' \
+          -e 's/resources: { limits: { memory: [0-9]*[MG]i } }/resources: { requests: { cpu: 100m, memory: 1536Mi }, limits: { memory: 1536Mi } }/' \
     > "$work/control.yaml"
-  grep -qE 'requests: \{ cpu: 100m, memory: 1024Mi \}' "$work/control.yaml" \
+  grep -qE 'requests: \{ cpu: 100m, memory: 1536Mi \}' "$work/control.yaml" \
     || { echo "The transform stage README's control Deployment isn't as gateway-up expects" >&2; exit 1; }
   kc -n sdh-fhir apply -f "$work/control.yaml" >/dev/null
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" | kc apply -f - >/dev/null
@@ -1387,7 +1387,8 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
   local mount="            - { name: clients, mountPath: /run/control-clients, readOnly: true }"
   local volume="        - { name: clients, secret: { secretName: $mtls-clients, defaultMode: 0440 } }"
   sed -e "s/$control/$mtls/g" -e "/name: tls, mountPath: \/run\/control,/a\\$mount" \
-      -e "/secretName: $mtls-tls,/a\\$volume" "$work/control.yaml" > "$work/mtls.yaml"
+      -e "/secretName: $mtls-tls,/a\\$volume" -e 's/memory: 1536Mi/memory: 768Mi/g' "$work/control.yaml" \
+      > "$work/mtls.yaml"
   grep -q "name: clients, secret" "$work/mtls.yaml" || { echo "The clients' CA wasn't mounted" >&2; exit 1; }
   # A new CA each run: a Deployment from an earlier run is deleted, not restarted (no room for a second pod).
   kc -n sdh-fhir delete "deploy/$mtls" --ignore-not-found --wait=true --timeout=120s >/dev/null
@@ -1487,7 +1488,7 @@ lineage_controls_down() {
   say "Pipeline $p's split and convert control APIs removed; the stages scale again"
 }
 
-# debug_access_check: tries debug access, DA1 to DA6 (docs/DEBUG-ACCESS.md §13), on the transform stage's control
+# debug_access_check: tries debug access, DA1 to DA7 (docs/DEBUG-ACCESS.md §13), on the transform stage's control
 # API through the gateway (scripts/debug-access-check.py), from a port-forward to the gateway's Service, and lineage
 # on the pipeline's split and convert stages too, through control APIs made for the check (lineage_controls_up).
 # Needs failures and more than 11 stored items in the last two days: scale-demo before gateway-up gives both.
@@ -1513,7 +1514,8 @@ debug_access_check() {
   python3 -I "$ROOT/scripts/debug-access-check.py" --url "https://localhost:$port" \
     --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
-    --split-url https://localhost:18453 --convert-url https://localhost:18454 || status=$?
+    --split-url https://localhost:18453 --convert-url https://localhost:18454 \
+    --set "$STATE/wstl-us-core.tar.gz" || status=$?
   kill "$forward" 2>/dev/null || true
   return "$status"
 }

@@ -7,9 +7,11 @@ kept apart. What a debug case is and why it is built so is [DEBUG-ACCESS.md](../
 security official takes in one are [HIPAA-OPERATIONS.md](../HIPAA-OPERATIONS.md) §9.
 
 It describes a pipeline deployed from `deploy/reference/` with the `hipaa` compliance profile on, and the release
-that has debug cases (DEBUG-ACCESS.md §13.4) and the lineage bundle (§13.6). **A grant gives `lineage` now:** each
-stage's forms of an item, at tier 1 (codes only) or tier 2 (as stored), sealed to the grantee. The replay isn't
-built yet (DA7), so a fix can't yet be checked on the real item in the cluster.
+that has debug cases (DEBUG-ACCESS.md §13.4), the lineage bundle (§13.6) and the replay (§13.9). **A grant gives
+`lineage`:** each stage's forms of an item, at tier 1 (codes only) or tier 2 (as stored), sealed to the grantee.
+**A tier 2 grant gives `replay` too:** the transform stage's set run again on the item's records, with a full
+trace, sealed; under a fix check's grant, with the unsigned fix instead, so a fix is checked on the real item in the
+cluster before it is signed.
 
 ## 1. The scenarios
 

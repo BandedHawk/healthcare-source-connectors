@@ -53,6 +53,8 @@ import com.sdh.healthcare.connector.stage.admin.KeyCommands;
 import com.sdh.healthcare.connector.stage.admin.PatientAdmin;
 import com.sdh.healthcare.connector.stage.admin.FindItemsCommand;
 import com.sdh.healthcare.connector.stage.admin.LineageCommand;
+import com.sdh.healthcare.connector.stage.admin.ReplayAdmin;
+import com.sdh.healthcare.connector.stage.admin.ReplayCommand;
 import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
 import com.sdh.healthcare.connector.stage.admin.PatientsCommand;
 import com.sdh.healthcare.connector.stage.admin.PatientsIndexCommand;
@@ -64,6 +66,7 @@ import com.sdh.healthcare.connector.stage.admin.StageStatusCommand;
 import com.sdh.healthcare.connector.stage.admin.StuckCommand;
 import com.sdh.healthcare.connector.stage.admin.VersionCommand;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -100,7 +103,7 @@ import org.apache.iceberg.Table;
  */
 public final class RecordStageAdmin<P extends RecordStageSettings>
         implements StageAdmin, DrainAdmin, PatientAdmin, DataAdmin,
-        LineageAdmin, AutoCloseable
+        LineageAdmin, ReplayAdmin, AutoCloseable
 {
 
     /** How long a database call may wait for a connection. */
@@ -200,6 +203,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         commands.add(new ShapeCommand<>());
         commands.add(new CoverageCommand<>());
         commands.add(new LineageCommand<>());
+        commands.add(new ReplayCommand<>());
         commands.addAll(KeyCommands.<RecordStageAdmin<P>>all());
         commands.addAll(DataCommands.<RecordStageAdmin<P>>all());
         commands.addAll(RestoreCommands.<RecordStageAdmin<P>>all());
@@ -676,6 +680,83 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
             }
         }
         return covered;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * The stage's step readies it ({@link RecordTransform#replay}).
+     *
+     * @throws IllegalStateException if the stage's step gives no replay
+     */
+    @Override
+    public ReplayAdmin.Replay replayer(Path unsigned)
+    {
+        RecordTransform step = transform();
+        if (!step.replays())
+        {
+            throw new IllegalStateException("The " + stage()
+                    + " stage gives no replay: only a stage that maps"
+                    + " does");
+        }
+        return step.replay(unsigned);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * The records are read from the source as {@link #cover} reads them,
+     * through an audited reader.
+     */
+    @Override
+    public int replay(UUID itemId, Long seq, ReplayAdmin.Replay replay,
+            Replayed visitor) throws Exception
+    {
+        RecordTransform step = transform();
+        RecordTable source = tables().existingSource();
+        List<ReprocessInputs.Input> inputs =
+                new SourceInputs(source, messages).current(itemId);
+        int replayed = 0;
+        try (QueueReader reader = QueueReader.builder()
+                .catalog(tables().sourceCatalog())
+                .expectedCatalogName(source.catalogName())
+                .keyProvider(keys().wrap())
+                // A read under a debug grant, in the operation's journal.
+                .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
+                .audit(new TelemetryReadAudit()).build())
+        {
+            for (ReprocessInputs.Input each : inputs)
+            {
+                if (each.failed()
+                        || seq != null && each.chosen().seq() != seq)
+                {
+                    continue;
+                }
+                visitor.reading(each.chosen().seq());
+                byte[] bytes = reader.readRecord(each.message(),
+                        (int) Math.min(Integer.MAX_VALUE - 8,
+                                step.maxBytes()));
+                byte[] trace;
+                try
+                {
+                    trace = replay.run(each.message(), bytes);
+                }
+                finally
+                {
+                    Arrays.fill(bytes, (byte) 0);
+                }
+                try
+                {
+                    visitor.replayed(each.chosen().seq(), trace);
+                }
+                finally
+                {
+                    Arrays.fill(trace, (byte) 0);
+                }
+                replayed++;
+            }
+        }
+        return replayed;
     }
 
     @Override

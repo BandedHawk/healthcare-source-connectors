@@ -162,7 +162,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 | `data.shape` | `shape` (a failed record's tier 0 view, every value masked, sealed; or a span's open failures' views summed, small counts left out; convert and transform), `coverage` (an item's read coverage, its records mapped again, no value shown, sealed; or a span's items' summed; transform), `find-items` (the records naming a patient, or holding a FHIR resource, by item, seq and record ID, sealed); DEBUG-ACCESS.md §4, §5.1 | — |
 | `debug.request` | `debug-case-open` (a debug case over at most 100 items, to wait for approval), `debug-grant-request` (a tier 1 or 2 grant in an open case, for oneself or another); DEBUG-ACCESS.md §6, §7 | the case's and grant's own approval (below) |
 | `debug.approve` | `debug-case-approve`, `debug-case-reject`, `debug-case-review`, `debug-case-waive`, `debug-case-close`, `debug-grant-approve`, `debug-grant-reject`, `debug-grant-revoke`, `debug-grant-attest` | — |
-| `phi.debug` | `lineage` (a stage's forms of an item, every generation, at tier 1, codes only, or tier 2, as stored, sealed; split, convert and transform), only inside an active grant naming the caller, of that tier or above, in an open case naming the stage and covering the item (DEBUG-ACCESS.md §8.1, DA6); the replay (DA7) will need it too | — |
+| `phi.debug` | `lineage` (a stage's forms of an item, every generation, at tier 1, codes only, or tier 2, as stored, sealed; split, convert and transform), only inside an active grant naming the caller, of that tier or above, in an open case naming the stage and covering the item (DEBUG-ACCESS.md §8.1, DA6); `replay` (an item's records mapped again with a full trace, sealed; transform), only inside an active tier 2 grant, and a fix check's for an unsigned set (§8.2, DA7) | — |
 | `phi.export` | `export` (failures' content), `patients` (the patient lookup), `restore` (sealed, split), `correct` (with `pipeline.operate`, since whoever corrects a record has read it) | — |
 | `phi.break-glass` | `restore` in plaintext (split) | yes |
 | `audit.read` | `audit-verify`, `audit-export` | — |
@@ -172,7 +172,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 
 - **Approving** an operation needs the same permissions as asking for it, from another principal. Principals are
   compared as authenticated, so one person must map to one principal through JWT and mTLS alike.
-- **A sealed result** (`export`, `shape`, `coverage`, `find-items`, `lineage`, `patients`, `restore`) is sealed to one of the caller's own
+- **A sealed result** (`export`, `shape`, `coverage`, `find-items`, `lineage`, `replay`, `patients`, `restore`) is sealed to one of the caller's own
   registered keys (`sealTo`); one registered for someone else is refused (`403 sealing-key-not-yours`).
 - **A debug case and its grants** are approved by someone else, as DEBUG-ACCESS.md §7 sets out and `DebugCases`
   enforces: a case not by whoever opened it; a grant not by its grantee, and a tier 2 grant not by whoever asked

@@ -1090,8 +1090,11 @@ and record number, sealed. Run it for a reported fault only: which items name a 
 **Debug cases** ([DEBUG-ACCESS.md](DEBUG-ACCESS.md) §6, §7, §13.4; who holds which role,
 [SUPPORT-AND-DEBUG-ROLES.md](security/SUPPORT-AND-DEBUG-ROLES.md)) are where access beyond tier 0 is given: a
 grantee with `phi.debug` reads, under an active grant, each stage's forms of an item with `lineage`, at tier 1
-(codes only) or tier 2 (as stored), sealed to their key, each read recorded under the grant (DEBUG-ACCESS.md §13.6);
-the replay is still to come (DA7). A record with a restrictive security label is read this way too. The security
+(codes only) or tier 2 (as stored), sealed to their key, each read recorded under the grant (DEBUG-ACCESS.md §13.6),
+and, under a tier 2 grant, the transform stage's `replay`: the item's records mapped again in the control API's pod
+with a full trace, sealed, and with an unsigned set under a fix check's grant to try a fix on the real records
+before it is signed, the set's digest audited (§13.9). A record with a restrictive security label is read this way
+too. The security
 official, or a delegate with `debug.approve`:
 1. **Approves each case** opened with `debug.request`: its ticket, reason and items (at most 100). Nobody approves
    their own.

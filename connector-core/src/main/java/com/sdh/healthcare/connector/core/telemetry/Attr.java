@@ -388,6 +388,12 @@ public enum Attr
      */
     GRANT_PHASE("sdh.grant_phase"),
 
+    /**
+     * The SHA-256 digest of the WSTL set a replay ran (DEBUG-ACCESS.md
+     * §8.2): the stage's own, or an unsigned one given for a fix check.
+     */
+    SET_DIGEST("sdh.set_digest"),
+
     /** How many sealed parts a control API answer sent. */
     PARTS("sdh.parts"),
 

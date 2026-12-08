@@ -63,6 +63,12 @@ public record ControlRoute(String method, String path, String operation,
     /** The body field a public key is given in, PEM. */
     public static final String PUBLIC_KEY = "publicKey";
 
+    /**
+     * The body field an unsigned WSTL set is given in for a fix check's
+     * replay, as a {@code .tar.gz}, base64.
+     */
+    public static final String SET = "set";
+
     /** The body field the patient lookup's identifiers are given in. */
     public static final String IDENTIFIERS = "identifiers";
 
@@ -99,7 +105,13 @@ public record ControlRoute(String method, String path, String operation,
          * the identifiers looked for, {@value ControlRoute#IDENTIFIERS},
          * one a line.
          */
-        SEAL_LOOKUP
+        SEAL_LOOKUP,
+
+        /**
+         * The caller's key named by {@value ControlRoute#SEAL_TO}, then
+         * the unsigned set, {@value ControlRoute#SET}, if one is given.
+         */
+        SEAL_SET
     }
 
     /**
@@ -120,7 +132,8 @@ public record ControlRoute(String method, String path, String operation,
      */
     public boolean seals()
     {
-        return input == Input.SEAL || input == Input.SEAL_LOOKUP;
+        return input == Input.SEAL || input == Input.SEAL_LOOKUP
+                || input == Input.SEAL_SET;
     }
 
     /**
@@ -336,6 +349,10 @@ public record ControlRoute(String method, String path, String operation,
                         "lineage", Map.of("itemId", "item-id", "seq", "seq",
                                 "caseId", "case-id", "tier", "tier"),
                         Map.of(), Set.of(), true, Input.SEAL),
+                new ControlRoute("POST", PREFIX + "/items/{itemId}/replay",
+                        "replay", Map.of("itemId", "item-id", "seq", "seq",
+                                "caseId", "case-id"),
+                        Map.of(), Set.of(), true, Input.SEAL_SET),
                 new ControlRoute("POST", PREFIX + "/failures/shape", "shape",
                         Map.of("from", "from", "to", "to", "errorCode",
                                 "error-code"), Map.of(), Set.of(), true,

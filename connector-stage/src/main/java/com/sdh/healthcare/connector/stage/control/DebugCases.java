@@ -1059,19 +1059,21 @@ public final class DebugCases implements DebugGrants, AutoCloseable
     public Optional<Grant> active(UUID caseId, String principal, int tier,
             UUID itemId, Long seq)
     {
-        return active(caseId, principal, tier, null, itemId, seq);
+        return active(caseId, principal, tier, null, itemId, seq, null);
     }
 
     /**
      * Gives the grant that lets a read at a stage, to record each read
-     * under it (build step DA6): {@link #active(UUID, String, int, UUID,
-     * Long)}, in a case that names the stage too.
+     * under it (build steps DA6, DA7): {@link #active(UUID, String, int,
+     * UUID, Long)}, in a case that names the stage too, and of the phase
+     * if one is given.
      */
     @Override
     public Optional<DebugGrants.Access> access(UUID caseId, String principal,
-            int tier, String stage, UUID itemId, Long seq)
+            int tier, String stage, UUID itemId, Long seq, String phase)
     {
-        return active(caseId, principal, tier, stage, itemId, seq)
+        Phase wanted = phase == null ? null : Phase.of(phase);
+        return active(caseId, principal, tier, stage, itemId, seq, wanted)
                 .map(grant -> new DebugGrants.Access()
                 {
                     @Override
@@ -1087,6 +1089,12 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                     }
 
                     @Override
+                    public String phase()
+                    {
+                        return grant.phase().wire();
+                    }
+
+                    @Override
                     public void read(String operation, UUID item, Long record)
                     {
                         DebugCases.this.read(grant.id(), operation, item,
@@ -1097,7 +1105,7 @@ public final class DebugCases implements DebugGrants, AutoCloseable
 
     /**
      * The grant that lets a read now, at a stage the case names if one is
-     * given.
+     * given, of a phase if one is given.
      *
      * @param caseId    the case
      * @param principal who reads
@@ -1105,10 +1113,11 @@ public final class DebugCases implements DebugGrants, AutoCloseable
      * @param stage     the stage read; null for any
      * @param itemId    the item
      * @param seq       its record; null for the item as a whole
+     * @param phase     the grant's phase; null for any
      * @return the grant; empty if none lets it
      */
     private Optional<Grant> active(UUID caseId, String principal, int tier,
-            String stage, UUID itemId, Long seq)
+            String stage, UUID itemId, Long seq, Phase phase)
     {
         return inTransaction(connection ->
         {
@@ -1125,6 +1134,7 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                 if (each.grantee().equals(principal)
                         && each.state() == GrantState.ACTIVE
                         && each.tier() >= tier
+                        && (phase == null || each.phase() == phase)
                         && before(connection, each.until()))
                 {
                     return Optional.of(each);

@@ -9,8 +9,10 @@ package com.sdh.healthcare.connector.stage;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInStorage;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
@@ -20,13 +22,21 @@ import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
+import com.sdh.healthcare.connector.stage.admin.ReplayAdmin;
 import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -114,7 +124,8 @@ class FailureCommandsTest
     }
 
     /** What the test's commands use. */
-    static final class Context implements LineageAdmin, AutoCloseable
+    static final class Context implements LineageAdmin, ReplayAdmin,
+            AutoCloseable
     {
 
         /** The settings. */
@@ -254,6 +265,111 @@ class FailureCommandsTest
         {
             return ControlLineageTest.FORMS.get(itemId)
                     .get((Integer) form.locator()).clone();
+        }
+
+        /**
+         * A replay that gives each record back, as {@link
+         * ControlLineageTest} checks it: the stage's own set, or the
+         * unsigned set given, by its SHA-256.
+         */
+        @Override
+        public ReplayAdmin.Replay replayer(Path unsigned)
+        {
+            byte[] set;
+            try
+            {
+                set = unsigned == null ? "own".getBytes(UTF_8)
+                        : Files.readAllBytes(unsigned);
+            }
+            catch (IOException failure)
+            {
+                throw new IllegalStateException(failure);
+            }
+            if (Arrays.equals(set, ControlLineageTest.BROKEN))
+            {
+                throw new IllegalArgumentException("The WSTL set doesn't"
+                        + " load: line 1");
+            }
+            String digest = HexFormat.of().formatHex(sha256(set));
+            return new ReplayAdmin.Replay()
+            {
+                @Override
+                public String digest()
+                {
+                    return digest;
+                }
+
+                @Override
+                public String set()
+                {
+                    return unsigned == null ? "test@1" : "fix@2";
+                }
+
+                @Override
+                public boolean own()
+                {
+                    return unsigned == null;
+                }
+
+                @Override
+                public byte[] run(RecordInStorage input, byte[] bytes)
+                {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void close()
+                {
+                }
+            };
+        }
+
+        /**
+         * Gives each of the item's forms, as {@link ControlLineageTest}
+         * stores them, as its own trace.
+         */
+        @Override
+        public int replay(UUID itemId, Long seq, ReplayAdmin.Replay replay,
+                Replayed visitor) throws Exception
+        {
+            List<byte[]> stored = ControlLineageTest.FORMS.getOrDefault(
+                    itemId, List.of());
+            int replayed = 0;
+            for (int index = 0; index < stored.size(); index++)
+            {
+                long number = index + 1;
+                if (seq != null && seq != number)
+                {
+                    continue;
+                }
+                visitor.reading(number);
+                Map<String, Object> trace = new LinkedHashMap<>();
+                trace.put("seq", number);
+                trace.put("own", replay.own());
+                trace.put("record", new String(stored.get(index), UTF_8));
+                visitor.replayed(number, JSONObjectUtils.toJSONString(trace)
+                        .getBytes(UTF_8));
+                replayed++;
+            }
+            return replayed;
+        }
+
+        /**
+         * A SHA-256.
+         *
+         * @param bytes what is digested
+         * @return the digest
+         */
+        private static byte[] sha256(byte[] bytes)
+        {
+            try
+            {
+                return MessageDigest.getInstance("SHA-256").digest(bytes);
+            }
+            catch (NoSuchAlgorithmException missing)
+            {
+                throw new IllegalStateException(missing);
+            }
         }
 
         @Override

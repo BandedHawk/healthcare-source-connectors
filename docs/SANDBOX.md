@@ -184,15 +184,15 @@ stage, whose workers it holds at none (KEDA's `paused-replicas: "0"`) until `gat
 
 | In place of the two transform pods (2 × 1,920) | MiB |
 |---|---|
-| The transform stage's control API, one pod (its README says two, of 1,536; `gateway-up` sets 1,024) | 1,024 |
-| Its second control API, in `mtls` mode, one pod | 1,024 |
+| The transform stage's control API, one pod (its README says two, of 1,536: room for a replay, DEBUG-ACCESS.md §13.10) | 1,536 |
+| Its second control API, in `mtls` mode, one pod (768, as the harness's; it runs no replay) | 768 |
 | Envoy Gateway's controller (it asks for 256 and may grow to 1,024: held to 384) | 384 |
 | The gateway's Envoy pod: Envoy, and its shutdown manager (which asks for 32 and sets no limit) | 256 + 32 |
 | The test issuer's key set | 16 |
-| Total, of 3,840 | 2,736 |
+| Total, of 3,840 | 2,992 |
 
 A control pod takes one transform pod's place on one worker; the gateway's two pods and the other control pod the
-other's (672 + 1,024 of 1,920).
+other's (672 + 768 of 1,920).
 
 ## Using it
 
@@ -211,7 +211,7 @@ scripts/sandbox.sh images-before 4be6a88   # build the same images from an earli
 scripts/sandbox.sh going-back   # current release, then the release before over its tables, then current again
 scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its control API behind Envoy Gateway
 scripts/sandbox.sh gateway-check  # try the control API through the gateway
-scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA6, through the gateway
+scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA7, through the gateway
 scripts/sandbox.sh gateway-down   # remove the gateway and the control API, let the transform stage scale again
 scripts/sandbox.sh grafana   # http://localhost:3000, user admin, password in state/secrets/grafana
 scripts/sandbox.sh stop      # stop the VMs; `up` starts them again with everything kept
@@ -332,7 +332,9 @@ an item's coverage, sums both over the last two days, and finds a sample patient
 and none holding a sample's name or identifier; the same is refused without `data.shape`; then a debug case runs
 from opening to its summary, each separation of duties refused with its own code; an item's lineage is read at the
 split, convert and transform stages, tier 1 holding no sample's name or identifier, and each read is listed in the
-case's summary; and the audit journal holds each step's event and no sample's name or identifier. For lineage, the
+case's summary; the failed item is replayed at transform, refused under tier 1, under tier 2 with each record's
+outcome, rules, issues and values, and under a fix check's grant with the deployed set given as an unsigned fix;
+and the audit journal holds each step's event and no sample's name or identifier. For lineage, the
 check gives the pipeline's split and convert stages a control API each for its length (768 MiB, one replica, from
 their READMEs, reached through port-forwards), in the room of their workers, which KEDA holds at none meanwhile;
 their items are already through. It needs open transform failures, at least 11 in the span for their sum, and more

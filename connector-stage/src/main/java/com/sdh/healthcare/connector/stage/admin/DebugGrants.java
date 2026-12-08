@@ -35,8 +35,30 @@ public interface DebugGrants
      * @param seq       its record; null for the item as a whole
      * @return the grant; empty if none lets it
      */
+    default Optional<Access> access(UUID caseId, String principal, int tier,
+            String stage, UUID itemId, Long seq)
+    {
+        return access(caseId, principal, tier, stage, itemId, seq, null);
+    }
+
+    /**
+     * The grant that lets a principal read an item at a stage and tier
+     * now, as {@link #access(UUID, String, int, String, UUID, Long)}, and
+     * of one phase: a replay with an unsigned set needs a fix check's
+     * (DEBUG-ACCESS.md §8.2).
+     *
+     * @param caseId    the case
+     * @param principal who reads
+     * @param tier      the tier read at: 1 or 2
+     * @param stage     the stage read, as its fail store names it
+     * @param itemId    the item
+     * @param seq       its record; null for the item as a whole
+     * @param phase     the grant's phase, such as {@code fix-check}; null
+     *                  for any
+     * @return the grant; empty if none lets it
+     */
     Optional<Access> access(UUID caseId, String principal, int tier,
-            String stage, UUID itemId, Long seq);
+            String stage, UUID itemId, Long seq, String phase);
 
     /**
      * A grant that lets a read, to record each read under it.
@@ -57,6 +79,13 @@ public interface DebugGrants
          * @return its ID
          */
         UUID grantId();
+
+        /**
+         * The grant's phase.
+         *
+         * @return {@code diagnose}, {@code fix-check} or {@code verify}
+         */
+        String phase();
 
         /**
          * Records a read under the grant, before what is read is sent:

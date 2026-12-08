@@ -317,6 +317,93 @@ def lineage_section(api, stages, private, fingerprint, public, keyadmin, dana, s
     return True
 
 
+def replay(api, bearer, item, case_id, seal, fix=None):
+    """A replay call; its status, and the problem's JSON when refused."""
+    body = {"reason": REASON, "sealTo": seal, "caseId": case_id}
+    if fix is not None:
+        body["set"] = base64.b64encode(fix).decode("ascii")
+    status, payload = api.call("POST", f"/items/{item}/replay", bearer, body, key=False)
+    if status == 200:
+        return status, payload
+    try:
+        return status, json.loads(payload)
+    except ValueError:
+        return status, {"raw": payload.decode(errors="replace")[:300]}
+
+
+def replay_section(api, private, fingerprint, dana, sam, item, fix):
+    """DA7: a case over the failed item at transform; the replay refused under tier 1, given under tier 2 with
+    each record's outcome, issues, rules and values, refused with an unsigned set under a diagnose grant, given
+    with it under a fix check's; every read in the case's summary."""
+    status, case = api.json("POST", "/debug-cases", dana, {
+        "reason": REASON, "ticket": "OPS-3", "stages": ["transform"], "items": [item]})
+    case_id = case.get("id")
+    status2, _ = api.json("POST", f"/debug-cases/{case_id}/approve", sam, {"reason": REASON})
+    report(status == 200 and status2 == 200, f"a case over the failed item at transform ({status}, {status2})")
+    grants = {}
+    for tier, phase in ((1, "diagnose"), (2, "diagnose"), (2, "fix-check")):
+        status, grant = api.json("POST", f"/debug-cases/{case_id}/grants", dana,
+                                 {"reason": REASON, "tier": tier, "phase": phase, "hours": 1})
+        status2, _ = api.json("POST", f"/debug-cases/{case_id}/grants/{grant.get('id')}/approve", sam,
+                              {"reason": REASON})
+        report(status == 200 and status2 == 200, f"a tier {tier} {phase} grant ({status}, {status2})")
+        grants[(tier, phase)] = grant.get("id")
+        if tier == 1:
+            status, answer = replay(api, dana, item, case_id, fingerprint)
+            report(status == 403 and answer.get("title") == "no-active-grant",
+                   f"the replay refused under tier 1 ({status} {answer.get('title')})")
+            api.json("POST", f"/debug-cases/{case_id}/grants/{grant.get('id')}/revoke", sam, {"reason": REASON})
+        if phase == "diagnose" and tier == 2:
+            status, answer = replay(api, dana, item, case_id, fingerprint, fix=fix)
+            report(status == 403 and answer.get("title") == "no-active-grant",
+                   f"an unsigned set refused under a diagnose grant ({status} {answer.get('title')})")
+            status, payload = replay(api, dana, item, case_id, fingerprint)
+            if status != 200:
+                report(False, f"the replay ({status}): {json.dumps(payload)[:300]}")
+                return False
+            opened = sealed_parts(private, payload)
+            index = json.loads(opened[-1])
+            traces = [json.loads(part) for part in opened[:-1]]
+            outcomes = {}
+            for trace in traces:
+                outcome = trace.get("stage", {}).get("outcome")
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+            issues = sum(len(t.get("report", {}).get("issues", [])) for t in traces)
+            calls = sum(t.get("calls", {}).get("total", 0) for t in traces)
+            read = sum(len(t.get("read", [])) for t in traces)
+            unread = sum(len(t.get("unread", [])) for t in traces)
+            report(traces and index.get("own") is True and len(index.get("setDigest", "")) == 64
+                   and len(index.get("records", [])) == len(traces),
+                   f"replayed with the stage's set {index.get('set')} ({index.get('setDigest', '')[:12]}):"
+                   f" {len(traces)} records, stage outcomes {outcomes}")
+            report(calls > 0 and read > 0,
+                   f"  {calls} rules fired, {issues} issues, {read} values read and {unread} never read")
+            report(any(o != "mapped" for o in outcomes),
+                   "  the failed record fails again as the stage runs it")
+            own_digest = index.get("setDigest")
+            # One grant waiting or active per person in a case: the diagnosis ends before the fix check.
+            api.json("POST", f"/debug-cases/{case_id}/grants/{grant.get('id')}/revoke", sam, {"reason": REASON})
+    status, payload = replay(api, dana, item, case_id, fingerprint, fix=fix)
+    if status != 200:
+        report(False, f"the replay with an unsigned set ({status}): {json.dumps(payload)[:300]}")
+        return False
+    opened = sealed_parts(private, payload)
+    index = json.loads(opened[-1])
+    report(index.get("own") is False and index.get("phase") == "fix-check"
+           and index.get("setDigest") == own_digest,
+           f"an unsigned set replayed under a fix check's grant: {len(opened) - 1} records, its digest"
+           f" {index.get('setDigest', '')[:12]} (the deployed set's, given as the fix)")
+    for key in ((2, "diagnose"), (2, "fix-check")):
+        grant_id = grants[key]
+        api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/revoke", sam, {"reason": REASON})
+        api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/attest", sam, {"reason": REASON})
+    status, answer = api.json("POST", f"/debug-cases/{case_id}/close", sam, {"reason": REASON})
+    reads = [r for g in answer.get("summary", {}).get("grants", []) for r in g.get("readList", [])]
+    replays = sum(1 for r in reads if r.get("operation") == "replay")
+    report(status == 200 and replays > 0, f"closed; its summary lists {replays} replay reads ({status})")
+    return True
+
+
 def dana_name(bearer):
     """The subject a token names."""
     return json.loads(unb64(bearer.split(".")[1]))["sub"]
@@ -332,6 +419,7 @@ def main():
     parser.add_argument("--days", type=int, default=2, help="the span summed, ending now")
     parser.add_argument("--split-url", help="the same pipeline's split stage's control API, for lineage")
     parser.add_argument("--convert-url", help="the same pipeline's convert stage's control API, for lineage")
+    parser.add_argument("--set", required=True, help="a WSTL set's .tar.gz, given to the replay as a fix")
     args = parser.parse_args()
     with open(args.key, "rb") as pem:
         issuer = serialization.load_pem_private_key(pem.read(), password=None)
@@ -535,6 +623,12 @@ def main():
                            found):
         return 1
 
+    print(">> An item's replay under a debug grant (DA7)")
+    with open(args.set, "rb") as handle:
+        fix = handle.read()
+    if not replay_section(api, private, fingerprint, dana, sam, item, fix):
+        return 1
+
     print(">> The audit journal")
     time.sleep(5)
     until = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=1)) \
@@ -550,7 +644,7 @@ def main():
     for name in ("control.operator_key_register", "control.shape", "control.coverage", "control.find_items",
                  "control.debug_case_open", "control.debug_case_approve", "control.debug_grant_request",
                  "control.debug_grant_approve", "control.debug_grant_revoke", "control.debug_grant_attest",
-                 "control.debug_case_close", "control.lineage"):
+                 "control.debug_case_close", "control.lineage", "control.replay"):
         full = "sdh.audit." + name
         report(names.get(full, 0) > 0, f"{full}: {names.get(full, 0)}")
     report(not leaks(payload.decode(errors="replace")), "no event holds a sample name or identifier")

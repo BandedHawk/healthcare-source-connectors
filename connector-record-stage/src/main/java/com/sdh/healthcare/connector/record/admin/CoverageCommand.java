@@ -197,9 +197,8 @@ public final class CoverageCommand<P extends RecordStageSettings>
             audit.add(Attr.OUTCOME, "restricted");
             throw new IllegalStateException("This item carries a"
                     + " restrictive security label, so it is read under a"
-                    + " debug grant: lineage gives its forms; its coverage"
-                    + " comes with the replay (DEBUG-ACCESS.md §8.2), not"
-                    + " built yet");
+                    + " debug grant: lineage gives its forms, and replay"
+                    + " what was read (DEBUG-ACCESS.md §8.2)");
         }
         byte[] json = report.toJson();
         try
