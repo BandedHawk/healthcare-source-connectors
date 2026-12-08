@@ -1267,6 +1267,362 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/OperatorKey"}
         default: {$ref: "#/components/responses/Problem"}
+  /debug-cases:
+    get:
+      operationId: debugCases
+      summary: The debug cases, newest first
+      description: >-
+        Permission `pipeline.view`: a case holds no PHI (DEBUG-ACCESS.md
+        §6).
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [awaiting-approval, open, rejected, expired, closed]
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        "200":
+          description: The cases, without their summaries.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cases:
+                    type: array
+                    items: {$ref: "#/components/schemas/DebugCase"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      operationId: debugCaseOpen
+      summary: Opens a debug case, to wait for approval
+      description: >-
+        Over the items behind a fault, found as DEBUG-ACCESS.md §4 finds
+        them; its scope is fixed once opened. Permission `debug.request`.
+        It gives no access by itself, and waits for someone other than
+        its opener with `debug.approve` as long as
+        `sdh.control.approval.ttl`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [ticket, stages, items]
+                  properties:
+                    ticket:
+                      type: string
+                      pattern: "^[A-Za-z0-9._:/-]{1,64}$"
+                    stages:
+                      type: array
+                      minItems: 1
+                      maxItems: 16
+                      items:
+                        type: string
+                        pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                    items:
+                      type: array
+                      minItems: 1
+                      maxItems: 100
+                      items:
+                        type: string
+                        description: An item's ID, or its ID, a slash and a record's number.
+      responses:
+        "200":
+          description: The case, awaiting approval.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugCase"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}:
+    get:
+      operationId: debugCase
+      summary: A debug case, with its grants and, once closed, its summary
+      description: Permission `pipeline.view`.
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: The case.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/DebugCase"}
+                  - type: object
+                    properties:
+                      grants:
+                        type: array
+                        items: {$ref: "#/components/schemas/DebugGrant"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/approve:
+    post:
+      operationId: debugCaseApprove
+      summary: Approves a debug case
+      description: >-
+        Permission `debug.approve`, and not by whoever opened it
+        (`403 not-for-yourself`). Its review falls due after
+        `sdh.control.debug.review`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugCase"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/reject:
+    post:
+      operationId: debugCaseReject
+      summary: Rejects a debug case
+      description: >-
+        Permission `debug.approve`, and not by whoever opened it.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugCase"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/review:
+    post:
+      operationId: debugCaseReview
+      summary: Records a debug case's review
+      description: >-
+        Permission `debug.approve`, by someone who held no grant in it. A
+        case whose review is overdue gives no grant (`409
+        review-overdue`) until reviewed.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugCase"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/waive:
+    post:
+      operationId: debugCaseWaive
+      summary: Waives a rule for one debug case
+      description: >-
+        Only `debug-separate-verifier`: the diagnoser may then verify, at a
+        buyer too small to have two qualified people (DEBUG-ACCESS.md §7.3).
+        Permission `debug.approve`, by someone who held no grant in it.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [rule]
+                  properties:
+                    rule: {type: string, enum: [debug-separate-verifier]}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugCase"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/close:
+    post:
+      operationId: debugCaseClose
+      summary: Closes a debug case, with its summary
+      description: >-
+        On the buyer's approval of its completion. Permission
+        `debug.approve`, not by whoever diagnosed or checked the fix (`403
+        separation-of-duties`), and only once each grant that read something
+        is attested (`409 attestation-owed`). Revokes every active grant and
+        keeps the summary: every grant, every read, each attestation and
+        waiver.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugCase"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/grants:
+    post:
+      operationId: debugGrantRequest
+      summary: Asks for a grant in an open debug case
+      description: >-
+        Permission `debug.request`. One person, one tier, one phase; a fix
+        check is tier 2. Refused to whoever acted as an approver in the case,
+        and a verify grant to whoever diagnosed or checked the fix, unless
+        waived (`403 separation-of-duties`, `403 separate-verifier`).
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [tier, phase]
+                  properties:
+                    grantee:
+                      type: string
+                      maxLength: 256
+                      description: Who it is for; the caller if not given.
+                    tier: {type: integer, enum: [1, 2]}
+                    phase: {type: string, enum: [diagnose, fix-check, verify]}
+                    hours: {type: integer, minimum: 1, maximum: 24, default: 8}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugGrant"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/grants/{grantId}/approve:
+    post:
+      operationId: debugGrantApprove
+      summary: Approves a grant, which begins now
+      description: >-
+        Permission `debug.approve`; not by its grantee (`403
+        not-for-yourself`), and for tier 2 not by whoever asked for it (`403
+        four-eyes`).
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: grantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugGrant"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/grants/{grantId}/reject:
+    post:
+      operationId: debugGrantReject
+      summary: Rejects a grant
+      description: >-
+        Permission `debug.approve`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: grantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugGrant"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/grants/{grantId}/revoke:
+    post:
+      operationId: debugGrantRevoke
+      summary: Ends an active grant early
+      description: >-
+        Permission `debug.approve`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: grantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugGrant"}
+        default: {$ref: "#/components/responses/Problem"}
+  /debug-cases/{caseId}/grants/{grantId}/attest:
+    post:
+      operationId: debugGrantAttest
+      summary: Records that an ended grant's copies were deleted
+      description: >-
+        As the security official checked (DEBUG-ACCESS.md §9). Permission
+        `debug.approve`, by someone who held no grant in the case.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: caseId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: grantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DebugGrant"}
+        default: {$ref: "#/components/responses/Problem"}
   /openapi.yaml:
     get:
       operationId: openapi
@@ -1447,6 +1803,73 @@ components:
                 The fingerprint (SHA-256 of the SubjectPublicKeyInfo) of one
                 of the caller's own registered keys, unexpired and not
                 revoked; otherwise `403 sealing-key-not-yours`.
+    DebugCase:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        ticket: {type: string}
+        reason: {type: string}
+        state:
+          type: string
+          enum: [awaiting-approval, open, rejected, expired, closed]
+        stages: {type: array, items: {type: string}}
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              itemId: {type: string, format: uuid}
+              seq: {type: integer}
+        openedBy: {type: string}
+        openedAt: {type: string, format: date-time}
+        approveBy: {type: string, format: date-time}
+        decidedBy: {type: string}
+        decidedAt: {type: string, format: date-time}
+        reviewDue: {type: string, format: date-time}
+        reviewOverdue: {type: boolean}
+        reviewedBy: {type: string}
+        reviewedAt: {type: string, format: date-time}
+        waivers:
+          type: array
+          items:
+            type: object
+            properties:
+              rule: {type: string}
+              by: {type: string}
+              reason: {type: string}
+              at: {type: string, format: date-time}
+        closedBy: {type: string}
+        closedAt: {type: string, format: date-time}
+        summary:
+          type: object
+          description: >-
+            Once closed: the case, and every grant with every read under it
+            (`readList`), its attestation, and each waiver.
+    DebugGrant:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        caseId: {type: string, format: uuid}
+        grantee: {type: string}
+        tier: {type: integer, enum: [1, 2]}
+        phase: {type: string, enum: [diagnose, fix-check, verify]}
+        hours: {type: integer}
+        requestedBy: {type: string}
+        reason: {type: string}
+        requestedAt: {type: string, format: date-time}
+        approveBy: {type: string, format: date-time}
+        state:
+          type: string
+          enum: [awaiting-approval, active, rejected, lapsed, expired, revoked]
+        decidedBy: {type: string}
+        decidedAt: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        endedBy: {type: string}
+        endedAt: {type: string, format: date-time}
+        reads: {type: integer}
+        attestedBy: {type: string}
+        attestedAt: {type: string, format: date-time}
+        attestationOwed: {type: boolean}
     OperatorKey:
       type: object
       properties:

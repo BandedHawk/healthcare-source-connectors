@@ -223,17 +223,18 @@ public class ControlConfiguration
      * @param store    the idempotency keys and operation records
      * @param keys     the principals' sealing keys
      * @param results  the break-glass results
+     * @param cases    the debug cases
      * @return the service, running approved operations until it closes
      */
     @Bean(initMethod = "start", destroyMethod = "close")
     ControlService controlService(ControlServer.Commands commands,
             ApplicationContext context, ControlSettings control,
             ControlJournal journal, ControlStore store, OperatorKeys keys,
-            ControlResults results)
+            ControlResults results, DebugCases cases)
     {
         return new ControlService(commands.cli(),
                 stageSettings(commands, context), control, store, keys,
-                results, ComplianceConfiguration.settings(
+                results, cases, ComplianceConfiguration.settings(
                         (ConfigurableEnvironment) context.getEnvironment()));
     }
 
@@ -280,6 +281,29 @@ public class ControlConfiguration
         {
             return new OperatorKeys(controlDatabase,
                     target.tables().schema());
+        }
+    }
+
+    /**
+     * The debug cases and their grants, in the pipeline's database beside
+     * the stage's audit journal, which every stage of the pipeline shares.
+     *
+     * @param controlDatabase the pool
+     * @param commands        the stage's operator commands
+     * @param context         the context, for the stage's settings
+     * @param control         the control API's settings
+     * @return the cases
+     */
+    @Bean
+    DebugCases debugCases(HikariDataSource controlDatabase,
+            ControlServer.Commands commands, ApplicationContext context,
+            ControlSettings control)
+    {
+        try (AuditTarget target = commands.cli().stage().audit()
+                .apply(stageSettings(commands, context)))
+        {
+            return new DebugCases(controlDatabase, target.tables().schema(),
+                    control.approval().ttl(), control.debug().review());
         }
     }
 

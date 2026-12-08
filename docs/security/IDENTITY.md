@@ -156,9 +156,12 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 
 | Permission | Operations | Needs four eyes |
 |---|---|---|
-| `pipeline.view` | `status`, `stuck`, `drain-check`, `version`, `control-state`, `health`, `settings`, `compliance`, `support-bundle`, `failures` (the list), `reprocess` (a run's status); the operations list | — |
+| `pipeline.view` | `status`, `stuck`, `drain-check`, `version`, `control-state`, `health`, `settings`, `compliance`, `support-bundle`, `failures` (the list), `reprocess` (a run's status), `debug-cases`, `debug-case` (the debug cases and their grants: no PHI); the operations list | — |
 | `pipeline.operate` | `pause`, `resume`, `drain`, `reprocess` (start and cancel), `retry`, `decline`, `reopen`, `correct` (with `phi.export`), `release` (split), `resubmit` (landing), `version` (to accept one) | — |
 | `data.shape` | `shape` (a failed record's tier 0 view, every value masked, sealed; or a span's open failures' views summed, small counts left out; convert and transform), `coverage` (an item's read coverage, its records mapped again, no value shown, sealed; or a span's items' summed; transform), `find-items` (the records naming a patient, or holding a FHIR resource, by item, seq and record ID, sealed); DEBUG-ACCESS.md §4, §5.1 | — |
+| `debug.request` | `debug-case-open` (a debug case over at most 100 items, to wait for approval), `debug-grant-request` (a tier 1 or 2 grant in an open case, for oneself or another); DEBUG-ACCESS.md §6, §7 | the case's and grant's own approval (below) |
+| `debug.approve` | `debug-case-approve`, `debug-case-reject`, `debug-case-review`, `debug-case-waive`, `debug-case-close`, `debug-grant-approve`, `debug-grant-reject`, `debug-grant-revoke`, `debug-grant-attest` | — |
+| `phi.debug` | tier 1 and tier 2 reads inside an active grant naming the caller (DEBUG-ACCESS.md §8): no operation yet; the lineage bundle (DA6) and the replay (DA7) will need it | — |
 | `phi.export` | `export` (failures' content), `patients` (the patient lookup), `restore` (sealed, split), `correct` (with `pipeline.operate`, since whoever corrects a record has read it) | — |
 | `phi.break-glass` | `restore` in plaintext (split) | yes |
 | `audit.read` | `audit-verify`, `audit-export` | — |
@@ -170,6 +173,12 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
   compared as authenticated, so one person must map to one principal through JWT and mTLS alike.
 - **A sealed result** (`export`, `shape`, `coverage`, `find-items`, `patients`, `restore`) is sealed to one of the caller's own
   registered keys (`sealTo`); one registered for someone else is refused (`403 sealing-key-not-yours`).
+- **A debug case and its grants** are approved by someone else, as DEBUG-ACCESS.md §7 sets out and `DebugCases`
+  enforces: a case not by whoever opened it; a grant not by its grantee, and a tier 2 grant not by whoever asked
+  for it; whoever acts as an approver in a case (approving, reviewing, waiving, attesting) holds no grant in it, and
+  whoever held one acts in it as no approver; the final verifier held no diagnose or fix-check grant, unless the
+  case waives `debug-separate-verifier`; and whoever diagnosed or checked the fix doesn't close the case. So
+  `debug.request` and `debug.approve` need at least two holders between them, and a separate verifier a third.
 - **A break-glass result** is fetched once, by its requester only, within an hour.
 - **Registering a sealing key** for oneself is refused: a `keys.admin` registers keys for others only.
 
@@ -187,6 +196,9 @@ A starting point, from the roles of HIPAA-OPERATIONS.md §1; the security offici
 | Security official, for audit retention (at least two) | `audit.admin` | `sdh-audit-admins` |
 | Key admins (at least two; not the key custodians, §5) | `keys.admin` | `sdh-key-admins` |
 | Data admins, for retention, purges and erasure (at least two) | `data.admin` | `sdh-data-admins` |
+| Debuggers, the buyer's or a vendor engineer under a BAA (DEBUG-ACCESS.md §7.4) | `data.shape`, `debug.request`, `phi.debug` | `sdh-debuggers` |
+| Security official or delegate, for debug cases (at least one besides the debuggers) | `debug.approve`, `pipeline.view` | `sdh-debug-approvers` |
+| The buyer's final verifier of a debug case | `debug.request`, `debug.approve`, `phi.debug` | `sdh-debug-verifiers` |
 
 Each permission that needs four eyes needs at least two holders, or its operations can never be approved.
 

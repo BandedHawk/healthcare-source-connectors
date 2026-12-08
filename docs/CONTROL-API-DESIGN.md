@@ -167,6 +167,7 @@ travel only in request bodies.
 | | `GET /reprocess-runs`, `GET /reprocess-runs/{id}` | reprocess runs and their progress | query | `reprocess --status` |
 | | `GET /operations`, `GET /operations/{id}` | long operations and requests awaiting approval (§8) | query | new |
 | | `GET /control-state` | paused or not, by whom, since when (§9) | query | new (P2) |
+| | `GET /debug-cases?state=&limit=`, `GET /debug-cases/{caseId}` | debug cases, and one with its grants and, once closed, its summary (DEBUG-ACCESS.md §6, DA5); no PHI | query | new |
 | | `GET /openapi.yaml` | the contract | query | |
 | `pipeline.operate` | `POST /pause`, `POST /resume` | pause or resume the stage or one intake | action | new (P2) |
 | | `POST /drain` | pause, then wait until nothing is claimed | long | new (P2) |
@@ -183,6 +184,12 @@ travel only in request bodies.
 | | `POST /failures/shape` | the views of a span's open failures summed (`from`, `to`, `errorCode`), small counts left out, sealed (DEBUG-ACCESS.md §13.3, DA3) | sealed | `shape` |
 | | `POST /items/coverage` | the read coverage of a span's items summed (`from`, `to`), small counts left out, sealed (DA3) | sealed | `coverage` |
 | | `POST /items/find` | the records naming a patient (`identifiers`) or holding a FHIR resource (`resource`), sealed (DEBUG-ACCESS.md §4, DA3) | sealed | `find-items` |
+| `debug.request` | `POST /debug-cases` | open a debug case (`ticket`, `stages`, `items`: at most 100, each `itemId` or `itemId/seq`), to wait for approval (DEBUG-ACCESS.md §6, DA5) | action | new |
+| | `POST /debug-cases/{caseId}/grants` | ask for a grant (`grantee`, `tier` 1 or 2, `phase` `diagnose`, `fix-check` or `verify`, `hours` 1 to 24, 8 if not given) | action | new |
+| `debug.approve` | `POST /debug-cases/{caseId}/approve`, `/reject` | decide a case: not by whoever opened it | action | new |
+| | `POST /debug-cases/{caseId}/review`, `/waive`, `/close` | review a case (due every `sdh.control.debug.review`), waive `debug-separate-verifier` for it, close it on the buyer's approval with its summary | action | new |
+| | `POST /debug-cases/{caseId}/grants/{grantId}/approve`, `/reject`, `/revoke`, `/attest` | decide a grant (not by its grantee; tier 2 not by whoever asked), end it early, record its attestation (DEBUG-ACCESS.md §7, §9) | action | new |
+| `phi.debug` | none yet | tier 1 and 2 reads inside an active grant: the lineage bundle (DA6) and the replay (DA7) | | |
 | `phi.export` | `POST /failures/export` | failures' content, sealed | sealed | `failures export` |
 | | `POST /patients/lookup` | the patient lookup (body: identifiers or item IDs), sealed | sealed | `patients` |
 | | `POST /items/{itemId}/restore` | a landed item, sealed | sealed | `restore` |

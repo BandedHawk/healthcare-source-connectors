@@ -256,6 +256,7 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.permissions` | none | each permission and the roles granted it, §5 |
 | `sdh.control.approval.ttl` | `24h` | a four-eyes request not decided within this expires |
 | `sdh.control.approval.break-glass-ttl` | `1h` | the same for a plaintext break-glass restore, and how long its result is held; no longer than `ttl` |
+| `sdh.control.debug.review` | `30d` | how long a debug case may go between its security official's reviews (DEBUG-ACCESS.md §6); at most 30 days, set shorter to match the buyer's service levels. A case past it gives no grant until reviewed. A debug case and a grant in one wait for approval as long as `approval.ttl` |
 
 ## 5. Mapping the permissions
 

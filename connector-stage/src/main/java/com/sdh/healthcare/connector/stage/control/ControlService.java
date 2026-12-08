@@ -173,8 +173,14 @@ public final class ControlService implements AutoCloseable
     /** The principals' sealing keys. */
     private final OperatorKeys keys;
 
-    /** The control API's own operations, on the sealing keys, by name. */
-    private final Map<String, CliOperation<OperatorKeys, ?, ?>> own;
+    /**
+     * The control API's own operations, on the sealing keys and the debug
+     * cases, by name.
+     */
+    private final Map<String, CliOperation<?, ?, ?>> own;
+
+    /** The debug cases and their grants (DEBUG-ACCESS.md §6, §7). */
+    private final DebugCases cases;
 
     /** The break-glass results held for their requesters. */
     private final ControlResults results;
@@ -238,12 +244,13 @@ public final class ControlService implements AutoCloseable
      * @param store    the idempotency keys and operation records
      * @param keys     the principals' sealing keys
      * @param results  the break-glass results
+     * @param cases    the debug cases
      */
     public ControlService(AdminCli<Object, ?> cli, Object settings,
             ControlSettings control, ControlStore store, OperatorKeys keys,
-            ControlResults results)
+            ControlResults results, DebugCases cases)
     {
-        this(cli, settings, control, store, keys, results, Map.of());
+        this(cli, settings, control, store, keys, results, cases, Map.of());
     }
 
     /**
@@ -256,11 +263,13 @@ public final class ControlService implements AutoCloseable
      * @param store     the idempotency keys and operation records
      * @param keys      the principals' sealing keys
      * @param results   the break-glass results
+     * @param cases     the debug cases
      * @param effective the settings in force, by canonical name
      */
     public ControlService(AdminCli<Object, ?> cli, Object settings,
             ControlSettings control, ControlStore store, OperatorKeys keys,
-            ControlResults results, Map<String, String> effective)
+            ControlResults results, DebugCases cases,
+            Map<String, String> effective)
     {
         this.effective = Map.copyOf(effective);
         this.cli = cli;
@@ -271,9 +280,13 @@ public final class ControlService implements AutoCloseable
         this.store = store;
         this.scope = "stage:" + cli.stage().service();
         this.keys = keys;
-        this.own = OperatorKeyCommands.all().stream().collect(
-                Collectors.toUnmodifiableMap(Operation::name,
-                        operation -> operation));
+        Map<String, CliOperation<?, ?, ?>> owned = new LinkedHashMap<>();
+        OperatorKeyCommands.all().forEach(each -> owned.put(each.name(),
+                each));
+        DebugCaseCommands.all().forEach(each -> owned.put(each.name(),
+                each));
+        this.own = Map.copyOf(owned);
+        this.cases = cases;
         this.results = results;
         this.approval = control.approval();
         this.basePath = control.basePath();
@@ -316,8 +329,8 @@ public final class ControlService implements AutoCloseable
                 cli.stage().service(), this::lookAtRelease);
         releaseCheck = check;
         check.start();
-        ControlRunner started = new ControlRunner(store, results, scope,
-                this::execute, this::serves);
+        ControlRunner started = new ControlRunner(store, results, cases,
+                scope, this::execute, this::serves);
         runner = started;
         started.start();
     }
@@ -541,8 +554,8 @@ public final class ControlService implements AutoCloseable
                         "sealedTo", body.sealTo(), "requestId", requestId)
                 : null);
         boolean claimed = false;
-        try (AutoCloseable target = route.own() ? keys
-                : open(route.operation()))
+        try (AutoCloseable target = !route.own() ? open(route.operation())
+                : route.operation().startsWith("debug-") ? cases : keys)
         {
             Object request;
             try

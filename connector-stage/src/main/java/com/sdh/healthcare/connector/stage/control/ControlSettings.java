@@ -48,6 +48,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                    {@code /pipelines/claims/stages/split}, put before
  *                    the paths the API answers ({@code Location},
  *                    {@code resultAt}); unset for none
+ * @param debug       the debug cases' settings (DEBUG-ACCESS.md §6)
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -56,7 +57,7 @@ public record ControlSettings(@DefaultValue("8443") int port,
         @DefaultValue("8081") int probePort, @DefaultValue Tls tls,
         @DefaultValue Auth auth, Map<String, List<String>> permissions,
         @DefaultValue Approval approval, String address,
-        String probeAddress, String publicBasePath)
+        String probeAddress, String publicBasePath, @DefaultValue Debug debug)
 {
 
     /**
@@ -288,6 +289,17 @@ public record ControlSettings(@DefaultValue("8443") int port,
     }
 
     /**
+     * The debug cases' settings (DEBUG-ACCESS.md §6).
+     *
+     * @param review how long a case may go between its security official's
+     *               reviews: at most 30 days, the longest; a buyer may set
+     *               it shorter to match its service levels
+     */
+    public record Debug(@DefaultValue("30d") Duration review)
+    {
+    }
+
+    /**
      * Checks the settings, as the API starts.
      *
      * @throws IllegalStateException if the API couldn't authenticate its
@@ -391,6 +403,12 @@ public record ControlSettings(@DefaultValue("8443") int port,
         {
             wrong.add("sdh.control.approval.ttl and .break-glass-ttl must"
                     + " be positive, the break-glass TTL no longer");
+        }
+        if (!debug.review().isPositive() || debug.review().compareTo(
+                DebugCases.MAX_REVIEW) > 0)
+        {
+            wrong.add("sdh.control.debug.review must be positive and at"
+                    + " most 30 days");
         }
         if (port == probePort)
         {

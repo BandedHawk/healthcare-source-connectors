@@ -67,6 +67,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.audit_seq` | an event's number in its journal chain, on its exported copy (§1) | from 1 |
 | `sdh.broker_message_id` | where a received message is on the broker | such as `topic/partition/offset`; never its content |
 | `sdh.bytes` | a size | bytes |
+| `sdh.case_id` | a debug case (DEBUG-ACCESS.md §6) | a UUID |
 | `sdh.cause` | why an object was made again | `reprocess`, `correction` |
 | `sdh.chain_id` | the journal chain an event is in, on its exported copy (§1) | a UUID |
 | `sdh.check` | a compliance check | a check ID ([CONFIGURATION.md](CONFIGURATION.md) §1) |
@@ -84,6 +85,9 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.format` | the item's format | `ccda`, `x12`, `csv`, … |
 | `sdh.from_state` | the state a failure was changed from | a failure state (STAGES.md §15.3) |
 | `sdh.generation` | an item's generation | from 1 (STAGES.md §15.8) |
+| `sdh.grant_id` | a grant in a debug case (DEBUG-ACCESS.md §7) | a UUID |
+| `sdh.grant_phase` | the phase of a debug case a grant is for | `diagnose`, `fix-check`, `verify` |
+| `sdh.grantee` | the principal a debug grant is for | a principal |
 | `sdh.idempotent_replay` | the action was answered from its first answer, a retry with the same idempotency key | `true` |
 | `sdh.intake` | a landing intake, by its configured name | such as `claims-sftp`; never a path or host |
 | `sdh.item_id` | an item | a UUIDv7 |
@@ -136,6 +140,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.table` | an Iceberg table | its name |
 | `sdh.tables` | tables dropped | a number |
 | `sdh.ticket` | the ticket an operator names for a step that needs one | checked text (§1) |
+| `sdh.tier` | a debug grant's tier (DEBUG-ACCESS.md §5) | `1`, `2` |
 | `sdh.version` | the version that decides a stage's output beyond the record | build, mapping and a settings digest (STAGES.md §6) |
 | `sdh.version_count` | how many versions something names | a number |
 | `sdh.waiver_reason` | why a compliance check was waived, as configured | text about the deployment |
@@ -379,6 +384,9 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `release` | split | | `item_id`, `action`, `correction` |
 | `resubmit` | landing | | `intake`, `item_id`, `table`, `state`, `reason` |
 | `operator-keys`, `operator-key-register`, `operator-key-revoke` | control API only | | `key_principal`, `sealing_key`, `count` |
+| `debug-cases`, `debug-case` | control API only | | `case_id` (one case), `count` (cases listed) |
+| `debug-case-open`, `debug-case-approve`, `debug-case-reject`, `debug-case-review`, `debug-case-waive`, `debug-case-close` | control API only | the case's own: approved by someone other than its opener (DEBUG-ACCESS.md §7) | `case_id`, `ticket`, `count` (items, on opening; grants, on closing), `check` (`debug-separate-verifier`, on a waiver); a refusal's `decision` is the case's code (`not-for-yourself`, `separation-of-duties`, `attestation-owed`, `case-not-open`, …). **Review:** each opening against its ticket; each waiver; each case closed, with its summary, against the ticket (HIPAA-OPERATIONS.md §9) |
+| `debug-grant-request`, `debug-grant-approve`, `debug-grant-reject`, `debug-grant-revoke`, `debug-grant-attest` | control API only | the grant's own: not by its grantee; tier 2 not by whoever asked | `case_id`, `grant_id`, `grantee`, `tier`, `grant_phase`, `state`; `count` (reads under the grant, on attesting). **Review:** each grant approved; each ended grant that read something has its attestation (DEBUG-ACCESS.md §9) |
 
 ### 6.2 Through the CLI: `admin.<command>`
 
@@ -412,6 +420,17 @@ needed. Actions add `action_reason` and, where needed, `ticket`.
 | `control.unauthenticated` | W | `auth`, `request_id`, `decision` (`unauthenticated`), `result`, `reason` (its class: `no-credential`, `signature`, `keys-unavailable`, `issuer`, `audience`, `expired`, `lifetime`, `mfa`, `principal`, `not-listed`, `other`; [IDENTITY-PROVIDER.md](IDENTITY-PROVIDER.md) §7) | a call whose caller couldn't be authenticated. **Review:** repeated ones |
 | `control.version_held` | W | `stage`, `release` | a control pod's release is neither its workers' current release nor the one before, nor one accepted since the current one was let in, so its `/readyz` answers `503`, its API refuses every call but the release listing (`decision` `held`), and it takes up no approved operation (UPGRADES.md §3, step 5). **Review:** each; deploy the control Deployment from the workers' release, or, after a restore, accept it (HIPAA-OPERATIONS.md §7 step 4) |
 | `control.version_matched` | I | `stage`, `release`, `let_in_by` (`current`, `previous`, `accepted`, `not-checked`) | a held control pod's release became its workers', or was accepted, and it serves again. **Review:** each `accepted` must match a `stage.version_forced` and its ticket |
+
+### 6.4 Debug cases and grants that end on their own
+
+Ended by whichever control pod sweeps first (once a minute), audited once, with no operator:
+
+| Event | Sev | Fields | Meaning |
+|---|---|---|---|
+| `debug.case_expired` | I | `case_id` | a case wasn't approved within `sdh.control.approval.ttl` |
+| `debug.grant_lapsed` | I | `case_id`, `grant_id`, `grantee` | a grant wasn't approved within `sdh.control.approval.ttl` |
+| `debug.grant_expired` | I | `case_id`, `grant_id`, `grantee`, `count` (reads under it) | a grant ran its length. **Review:** one with reads owes its attestation (DEBUG-ACCESS.md §9) |
+| `debug.case_review_overdue` | W | `case_id` | an open case's review fell due (`sdh.control.debug.review`, at most 30 days); it gives no grant until reviewed. **Review:** each |
 
 ## 7. Not audit events: the journal's own health
 

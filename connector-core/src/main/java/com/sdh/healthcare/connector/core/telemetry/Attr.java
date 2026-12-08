@@ -370,6 +370,24 @@ public enum Attr
     /** The principal a sealing key is registered for. */
     KEY_PRINCIPAL("sdh.key_principal"),
 
+    /** A debug case's ID (DEBUG-ACCESS.md §6). */
+    CASE_ID("sdh.case_id"),
+
+    /** A grant's ID in a debug case (DEBUG-ACCESS.md §7). */
+    GRANT_ID("sdh.grant_id"),
+
+    /** The principal a debug grant is for. */
+    GRANTEE("sdh.grantee"),
+
+    /** A debug grant's tier: {@code 1} or {@code 2}. */
+    TIER("sdh.tier"),
+
+    /**
+     * The phase of a debug case a grant is for: {@code diagnose},
+     * {@code fix-check} or {@code verify}.
+     */
+    GRANT_PHASE("sdh.grant_phase"),
+
     /** How many sealed parts a control API answer sent. */
     PARTS("sdh.parts"),
 

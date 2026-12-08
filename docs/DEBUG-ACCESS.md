@@ -298,6 +298,12 @@ settled in the design:
 - `debug.grant_requested`, `debug.grant_approved`, `debug.grant_expired`, `debug.grant_revoked`;
 - `debug.attested`.
 
+Settled in DA5 (§13.4): each step a person takes is its operation's event, `control.debug_case_open`,
+`control.debug_grant_approve` and so on, as every control API call is, with the case, grant, grantee, tier and phase
+as fields; what ends on its own is `debug.case_expired`, `debug.grant_lapsed`, `debug.grant_expired` and
+`debug.case_review_overdue` ([AUDIT-EVENTS.md](security/AUDIT-EVENTS.md) §6.4). A case's scope doesn't change, so
+there is no scope event.
+
 ## 11. Permissions
 
 | Permission | Gives |
@@ -309,7 +315,7 @@ settled in the design:
 
 None of these was in use (§2 item 8). Each joins the control API's set (CONTROL-API.md, "The API, as decided")
 and [IDENTITY.md](security/IDENTITY.md) when built, where `IdentityGuideTest` checks each is named. `data.shape`
-is built (DA1); the other three come with DA5.
+is built (DA1); the other three with DA5, though `phi.debug` gives nothing until DA6 and DA7.
 
 ### 11.1 `phi.export` is not narrowed
 
@@ -333,8 +339,8 @@ official decides who holds `phi.export`.
 
 ## 12. Open questions
 
-- **The numbers:** the most items a case may cover; a grant's default and longest time; the review period's
-  setting.
+- **The numbers:** settled 2026-12-07 (DA5): a case covers at most 100 items; a grant lasts 8 hours unless asked,
+  24 at most; the review period is `sdh.control.debug.review`, 30 days and at most that.
 - **The codes tier's line:** in each format, which coded values are terminology and which are identifiers.
 - **Read coverage's limits:** whether the condition-only and key-only cases of `ReadTracking` need closing before
   it is relied on for "dropped".
@@ -348,7 +354,7 @@ official decides who holds `phi.export`.
 | DA2 | Read coverage per item in the transform stage, from `ReadTracking`; counts. **Built 2026-12-07** (§13.2) | DA1 |
 | DA3 | Tier 0 summed over many items (an intake, a span), small counts suppressed; items found by resource and by patient (§4). **Built 2026-12-07** (§13.3) | DA2 |
 | DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
-| DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit | DA1 |
+| DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit. **Built 2026-12-07** (§13.4) | DA1 |
 | DA6 | The lineage bundle, tiers 1 and 2 | DA5 |
 | DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3) | DA5 |
 | DA7a | Quickrun gives an item's read coverage and the digest of the set it ran, for the synthetic copy (§8.3) | DA2 |
@@ -467,3 +473,54 @@ DESIGN.md revision (hv).
 - **Tests:** `TierZeroSumTest` (4: what few records have left out, the second entry in a split section, too few and
   the restricted, coverage summed), `FailureCommandsTest.sumsTheShapesOfASpansFailuresSealed`,
   `PatientsCommandTest.findsTheItemsOfAPatientOrAResource`; the guides' checks.
+
+### 13.4 DA5, as built (2026-12-07)
+
+DESIGN.md revision (hw).
+
+- **Where:** the control API's own operations (`DebugCaseCommands`), on `DebugCases`, in four tables in the
+  pipeline's database beside the operator keys: `sdh_debug_cases`, `sdh_debug_grants`, `sdh_debug_reads` and
+  `sdh_debug_roles`. A case spans the pipeline's stages, so any stage's control API serves it. None of them holds
+  PHI: items by ID, people by principal, reasons as checked text.
+- **A case** (`POST /debug-cases`, `debug.request`): a ticket, a reason, the stages, and at most 100 items, each
+  an item or one of its records, as `find-items` gives them (§4). Its scope is fixed. It waits for someone other
+  than its opener with `debug.approve` as long as `sdh.control.approval.ttl`; approved, its review falls due after
+  `sdh.control.debug.review` (30 days, the longest). Its state: `awaiting-approval`, `open`, `rejected`,
+  `expired`, `closed`.
+- **A grant** (`POST /debug-cases/{id}/grants`, `debug.request`): a grantee (the caller unless named), a tier (1
+  or 2; a fix check is 2), a phase (`diagnose`, `fix-check`, `verify`) and 1 to 24 hours, 8 if not given. One
+  waiting or active grant per grantee per case; a renewal is a new grant, asked for once the last has ended. It
+  begins when approved, and its state is `awaiting-approval`, `active`, `rejected`, `lapsed`, `expired` or
+  `revoked`.
+- **The rules, kept by `DebugCases` in a transaction holding the case's row:**
+  - a case isn't approved by its opener; a grant isn't approved by its grantee, and a tier 2 grant not by whoever
+    asked for it (the control API's four eyes); a tier 1 grant asked for by an approver on someone's behalf may be
+    approved by them, the one approver §7.2 asks;
+  - whoever acts as an approver in a case (approving or rejecting it or a grant, reviewing, waiving, attesting)
+    holds no grant in it, and whoever held one acts in it as no approver; `sdh_debug_roles` records both;
+  - the final verifier held no diagnose or fix-check grant, nor the reverse, unless the case waives
+    `debug-separate-verifier` (`POST /debug-cases/{id}/waive`), which is recorded in the case and its summary;
+  - a case whose review is overdue gives no grant and approves none until reviewed;
+  - whoever diagnosed or checked the fix doesn't close the case; the verifier may;
+  - a case closes only once each grant that read something has ended and been attested (`409
+    attestation-owed`).
+- **Closing** (`POST /debug-cases/{id}/close`) revokes each active grant, lapses each waiting one, and keeps the
+  summary with the case: the case, each grant with every read under it (`readList`) and its attestation, and each
+  waiver. `GET /debug-cases/{id}` gives it, for the ticket; the product has no ticket system to attach it to.
+- **Ending on its own:** each control pod's runner sweeps once a minute: a case or grant not approved in time,
+  a grant past its length, and a case whose review fell due are each ended or marked by one pod and audited once
+  (§10).
+- **For DA6 and DA7:** `DebugCases.active(case, principal, tier, item, seq)` gives the grant that lets a read now
+  (active, of that tier or above, in an open case not overdue that covers the item), and `read(grant, operation,
+  item, seq)` counts and records the read, refused once the grant has ended. Nothing calls them yet, so a grant
+  gives nothing until DA6.
+- **Limits:**
+  - closing deletes no held results: none exist until DA6 and DA7, which are to delete theirs on closing;
+  - which grantee is a vendor engineer isn't known to the product, so §7.3's "a vendor engineer never verifies"
+    is the buyer's to keep by whom they give `debug.request` and the verifier's role;
+  - the summary is kept, not sent: the buyer attaches it to the ticket;
+  - the review can't be done by anyone who held a grant, but nothing checks that the reviewer is the security
+    official rather than another `debug.approve` holder: the role mapping decides that.
+- **Tests:** `DebugCasesTest` (4: a case from opening to its summary; approvers and grantees kept apart, four
+  eyes on tier 2; the waiver; what runs out ends, audited once, and an overdue case holds), and
+  `ControlDebugCasesTest` (the routes, permissions, refusal codes and audit fields); the guides' checks.

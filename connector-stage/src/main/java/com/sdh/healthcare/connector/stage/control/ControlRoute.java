@@ -170,13 +170,15 @@ public record ControlRoute(String method, String path, String operation,
 
     /**
      * Whether the route is one of the control API's own operations, on
-     * the sealing keys, rather than one of the stage's commands.
+     * the sealing keys or the debug cases, rather than one of the stage's
+     * commands.
      *
-     * @return true for the operator keys' routes
+     * @return true for the operator keys' and the debug cases' routes
      */
     public boolean own()
     {
-        return operation.startsWith("operator-key");
+        return operation.startsWith("operator-key")
+                || operation.startsWith("debug-");
     }
 
     /**
@@ -191,6 +193,7 @@ public record ControlRoute(String method, String path, String operation,
         all.addAll(actions());
         all.addAll(sealed());
         all.addAll(keys());
+        all.addAll(debug());
         return all;
     }
 
@@ -369,6 +372,59 @@ public record ControlRoute(String method, String path, String operation,
                         "operator-key-revoke",
                         Map.of("fingerprint", "fingerprint"), Map.of(),
                         Set.of(), Input.NONE));
+    }
+
+    /**
+     * The debug cases' routes (DEBUG-ACCESS.md §6, §7; build step DA5):
+     * the control API's own.
+     *
+     * @return them
+     */
+    public static List<ControlRoute> debug()
+    {
+        Map<String, String> one = Map.of("caseId", "case");
+        Map<String, String> grant = Map.of("caseId", "case", "grantId",
+                "grant");
+        String cases = "/debug-cases";
+        String grants = cases + "/{caseId}/grants";
+        return List.of(
+                query(cases, "debug-cases",
+                        Map.of("state", "state", "limit", "limit"),
+                        Map.of()),
+                query(cases + "/{caseId}", "debug-case", one, Map.of()),
+                action("POST", cases, "debug-case-open", Map.of(TICKET,
+                        "ticket", "stages", "stage", "items", "item"),
+                        Map.of(), Set.of(), Input.REASON),
+                action("POST", cases + "/{caseId}/approve",
+                        "debug-case-approve", one, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", cases + "/{caseId}/reject",
+                        "debug-case-reject", one, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", cases + "/{caseId}/review",
+                        "debug-case-review", one, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", cases + "/{caseId}/waive", "debug-case-waive",
+                        Map.of("caseId", "case", "rule", "rule"), Map.of(),
+                        Set.of(), Input.REASON),
+                action("POST", cases + "/{caseId}/close", "debug-case-close",
+                        one, Map.of(), Set.of(), Input.NONE),
+                action("POST", grants, "debug-grant-request", Map.of(
+                        "caseId", "case", "grantee", "grantee", "tier",
+                        "tier", "phase", "phase", "hours", "hours"),
+                        Map.of(), Set.of(), Input.REASON),
+                action("POST", grants + "/{grantId}/approve",
+                        "debug-grant-approve", grant, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", grants + "/{grantId}/reject",
+                        "debug-grant-reject", grant, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", grants + "/{grantId}/revoke",
+                        "debug-grant-revoke", grant, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", grants + "/{grantId}/attest",
+                        "debug-grant-attest", grant, Map.of(), Set.of(),
+                        Input.NONE));
     }
 
     /**

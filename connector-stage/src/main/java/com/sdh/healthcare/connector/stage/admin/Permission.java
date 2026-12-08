@@ -32,6 +32,24 @@ public enum Permission
      */
     DATA_SHAPE("data.shape"),
 
+    /**
+     * Opens a debug case and asks for a grant in one (DEBUG-ACCESS.md
+     * §6, §7).
+     */
+    DEBUG_REQUEST("debug.request"),
+
+    /**
+     * Approves a debug case or a grant, reviews, waives, attests and
+     * closes a case.
+     */
+    DEBUG_APPROVE("debug.approve"),
+
+    /**
+     * Reads tier 1 and tier 2, only inside an active grant naming the
+     * caller (DEBUG-ACCESS.md §8).
+     */
+    PHI_DEBUG("phi.debug"),
+
     /** Reads PHI, sealed to the caller's registered key. */
     PHI_EXPORT("phi.export"),
 

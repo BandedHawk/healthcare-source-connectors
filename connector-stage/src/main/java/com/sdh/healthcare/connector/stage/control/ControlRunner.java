@@ -75,6 +75,9 @@ final class ControlRunner implements AutoCloseable
     /** The break-glass results. */
     private final ControlResults results;
 
+    /** The debug cases, whose ended grants and cases it sweeps. */
+    private final DebugCases cases;
+
     /** The stage's scope. */
     private final String scope;
 
@@ -113,15 +116,18 @@ final class ControlRunner implements AutoCloseable
      *
      * @param store   the operation records
      * @param results the break-glass results
+     * @param cases   the debug cases
      * @param scope   the stage's scope
      * @param work    carries out an operation
      * @param serving whether this pod serves
      */
-    ControlRunner(ControlStore store, ControlResults results, String scope,
-            Work work, BooleanSupplier serving)
+    ControlRunner(ControlStore store, ControlResults results,
+            DebugCases cases, String scope, Work work,
+            BooleanSupplier serving)
     {
         this.store = store;
         this.results = results;
+        this.cases = cases;
         this.scope = scope;
         this.work = work;
         this.serving = serving;
@@ -152,6 +158,7 @@ final class ControlRunner implements AutoCloseable
         try
         {
             results.sweep();
+            cases.sweep();
             if (busy.get() || !serving.getAsBoolean())
             {
                 return;

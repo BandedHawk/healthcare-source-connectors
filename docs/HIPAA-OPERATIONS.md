@@ -1085,6 +1085,24 @@ with a restrictive security label is refused. For a pattern across many items, b
 reader's report, `find-items` (`data.shape`) gives the records naming a patient, or holding a FHIR resource, by item
 and record number, sealed. Run it for a reported fault only: which items name a patient is PHI.
 
+**Debug cases** ([DEBUG-ACCESS.md](DEBUG-ACCESS.md) §6, §7, §13.4) are where access beyond tier 0 will be given,
+once the lineage bundle and the replay are built (DA6, DA7); the cases and grants themselves work now. The
+security official, or a delegate with `debug.approve`:
+1. **Approves each case** opened with `debug.request`: its ticket, reason and items (at most 100). Nobody approves
+   their own.
+2. **Approves each grant**: one person, one tier, one phase, 8 hours unless asked, 24 at most; a tier 2 grant by
+   someone other than who asked for it. Whoever approves in a case can't later hold a grant in it.
+3. **Reviews each open case** at least every `sdh.control.debug.review` (30 days at most; shorter to match the
+   buyer's service levels): `POST /debug-cases/{id}/review`. A case whose review is overdue gives no grant
+   (`debug.case_review_overdue`).
+4. **Attests each ended grant that read something**, after checking its grantee deleted their copies, as for a
+   break-glass result (§5): `POST .../grants/{id}/attest`. The case can't close until each is attested.
+5. **Waives `debug-separate-verifier`** for a case only where the buyer has no second qualified person, with the
+   reason; the waiver is in the case's summary.
+6. The buyer's verifier, not whoever diagnosed or checked the fix, **closes the case** once the signed fix is
+   deployed and the final test done. Attach the summary (`GET /debug-cases/{id}`) to the ticket: it lists every
+   grant, read, attestation and waiver, for the accounting of disclosures where the vendor was a grantee.
+
 ## 10. What stays the customer's, with no product feature
 
 BAAs or MOUs with every provider (cloud, KMS, broker, SIEM); the risk analysis and risk management; a named security
