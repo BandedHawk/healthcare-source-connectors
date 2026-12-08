@@ -227,9 +227,13 @@ the vendor operates the pipeline and its engineers are inside it already; their 
 
 ### 8.1 The lineage bundle
 
-One call gives an item's form at every stage the case covers, from the landed document to the failure or the
-gold record, with the links between them and the versions that made each. Sealed to the grantee. At tier 1, only
-codes and code systems; at tier 2, everything.
+An item's form at every stage the case covers, from the landed document to the failure or the gold record, with
+the links between them and the versions that made each. Sealed to the grantee. At tier 1, only codes and code
+systems; at tier 2, everything.
+
+As built (DA6, §13.6), each stage gives its own slice, one call a stage under the same grant, and the debugger
+joins them by item, record number and record ID: one stage gathering the others' forms would mean a stage reading
+another's PHI, a trust path the stages don't have today, for nothing the debugger can't do by calling each.
 
 ### 8.2 The replay
 
@@ -318,7 +322,7 @@ there is no scope event.
 
 None of these was in use (§2 item 8). Each joins the control API's set (CONTROL-API.md, "The API, as decided")
 and [IDENTITY.md](security/IDENTITY.md) when built, where `IdentityGuideTest` checks each is named. `data.shape`
-is built (DA1); the other three with DA5, though `phi.debug` gives nothing until DA6 and DA7.
+is built (DA1); the other three with DA5, and `phi.debug` gives `lineage` since DA6 (§13.6), the replay with DA7.
 
 ### 11.1 `phi.export` is not narrowed
 
@@ -344,7 +348,8 @@ official decides who holds `phi.export`.
 
 - **The numbers:** settled 2026-12-07 (DA5): a case covers at most 100 items; a grant lasts 8 hours unless asked,
   24 at most; the review period is `sdh.control.debug.review`, 30 days and at most that.
-- **The codes tier's line:** in each format, which coded values are terminology and which are identifiers.
+- **The codes tier's line:** settled for XML and JSON in DA6 (§13.6); delimited, X12, EDIFACT and HL7 v2 have no
+  rule yet, so tier 1 withholds them and tier 2 shows them.
 - **Read coverage's limits:** whether the condition-only and key-only cases of `ReadTracking` need closing before
   it is relied on for "dropped".
 - **Other stages:** read coverage is for the transform stage; whether convert needs an equivalent.
@@ -358,7 +363,7 @@ official decides who holds `phi.export`.
 | DA3 | Tier 0 summed over many items (an intake, a span), small counts suppressed; items found by resource and by patient (§4). **Built 2026-12-07** (§13.3) | DA2 |
 | DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
 | DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit. **Built 2026-12-07** (§13.4) | DA1 |
-| DA6 | The lineage bundle, tiers 1 and 2 | DA5 |
+| DA6 | The lineage bundle, tiers 1 and 2. **Built 2026-12-07** (§13.6) | DA5 |
 | DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3) | DA5 |
 | DA7a | Quickrun gives an item's read coverage and the digest of the set it ran, for the synthetic copy (§8.3) | DA2 |
 | DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure | DA5–DA7 |
@@ -553,3 +558,62 @@ control API, tokens from the harness's test issuer. All 41 checks passed:
 - **Found and fixed:** `gateway-up` expected the README's control Deployment to ask for 1 GiB; the README gives it
   1,536 MiB since 2026-12-02 (room for a restore repair), so `gateway-up` now takes the README's limit, whatever it
   is. The sweep (§10) wasn't waited out: nothing was left to expire.
+
+### 13.6 DA6, as built (2026-12-07)
+
+DESIGN.md revision (hx).
+
+- **The operation:** `lineage` (`POST /items/{itemId}/lineage`, `phi.debug`), on the split, convert and transform
+  stages, through the control API only: the CLI has no grants, and refuses it. The body names the case, the tier
+  (1 or 2) and, if wanted, one record (`seq`); the key to seal to is the caller's own, as for every sealed result.
+- **The gate:** an active grant naming the caller, of the tier asked or above, in an open case whose review isn't
+  overdue, that names this stage and covers the item, or the record if the case lists records
+  (`DebugCases.access`, the stage check added to DA5's `active`). Otherwise `403 no-active-grant`, audited, with
+  nothing read. A tier 2 grant lets a tier 1 read, which shows less.
+- **What a stage gives:** every form of the item it holds, every generation (`LineageAdmin.forms`):
+  - **convert and transform:** each of the item's rows in the stage's sink: a record it made (`output`), or one
+    that failed there, stored as it came (`failed-input`);
+  - **split:** the item as landed (`landed`), when the whole item is asked for, then its rows of `split_records`;
+  - each with what it is and no value: record ID, number, format, length, the set and stage version that made it,
+    its lineage (generation and revision), cause, reprocess run, the record it corrects, its confidentiality,
+    and its item's digest.
+  A stage's input is the stage before's output, so each form is given once, by the stage that made it.
+- **The answer:** one sealed part a form, then the index: the forms, as listed, and the item's failures at the
+  stage by number, state and code (no reason: `export` gives that, under `phi.export`). At most 1,000 forms a call;
+  past it, ask for one record. Nothing is held: each part goes to the caller as it is sealed, so closing a case
+  has no held result of DA6's to delete.
+- **Tier 1** (`TierOneView`): the record itself, its structure as written, with only these shown:
+  - **XML:** the attributes `code`, `codeSystem`, `codeSystemName`, `codeSystemVersion` and `unit`, and what tier 0
+    shows (template IDs, HL7's structural attributes, OIDs under HL7's public arcs);
+  - **JSON (FHIR):** the keys `system`, `code`, `version` and `unit`, `resourceType`, and the code-typed elements
+    that decide a mapping (`status`, `intent`, `priority`, `use`, `type`, `mode`, `kind`, `gender`, `language`,
+    `comparator`, `criticality`, `severity`); `true`, `false` and `null` as written;
+  - a shown value must look like a code: at most 64 characters (a system 256) of letters, digits and the
+    punctuation codes, URIs and UCUM units use, with no space but in a system's name;
+  - every other value is written as its tier 0 form (§5.1), so a date keeps its precision and a number its
+    digits' count, or, past 64 characters, as its length's bucket: names, identifiers' values, `displayName`,
+    `display`, `text` and narrative among them. XML comments and processing instructions are left out;
+  - delimited, X12, EDIFACT and HL7 v2 records have no rule yet: tier 1 withholds them, saying so, and tier 2
+    shows them;
+  - a record with a restrictive security label (DS4P) is given, and marked so: the grant is what its label asks
+    for (§5.1).
+- **Tier 2:** each form as stored, base64.
+- **Reads:** each form's read is recorded under the grant (`DebugGrants.Access.read`) before it is read, so a
+  grant that ends between two forms stops the call, and the case's summary lists every read; each record is read
+  through an audited reader (`reader.record_read`), and the call is `control.lineage` with the case, grant, tier,
+  forms and bytes ([AUDIT-EVENTS.md](security/AUDIT-EVENTS.md) §6.1).
+- **Limits:**
+  - an item resubmitted under the case is a new item, so the case must list it to reach it: the links between
+    the two are in each form's lineage, but a grant doesn't follow them (§6's "reached through its links" is
+    reprocessing only, which keeps the item);
+  - convert's and transform's rows are read where the stage stores them, so a record purged or past its
+    retention is not there to give;
+  - the tier 1 line is the vendor's for C-CDA and FHIR, not a de-identification: tier 1 is PHI, read under a
+    grant, sealed and attested as tier 2 is (§9);
+  - `shape` and `coverage` still refuse a restricted record or item at tier 0: `lineage` reads it under a grant,
+    and its coverage waits for the replay (DA7).
+- **Tests:** `TierOneViewTest` (4: a C-CDA fragment's and a FHIR Observation's codes shown and the rest masked,
+  well-formed; a sentence or an overlong value in a code's place masked; text withheld, a malformed record refused
+  naming no value), `ControlLineageTest` (2: refused before the grant, at a tier above it, for an item or a stage
+  the case doesn't cover, without `phi.debug`, once revoked; tier 1 and tier 2 parts and their index; reads
+  counted under the grant; audited, no value in any event); the guides' checks.

@@ -168,6 +168,7 @@ public class ControlConfiguration
      * authenticate its callers never listens.
      *
      * @param settings the control API's settings
+     * @param crl      the client certificates' revocation list
      * @return the customizer
      */
     @Bean

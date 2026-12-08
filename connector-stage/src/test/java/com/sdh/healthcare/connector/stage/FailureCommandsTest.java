@@ -18,8 +18,8 @@ import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
-import com.sdh.healthcare.connector.stage.admin.FailureAdmin;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
+import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
 import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -27,6 +27,7 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -113,7 +114,7 @@ class FailureCommandsTest
     }
 
     /** What the test's commands use. */
-    static final class Context implements FailureAdmin, AutoCloseable
+    static final class Context implements LineageAdmin, AutoCloseable
     {
 
         /** The settings. */
@@ -216,6 +217,43 @@ class FailureCommandsTest
         {
             CHANGED.add(itemId);
             return "told the stage";
+        }
+
+        /**
+         * The item's forms, as {@link ControlLineageTest} stores them.
+         */
+        @Override
+        public List<LineageAdmin.Form> forms(UUID itemId, Long seq)
+        {
+            List<LineageAdmin.Form> forms = new ArrayList<>();
+            List<byte[]> stored = ControlLineageTest.FORMS.getOrDefault(
+                    itemId, List.of());
+            for (int index = 0; index < stored.size(); index++)
+            {
+                long number = index + 1;
+                if (seq != null && seq != number)
+                {
+                    continue;
+                }
+                Map<String, Object> about = new LinkedHashMap<>();
+                about.put("recordId", "record-" + number);
+                about.put("seq", number);
+                about.put("bytes", stored.get(index).length);
+                forms.add(new LineageAdmin.Form(number == 1
+                        ? LineageAdmin.OUTPUT : LineageAdmin.FAILED_INPUT,
+                        number, about, index));
+            }
+            return forms;
+        }
+
+        /**
+         * A copy of a stored form, as a reader gives a fresh array.
+         */
+        @Override
+        public byte[] content(UUID itemId, LineageAdmin.Form form)
+        {
+            return ControlLineageTest.FORMS.get(itemId)
+                    .get((Integer) form.locator()).clone();
         }
 
         @Override
@@ -634,7 +672,7 @@ class FailureCommandsTest
                 "--seq", "2");
         assertThat(refused.status()).isEqualTo(1);
         assertThat(refused.out()).doesNotContain("sdh-export: ");
-        assertThat(refused.err()).contains("debug case");
+        assertThat(refused.err()).contains("debug grant");
         assertThat(audit.all("admin.shape").get(1))
                 .containsEntry("sdh.outcome", "restricted")
                 .containsEntry("sdh.result", "failed");

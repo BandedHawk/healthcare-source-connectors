@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.stage.admin.CliOperation;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.Invocation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
+import com.sdh.healthcare.connector.stage.admin.Refusal;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.PrintStream;

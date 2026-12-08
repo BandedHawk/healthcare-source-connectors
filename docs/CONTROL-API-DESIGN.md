@@ -189,7 +189,7 @@ travel only in request bodies.
 | `debug.approve` | `POST /debug-cases/{caseId}/approve`, `/reject` | decide a case: not by whoever opened it | action | new |
 | | `POST /debug-cases/{caseId}/review`, `/waive`, `/close` | review a case (due every `sdh.control.debug.review`), waive `debug-separate-verifier` for it, close it on the buyer's approval with its summary | action | new |
 | | `POST /debug-cases/{caseId}/grants/{grantId}/approve`, `/reject`, `/revoke`, `/attest` | decide a grant (not by its grantee; tier 2 not by whoever asked), end it early, record its attestation (DEBUG-ACCESS.md §7, §9) | action | new |
-| `phi.debug` | none yet | tier 1 and 2 reads inside an active grant: the lineage bundle (DA6) and the replay (DA7) | | |
+| `phi.debug` | `POST /items/{itemId}/lineage` | the stage's forms of an item (`caseId`, `tier` 1 or 2, `seq` for one record), every generation, at tier 1 codes only or at tier 2 as stored, one sealed part a form and the index last; only under an active grant naming the caller, of that tier or above, in an open case naming the stage and covering the item (`403 no-active-grant`), each form's read recorded under it (DEBUG-ACCESS.md §8.1, DA6); the replay (DA7) to come | sealed | `lineage` (control API only) |
 | `phi.export` | `POST /failures/export` | failures' content, sealed | sealed | `failures export` |
 | | `POST /patients/lookup` | the patient lookup (body: identifiers or item IDs), sealed | sealed | `patients` |
 | | `POST /items/{itemId}/restore` | a landed item, sealed | sealed | `restore` |

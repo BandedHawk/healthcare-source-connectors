@@ -998,6 +998,42 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
+  /items/{itemId}/lineage:
+    post:
+      operationId: itemLineage
+      summary: The stage's forms of an item, under a debug grant, sealed
+      description: >-
+        The split, convert and transform stages (DEBUG-ACCESS.md §8.1, build
+        step DA6): each form of the item the stage holds, every generation,
+        with what it is, the versions that made it and its links; the split
+        stage's begins with the item as landed. At tier 1 only codes, code
+        systems and units are shown, every other value written as its form
+        (a format with no tier 1 rule is withheld); at tier 2, each form as
+        stored, base64. Needs `phi.debug` and an active grant naming the
+        caller, of `tier` or above, in an open case whose review isn't
+        overdue, naming this stage and covering the item, or the record
+        with `seq` (`403 no-active-grant`). Each form's read is recorded
+        under the grant first. One sealed part a form, then the index:
+        the forms and the item's failures here, by number, state and code.
+        At most 1,000 forms: past it, give `seq`. Handled as PHI.
+      parameters:
+        - {$ref: "#/components/parameters/itemIdPath"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  required: [caseId, tier]
+                  properties:
+                    caseId: {type: string, format: uuid}
+                    tier: {type: integer, enum: [1, 2]}
+                    seq: {type: integer, minimum: 0}
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
   /failures/shape:
     post:
       operationId: failuresShapeSum

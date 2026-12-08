@@ -1088,9 +1088,11 @@ reader's report, `find-items` (`data.shape`) gives the records naming a patient,
 and record number, sealed. Run it for a reported fault only: which items name a patient is PHI.
 
 **Debug cases** ([DEBUG-ACCESS.md](DEBUG-ACCESS.md) §6, §7, §13.4; who holds which role,
-[SUPPORT-AND-DEBUG-ROLES.md](security/SUPPORT-AND-DEBUG-ROLES.md)) are where access beyond tier 0 will be given,
-once the lineage bundle and the replay are built (DA6, DA7); the cases and grants themselves work now. The
-security official, or a delegate with `debug.approve`:
+[SUPPORT-AND-DEBUG-ROLES.md](security/SUPPORT-AND-DEBUG-ROLES.md)) are where access beyond tier 0 is given: a
+grantee with `phi.debug` reads, under an active grant, each stage's forms of an item with `lineage`, at tier 1
+(codes only) or tier 2 (as stored), sealed to their key, each read recorded under the grant (DEBUG-ACCESS.md §13.6);
+the replay is still to come (DA7). A record with a restrictive security label is read this way too. The security
+official, or a delegate with `debug.approve`:
 1. **Approves each case** opened with `debug.request`: its ticket, reason and items (at most 100). Nobody approves
    their own.
 2. **Approves each grant**: one person, one tier, one phase, 8 hours unless asked, 24 at most; a tier 2 grant by

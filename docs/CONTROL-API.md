@@ -39,7 +39,7 @@ the caller's identity the product's own record.
   | `data.shape` | a failed record's tier 0 view: its shape, every value masked; an item's read coverage, no value shown; either summed over a span, small counts left out; the records behind a fault, found by patient or by FHIR resource: each **sealed** (DEBUG-ACCESS.md §4, §5.1) |
   | `debug.request` | open a debug case over the items behind a fault; ask for a tier 1 or 2 grant in it (DEBUG-ACCESS.md §6, §7) |
   | `debug.approve` | approve or reject a debug case or a grant; review, waive `debug-separate-verifier` for, and close a case; revoke a grant; attest that a grantee's copies were deleted |
-  | `phi.debug` | tier 1 and tier 2 reads, only inside an active grant naming the caller (the lineage bundle and the replay, DA6 and DA7) |
+  | `phi.debug` | tier 1 and tier 2 reads, only inside an active grant naming the caller: the lineage bundle (`lineage`, DA6, built) and the replay (DA7) |
   | `phi.export` | failures exported, patients looked up, items restored: each **sealed** to the caller's registered key |
   | `phi.break-glass` | restore in plaintext, with a ticket (HIPAA-OPERATIONS.md §5) |
   | `audit.read` | audit verify, audit export |

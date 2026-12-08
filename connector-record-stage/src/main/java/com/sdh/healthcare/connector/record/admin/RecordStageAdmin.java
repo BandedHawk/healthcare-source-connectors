@@ -52,6 +52,8 @@ import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.KeyCommands;
 import com.sdh.healthcare.connector.stage.admin.PatientAdmin;
 import com.sdh.healthcare.connector.stage.admin.FindItemsCommand;
+import com.sdh.healthcare.connector.stage.admin.LineageCommand;
+import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
 import com.sdh.healthcare.connector.stage.admin.PatientsCommand;
 import com.sdh.healthcare.connector.stage.admin.PatientsIndexCommand;
 import com.sdh.healthcare.connector.stage.admin.ReprocessCommand;
@@ -98,7 +100,7 @@ import org.apache.iceberg.Table;
  */
 public final class RecordStageAdmin<P extends RecordStageSettings>
         implements StageAdmin, DrainAdmin, PatientAdmin, DataAdmin,
-        AutoCloseable
+        LineageAdmin, AutoCloseable
 {
 
     /** How long a database call may wait for a connection. */
@@ -197,6 +199,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         commands.addAll(FailureCommands.<RecordStageAdmin<P>>all());
         commands.add(new ShapeCommand<>());
         commands.add(new CoverageCommand<>());
+        commands.add(new LineageCommand<>());
         commands.addAll(KeyCommands.<RecordStageAdmin<P>>all());
         commands.addAll(DataCommands.<RecordStageAdmin<P>>all());
         commands.addAll(RestoreCommands.<RecordStageAdmin<P>>all());
@@ -536,6 +539,74 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .catalog(tables().sinkCatalog())
                 .keyProvider(keys().wrap())
                 // An operator's read of PHI, in the command's journal.
+                .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
+                .audit(new TelemetryReadAudit()).build())
+        {
+            return reader.readRecord(location,
+                    (int) Math.min(Integer.MAX_VALUE - 8,
+                            maxCorrectionBytes()));
+        }
+    }
+
+    /**
+     * Where a form of an item is in the sink: its row, at the snapshot the
+     * forms were listed at.
+     *
+     * @param row      the row
+     * @param snapshot the sink's snapshot
+     */
+    private record SinkForm(CommittedRecords.Row row, long snapshot)
+    {
+    }
+
+    /**
+     * The item's rows in the stage's sink, every generation (build step
+     * DA6): each a record the stage made, or one that failed here, as it
+     * came. An item with nothing in the sink has no forms here.
+     *
+     * @throws IllegalStateException if the sink doesn't exist
+     */
+    @Override
+    public List<LineageAdmin.Form> forms(UUID itemId, Long seq)
+    {
+        RecordTable sink = tables().existingSink();
+        sink.table().refresh();
+        if (sink.table().currentSnapshot() == null)
+        {
+            return List.of();
+        }
+        long snapshot = sink.table().currentSnapshot().snapshotId();
+        List<LineageAdmin.Form> forms = new ArrayList<>();
+        for (CommittedRecords.Row row
+                : CommittedRecords.all(sink.table(), itemId))
+        {
+            if (seq != null && row.seq() != seq)
+            {
+                continue;
+            }
+            forms.add(new LineageAdmin.Form(row.errorCode() == null
+                    ? LineageAdmin.OUTPUT : LineageAdmin.FAILED_INPUT,
+                    row.seq(), LineageAdmin.about(row),
+                    new SinkForm(row, snapshot)));
+        }
+        return forms;
+    }
+
+    /**
+     * A row of the sink, decrypted through an audited reader.
+     */
+    @Override
+    public byte[] content(UUID itemId, LineageAdmin.Form form)
+            throws Exception
+    {
+        SinkForm where = (SinkForm) form.locator();
+        RecordTable sink = tables().existingSink();
+        RecordLocation location = sink.location(itemId, where.row(),
+                where.snapshot());
+        try (QueueReader reader = QueueReader.builder()
+                .catalog(tables().sinkCatalog())
+                .keyProvider(keys().wrap())
+                // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
         {

@@ -48,9 +48,11 @@ import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
 import com.sdh.healthcare.connector.stage.admin.DataAdmin;
 import com.sdh.healthcare.connector.stage.admin.DrainAdmin;
+import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,7 +81,7 @@ import org.apache.iceberg.exceptions.NoSuchTableException;
  * @since 0.1.0
  */
 final class SplitAdminContext implements DrainAdmin, DataAdmin,
-        AutoCloseable
+        LineageAdmin, AutoCloseable
 {
 
     /** The stage's settings. */
@@ -487,6 +489,102 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
         {
             return reader.readRecord(SplitMessages.recordSplit(itemId, row,
                     ref, LandedRefs.NONE), max);
+        }
+    }
+
+    /**
+     * Where a split record of an item is: its row, at the snapshot the
+     * forms were listed at.
+     *
+     * @param row      the row
+     * @param snapshot the table's snapshot
+     */
+    private record SplitForm(CommittedRecords.Row row, long snapshot)
+    {
+    }
+
+    /**
+     * The item's forms here (build step DA6): the item as landed, when the
+     * whole item is asked for, then its rows of {@code split_records},
+     * every generation, each a piece cut from it, or one that failed here.
+     */
+    @Override
+    public List<LineageAdmin.Form> forms(UUID itemId, Long seq)
+            throws Exception
+    {
+        List<LineageAdmin.Form> forms = new ArrayList<>();
+        if (seq == null)
+        {
+            try (LandedItemSource source = LandedItemSource.open(
+                    landedItems(), itemId, keys().wrap()))
+            {
+                Map<String, Object> about = new LinkedHashMap<>();
+                about.put("bytes", source.size());
+                about.put("itemSha256", source.digest());
+                forms.add(new LineageAdmin.Form(LineageAdmin.LANDED, null,
+                        about, null));
+            }
+        }
+        Table table = splitRecords();
+        table.refresh();
+        if (table.currentSnapshot() == null)
+        {
+            return forms;
+        }
+        long snapshot = table.currentSnapshot().snapshotId();
+        for (CommittedRecords.Row row : CommittedRecords.all(table, itemId))
+        {
+            if (seq != null && row.seq() != seq)
+            {
+                continue;
+            }
+            forms.add(new LineageAdmin.Form(row.errorCode() == null
+                    ? LineageAdmin.OUTPUT : LineageAdmin.FAILED_INPUT,
+                    row.seq(), LineageAdmin.about(row),
+                    new SplitForm(row, snapshot)));
+        }
+        return forms;
+    }
+
+    /**
+     * The item as landed, or a split record, decrypted: the landed item
+     * through its own source, a record through an audited reader.
+     *
+     * @throws IllegalStateException if the landed item is larger than the
+     *                               stage splits
+     */
+    @Override
+    public byte[] content(UUID itemId, LineageAdmin.Form form)
+            throws Exception
+    {
+        int max = (int) Math.min(Integer.MAX_VALUE - 8,
+                maxCorrectionBytes());
+        if (form.locator() == null)
+        {
+            try (LandedItemSource source = LandedItemSource.open(
+                    landedItems(), itemId, keys().wrap()))
+            {
+                if (source.size() > max)
+                {
+                    throw new IllegalStateException("The item is larger"
+                            + " than the stage splits: ask for one record");
+                }
+                return source.readFully(0, (int) source.size());
+            }
+        }
+        SplitForm where = (SplitForm) form.locator();
+        StorageRef ref = new StorageRef(properties.storage().catalogName(),
+                properties.storage().namespace(), IngestTables.SPLIT_RECORDS,
+                where.row().ingestedDate(), where.snapshot(),
+                where.row().kekRef());
+        try (QueueReader reader = QueueReader.builder().catalog(catalog())
+                .keyProvider(keys().wrap())
+                // A read under a debug grant, in the operation's journal.
+                .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
+                .audit(new TelemetryReadAudit()).build())
+        {
+            return reader.readRecord(SplitMessages.recordSplit(itemId,
+                    where.row(), ref, LandedRefs.NONE), max);
         }
     }
 

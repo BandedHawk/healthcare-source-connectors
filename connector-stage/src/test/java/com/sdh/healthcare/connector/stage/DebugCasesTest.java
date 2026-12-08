@@ -10,9 +10,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
+import com.sdh.healthcare.connector.stage.admin.Refusal;
 import com.sdh.healthcare.connector.stage.control.DebugCases;
 import com.sdh.healthcare.connector.stage.control.DebugCases.Phase;
-import com.sdh.healthcare.connector.stage.control.Refusal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;

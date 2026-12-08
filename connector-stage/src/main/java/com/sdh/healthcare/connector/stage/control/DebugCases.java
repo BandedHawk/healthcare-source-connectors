@@ -12,6 +12,8 @@ import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
+import com.sdh.healthcare.connector.stage.admin.DebugGrants;
+import com.sdh.healthcare.connector.stage.admin.Refusal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -63,7 +65,7 @@ import javax.sql.DataSource;
  * @author Jonas Barnett
  * @since 0.1.0
  */
-public final class DebugCases implements AutoCloseable
+public final class DebugCases implements DebugGrants, AutoCloseable
 {
 
     /** The most items a case may cover (DEBUG-ACCESS.md §12). */
@@ -1057,11 +1059,63 @@ public final class DebugCases implements AutoCloseable
     public Optional<Grant> active(UUID caseId, String principal, int tier,
             UUID itemId, Long seq)
     {
+        return active(caseId, principal, tier, null, itemId, seq);
+    }
+
+    /**
+     * Gives the grant that lets a read at a stage, to record each read
+     * under it (build step DA6): {@link #active(UUID, String, int, UUID,
+     * Long)}, in a case that names the stage too.
+     */
+    @Override
+    public Optional<DebugGrants.Access> access(UUID caseId, String principal,
+            int tier, String stage, UUID itemId, Long seq)
+    {
+        return active(caseId, principal, tier, stage, itemId, seq)
+                .map(grant -> new DebugGrants.Access()
+                {
+                    @Override
+                    public UUID caseId()
+                    {
+                        return grant.caseId();
+                    }
+
+                    @Override
+                    public UUID grantId()
+                    {
+                        return grant.id();
+                    }
+
+                    @Override
+                    public void read(String operation, UUID item, Long record)
+                    {
+                        DebugCases.this.read(grant.id(), operation, item,
+                                record);
+                    }
+                });
+    }
+
+    /**
+     * The grant that lets a read now, at a stage the case names if one is
+     * given.
+     *
+     * @param caseId    the case
+     * @param principal who reads
+     * @param tier      the tier read at: 1 or 2
+     * @param stage     the stage read; null for any
+     * @param itemId    the item
+     * @param seq       its record; null for the item as a whole
+     * @return the grant; empty if none lets it
+     */
+    private Optional<Grant> active(UUID caseId, String principal, int tier,
+            String stage, UUID itemId, Long seq)
+    {
         return inTransaction(connection ->
         {
             Optional<Case> found = find(connection, caseId);
             if (found.isEmpty() || found.get().state() != CaseState.OPEN
                     || found.get().overdue()
+                    || stage != null && !found.get().stages().contains(stage)
                     || !found.get().covers(itemId, seq))
             {
                 return Optional.empty();
@@ -1878,7 +1932,11 @@ public final class DebugCases implements AutoCloseable
         }
     }
 
-    /** Work done in a transaction. */
+    /**
+     * Work done in a transaction.
+     *
+     * @param <T> what it gives
+     */
     @FunctionalInterface
     private interface Work<T>
     {

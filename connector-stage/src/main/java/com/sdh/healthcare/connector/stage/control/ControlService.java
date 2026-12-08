@@ -25,6 +25,7 @@ import com.sdh.healthcare.connector.stage.admin.Followed;
 import com.sdh.healthcare.connector.stage.admin.Invocation;
 import com.sdh.healthcare.connector.stage.admin.Operation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
+import com.sdh.healthcare.connector.stage.admin.Refusal;
 import com.sdh.healthcare.connector.stage.admin.SupportCommands;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayInputStream;
@@ -641,7 +642,8 @@ public final class ControlService implements AutoCloseable
                 }
             }
             audit.add(Attr.DECISION, "allowed");
-            Invocation invocation = new Invocation(who, audit, rows);
+            Invocation invocation = new Invocation(who, audit, rows,
+                    cases);
             Answer answer;
             if (fourEyes)
             {

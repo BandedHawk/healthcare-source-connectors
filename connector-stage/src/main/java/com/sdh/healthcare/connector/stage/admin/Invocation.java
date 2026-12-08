@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage.admin;
 
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * One run of an operation: who runs it, its audit event, and where what it
@@ -16,11 +17,26 @@ import java.util.Map;
  * @param audit  the run's audit event, which the operation adds what it
  *               learns to; its operator is the caller's principal
  * @param sink   where streamed rows and sealed parts go
+ * @param grants the debug grants a tier 1 or 2 read is let by (build step
+ *               DA6); null where there are none, as in the CLI
  * @author Jonas Barnett
  * @since 0.1.0
  */
-public record Invocation(Caller caller, AuditRecord audit, Sink sink)
+public record Invocation(Caller caller, AuditRecord audit, Sink sink,
+        DebugGrants grants)
 {
+
+    /**
+     * A run with no debug grants, as every run but the control API's is.
+     *
+     * @param caller who runs it
+     * @param audit  the run's audit event
+     * @param sink   where streamed rows and sealed parts go
+     */
+    public Invocation(Caller caller, AuditRecord audit, Sink sink)
+    {
+        this(caller, audit, sink, null);
+    }
 
     /**
      * Where an operation streams what is too large, or too sensitive, to
@@ -60,6 +76,16 @@ public record Invocation(Caller caller, AuditRecord audit, Sink sink)
             throw new UnsupportedOperationException("Only an approved"
                     + " break-glass operation's result holds plaintext");
         }
+    }
+
+    /**
+     * The debug grants, where the run has them.
+     *
+     * @return them; empty in the CLI
+     */
+    public Optional<DebugGrants> debugGrants()
+    {
+        return Optional.ofNullable(grants);
     }
 
     /**

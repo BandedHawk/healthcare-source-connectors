@@ -28,8 +28,8 @@ import java.util.UUID;
  * The view can still be PHI (§5.1, "Why tier 0 can be PHI"), so it needs
  * {@code data.shape}, is audited, and is sealed to the caller's key as an
  * export is. A record carrying a restrictive security label (DS4P) is
- * refused: its structure alone can disclose, so it needs a debug case,
- * which build step DA5 adds.
+ * refused: its structure alone can disclose, so it is read under a debug
+ * grant, through {@code lineage} (build step DA6).
  * <p>
  * Given a span instead of a failure ({@code --from}, {@code --to}, at most
  * 31 days, and an error code if wanted), it sums the views of the stage's
@@ -199,9 +199,9 @@ public final class ShapeCommand<C extends FailureAdmin>
         {
             audit.add(Attr.OUTCOME, "restricted");
             throw new IllegalStateException("This record carries a"
-                    + " restrictive security label, so its shape needs a"
-                    + " debug case (DEBUG-ACCESS.md §5.1), which isn't"
-                    + " built yet; export needs phi.export");
+                    + " restrictive security label, so it is read under a"
+                    + " debug grant, through lineage (DEBUG-ACCESS.md"
+                    + " §5.1, §8.1); export needs phi.export");
         }
         audit.add(Attr.COUNT, report.pathCount());
         byte[] json = report.toJson();
