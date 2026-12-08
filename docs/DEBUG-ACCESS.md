@@ -527,3 +527,29 @@ DESIGN.md revision (hw).
 - **Tests:** `DebugCasesTest` (4: a case from opening to its summary; approvers and grantees kept apart, four
   eyes on tier 2; the waiver; what runs out ends, audited once, and an overdue case holds), and
   `ControlDebugCasesTest` (the routes, permissions, refusal codes and audit fields); the guides' checks.
+
+### 13.5 DA1 to DA5 on the sandbox (2026-12-07)
+
+`scripts/sandbox.sh debug-access-check` (SANDBOX.md, "Debug access"), with images built from the commit after DA5,
+over 150 synthetic documents pushed to the demo pipeline, through the control gateway to the transform stage's
+control API, tokens from the harness's test issuer. All 41 checks passed:
+
+- **DA1:** a failed record's shape, sealed to a key a key admin registered for the debugger, came back as one part
+  (291 KB opened, tier 0) and held none of the samples' names or patient identifiers; a caller without
+  `data.shape` was refused (`403`).
+- **DA2:** the item's coverage (73 KB) came back the same way, with the same check.
+- **DA3:** the failures' shapes summed over two days (78 records) and the items' coverage (186 items), each with
+  no entry from fewer than 11; `find-items` by a sample patient's identifier found 30 records through the patient
+  index, the answer holding no identifier. By resource it was tried only with an ID that names no resource (0
+  found, as it should): a real resource's ID would have to come from reading a gold record, which the check doesn't.
+- **DA5:** a case over 5 items, opened, refused to its opener (`not-for-yourself`), approved by another; a tier 2
+  diagnose grant refused to an approver (`separation-of-duties`) and to its own asker's approval
+  (`not-for-yourself`), approved by the approver; a verify grant refused to the diagnoser (`separate-verifier`);
+  the grant revoked and attested; a verifier's grant approved; the case closed with both grants in its summary,
+  the verifier's revoked by the close. Each principal held both `debug.request` and `debug.approve` where a refusal
+  was tried, so each refusal was the rule, not a missing permission.
+- **Audit:** each step's `sdh.audit.control.*` event was in the journal, refusals included, and no event held a
+  sample's name or identifier.
+- **Found and fixed:** `gateway-up` expected the README's control Deployment to ask for 1 GiB; the README gives it
+  1,536 MiB since 2026-12-02 (room for a restore repair), so `gateway-up` now takes the README's limit, whatever it
+  is. The sweep (§10) wasn't waited out: nothing was left to expire.

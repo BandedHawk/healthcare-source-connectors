@@ -34,8 +34,9 @@
 #                                  pipelines again
 #   scripts/sandbox.sh gateway-up  hold the first pipeline's transform stage at none, and put its control API behind
 #                                  Envoy Gateway (namespace envoy-gateway-system), as CONTROL-API-DEPLOYMENT.md §2.2
-#                                  describes; gateway-check tries it through the gateway; gateway-down removes it
-#                                  all and lets the transform stage scale again
+#                                  describes; gateway-check tries it through the gateway, debug-access-check tries
+#                                  debug access (DEBUG-ACCESS.md §13.5) through it; gateway-down removes it all and
+#                                  lets the transform stage scale again
 #   scripts/sandbox.sh grafana     port-forward Grafana to http://localhost:3000 (until interrupted)
 #   scripts/sandbox.sh stop        stop the cluster's VMs; `up` starts them again, with everything kept
 #   scripts/sandbox.sh delete --yes
@@ -1358,9 +1359,9 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
           -e "s/transform-stage-\(env\|keys\|config\|wstl\)/transform-$p-\1/g" \
           -e "s/<set id>/${wstl_sha:0:12}/g" -e "s/<set digest>/$wstl_sha/g" \
           -e "s/sdh-control-transform/$control/g" \
-          -e 's/resources: { limits: { memory: 1Gi } }/resources: { requests: { cpu: 100m, memory: 1Gi }, limits: { memory: 1Gi } }/' \
+          -e 's/resources: { limits: { memory: \([0-9]*[MG]i\) } }/resources: { requests: { cpu: 100m, memory: \1 }, limits: { memory: \1 } }/' \
     > "$work/control.yaml"
-  grep -q 'requests: { cpu: 100m, memory: 1Gi }' "$work/control.yaml" \
+  grep -qE 'requests: \{ cpu: 100m, memory: [0-9]+[MG]i \}' "$work/control.yaml" \
     || { echo "The transform stage README's control Deployment isn't as gateway-up expects" >&2; exit 1; }
   kc -n sdh-fhir apply -f "$work/control.yaml" >/dev/null
   PIPELINE="$p" envsubst '$PIPELINE' < "$DEPLOY/gateway/control-transform.yaml" | kc apply -f - >/dev/null
@@ -1410,6 +1411,24 @@ gateway_ready() {
        -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]] && \
   [[ "$(kc -n sdh-fhir get tlsroute "sdh-control-transform-$GATEWAY_PIPELINE-mtls" \
        -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" == True ]]
+}
+
+# debug_access_check: tries debug access, DA1 to DA5 (docs/DEBUG-ACCESS.md §13), on the transform stage's control
+# API through the gateway (scripts/debug-access-check.py), from a port-forward to the gateway's Service. Needs
+# failures and more than 11 stored items in the last two days: scale-demo before gateway-up gives both.
+debug_access_check() {
+  local svc port=18443 forward status=0
+  svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].metadata.name}')"
+  [[ -n "$svc" ]] || { echo "No gateway: run scripts/sandbox.sh gateway-up" >&2; exit 1; }
+  kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
+  forward=$!
+  sleep 3
+  python3 -I "$ROOT/scripts/debug-access-check.py" --url "https://localhost:$port" \
+    --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
+    --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" || status=$?
+  kill "$forward" 2>/dev/null || true
+  return "$status"
 }
 
 # gateway_check: tries the control API through the gateway (scripts/control-gateway-check.py), from a
@@ -1926,6 +1945,7 @@ case "${1:-}" in
   harness-down) harness_down ;;
   gateway-up) gateway_up ;;
   gateway-check) gateway_check ;;
+  debug-access-check) debug_access_check ;;
   gateway-down) gateway_down ;;
   grafana)
     say "Grafana at http://localhost:3000, user admin, password in $STATE/secrets/grafana (Ctrl-C to stop)"
