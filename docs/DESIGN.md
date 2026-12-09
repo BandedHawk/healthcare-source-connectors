@@ -2966,6 +2966,7 @@ cosign, syft and the registry run as pinned containers in the `sdh-it` VM, so no
 
 **Runs:**
 - 2026-11-03, both applications, throwaway key and registry: all 14 checks pass (both tarballs with cosign and openssl, a tampered tarball rejected, all four images' signatures and SBOM attestations, another key rejected). The scan passes. The first run stopped on stale base image pins; after `base-images.sh update` and the image tests, it passes without `SDH_ALLOW_STALE_BASE`.
+- 2026-12-08, all four stages, the WSTL set kit, the set and the profile package, throwaway keys and registry: all 39 checks pass, with Tomcat 11.0.30 in every image (`tomcat.version` in the root pom, ahead of Spring Boot 4.1.2's 11.0.27, for CVE-2026-133325, Critical, fixed in 11.0.30). The scan finds no fixable High or Critical vulnerability. The first run since the transform stage was added (2026-11-27), which had stopped on that CVE.
 
 2026-10-29, the splitter only:
 - With a throwaway key and registry, all eight checks pass.

@@ -87,12 +87,11 @@ duties are the vendor's ([KNOWN-GAPS.md](KNOWN-GAPS.md) §4).
 
 **The PoC is outside the standard process.** The items below are expected to be closed by incorporating the build
 into the company's production pipeline, which includes static and dynamic security scans and the standard CI
-pipeline; they are tracked in [KNOWN-GAPS.md](KNOWN-GAPS.md) §3 until then.
+pipeline; they are tracked in [KNOWN-GAPS.md](KNOWN-GAPS.md) §3 until then. (Closed 2026-12-08: the transform
+stage's first release run, all 39 checks passing; DESIGN.md §14.4, "Runs".)
 
 - **No release has been published.** The release registry, and where tarballs, signatures and `cosign.pub` are
   published, are not set up (DESIGN.md §14.4).
-- **The transform stage has no release run behind it yet.** `sign-release.sh` now builds, scans, signs and
-  verifies it with the other three stages, but hasn't been run since it was added.
 - **Releases are built and signed on a workstation,** not in the standard CI pipeline, so there is no build
   provenance attestation (SLSA) yet.
 - **No dynamic security scans, and no secrets scanning,** run on the PoC's builds: they are part of the standard
