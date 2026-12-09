@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.record.admin;
 
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordLocation;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
@@ -668,6 +669,12 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 byte[] bytes = reader.readRecord(each.message(),
                         (int) Math.min(Integer.MAX_VALUE - 8,
                                 step.maxBytes()));
+                // How it was stored: names, which say why a record isn't
+                // one the step reads.
+                report.stored(each.message().seq(),
+                        each.message().contentType(),
+                        each.message() instanceof RecordStored stored
+                                ? stored.mapping() : null);
                 try
                 {
                     step.cover(each.message(), bytes, report);

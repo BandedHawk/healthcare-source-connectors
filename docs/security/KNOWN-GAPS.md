@@ -103,7 +103,6 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 
 | Gap | Change owed | Found in |
 |---|---|---|
-| Access to a failure's content is by standing role (`phi.export`), not scoped to a case, one stage at a time, with diagnosis on a workstation; a record mapped wrongly without failing keeps nothing to diagnose it from | debug cases with short grants, tiered views and an in-cluster replay (DEBUG-ACCESS.md §13, DA1–DA8) | DEBUG-ACCESS.md §1 |
 | Entra ID's authentication contexts (`acrs`) and an Okta hook's MFA claim are read since 2026-11-29 (DESIGN.md (gd)), but neither has met a real tenant; Entra ID's continuous access evaluation tokens (up to 28 hours) are refused | a trial on each provider's tenant (§6); a waiver of `control-mfa`, recorded, where a provider can't show MFA | IDENTITY.md §9; IDENTITY-PROVIDER.md §8 |
 | Every stage of a pipeline may write the Iceberg JDBC catalog's rows, any stage's tables' | a REST catalog with grants per principal, or row security on the catalog's tables by namespace | IDENTITY.md §9 |
 | The control API's and the push intake's revocation lists are read from a file, not fetched from a distribution point; OCSP asks only the responder a certificate names, with no cache and no soft fail, and has met only the tests' responder (DESIGN.md (ga), (gb)) | a responder setting and a cache if a CA's responder needs them; a trial against the customer's CA | CONTROL-API-DEPLOYMENT.md §3.2, §9 |

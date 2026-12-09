@@ -337,7 +337,10 @@ outcome, rules, issues and values, and under a fix check's grant with the deploy
 and two replays asked for at once give one and refuse the other; an item of two documents, pushed by the check
 before split and convert are held, is replayed whole and one record alone, with a fix that makes its failed record
 map, and with a set that runs past the time limit, stopped in both modes, the pod replaying again after it
-(DEBUG-ACCESS.md §13.14); tier 0x is refused with no sign-off set at the stage;
+(DEBUG-ACCESS.md §13.14); tier 0x is refused with no sign-off set at the stage, and, with one set on the transform
+stage's control API for a second pass, carries it; a record labelled restricted is refused at tier 0 and given at
+tier 1 marked so, an item of 1,000 small documents is refused whole at split (past 1,000 forms) and read by record,
+and a grant revoked while lineage reads it stops the call, the summary listing what was read (§13.16);
 and the audit journal holds each step's event and no sample's name or identifier. For lineage, the
 check gives the pipeline's split and convert stages a control API each for its length (768 MiB, one replica, from
 their READMEs, reached through port-forwards), in the room of their workers, which KEDA holds at none meanwhile;

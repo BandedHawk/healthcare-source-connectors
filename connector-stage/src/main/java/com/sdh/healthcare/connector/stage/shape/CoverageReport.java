@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * An item's read coverage (DEBUG-ACCESS.md §5.1, build step DA2): what a
@@ -68,6 +69,13 @@ public final class CoverageReport
     private final Map<Long, String> records = new TreeMap<>();
 
     /**
+     * Each record, by number, as it was stored for the stage: its content
+     * type, then the mapping it was stored in (null for none). They say
+     * why a stage refuses a record as one its mapping doesn't read.
+     */
+    private final Map<Long, String[]> stored = new TreeMap<>();
+
+    /**
      * What a mapping did with an input value, from the most to the least:
      * took its content ({@code READ}), only compared or tested it
      * ({@code TESTED}), only took its hash ({@code KEYED}), or none of
@@ -84,6 +92,10 @@ public final class CoverageReport
         /** None of these. */
         UNREAD
     }
+
+    /** A representation's name, shown as written. */
+    private static final Pattern PLAIN =
+            Pattern.compile("[A-Za-z0-9][A-Za-z0-9._/+-]{0,99}");
 
     /** Each input path: values held, read, tested, keyed. */
     private final Map<String, long[]> input = new TreeMap<>();
@@ -127,6 +139,38 @@ public final class CoverageReport
     public void record(long seq, String outcome)
     {
         records.put(seq, outcome);
+    }
+
+    /**
+     * Notes how a record was stored for the stage: names of
+     * representations, never values. A name that isn't plain (a letter or
+     * digit, then letters, digits and {@code . _ / + -}, at most 100) is
+     * written as {@code other}.
+     *
+     * @param seq         its number in its item
+     * @param contentType its content type, such as {@code application/json};
+     *                    null if not known
+     * @param mapping     the mapping it was stored in, such as
+     *                    {@code ccda-json/1}; null for none
+     */
+    public void stored(long seq, String contentType, String mapping)
+    {
+        stored.put(seq, new String[] {plain(contentType), plain(mapping)});
+    }
+
+    /**
+     * A representation's name as the report shows it.
+     *
+     * @param name the name; null for none
+     * @return it, {@code other} if it isn't plain, or null
+     */
+    private static String plain(String name)
+    {
+        if (name == null)
+        {
+            return null;
+        }
+        return PLAIN.matcher(name).matches() ? name : "other";
     }
 
     /**
@@ -272,6 +316,16 @@ public final class CoverageReport
         {
             facts.fact("outcome", each.getKey(), each.getValue(), 0);
         }
+        Map<String, Long> mappings = new TreeMap<>();
+        for (String[] each : stored.values())
+        {
+            mappings.merge(each[1] == null ? "none" : each[1], 1L,
+                    Long::sum);
+        }
+        for (Map.Entry<String, Long> each : mappings.entrySet())
+        {
+            facts.fact("mapping", each.getKey(), each.getValue(), 0);
+        }
         for (Map.Entry<String, long[]> each : input.entrySet())
         {
             facts.fact("input", each.getKey(), each.getValue()[0],
@@ -308,7 +362,16 @@ public final class CoverageReport
         {
             json.append(separator).append("{\"seq\":").append(each.getKey())
                     .append(",\"outcome\":")
-                    .append(ShapeReport.quote(each.getValue())).append('}');
+                    .append(ShapeReport.quote(each.getValue()));
+            String[] how = stored.get(each.getKey());
+            if (how != null)
+            {
+                json.append(",\"contentType\":").append(how[0] == null
+                        ? "null" : ShapeReport.quote(how[0]))
+                        .append(",\"mapping\":").append(how[1] == null
+                        ? "null" : ShapeReport.quote(how[1]));
+            }
+            json.append('}');
             separator = ",";
         }
         json.append("],\"input\":[");

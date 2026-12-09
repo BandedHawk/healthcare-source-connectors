@@ -1493,9 +1493,13 @@ lineage_controls_down() {
 # on the pipeline's split and convert stages too, through control APIs made for the check (lineage_controls_up).
 # Needs failures and more than 11 stored items in the last two days: scale-demo before gateway-up gives both.
 # Pushes one item of two documents too, myra-jones-v7 (which fails) then alice-newman (which maps), for the replays
-# of more than one record, a fix that changes the outcome and the time limit (DEBUG-ACCESS.md §13.14).
+# of more than one record, a fix that changes the outcome and the time limit (DEBUG-ACCESS.md §13.14); a copy of
+# myra-jones-v7 labelled restricted (confidentiality R), and an item of 1,000 small documents, for lineage's
+# untried cases (§13.16). Then sets a privacy official's sign-off at the transform stage's control API and tries
+# tier 0x with it, and unsets it.
 debug_access_check() {
-  local svc port=18443 forward status=0 n tries p two multi
+  local svc port=18443 forward status=0 n tries p two multi restricted big marker i
+  local control="sdh-control-transform-$GATEWAY_PIPELINE" sign_off="SANDBOX-0X-1" failed
   svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
     -o jsonpath='{.items[0].metadata.name}')"
   [[ -n "$svc" ]] || { echo "No gateway: run scripts/sandbox.sh gateway-up" >&2; exit 1; }
@@ -1511,12 +1515,35 @@ debug_access_check() {
   multi="$(push "$GATEWAY_PIPELINE" "$two" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
   rm -f "$two"
   [[ -n "$multi" ]] || { echo "The two-document item wasn't landed" >&2; return 1; }
-  say "Pushed an item of two documents: $multi; waiting for convert to store it"
+  # Each run's own marker, so neither item is taken for a resubmission of an earlier run's.
+  marker="debug-access-check $(date -u +%Y%m%dT%H%M%SZ)"
+  sed -E -e '0,/<confidentialityCode code="N"/s//<confidentialityCode code="R"/' \
+    -e "s#</ClinicalDocument>#<!-- $marker --></ClinicalDocument>#" \
+    "$ROOT/connector-core/src/test/resources/ccda/myra-jones-v7.xml" > "$two"
+  restricted="$(push "$GATEWAY_PIPELINE" "$two" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+  { echo "<documents><!-- $marker -->"
+    for (( i = 0; i < 1000; i++ )); do
+      echo "<ClinicalDocument xmlns=\"urn:hl7-org:v3\"><id root=\"2.16.840.1.113883.19.5\" extension=\"$i\"/></ClinicalDocument>"
+    done
+    echo '</documents>'; } > "$two"
+  big="$(push "$GATEWAY_PIPELINE" "$two" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+  rm -f "$two"
+  [[ -n "$restricted" && -n "$big" ]] || { echo "The restricted item or the item of 1,000 wasn't landed" >&2; return 1; }
+  # The failure the checks start from: the newest open one at transform of an item with at most two, so not one
+  # of an earlier run's 1,000 small documents, which fill the newest 50 the API lists.
+  failed="$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c "SELECT item_id || '/' || min(seq) FROM
+      transform_$(prefix "$GATEWAY_PIPELINE").stage_failure WHERE stage = 'transform'
+      AND state IN ('FAILED', 'REVISION_PENDING') GROUP BY item_id HAVING count(*) <= 2
+      ORDER BY max(failed_at) DESC LIMIT 1")"
+  [[ -n "$failed" ]] || { echo "No open failure at transform of a small item to start from" >&2; return 1; }
+  say "Pushed an item of two documents ($multi), a restricted one ($restricted) and one of 1,000 small documents"
+  say "($big); waiting for convert to store them"
   tries=0
   until [[ "$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c "SELECT count(*) FROM
-      convert_$(prefix "$GATEWAY_PIPELINE").stage_item WHERE item_id = '$multi' AND completed_at IS NOT NULL")" == 1 ]]
+      convert_$(prefix "$GATEWAY_PIPELINE").stage_item WHERE item_id IN ('$multi', '$restricted', '$big')
+      AND completed_at IS NOT NULL")" == 3 ]]
   do
-    (( ++tries < 60 )) || { echo "Convert didn't store the two-document item in 5 minutes" >&2; return 1; }
+    (( ++tries < 120 )) || { echo "Convert didn't store the three items in 10 minutes" >&2; return 1; }
     sleep 5
   done
   trap 'lineage_controls_down; trap - RETURN' RETURN
@@ -1536,7 +1563,19 @@ debug_access_check() {
     --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --split-url https://localhost:18453 --convert-url https://localhost:18454 \
-    --set "$STATE/wstl-us-core.tar.gz" --multi-item "$multi" || status=$?
+    --set "$STATE/wstl-us-core.tar.gz" --multi-item "$multi" --restricted-item "$restricted" --big-item "$big" \
+    --failed "$failed" \
+    || status=$?
+  # Tier 0x with a sign-off set: the transform stage's control API restarted with it, tried, and unset again.
+  say "Setting a privacy official's sign-off ($sign_off) at the transform stage's control API"
+  kc -n sdh-fhir set env "deploy/$control" "SDH_CONTROL_DEBUG_EXPORTSIGNOFF=$sign_off" >/dev/null
+  kc -n sdh-fhir rollout status "deploy/$control" --timeout=300s >/dev/null || status=1
+  python3 -I "$ROOT/scripts/debug-access-check.py" --url "https://localhost:$port" \
+    --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
+    --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
+    --set "$STATE/wstl-us-core.tar.gz" --export-sign-off "$sign_off" --failed "$failed" || status=$?
+  kc -n sdh-fhir set env "deploy/$control" SDH_CONTROL_DEBUG_EXPORTSIGNOFF- >/dev/null
+  kc -n sdh-fhir rollout status "deploy/$control" --timeout=300s >/dev/null || status=1
   kill "$forward" 2>/dev/null || true
   return "$status"
 }

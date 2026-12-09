@@ -36,6 +36,9 @@ What exists today, and where it stops:
 - **Wrong output is not a failure.** Nothing is kept for a record that was processed without error but mapped
   wrongly, which is the harder kind of fault.
 
+These were KNOWN-GAPS.md §5's row on access to a failure's content; with DA1 to DA8 built and tried on the
+sandbox (§13), the row was removed on 2026-12-08.
+
 ## 2. What is decided
 
 1. **Two kinds of problem are in scope** (§3): data whose shape breaks a stage, and a stage that gives unexpected
@@ -671,8 +674,8 @@ over two items: a failed one, and one holding a sample patient (from `find-items
     case, the refusals for an unnamed stage, which came back as the key's refusal instead of the case's.
   - **What's open:** where cases and keys should be kept. The user chose one schema the pipeline shares
     (2026-12-08): §13.8.
-- **Not yet tried:** an item past 1,000 forms, a grant ending mid-call, and a restricted record (none in the
-  samples).
+- **Not yet tried, then:** an item past 1,000 forms, a grant ending mid-call, and a restricted record (none in the
+  samples). Tried on the sandbox 2026-12-08 (§13.16).
 
 ### 13.8 Cases and keys shared across a pipeline (2026-12-08)
 
@@ -892,8 +895,14 @@ DESIGN.md revision (ic).
 - **Tests:** `SetCoverageTest` (4: the digest line and the stage's coverage but for the version; a faithful copy
   matches with no value shown; a missing, an extra and a differently read path, and another set, are named;
   refusals). transform-stage: 151 tests pass.
-- **Not done:** the coverage of a record the stage refuses as one the set doesn't read (`TRANSFORM_UNSUPPORTED`):
-  the command maps whatever it is given.
+- **Not done, then:** the coverage of a record the stage refuses as one the set doesn't read
+  (`TRANSFORM_UNSUPPORTED`): the command mapped whatever it was given. Done 2026-12-08 (DESIGN.md (if)): the stage's
+  coverage report names each record's content type and mapping (`CoverageReport.stored`, filled by the record
+  stages' `cover`; a name that isn't plain is written `other`, and the sums count records by mapping), so tier 0
+  says why a record was refused; `set-coverage` takes each record as the item's report says it was stored, or
+  `--mapping <name>`, or else the set's one mapping, and ends one the set doesn't read `TRANSFORM_UNSUPPORTED`, as
+  the stage does; a copy stored otherwise than the stage's record is named as a difference
+  (`SetCoverageTest.endsARecordTheSetDoesntReadAsTheStageDoes`, `CoverageReportTest`).
 
 ### 13.13 Read coverage: tested and keyed apart (2026-12-08)
 
@@ -979,5 +988,41 @@ for what it and the vendor's support rest on, kept apart from the runbooks.
   `--export-form` and `--sign-off` only together, a name refused); `ControlSealedTest
   .stampsTheExportFormWithTheStagesSignOff` (the stage's reference stamped, tier 0 without `exportForm`, a caller's
   own `signOff` refused). `debug-access-check` on the sandbox asks for the export form where no sign-off is set.
-- **Left:** the agreements are drafts until counsel decides V1a. On the sandbox (§13.14) the refusal was tried
-  with no sign-off set; the stamped form is tried by `ControlSealedTest` only.
+- **Left:** the agreements are drafts until counsel decides V1a. On the sandbox the refusal was tried with no
+  sign-off set (§13.14), and the stamped form with one (§13.16).
+
+### 13.16 Lineage's untried cases, tier 0x signed off, and an unsupported record's coverage (2026-12-08)
+
+After the user's go-ahead for the rest of the debugger's list. DESIGN.md revision (if).
+
+`debug-access-check` now also pushes, before split and convert are held, a copy of myra-jones-v7 labelled
+restricted (confidentiality `R`) and an item of 1,000 small C-CDA documents under a wrapper element, and waits
+until convert has stored all three of its items; then, in a case of their own (ticket OPS-5) naming split and
+convert:
+
+| Case | Result |
+|---|---|
+| A restricted record at tier 0 | `coverage` at transform refused, `409 refused`; the audit event says why (`sdh.outcome=restricted`): the API answers a refusal with its class only |
+| The same at tier 1, under a grant | lineage at convert gives its 1 form, marked `restricted`, no sample name or identifier |
+| An item past 1,000 forms | lineage at split refused whole, `400` (the landed item and its 1,000 records are 1,001 forms); one record of it (`seq` 7) given |
+| A grant revoked mid-call | lineage at convert of the 1,000 records, tier 2, the grant revoked when the first part arrived: the call stopped after 13 forms with no trailer, the next call refused (`403`), and the case's summary lists the 13 reads, as far as the call got |
+| Tier 0x with a sign-off set | the transform stage's control API restarted with `sdh.control.debug.export-sign-off=SANDBOX-0X-1`: a failure's shape in its export form carries it, no item ID and no sample's name or identifier; the setting is unset after |
+
+The fourth run passed all 122 checks (the item of 1,000's stop came 13 forms in, 1.1 s after the revoke). The three
+before it failed on the check, not the stage: the first looked for the refusal's reason in the answer, which by
+design holds only `refused` and the class, and now reads it from the audit journal; the next two picked their
+sample failure from the newest 50 listed, by then all the first run's 1,000 small documents (lineage of that item
+was refused at split as past 1,000 forms, and its tier 2 read at convert outlasted the 5-minute tokens), so the
+sandbox now gives the check a failure of an item of at most two (`--failed`), and every role's token is minted at
+each call.
+
+The 1,000 small documents fail the US Core set at transform once the gateway is down, so each run of the check
+adds up to 1,000 open failures to the sandbox: harmless for the demo, but they are among the shape sums' inputs
+after it.
+
+**An unsupported record's coverage** (§13.12's "not done"): the stage's coverage report names each record's
+content type and mapping (`CoverageReport.stored`; a name that isn't plain is written `other`; the sums count
+records by mapping), so tier 0 says why a record ended `TRANSFORM_UNSUPPORTED`; `set-coverage` takes each record
+as the item's report says it was stored, or `--mapping`, or else the set's one mapping, and ends one the set
+doesn't read as the stage does. Tests: `CoverageReportTest` (2), `SetCoverageTest.endsARecordTheSetDoesntReadAs
+TheStageDoes`; transform-stage 153, connector-stage 254, connector-record-stage 30 pass.

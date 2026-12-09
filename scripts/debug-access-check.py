@@ -115,7 +115,8 @@ class Api:
 
     def call(self, method, path, bearer, body=None, key=True):
         connection = http.client.HTTPSConnection(self.host, self.port, context=self.context, timeout=600)
-        headers = {"Authorization": "Bearer " + bearer}
+        # A role given as a callable is a token minted now: a token lasts 5 minutes, and the check outlasts it.
+        headers = {"Authorization": "Bearer " + (bearer() if callable(bearer) else bearer)}
         data = None
         if body is not None:
             data = json.dumps(body).encode()
@@ -499,10 +500,10 @@ def find_key(value, key, found):
 
 
 def more_replays_section(api, convert, private, fingerprint, dana, sam, viewer, item, archive):
-    # dana, sam and viewer give a fresh token each call: the section outlasts a token's 5 minutes.
     """The replays §13.10 left untried: an item of two records (myra-jones-v7, which fails, then
     alice-newman, which maps), replayed whole and one record alone; a fix that makes the failed record map; a set
     stopped at its time limit, the pod serving a replay again after it."""
+    # dana, sam and viewer give a fresh token each call: the section outlasts a token's 5 minutes.
     progress = stored(convert, viewer, item, 2)
     report(progress is not None, f"the two-document item {item[:8]} stored by convert: {progress}")
     if progress is None:
@@ -590,8 +591,151 @@ def more_replays_section(api, convert, private, fingerprint, dana, sam, viewer, 
     return True
 
 
+def streamed_lineage(stage_api, bearer, item, case_id, seal, on_first_part):
+    """A tier 2 lineage call read part by part; on_first_part is called once the first part arrives. Gives the
+    status, the parts read, and whether the answer ended with its trailer."""
+    connection = http.client.HTTPSConnection(stage_api.host, stage_api.port, context=stage_api.context, timeout=600)
+    body = json.dumps({"reason": REASON, "sealTo": seal, "caseId": case_id, "tier": 2}).encode()
+    connection.request("POST", stage_api.prefix + "/api/v1" + f"/items/{item}/lineage", body=body,
+                       headers={"Authorization": "Bearer " + bearer, "Content-Type": "application/json"})
+    response = connection.getresponse()
+    parts, ended, called = 0, False, False
+    if response.status == 200:
+        while True:
+            line = response.readline()
+            if not line:
+                break
+            if not line.strip():
+                continue
+            entry = json.loads(line)
+            if "jwe" in entry:
+                parts += 1
+                if not called:
+                    called = True
+                    on_first_part()
+            elif entry.get("end"):
+                ended = True
+    connection.close()
+    return response.status, parts, ended
+
+
+def edge_section(api, split, convert, private, fingerprint, dana, sam, viewer, auditor, restricted, big):
+    """The lineage cases §13.7 left untried: a record with a restrictive security label (refused at tier 0, read
+    at tier 1 under a grant and marked so); an item past 1,000 forms (refused whole at split, read by record); a
+    grant revoked while a call reads (the call stops; the summary lists what was read). dana, sam and viewer give
+    a fresh token each call."""
+    ok = True
+    for item, records, what in ((restricted, 1, "the restricted item"), (big, 1000, "the item of 1,000")):
+        progress = stored(convert, viewer, item, records)
+        report(progress is not None, f"{what} {item[:8]} stored by convert: {progress}")
+        ok = ok and progress is not None
+    if not ok:
+        return False
+
+    asked = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
+    status, payload = api.call("POST", f"/items/{restricted}/coverage", dana(),
+                               {"reason": REASON, "sealTo": fingerprint}, key=False)
+    # The API answers a refusal with its class only; why is in the audit event (sdh.outcome).
+    time.sleep(3)
+    until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=1)
+    _, events = api.call("GET", f"/audit/events?from={asked.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+                         f"&to={until.strftime('%Y-%m-%dT%H:%M:%SZ')}", auditor())
+    why = [line for line in events.decode(errors="replace").splitlines()
+           if "control.coverage" in line and restricted in line and "restricted" in line.replace(restricted, "")]
+    report(status == 409 and b'"refused"' in payload and why,
+           f"tier 0 coverage of the restricted item refused ({status}), audited as restricted ({len(why)} event)")
+
+    status, case = api.json("POST", "/debug-cases", dana(), {
+        "reason": REASON, "ticket": "OPS-5", "stages": ["split", "convert"], "items": [restricted, big]})
+    case_id = case.get("id")
+    status2, _ = api.json("POST", f"/debug-cases/{case_id}/approve", sam(), {"reason": REASON})
+    report(status == 200 and status2 == 200, f"a case over both at split and convert ({status}, {status2})")
+
+    def grant(tier):
+        status, answer = api.json("POST", f"/debug-cases/{case_id}/grants", dana(),
+                                  {"reason": REASON, "tier": tier, "phase": "diagnose", "hours": 1})
+        status2, _ = api.json("POST", f"/debug-cases/{case_id}/grants/{answer.get('id')}/approve", sam(),
+                              {"reason": REASON})
+        report(status == 200 and status2 == 200, f"a tier {tier} diagnose grant ({status}, {status2})")
+        return answer.get("id")
+
+    def end(grant_id, revoke=True):
+        if revoke:
+            api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/revoke", sam(), {"reason": REASON})
+        api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/attest", sam(), {"reason": REASON})
+
+    tier1 = grant(1)
+    status, payload = lineage(convert, dana(), restricted, 1, case_id, fingerprint)
+    try:
+        parts = sealed_parts(private, payload) if status == 200 else []
+        index = json.loads(parts[-1]) if parts else {}
+        forms = index.get("forms", [])
+        report(status == 200 and forms and all(f.get("restricted") is True for f in forms),
+               f"the restricted item at tier 1 at convert: {len(forms)} forms, each marked restricted ({status})")
+        report(not leaks(b"".join(parts).decode(errors="replace")), "  no sample name or identifier at tier 1")
+    except Exception as failure:
+        report(False, f"lineage of the restricted item ({status}): {failure.__class__.__name__}")
+    status, answer = lineage(split, dana(), big, 1, case_id, fingerprint)
+    report(status == 400 and "1000 forms" in json.dumps(answer),
+           f"the item of 1,000 refused whole at split, past 1,000 forms with the landed item ({status})")
+    status, payload = lineage(split, dana(), big, 1, case_id, fingerprint, seq=7)
+    try:
+        parts = sealed_parts(private, payload) if status == 200 else []
+        forms = json.loads(parts[-1]).get("forms", []) if parts else []
+        report(status == 200 and len(forms) == 1 and forms[0].get("seq") == 7,
+               f"  one record of it, seq 7, at split: {len(forms)} form ({status})")
+    except Exception as failure:
+        report(False, f"lineage of one record ({status}): {failure.__class__.__name__}")
+    end(tier1)
+
+    tier2 = grant(2)
+    revoked = {}
+
+    def revoke():
+        revoked["status"], _ = api.json("POST", f"/debug-cases/{case_id}/grants/{tier2}/revoke", sam(),
+                                        {"reason": REASON})
+
+    started = time.time()
+    status, parts, ended = streamed_lineage(convert, dana(), big, case_id, fingerprint, revoke)
+    took = time.time() - started
+    report(status == 200 and revoked.get("status") == 200 and 0 < parts < 1000 and not ended,
+           f"a grant revoked mid-call: the call stopped after {parts} of 1,000 forms, no trailer"
+           f" (revoke {revoked.get('status')}, {took:.1f} s)")
+    status, answer = lineage(convert, dana(), big, 2, case_id, fingerprint, seq=0)
+    report(status == 403, f"  and the next call is refused ({status})")
+    end(tier2, revoke=False)
+    status, answer = api.json("POST", f"/debug-cases/{case_id}/close", sam(), {"reason": REASON})
+    grants = answer.get("summary", {}).get("grants", [])
+    reads = [r for g in grants if g.get("id") == tier2 for r in g.get("readList", [])]
+    report(status == 200 and 0 < len(reads) < 1000,
+           f"closed; its summary lists {len(reads)} reads under the revoked grant, as far as the call got ({status})")
+    return True
+
+
+def export_form_check(api, private, fingerprint, dana, sign_off, failed=None):
+    """Tier 0x with a sign-off set at the stage: a failure's shape in its export form, carrying the reference."""
+    status, listed = api.json("GET", "/failures?all=true", dana)
+    found = [failed] if failed else find_failures(listed, [])
+    if not found:
+        report(False, f"no open failure to shape ({status})")
+        return
+    item, seq = found[0]
+    status, payload = api.call("POST", f"/failures/{item}/{seq}/shape", dana,
+                               {"reason": REASON, "sealTo": fingerprint, "exportForm": True}, key=False)
+    try:
+        view, _ = unsealed(private, payload)
+        form = json.loads(view)
+        report(status == 200 and form.get("tier") == "0x" and form.get("signOff") == sign_off
+               and item not in view.decode(errors="replace"),
+               f"tier 0x of {item[:8]}/{seq} with the stage's sign-off {form.get('signOff')}, no item ID ({status})")
+        report(not leaks(view.decode(errors="replace")), "  no sample name or identifier in the export form")
+    except Exception as failure:
+        report(False, f"export form ({status}): {failure.__class__.__name__}: {payload[:300]!r}")
+
+
 def dana_name(bearer):
-    """The subject a token names."""
+    """The subject a token, or a role minting one, names."""
+    bearer = bearer() if callable(bearer) else bearer
     return json.loads(unb64(bearer.split(".")[1]))["sub"]
 
 
@@ -606,6 +750,10 @@ def main():
     parser.add_argument("--split-url", help="the same pipeline's split stage's control API, for lineage")
     parser.add_argument("--convert-url", help="the same pipeline's convert stage's control API, for lineage")
     parser.add_argument("--set", required=True, help="a WSTL set's .tar.gz, given to the replay as a fix")
+    parser.add_argument("--restricted-item", help="an item of one C-CDA document labelled restricted (R)")
+    parser.add_argument("--big-item", help="an item of 1,000 small C-CDA documents")
+    parser.add_argument("--failed", help="the failure to start from, <item>/<seq>; else the newest open one")
+    parser.add_argument("--export-sign-off", help="only try tier 0x, with the stage's sign-off set to this")
     parser.add_argument("--multi-item", help="an item of two C-CDA documents, myra-jones-v7 then alice-newman,"
                         " for the replays §13.10 left untried")
     args = parser.parse_args()
@@ -621,13 +769,17 @@ def main():
     def who(name, *roles):
         return token(issuer, args.kid, name + "-" + run, list(roles))
 
-    viewer = who("vic", "pipeline.view")
-    keyadmin = who("kim", "keys.admin")
+    def role(name, *roles):
+        """A role whose token is minted at each call."""
+        return lambda: who(name, *roles)
+
+    viewer = role("vic", "pipeline.view")
+    keyadmin = role("kim", "keys.admin")
     # Both hold both debug permissions, so the refusals below are separation of duties, not a missing permission.
-    dana = who("dana", "data.shape", "debug.request", "debug.approve", "phi.debug", "pipeline.view")
-    sam = who("sam", "debug.approve", "debug.request", "pipeline.view")
-    vera = who("vera", "debug.request", "phi.debug", "pipeline.view")
-    nobody = who("ned", "pipeline.view")
+    dana = role("dana", "data.shape", "debug.request", "debug.approve", "phi.debug", "pipeline.view")
+    sam = role("sam", "debug.approve", "debug.request", "pipeline.view")
+    vera = role("vera", "debug.request", "phi.debug", "pipeline.view")
+    nobody = role("ned", "pipeline.view")
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     span = {"from": (started - datetime.timedelta(days=args.days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "to": (started + datetime.timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -654,6 +806,16 @@ def main():
     report(status == 200 and answer.get("fingerprint") == vera_fingerprint,
            f"the verifier's key registered ({status})")
 
+    chosen = None
+    if args.failed:
+        item_text, seq_text = args.failed.split("/")
+        chosen = (item_text, int(seq_text))
+    if args.export_sign_off:
+        print(">> Tier 0x with the privacy official's sign-off set at the stage (DA4)")
+        export_form_check(api, private, fingerprint, dana, args.export_sign_off, chosen)
+        print(("FAILED: %d failed" % failures) if failures else "PASSED: 0 failed")
+        return 1 if failures else 0
+
     print(">> Tier 0 on one failed record (DA1) and one item (DA2)")
     status, listed = api.json("GET", "/failures?all=true", viewer)
     found = find_failures(listed, [])
@@ -661,7 +823,8 @@ def main():
     if not found:
         print("     answer: " + json.dumps(listed)[:300])
         return 1
-    item, seq = found[0]
+    # The failure given, when given: the newest 50 may all be one large item's.
+    item, seq = chosen or found[0]
     status, payload = api.call("POST", f"/failures/{item}/{seq}/shape", dana,
                                {"reason": REASON, "sealTo": fingerprint}, key=False)
     try:
@@ -838,6 +1001,16 @@ def main():
                 lambda: who("dana", "data.shape", "debug.request", "debug.approve", "phi.debug", "pipeline.view"),
                 lambda: who("sam", "debug.approve", "debug.request", "pipeline.view"),
                 lambda: who("vic", "pipeline.view"), args.multi_item, fix):
+            return 1
+    if args.restricted_item and args.big_item:
+        print(">> Lineage's untried cases: a restricted record, past 1,000 forms, a grant ending mid-call (§13.16)")
+        split, convert = dict(stages).get("split"), dict(stages).get("convert")
+        if split is None or convert is None or not edge_section(
+                api, split, convert, private, fingerprint,
+                lambda: who("dana", "data.shape", "debug.request", "debug.approve", "phi.debug", "pipeline.view"),
+                lambda: who("sam", "debug.approve", "debug.request", "pipeline.view"),
+                lambda: who("vic", "pipeline.view"), lambda: who("ada", "audit.read"),
+                args.restricted_item, args.big_item):
             return 1
 
     print(">> The audit journal")

@@ -47,17 +47,18 @@ Pub. L. 111-5, Title XIII, cited by its section and its place in 42 U.S.C.
 | Minimum necessary | § 164.502(b), § 164.514(d) | See the least that settles the question: masked before codes, codes before values; the fewest items, people and hours | §3, the order of §9 |
 | Information access management; workforce security | § 164.308(a)(3), (a)(4)(ii)(B)–(C) | Access by policy, to those who need it, granted and removed through a process | §2, debug cases and grants |
 | Access control; unique user identification | § 164.312(a)(1), (a)(2)(i) | Each person reads as themselves; nothing shared | Tokens from the buyer's identity provider; sealing keys per person |
-| Emergency access | § 164.312(a)(2)(ii) | A way to plaintext when nothing else will do, controlled | Tier 3, the break-glass (§3) |
+| Emergency access | § 164.312(a)(2)(ii) | A way to plaintext when nothing else will do, controlled | Tier 3, the break-glass (§3, §11.4) |
 | Encryption | § 164.312(a)(2)(iv), (e)(2)(ii) | Data read for a fault stays encrypted until it reaches the person allowed to read it | Every answer sealed to its reader's key |
 | Audit controls; activity review | § 164.312(b); § 164.308(a)(1)(ii)(D) | Every read recorded, and the records reviewed | Each call audited; the case's summary; §12 |
-| Integrity | § 164.312(c)(1)–(2) | No silent change to ePHI; a change authenticated | Fixes are new, linked revisions; sets pinned or signed (§9.8–§9.10) |
+| Integrity | § 164.312(c)(1)–(2) | No silent change to ePHI; a change authenticated | Fixes are new, linked revisions; sets pinned or signed (§9.8–§9.11) |
 | Person or entity authentication | § 164.312(d) | Know who acted | MFA tokens for the control API |
 | Security incidents | § 164.304; § 164.308(a)(6)(ii); § 164.314(a)(2)(i)(C) | Recognise when a data fault is also an incident, respond, and report it | §11.1 |
 | Breach | § 164.402; §§ 164.404–164.414; HITECH § 13402 (42 U.S.C. 17932) | A misplaced disclosure is presumed a breach unless assessed otherwise; notice within limits | §11.1 |
-| Business associate contract terms | § 164.504(e)(2)(ii)(A)–(J); § 164.314(a); § 164.308(b) | Use only as contracted; safeguards; report; bind subcontractors; make PHI available for amendment and accounting | §2 (the vendor), §11.3 |
-| Amendment | § 164.526(c)(1), (d) | A change is appended or linked, the original kept | Corrections and reprocessing add revisions (§9.11) |
-| Accounting of disclosures | § 164.528; HITECH § 13405(c) (42 U.S.C. 17935(c)) | Disclosures outside treatment, payment and operations accounted for on request | The case's summary names every grantee and read (§9.13) |
-| Documentation | § 164.316(b)(1)–(2) | Written procedures, and records of what was done, kept 6 years from creation or last effect | §12 |
+| Business associate contract terms | § 164.504(e)(2)(ii)(A)–(J); § 164.314(a); § 164.308(b) | Use only as contracted; safeguards; report; bind subcontractors; make PHI available for amendment and accounting | §2 (the vendor), §2.1, §11.3, §12 |
+| De-identification | § 164.514(a)–(b), the expert determination § 164.514(b)(1) | Information is PHI unless de-identified, by an expert's determination or the Safe Harbor method; the product claims neither for tier 0x, so it leaves the organization as PHI under the BAA unless the privacy official records an expert determination | Tier 0x and its sign-off (§2.1, §3, §9.3) |
+| Amendment | § 164.526(c)(1), (e) | A change is appended or linked, the original kept | Corrections and reprocessing add revisions (§9.11) |
+| Accounting of disclosures | § 164.528; HITECH § 13405(c) (42 U.S.C. 17935(c)) | Disclosures outside treatment, payment and operations accounted for on request | The case's summary names every grantee and read, attached to the ticket (§9.14) |
+| Documentation | § 164.316(b)(1)–(2); § 164.530(j) | Written procedures, and records of what was done, kept 6 years from creation or last effect: the Security Rule's records, and the Privacy Rule's (the BAA, the debugging-support schedule, the tier 0x sign-off and any expert determination) | §12 |
 | Substance use disorder records | 42 CFR Part 2, §§ 2.12, 2.16, 2.32 (as revised, 89 FR 12472) | Records from a Part 2 program keep their own limits on use and redisclosure | §11.2 |
 | Recognized security practices | HITECH § 13412 (42 U.S.C. 17941) | Practices in place for 12 months weigh in enforcement | Following this runbook, with its records, is evidence of them |
 
@@ -258,7 +259,7 @@ nothing.
 **And the silent kind:** an item mapped with no failure, but a field dropped, a resource made twice, or a value in
 the wrong place. Found by a reader downstream (§5).
 
-The steps below are in order. Most cases end at step 4.
+The steps below are in order. Most cases end at §9.4.
 
 ### 9.1 Open the ticket
 
@@ -316,7 +317,7 @@ the sign-off says (the support channel, attached to the ticket, never pasted in)
 | The set reaches for something it may not (`refused=clock`, `refused=uuid`) | The set | As for the set |
 
 **If tier 0 explains it, stop climbing.** Write down what was found, in forms and paths, in the ticket, and go to
-9.5 to reproduce it, or to the remedy for a data or configuration fault.
+§9.5 to reproduce it, or to the remedy for a data or configuration fault.
 
 ### 9.5 Reproduce it with a synthetic copy
 
@@ -329,7 +330,7 @@ the sign-off says (the support channel, attached to the ticket, never pasted in)
    `check`. **Match the stage's run:** the set the stage ran, by digest (`GET /version`, or the item's coverage
    report), given with `-m`, not quickrun's built-in set; the runtime the stage reports; and fail-fast as well as
    report mode, since the stage is fail-fast.
-3. **Show that the copy is faithful,** with no value seen: unseal the item's coverage report (9.3) to a file, and
+3. **Show that the copy is faithful,** with no value seen: unseal the item's coverage report (§9.3) to a file, and
    run the copy through the transform image's `set-coverage` with it:
 
    ```bash
@@ -343,8 +344,15 @@ the sign-off says (the support channel, attached to the ticket, never pasted in)
    in the copy, or
    a pair, resource type or repeated identifier system only one has. How many values a path holds may differ.
    Neither report holds a value, so neither does the comparison; keep the matching output in the ticket.
+
+   **A record the stage refused as unsupported** (`TRANSFORM_UNSUPPORTED`) wasn't mapped because it isn't JSON in a
+   mapping the set reads. The item's coverage report names each record's content type and mapping, so tier 0 says
+   which: compare it with the set's `reads` (the set's manifest, `wstl-set.json`). `set-coverage` takes each
+   record as the item's report says it was stored, so a copy of such a record ends as it did; `--mapping <name>`
+   tries another mapping, to show the set would read the record stored so. The fix is the intake's or the set's:
+   the convert stage's mapping for the format, or the set's `reads`.
 4. If the copy reproduces the fault and matches, it becomes the fix's regression case, and nobody needs a grant. If
-   it can't be made to match, the mapping depends on the values themselves: go to 9.6.
+   it can't be made to match, the mapping depends on the values themselves: go to §9.6.
 
 ### 9.6 Open a debug case
 
@@ -373,7 +381,7 @@ short grants), audit (each read recorded under the grant before it is made), enc
    the record JSON transform read. At tier 1 only codes, code systems and units are shown; a form that can't be
    read as its format is withheld and says so.
 3. **Tier 2 only if values decide the mapping:** a code that picks a resource type or a ConceptMap entry, units,
-   date precision, a lookup, free text read as a finding. End the tier 1 grant (9.12's steps) and ask for a tier 2
+   date precision, a lookup, free text read as a finding. End the tier 1 grant (§9.12's steps) and ask for a tier 2
    grant; an approver other than who asked approves it.
 4. **The replay** (tier 2, transform only): `POST /items/{itemId}/replay` with `caseId` and `sealTo`. In the
    control API's pod, the item's records mapped again by the stage's own set, nothing stored or sent. For each
@@ -402,21 +410,21 @@ access:** the work is against the synthetic copy.
   someone has read the differences `check` listed.
 - **A standards set:** the fix in the mapping repository, with the copy as a test, through its build (US Core 6.1
   validation, and errors are failures) and the provenance conformance tests.
-- **Either way:** the set's version changes, and its digest with it, so the stage will see a new release (9.10).
+- **Either way:** the set's version changes, and its digest with it, so the stage will see a new release (§9.10).
 
 ### 9.9 Check the fix on the real records, before it is signed
 
 **Who:** the debugger, under a fix check's grant. **Rules:** integrity (an unsigned set never runs in the
 pipeline); minimum necessary (the real records never leave the cluster to try a fix).
 
-1. End the diagnosis grant first (9.12's steps): a person holds one grant in a case at a time.
+1. End the diagnosis grant first (§9.12's steps): a person holds one grant in a case at a time.
 2. Ask for a tier 2 grant with `phase` `fix-check`; an approver approves it.
 3. `POST /items/{itemId}/replay` with `set`: the fixed set's `.tar.gz`, base64, at most 8 MiB. It runs in the same
    sandbox as a signed set, for this call only, and its digest is audited (`sdh.set_digest`). A set that won't
    load is refused `422 set-not-loaded` with what is wrong with it.
 4. **Pass:** the `stage` outcome is `mapped` in fail-fast, and the output is what the reader expected. Write the
    set's digest in the ticket: it is what must be signed and deployed.
-5. End the grant (9.12).
+5. End the grant (§9.12).
 
 ### 9.10 Review, sign and deploy
 
@@ -429,7 +437,7 @@ review and its approval recorded).
    set-signing key (`sign-release.sh`), never the release key, its public key given as `set-signers.pem`.
 2. **Verify the handover.** The deployer runs `verify <bundle> --signers <pem>`: the archive matches its digest,
    the signature is a signer's, and the report says PASSED for this digest. The digest must be the one checked in
-   9.9.
+   §9.9.
 3. **Drain.** `POST /drain` at the transform stage (`pipeline.operate`, with a reason): it pauses the stage and
    waits until no pod holds a live claim; `GET /drain` (`drain-check`) shows whether it is drained.
 4. **Deploy.** Create the new set's ConfigMap; change its name and the pin (`SDH_TRANSFORM_WSTLDIGEST`), or the
@@ -477,7 +485,7 @@ duties; the buyer, not who fixed it, says it works.
 2. **The version:** `GET /items/{itemId}/status` and the gold record's Provenance name the new set's version.
 3. **Downstream:** the reader who reported it sees the resource right in the FHIR server.
 4. **Only if values must be seen:** a `verify` grant, tier 1 unless tier 2 is needed, and `lineage`; end it as in
-   9.12.
+   §9.12.
 5. Where the buyer has no second qualified person, the security official waives `debug-separate-verifier` for this
    case, with the reason, before the verifier's grant is asked for; the waiver is in the case's summary.
 
@@ -562,7 +570,8 @@ sealed.
 ## 12. What to keep, and for how long
 
 § 164.316(b)(2)(i): records of actions and assessments the Security Rule requires are kept 6 years from when they
-were made or last in effect, whichever is later. State law or the contract may say longer.
+were made or last in effect, whichever is later; § 164.530(j)(2) asks the same of the Privacy Rule's, such as the
+agreements in §2.1 and the tier 0x sign-off. State law or the contract may say longer.
 
 | Record | Where | Holds PHI? |
 |---|---|---|
