@@ -1,12 +1,12 @@
 # Runbook: a data fault, from report to a verified fix
 
-Status: **Written 2026-12-08**, for the product as built through DESIGN.md revision (ib): debug access DA1 to DA3
-and DA5 to DA8. Not built yet, and said so where it matters: the tier 0x export form (DA4) and quickrun's coverage
-and digest (DA7a) · For the buyer's people who run a pipeline (operators, debuggers, verifiers, the security
-official and their delegates, the delivery team for the buyer's own WSTL sets) and, under a business associate
-agreement, the vendor's engineers · Companion to [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §9 and §9.1 (the
-approver's duties and a debug case's calls), [DEBUG-ACCESS.md](DEBUG-ACCESS.md) (why the tiers are as they are) and
-[HIPAA.md](HIPAA.md) (the rules, as read).
+Status: **Written 2026-12-08**, for the product as built through DESIGN.md revision (ic): debug access DA1 to DA3
+and DA5 to DA8, with DA7a. Not built yet, and said so where it matters: the tier 0x export form (DA4) · For the
+buyer's people who run a pipeline (operators, debuggers, verifiers, the security official and their delegates, the
+delivery team for the buyer's own WSTL sets) and, under a business associate agreement, the vendor's engineers ·
+Companion to [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §9 and §9.1 (the approver's duties and a debug case's
+calls), [DEBUG-ACCESS.md](DEBUG-ACCESS.md) (why the tiers are as they are) and [HIPAA.md](HIPAA.md) (the rules, as
+read).
 
 This runbook takes a fault in the data passing through the pipeline (a document a stage fails, or one it passes
 with the wrong result) from the first report to a fix that is deployed, applied to the data and verified by
@@ -294,11 +294,21 @@ An item with a restrictive security label (confidentiality `R` or `V`, a DS4P pr
    `check`. **Match the stage's run:** the set the stage ran, by digest (`GET /version`, or the item's coverage
    report), given with `-m`, not quickrun's built-in set; the runtime the stage reports; and fail-fast as well as
    report mode, since the stage is fail-fast.
-3. If the copy reproduces the fault, it becomes the fix's regression case, and nobody needs a grant. If it
-   doesn't, the mapping depends on the values themselves: go to 9.6.
+3. **Show that the copy is faithful,** with no value seen: unseal the item's coverage report (9.3) to a file, and
+   run the copy through the transform image's `set-coverage` with it:
 
-Quickrun can't yet print the digest of the set it ran, nor the coverage report to compare with the stage's (DA7a,
-not built): note the set's digest by hand in the ticket.
+   ```bash
+   java -jar transform-stage.jar set-coverage <set folder or .tar.gz> <copy.json> --against <item-coverage.json>
+   ```
+
+   The copy is the record as the transform stage reads it, as JSON; for a C-CDA document, ccda-quickrun's `-o`
+   writes it (`ccda-json/<name>.json`). The first line is the set's digest line, as `set-digest` prints it. Then
+   `matches the stage's coverage` (exit 0), or each difference by path (exit 3): a set the stage didn't run,
+   records that end differently, an input path read, unread or read in part at the stage but not in the copy, or
+   a pair, resource type or repeated identifier system only one has. How many values a path holds may differ.
+   Neither report holds a value, so neither does the comparison; keep the matching output in the ticket.
+4. If the copy reproduces the fault and matches, it becomes the fix's regression case, and nobody needs a grant. If
+   it can't be made to match, the mapping depends on the values themselves: go to 9.6.
 
 ### 9.6 Open a debug case
 

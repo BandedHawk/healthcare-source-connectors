@@ -270,14 +270,15 @@ by hand: the same paths and templates, values of the same forms (`99/99/9999`), 
 space, mixed scripts, markup in a text field). The debugger iterates on it with quickrun as freely as they like,
 and the copy becomes the regression test that goes with the signed fix. Whether the copy reproduces the fault is
 checked without seeing a value: its read coverage, run through quickrun, must match the real item's (the same paths
-read and unread, the same pairs, the same outcome). Quickrun needs an option for that (DA7a),
-giving the report DA2 gives.
+read and unread, the same pairs, the same outcome). The transform image's `set-coverage` does that (DA7a, §13.12):
+it gives the report DA2 gives for a copy, and with `--against` compares it with the item's.
 
 **Whatever the route, the run must match the stage's:**
 
 - **The same set.** ccda-quickrun's built-in set is not the deployed one. A diagnosis runs the set whose version
   and digest the stage ran (both in the item's coverage report and in its Provenance), given with `-m`; quickrun is
-  to print the digest of the set it ran (DA7a), so the match can be shown in the case.
+  to print the digest of the set it ran, so the match can be shown in the case: `set-coverage` prints it first, as
+  `set-digest` does (DA7a).
 - **The same runtime.** A quickrun jar from an incremental build of healthcare-data-harmonization can carry old
   classes; it is built with `mvn clean install`, at the runtime version the stage reports.
 - **The mode.** The stage is fail-fast; report mode goes on past the first error, and the errors after it may be its
@@ -369,7 +370,7 @@ official decides who holds `phi.export`.
 | DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit. **Built 2026-12-07** (§13.4) | DA1 |
 | DA6 | The lineage bundle, tiers 1 and 2. **Built 2026-12-07** (§13.6) | DA5 |
 | DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3). **Built 2026-12-08** (§13.9), tried on the sandbox (§13.10) | DA5 |
-| DA7a | Quickrun gives an item's read coverage and the digest of the set it ran, for the synthetic copy (§8.3) | DA2 |
+| DA7a | Quickrun gives an item's read coverage and the digest of the set it ran, for the synthetic copy (§8.3). **Built 2026-12-08** (§13.12), as the transform image's `set-coverage`, not quickrun | DA2 |
 | DA8 | A harness scenario at the three levels; HIPAA-OPERATIONS.md gains the procedure. **Built 2026-12-08** (§13.11): Testcontainers and sandbox levels pass; AWS: all 13 pass (`restore` and `erasure` rerun after a harness fix) | DA5–DA7 |
 
 ### 13.1 DA1, as built (2026-12-07)
@@ -745,7 +746,7 @@ DESIGN.md revision (ia). Run in the stage's control API pod, the user's choice (
   won't load is refused `422 set-not-loaded` with the transpiler's complaint, which names the set, never a record.
 - **Not built:** the replay for convert, which has no set to run again (§12, "other stages"); quickrun's own read
   coverage and digest (DA7a), which this didn't need: read tracking is the transformer's, and the harmonization
-  repo's quickrun can't depend on it.
+  repo's quickrun can't depend on it (since built in the transform image instead, §13.12).
 - **Tests:** `SetReplayTest` (7: a mapped record's outcome, rules with file and line, values read and not, and
   output; a data check failing the stage while report mode maps and names the issue; an unsigned fix mapping the
   record the stage fails; an unsigned set that won't load; the stage's set changed on disk; one replay at a time;
@@ -850,3 +851,33 @@ DESIGN.md revision (ib).
   form that doesn't parse withheld at tier 1, the other given), `ControlOpenApiTest` (1).
 - **Still not tried:** a replay stopped at its time limit, a replay of more than one record, and a fix that
   changes the outcome on the sandbox (`SetReplayTest` covers the last two's code).
+
+### 13.12 DA7a, a synthetic copy's coverage (2026-12-08)
+
+DESIGN.md revision (ic).
+
+- **Where:** not in quickrun. Read tracking and the coverage report are the transformer's and the connectors', and
+  the harmonization repo's quickrun can depend on neither. The transform image already has `set-digest` beside
+  the stage, so the command is there: `set-coverage <set> <record.json>... [--against <report.json>]`
+  (`SetCoverage`). It needs no settings, database, keys or grant, and runs on a workstation.
+- **What it gives:** the set's digest line, as `set-digest` prints it, then the records' read coverage, worked out
+  as the stage's `coverage` works it out: the stage and the command share `ReadCoverage.map`, the record under
+  `ReadTracking` and the output written once. Records are numbered from 0 in the order given. The report's
+  version is `set-coverage/<name>@<version>/<12 digits of the digest>/local`, the stage's without its build and
+  settings.
+- **The comparison:** with `--against` the item's report, as unsealed, the copy matches when the stage's version
+  names the same set and digest, the records end the same way in order, every input path is read, unread or read
+  in part alike, and the same pairs, resource types and repeated identifier systems are found. How many values a
+  path holds may differ. A report that left entries out (`notKept`) is named as a difference: compare a smaller
+  copy. Only paths, types and outcomes are printed. Exit 0 for a match, 3 for a difference, 1 for a set, record or
+  report it can't read, 2 for a wrong usage.
+- **The copy's form:** the record as the transform stage reads it, JSON. For a C-CDA document ccda-quickrun's `-o`
+  writes it (`ccda-json/<name>.json`).
+- **Tried by hand:** the published AliceNewman sample converted by ccda-quickrun matches, under the US Core set,
+  the coverage of the JSON the convert stage stored for it, and the set's digest is the same from its folder and
+  its `.tar.gz`; another sample against it differs by 1,298 paths, with no value printed.
+- **Tests:** `SetCoverageTest` (4: the digest line and the stage's coverage but for the version; a faithful copy
+  matches with no value shown; a missing, an extra and a differently read path, and another set, are named;
+  refusals). transform-stage: 151 tests pass.
+- **Not done:** the coverage of a record the stage refuses as one the set doesn't read (`TRANSFORM_UNSUPPORTED`):
+  the command maps whatever it is given.
