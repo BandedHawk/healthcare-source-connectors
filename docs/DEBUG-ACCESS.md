@@ -905,12 +905,15 @@ DESIGN.md revision (id), §12's question on read coverage's limits.
   its values are read or unread. The replay's `unread` entries name their `use`. The WSTL set kit's coverage step
   passes a column only tested with a note, `coverage.field_tested`, counted as "only tested": it may be a code
   translated by conditions, which the reviewer checks (the kit guide's §9).
-- **Over the US Core set** (`ReadTrackingTest`, 19 synthetic documents, 31,683 values): of 4,254 values outside
-  the converter's positions not read, 1,184 are only tested, 14 only keyed and 3,056 untouched. The 1,184 counted
-  as read before. Most are structure the set selects on: template roots (621), status and mood codes, list types,
-  type codes. Some are worth the standards team's look: `telecom.use` (68), `addr.use` (23),
+- **Over the US Core set** (`ReadTrackingTest`, 19 synthetic documents, 31,683 values): of 4,254 values outside the
+  converter's positions not read, 1,184 are only tested, 14 only keyed and 3,056 untouched. The 1,184 counted as
+  read before. Most are structure the set selects on: template roots (621), status and mood codes, list types, type
+  codes. Some are worth the standards team's look: `telecom.use` (68), `addr.use` (23),
   `administrativeGenderCode.code` (19), `name.use`, `preferenceInd`, `negationInd`; likely translated by conditions,
-  so not dropped, but now visible. Tracking still changes no output, and costs nothing measurable.
+  so not dropped, but now visible. Checked the same day: all six are translated by conditions; the look found a
+  set-valued `use` (`"H PHYS"`) matched no code and lost it whole, and codes with no R4 equivalent (an address's
+  `CONF`, a confidential address) were left out silently; both fixed in the US Core set, which now maps each code
+  and warns of the ones it leaves out. Tracking still changes no output, and costs nothing measurable.
 - **Tests:** `ReadTrackingTest` (a condition and a comparison either way round only test; `unique` keys; an id made
   with `strFmt` and `hash` reads), `ReadCoverageTest.countsValuesOnlyTestedOrKeyedApart`, `SetReplayTest`; the
   connectors' shape tests. transform-stage: 152 tests pass.
