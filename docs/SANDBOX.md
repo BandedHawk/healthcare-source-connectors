@@ -211,7 +211,7 @@ scripts/sandbox.sh images-before 4be6a88   # build the same images from an earli
 scripts/sandbox.sh going-back   # current release, then the release before over its tables, then current again
 scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its control API behind Envoy Gateway
 scripts/sandbox.sh gateway-check  # try the control API through the gateway
-scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA7, through the gateway
+scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA7 and tier 0x, through the gateway
 scripts/sandbox.sh gateway-down   # remove the gateway and the control API, let the transform stage scale again
 scripts/sandbox.sh grafana   # http://localhost:3000, user admin, password in state/secrets/grafana
 scripts/sandbox.sh stop      # stop the VMs; `up` starts them again with everything kept
@@ -334,14 +334,17 @@ from opening to its summary, each separation of duties refused with its own code
 split, convert and transform stages, tier 1 holding no sample's name or identifier, and each read is listed in the
 case's summary; the failed item is replayed at transform, refused under tier 1, under tier 2 with each record's
 outcome, rules, issues and values, and under a fix check's grant with the deployed set given as an unsigned fix,
-and two replays asked for at once give one and refuse the other;
+and two replays asked for at once give one and refuse the other; an item of two documents, pushed by the check
+before split and convert are held, is replayed whole and one record alone, with a fix that makes its failed record
+map, and with a set that runs past the time limit, stopped in both modes, the pod replaying again after it
+(DEBUG-ACCESS.md §13.14); tier 0x is refused with no sign-off set at the stage;
 and the audit journal holds each step's event and no sample's name or identifier. For lineage, the
 check gives the pipeline's split and convert stages a control API each for its length (768 MiB, one replica, from
 their READMEs, reached through port-forwards), in the room of their workers, which KEDA holds at none meanwhile;
 their items are already through. It needs open transform failures, at least 11 in the span for their sum, and more
 than 11 items stored in it: `scale-demo` before `gateway-up` gives the items. All passed on 2026-12-07 after
 `scale-demo 150`, over 50 open failures, and with lineage on 2026-12-08, once cases and keys were shared across the
-pipeline (DEBUG-ACCESS.md §13.7, §13.8).
+pipeline (DEBUG-ACCESS.md §13.7, §13.8), and with the untried replays on 2026-12-08 (§13.14): 105 checks.
 
 **Two control Deployments on one stage** (`control-modes-check`, after `harness-up`; CONTROL-API-DEPLOYMENT.md §1,
 §3.2): the harness pipeline's split stage keeps its token control API, and gains `sdh-control-split-mtls`, made from

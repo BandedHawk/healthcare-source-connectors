@@ -115,18 +115,26 @@ engineers are already inside it (§6). The vendor is the buyer's business associ
 1. **First, a BAA** covering access-based support: its scope, the engineers it names, how their copies are deleted
    and attested, and breach notice. Whether the vendor offers it, and on what terms, is open
    (VENDOR-COMMITMENTS.md V1a); ask before relying on it. If it isn't offered, a fault tier 0 can't explain is
-   diagnosed by the buyer's own debuggers, or under a managed service.
-2. **An identity in the buyer's identity provider,** with the buyer's MFA: a guest or partner account for the named
+   diagnosed by the buyer's own debuggers, or under a managed service. A draft of the terms, as a schedule to the
+   BAA, is in [agreements/DEBUG-SUPPORT-SCHEDULE.md](../agreements/DEBUG-SUPPORT-SCHEDULE.md) (kind **DS**, clauses
+   DS-1 to DS-16), for counsel. File the signed copies in the buyer's contract records, enter their references in
+   the privacy official's agreements register ([agreements/README.md](../agreements/README.md)), and cite them in
+   each case's ticket; the steps below name the clause each relies on.
+2. **An identity in the buyer's identity provider** (DS-4.2), with the buyer's MFA: a guest or partner account for the named
    engineer, never a shared one, with a principal claim no one else will get (IDENTITY-PROVIDER.md §3). Not a
    cluster account, and no `exec`.
-3. **`sdh-data-shape` and `sdh-vendor-debuggers`, for the case only.** Add them when the case is approved; remove
+3. **`sdh-data-shape` and `sdh-vendor-debuggers`, for the case only** (DS-5.2), and only for an engineer named in
+   the schedule's Annex A. Add them when the case is approved; remove
    them, revoke their sealing key and disable the guest account when it closes, as for a leaver (§7).
 4. **The buyer's people do the rest:** the security official approves the case and each grant, reviews, attests and
    closes; a buyer's verifier, not the engineer, runs the final test.
 5. **The engineer's reads are in the case's summary,** each grant and each read with its time: attach it to the
    ticket. Where the vendor was a grantee, it is the record for the accounting of disclosures (§ 164.528).
-6. **Attestation as for the break-glass:** at the end of each grant that read something, the engineer deletes their
+6. **Attestation as for the break-glass** (DS-7): at the end of each grant that read something, the engineer deletes their
    copies and the security official checks that they did, before attesting (HIPAA-OPERATIONS.md §5).
+7. **Tier 0 views for the vendor go in their export form only,** tier 0x, once the privacy official has signed
+   off that form ([agreements/TIER-0X-SIGN-OFF.md](../agreements/TIER-0X-SIGN-OFF.md), kind **0X**) and its
+   reference is set as `sdh.control.debug.export-sign-off` (DEBUG-ACCESS.md §5.2; DS-9).
 
 ## 5. Waiving the separate verifier
 

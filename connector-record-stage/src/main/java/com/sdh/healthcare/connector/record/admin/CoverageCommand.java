@@ -67,10 +67,13 @@ public final class CoverageCommand<P extends RecordStageSettings>
      * @param seq       the one record to map; null for all of the item's
      * @param from      the span's start; null for an item
      * @param to        its end; null for an item
+     * @param signOff   the privacy official's sign-off of the export
+     *                  form, by reference, for tier 0x (DEBUG-ACCESS.md
+     *                  §5.2); null for tier 0
      * @param publicKey the key to seal to, PEM
      */
     public record Request(UUID itemId, Long seq, Instant from, Instant to,
-            Given<byte[]> publicKey)
+            String signOff, Given<byte[]> publicKey)
     {
     }
 
@@ -104,6 +107,7 @@ public final class CoverageCommand<P extends RecordStageSettings>
                 coverage --item-id <id> [--seq <n>] < operator-public.pem
                 coverage --from <date|instant> --to <date|instant>
                          < operator-public.pem
+                coverage ... --export-form --sign-off <reference>
                     Maps an item's records again, with no side effect, and
                     prints their read coverage (DEBUG-ACCESS.md §5.1): each
                     input path with how many values it held and how many
@@ -117,19 +121,20 @@ public final class CoverageCommand<P extends RecordStageSettings>
                     output the stage stored in it, at most 200, each entry
                     with how many items it was seen in; those seen in fewer
                     than 11 are left out, as are restricted items. Audited
-                    with the key's SHA-256.""";
+                    with the key's SHA-256. With --export-form, tier 0x, as
+                    for shape (DEBUG-ACCESS.md §5.2).""";
     }
 
     @Override
     public Set<String> options()
     {
-        return Set.of("item-id", "seq", "from", "to");
+        return Set.of("item-id", "seq", "from", "to", "sign-off");
     }
 
     @Override
     public Set<String> flags()
     {
-        return Set.of();
+        return Set.of(ShapeCommand.EXPORT_FORM);
     }
 
     @Override
@@ -151,6 +156,7 @@ public final class CoverageCommand<P extends RecordStageSettings>
                         : null,
                 span ? ShapeCommand.time("to", arguments.required("to"))
                         : null,
+                ShapeCommand.signOff(arguments),
                 () -> FailureCommands.input(
                         arguments.input(context::reasonInput),
                         ExportSealer.MAX_KEY_BYTES, "public key"));
@@ -200,7 +206,8 @@ public final class CoverageCommand<P extends RecordStageSettings>
                     + " debug grant: lineage gives its forms, and replay"
                     + " what was read (DEBUG-ACCESS.md §8.2)");
         }
-        byte[] json = report.toJson();
+        byte[] json = ShapeCommand.form(report.toJson(), request.signOff(),
+                audit);
         try
         {
             invocation.sink().sealed(sealer.seal(json));
@@ -264,7 +271,8 @@ public final class CoverageCommand<P extends RecordStageSettings>
         {
             audit.add(Attr.OUTCOME, "too-few");
         }
-        byte[] json = sum.toJson();
+        byte[] json = ShapeCommand.form(sum.toJson(), request.signOff(),
+                audit);
         try
         {
             invocation.sink().sealed(sealer.seal(json));

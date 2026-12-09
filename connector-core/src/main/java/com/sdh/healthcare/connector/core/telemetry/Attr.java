@@ -379,7 +379,10 @@ public enum Attr
     /** The principal a debug grant is for. */
     GRANTEE("sdh.grantee"),
 
-    /** A debug grant's tier: {@code 1} or {@code 2}. */
+    /**
+     * A debug grant's tier, {@code 1} or {@code 2}; or {@code 0x}, a tier 0
+     * view in its export form (DEBUG-ACCESS.md §5.2).
+     */
     TIER("sdh.tier"),
 
     /**
@@ -467,7 +470,14 @@ public enum Attr
     TABLES("sdh.tables"),
 
     /** Stored objects removed, such as by an erasure. */
-    OBJECTS("sdh.objects");
+    OBJECTS("sdh.objects"),
+
+    /**
+     * The reference of the buyer's privacy official's sign-off of the tier
+     * 0x export form, as the buyer's records file it (DEBUG-ACCESS.md
+     * §5.2): a record number, never the signed form.
+     */
+    SIGN_OFF("sdh.sign_off");
 
     /**
      * The keys telemetry may carry: those of the attributes above, and

@@ -1,7 +1,8 @@
 # Runbook: a data fault, from report to a verified fix
 
-Status: **Written 2026-12-08**, for the product as built through DESIGN.md revision (ic): debug access DA1 to DA3
-and DA5 to DA8, with DA7a. Not built yet, and said so where it matters: the tier 0x export form (DA4) · For the
+Status: **Written 2026-12-08**, for the product as built through DESIGN.md revision (ie): debug access DA1 to DA8,
+with DA7a, and the tier 0x export form (DA4). The agreements it relies on are drafts for counsel
+([agreements/](agreements/README.md)) · For the
 buyer's people who run a pipeline (operators, debuggers, verifiers, the security official and their delegates, the
 delivery team for the buyer's own WSTL sets) and, under a business associate agreement, the vendor's engineers ·
 Companion to [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §9 and §9.1 (the approver's duties and a debug case's
@@ -21,6 +22,7 @@ organization, and state law may be stricter (§ 160.203(b)).
 
 1. [The rules behind every step](#1-the-rules-behind-every-step)
 2. [Who does what](#2-who-does-what)
+   1. [The agreements a step needs](#21-the-agreements-a-step-needs)
 3. [The tiers of access](#3-the-tiers-of-access)
 4. [Habits for every step](#4-habits-for-every-step)
 5. [Triage: where is the fault, and what kind is it?](#5-triage-where-is-the-fault-and-what-kind-is-it)
@@ -82,6 +84,27 @@ their own (`sdh-vendor-debuggers`), never as verifiers, with a sealing key of th
 service the vendor is the business associate operating the pipeline, and its people's roles are the agreement's
 (§6 there).
 
+### 2.1 The agreements a step needs
+
+Some steps rest on an agreement the buyer has signed. This runbook names the agreement by its kind and clause, never
+its text, and holds no signed copy: the signed paperwork is filed in the buyer's own contract and privacy records,
+and the privacy official's **agreements register** says which are in force, by the buyer's reference, and where each
+is filed ([agreements/README.md](agreements/README.md); a template:
+[AGREEMENTS-REGISTER.md](agreements/AGREEMENTS-REGISTER.md)). Before the step, look it up there; in the ticket, cite
+the references and clauses ("Agreements: BAA 2026-114; DS 2026-114/S2 (DS-5, DS-7)").
+
+| Step | Needs, in force | Kind and clause |
+|---|---|---|
+| A vendor engineer is given a role in a case (§11.3) | a BAA, and the debugging-support schedule naming the engineer | BAA; DS-4, DS-5 |
+| A grant to a vendor engineer is approved (§9.7) | as above | DS-5.3, DS-5.4 |
+| A vendor engineer's deletion is attested (§9.12) | as above | DS-7 |
+| A tier 0 view goes to the vendor, in its export form (§9.3) | the privacy official's sign-off of the export form, set at the stage | 0X; and DS-9 unless the sign-off records an expert determination |
+| An incident involving what the vendor received (§11.1) | the BAA and the schedule | BAA; DS-10 |
+
+Without them, none of these steps is taken: the buyer's own debuggers diagnose the fault, and nothing leaves the
+organization. The drafts in [agreements/](agreements/README.md) are examples for the vendor's counsel, not legal
+advice.
+
 ## 3. The tiers of access
 
 Climb only as far as the question needs (§ 164.502(b)). Most faults stop at tier 0.
@@ -89,7 +112,7 @@ Climb only as far as the question needs (§ 164.502(b)). Most faults stop at tie
 | Tier | What it shows | How it is given | Gate | After |
 |---|---|---|---|---|
 | 0 | Structure and the forms of values, every value masked; read coverage; counts; for one item, or summed over a span with small counts left out | `shape`, `coverage`, `find-items` (convert and transform) | `data.shape`, audited; a debug case for an item with a restrictive security label | Handled as PHI, kept inside the organization |
-| 0x | Tier 0 in a form for outside the organization | **Not built** (DA4) | The privacy official's sign-off | Until it is built, tier 0 doesn't leave the organization |
+| 0x | Tier 0 in its export form, for the vendor's support: the same view, carrying the reference of the privacy official's sign-off | `shape`, `coverage` with `exportForm` (convert and transform) | `data.shape`, audited; the sign-off set as `sdh.control.debug.export-sign-off` (§2.1, 0X), else refused | As the sign-off decides; read or put through DLP before it is sent |
 | 1 | The record's structure with only codes, code systems and units shown | `lineage` at tier 1 (split, convert, transform) | An active tier 1 grant in an approved debug case | Attested deletion |
 | 2 | Every value: each form as stored; the replay's full trace | `lineage` at tier 2; `replay` (transform) | An active tier 2 grant, approved by someone other than who asked | Attested deletion |
 | 3 | Plaintext of a landed item | The break-glass restore | `phi.break-glass`, a ticket, four eyes (HIPAA-OPERATIONS.md §5) | Fetched once; attested deletion |
@@ -274,6 +297,15 @@ each answer is sealed and is PHI, kept inside the organization.
 An item with a restrictive security label (confidentiality `R` or `V`, a DS4P privacy template) is refused at tier
 0 and needs a debug case even to see its shape (§11.2).
 
+**For the vendor's support: tier 0x.** Tier 0 is PHI and stays inside the organization. Where the vendor is to
+look at a fault in a standards set, ask for the same view in its export form: `"exportForm": true` in the body
+(`--export-form --sign-off <reference>` in a pod). It holds what tier 0 holds, with no item ID, marked `"tier":
+"0x"` and carrying the reference of the privacy official's sign-off, which the stage gives
+(`sdh.control.debug.export-sign-off`); without one set it is refused (`403 export-form-not-signed-off`), and tier
+0 doesn't leave. Before sending it: open it, read it or put it through the buyer's DLP check, and send it only as
+the sign-off says (the support channel, attached to the ticket, never pasted in), citing the sign-off's reference
+(§2.1). `find-items` has no export form: which items name a patient stays inside.
+
 ### 9.4 Decide what kind of fault it is
 
 | Finding | Kind | Owner of the fix |
@@ -430,7 +462,8 @@ copies; each carries a Provenance naming the set's version.
 are dealt with as a break-glass result is (DEBUG-ACCESS.md §9).
 
 1. Revoke it as soon as it has served (`POST /debug-cases/{id}/grants/{grantId}/revoke`), or let it lapse.
-2. The grantee deletes every copy of what they read.
+2. The grantee deletes every copy of what they read; a vendor engineer attests it to the security official within
+   the time the debugging-support schedule sets (DS-7, §2.1).
 3. The approver checks, and attests it (`.../attest`). A case can't close while a grant that read anything is
    unattested (`409 attestation-owed`).
 
@@ -515,6 +548,10 @@ terms (§ 164.504(e)(2)(ii)(A), (D); § 164.308(b)), on the vendor's own safegua
 works under the same case, grants, sealing and attestation as anyone, in their own group, for the case's length.
 They never verify.
 
+Before the engineer is added, check the agreements register (§2.1): the BAA and the debugging-support schedule in
+force, and the engineer named in the schedule's Annex A. Cite both in the case's ticket. If either is missing, the
+engineer gets no role.
+
 ### 11.4 Plaintext: the break-glass
 
 Where only the landed item in plaintext will do (an emergency, a restore), use the break-glass
@@ -536,6 +573,7 @@ were made or last in effect, whichever is later. State law or the contract may s
 | The synthetic regression case | The set's workspace or the mapping repository | No: synthetic by construction |
 | The failures, revisions and reprocess runs | The stages' tables, under their retention | Yes, encrypted |
 | Attestations of deletion | The case's grants; the ticket | No |
+| Signed agreements: the BAA, the debugging-support schedule, the tier 0x sign-off | The buyer's contract and privacy records, never the runbook or the ticket; their references in the agreements register (§2.1) | No |
 
 ## 13. Quick reference
 
@@ -546,8 +584,8 @@ answers need a registered key and `sealTo`):
 |---|---|---|
 | List failures | `GET /failures?itemId=<id>[&all=true]` | `pipeline.view` |
 | Item status, versions | `GET /items/{itemId}/status`, `GET /version` | `pipeline.view` |
-| Shape (tier 0) | `POST /failures/{itemId}/{seq}/shape`; `POST /failures/shape` for a span | `data.shape` |
-| Coverage (tier 0) | `POST /items/{itemId}/coverage`; `POST /items/coverage` for a span | `data.shape` |
+| Shape (tier 0; `exportForm` for tier 0x) | `POST /failures/{itemId}/{seq}/shape`; `POST /failures/shape` for a span | `data.shape` |
+| Coverage (tier 0; `exportForm` for tier 0x) | `POST /items/{itemId}/coverage`; `POST /items/coverage` for a span | `data.shape` |
 | Find items | `POST /items/find` | `data.shape` |
 | Register a key | `POST /operator-keys` | `keys.admin` |
 | Open a case; ask for a grant | `POST /debug-cases`; `POST /debug-cases/{id}/grants` | `debug.request` |

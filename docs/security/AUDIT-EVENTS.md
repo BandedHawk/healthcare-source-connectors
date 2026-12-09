@@ -141,7 +141,8 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.table` | an Iceberg table | its name |
 | `sdh.tables` | tables dropped | a number |
 | `sdh.ticket` | the ticket an operator names for a step that needs one | checked text (§1) |
-| `sdh.tier` | a debug grant's tier (DEBUG-ACCESS.md §5) | `1`, `2` |
+| `sdh.tier` | a debug grant's tier, or a tier 0 view's export form (DEBUG-ACCESS.md §5, §5.2) | `1`, `2`, `0x` |
+| `sdh.sign_off` | the reference of the privacy official's sign-off of the tier 0x export form, as the buyer's records file it (DEBUG-ACCESS.md §5.2) | a record number |
 | `sdh.version` | the version that decides a stage's output beyond the record | build, mapping and a settings digest (STAGES.md §6) |
 | `sdh.version_count` | how many versions something names | a number |
 | `sdh.waiver_reason` | why a compliance check was waived, as configured | text about the deployment |

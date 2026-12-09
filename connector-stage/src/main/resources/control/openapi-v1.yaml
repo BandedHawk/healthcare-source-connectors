@@ -966,7 +966,23 @@ paths:
       parameters:
         - {$ref: "#/components/parameters/itemIdPath"}
         - {$ref: "#/components/parameters/seqPath"}
-      requestBody: {$ref: "#/components/requestBodies/Sealed"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  properties:
+                    exportForm:
+                      type: boolean
+                      description: >-
+                        Tier 0x (DEBUG-ACCESS.md §5.2): the same view in its
+                        export form, carrying the reference of the buyer's
+                        privacy official's sign-off, the stage's
+                        sdh.control.debug.export-sign-off. Refused with
+                        export-form-not-signed-off where that is unset.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
@@ -995,6 +1011,14 @@ paths:
                 - type: object
                   properties:
                     seq: {type: integer, minimum: 0}
+                    exportForm:
+                      type: boolean
+                      description: >-
+                        Tier 0x (DEBUG-ACCESS.md §5.2): the same view in its
+                        export form, carrying the reference of the buyer's
+                        privacy official's sign-off, the stage's
+                        sdh.control.debug.export-sign-off. Refused with
+                        export-form-not-signed-off where that is unset.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
@@ -1106,6 +1130,14 @@ paths:
                     from: {type: string, description: A date or instant.}
                     to: {type: string, description: A date or instant.}
                     errorCode: {type: string}
+                    exportForm:
+                      type: boolean
+                      description: >-
+                        Tier 0x (DEBUG-ACCESS.md §5.2): the same view in its
+                        export form, carrying the reference of the buyer's
+                        privacy official's sign-off, the stage's
+                        sdh.control.debug.export-sign-off. Refused with
+                        export-form-not-signed-off where that is unset.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
@@ -1135,6 +1167,14 @@ paths:
                   properties:
                     from: {type: string, description: A date or instant.}
                     to: {type: string, description: A date or instant.}
+                    exportForm:
+                      type: boolean
+                      description: >-
+                        Tier 0x (DEBUG-ACCESS.md §5.2): the same view in its
+                        export form, carrying the reference of the buyer's
+                        privacy official's sign-off, the stage's
+                        sdh.control.debug.export-sign-off. Refused with
+                        export-form-not-signed-off where that is unset.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}

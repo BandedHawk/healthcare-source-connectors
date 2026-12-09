@@ -12,6 +12,8 @@ names, it:
   - refuses all of it without data.shape;
   - runs a debug case: opened, refused to its opener's approval, approved, a grant asked for, approved, revoked
     and attested, a verifier's grant, closed with its summary;
+  - replays a failed item under tier 2 grants (DA7), and, given an item of two documents (--multi-item), replays
+    both its records and one alone, a fix that makes the failed one map, and a set stopped at its time limit;
   - reads the audit journal for each step's event, and checks no event holds a sample's name or identifier.
 
 Synthetic data only: the sandbox's samples are synthetic or de-identified (connector-core/src/test/resources/ccda).
@@ -22,10 +24,12 @@ import base64
 import datetime
 import hashlib
 import http.client
+import io
 import json
 import ssl
 import struct
 import sys
+import tarfile
 import threading
 import time
 import uuid
@@ -418,6 +422,174 @@ def replay_section(api, private, fingerprint, dana, sam, item, fix):
     return True
 
 
+def changed_set(archive, path, change):
+    """The set's .tar.gz with one file changed by `change` (its text in, new text out)."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as source, \
+            tarfile.open(fileobj=out, mode="w:gz") as target:
+        changed = False
+        for member in source.getmembers():
+            data = source.extractfile(member).read() if member.isfile() else None
+            if member.name == path:
+                data = change(data.decode()).encode()
+                member.size = len(data)
+                changed = True
+            target.addfile(member, io.BytesIO(data) if data is not None else None)
+    if not changed:
+        raise ValueError(f"{path} isn't in the set")
+    return out.getvalue()
+
+
+# The fix: a care team member with no role (myra-jones-v7's one error) becomes a warning, not an error.
+CARE_TEAM_ERROR = ('common::Required(fn, common::PerformerFunctionCode(performer), common::Where("Care team member'
+                   ' act", act, "performer/functionCode"), "US Core CareTeam.participant.role 1..1",'
+                   ' "data-absent-reason used", common::AbsentPrimitive("UNK"))')
+CARE_TEAM_WARNING = ('check::warning(common::Where("Care team member act", act, "performer/functionCode"),'
+                     ' "missing (US Core CareTeam.participant.role 1..1); data-absent-reason used",'
+                     ' common::AbsentPrimitive("UNK"))')
+
+
+def fixed(text):
+    """primary/careteam.wstl with the fix."""
+    if CARE_TEAM_ERROR not in text:
+        raise ValueError("the care team check isn't as expected")
+    return text.replace(CARE_TEAM_ERROR, CARE_TEAM_WARNING)
+
+
+def slowed(text):
+    """main.wstl with a loop of 900 million steps first: far past the replay's 60 seconds, in little memory."""
+    return text + ("\n// A loop far past the replay's time limit.\n"
+                   "var slow: reduce(range(30000), 0, SlowRow($acc))\n"
+                   "def SlowRow(n) reduce(range(30000), n, $acc + 1)\n")
+
+
+def traces_of(private, payload):
+    """A replay's traces and its index, opened."""
+    opened = sealed_parts(private, payload)
+    return [json.loads(part) for part in opened[:-1]], json.loads(opened[-1])
+
+
+def stored(convert, bearer, item, records, wait=600):
+    """Waits for the convert stage to have stored every record of an item: its status, or None if it didn't."""
+    deadline = time.time() + wait
+    status, answer = None, None
+    while time.time() < deadline:
+        status, answer = convert.json("GET", f"/items/{item}/status", bearer() if callable(bearer) else bearer)
+        found = []
+        find_key(answer, "expected", found)
+        if status == 200 and found and found[0].get("expected") == records \
+                and (found[0].get("done") or 0) + (found[0].get("failed") or 0) >= records:
+            return found[0]
+        time.sleep(5)
+    # The item's status holds counts and states, no value.
+    print(f"  the item's last status at convert ({status}): {json.dumps(answer)[:600]}")
+    return None
+
+
+def find_key(value, key, found):
+    """Every object under a value holding a key."""
+    if isinstance(value, dict):
+        if key in value:
+            found.append(value)
+        for each in value.values():
+            find_key(each, key, found)
+    elif isinstance(value, list):
+        for each in value:
+            find_key(each, key, found)
+
+
+def more_replays_section(api, convert, private, fingerprint, dana, sam, viewer, item, archive):
+    # dana, sam and viewer give a fresh token each call: the section outlasts a token's 5 minutes.
+    """The replays §13.10 left untried: an item of two records (myra-jones-v7, which fails, then
+    alice-newman, which maps), replayed whole and one record alone; a fix that makes the failed record map; a set
+    stopped at its time limit, the pod serving a replay again after it."""
+    progress = stored(convert, viewer, item, 2)
+    report(progress is not None, f"the two-document item {item[:8]} stored by convert: {progress}")
+    if progress is None:
+        return False
+    status, case = api.json("POST", "/debug-cases", dana(), {
+        "reason": REASON, "ticket": "OPS-4", "stages": ["transform"], "items": [item]})
+    case_id = case.get("id")
+    status2, _ = api.json("POST", f"/debug-cases/{case_id}/approve", sam(), {"reason": REASON})
+    report(status == 200 and status2 == 200, f"a case over it at transform ({status}, {status2})")
+
+    def grant(phase):
+        status, answer = api.json("POST", f"/debug-cases/{case_id}/grants", dana(),
+                                  {"reason": REASON, "tier": 2, "phase": phase, "hours": 1})
+        status2, _ = api.json("POST", f"/debug-cases/{case_id}/grants/{answer.get('id')}/approve", sam(),
+                              {"reason": REASON})
+        report(status == 200 and status2 == 200, f"a tier 2 {phase} grant ({status}, {status2})")
+        return answer.get("id")
+
+    def end(grant_id):
+        api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/revoke", sam(), {"reason": REASON})
+        api.json("POST", f"/debug-cases/{case_id}/grants/{grant_id}/attest", sam(), {"reason": REASON})
+
+    def replayed(fix=None, seq=None):
+        body = {"reason": REASON, "sealTo": fingerprint, "caseId": case_id}
+        if fix is not None:
+            body["set"] = base64.b64encode(fix).decode("ascii")
+        if seq is not None:
+            body["seq"] = seq
+        started = time.time()
+        status, payload = api.call("POST", f"/items/{item}/replay", dana(), body, key=False)
+        took = time.time() - started
+        if status != 200:
+            report(False, f"the replay ({status}, {took:.0f} s): {payload[:300]!r}")
+            return None, None, took
+        traces, index = traces_of(private, payload)
+        return traces, index, took
+
+    diagnose = grant("diagnose")
+    traces, index, took = replayed()
+    if traces is None:
+        return False
+    outcomes = [t.get("stage", {}).get("outcome") for t in traces]
+    seqs = [t.get("seq") for t in traces]
+    report(len(traces) == 2 and [r.get("seq") for r in index.get("records", [])] == seqs
+           and sorted(outcomes) == ["TRANSFORM_CHECK_FAILED", "mapped"],
+           f"the whole item replayed: {len(traces)} records, seqs {seqs}, stage outcomes {outcomes} ({took:.0f} s)")
+    failed_seq = next((t.get("seq") for t in traces if t.get("stage", {}).get("outcome") != "mapped"), None)
+    mapped_seq = next((t.get("seq") for t in traces if t.get("stage", {}).get("outcome") == "mapped"), None)
+    one, index, took = replayed(seq=mapped_seq)
+    report(one is not None and len(one) == 1 and one[0].get("seq") == mapped_seq and index.get("seq") == mapped_seq,
+           f"one record alone (seq {mapped_seq}): {len(one or [])} trace ({took:.0f} s)")
+    end(diagnose)
+
+    fix_check = grant("fix-check")
+    fix = changed_set(archive, "primary/careteam.wstl", fixed)
+    traces, index, took = replayed(fix=fix, seq=failed_seq)
+    if traces is None:
+        return False
+    stage = traces[0].get("stage", {}) if traces else {}
+    issues = traces[0].get("report", {}).get("issues", []) if traces else []
+    warned = [i for i in issues if "CareTeam.participant.role" in json.dumps(i)]
+    report(index.get("own") is False and stage.get("outcome") == "mapped"
+           and traces[0].get("report", {}).get("outcome") == "mapped" and warned
+           and all(i.get("severity") != "error" for i in warned),
+           f"a fix that makes the failed record map: stage outcome {stage.get('outcome')}, the care team's role a"
+           f" {warned[0].get('severity') if warned else 'missing'} now ({took:.0f} s)")
+    slow = changed_set(archive, "main.wstl", slowed)
+    traces, index, took = replayed(fix=slow, seq=mapped_seq)
+    if traces is None:
+        return False
+    stage = traces[0].get("stage", {}).get("outcome") if traces else None
+    in_report = traces[0].get("report", {}).get("outcome") if traces else None
+    report(stage == "stopped" and in_report == "stopped" and 110 <= took <= 240,
+           f"a set past its time limit stopped in each mode: stage {stage}, report {in_report} ({took:.0f} s,"
+           f" two modes of 60 s)")
+    traces, index, took = replayed(seq=mapped_seq)
+    report(traces is not None and traces[0].get("stage", {}).get("outcome") == "mapped",
+           f"the pod replays again after it: {traces[0].get('stage', {}).get('outcome') if traces else None}"
+           f" ({took:.0f} s)")
+    end(fix_check)
+    status, answer = api.json("POST", f"/debug-cases/{case_id}/close", sam(), {"reason": REASON})
+    reads = [r for g in answer.get("summary", {}).get("grants", []) for r in g.get("readList", [])]
+    report(status == 200 and sum(1 for r in reads if r.get("operation") == "replay") >= 6,
+           f"closed; its summary lists {len(reads)} reads ({status})")
+    return True
+
+
 def dana_name(bearer):
     """The subject a token names."""
     return json.loads(unb64(bearer.split(".")[1]))["sub"]
@@ -434,6 +606,8 @@ def main():
     parser.add_argument("--split-url", help="the same pipeline's split stage's control API, for lineage")
     parser.add_argument("--convert-url", help="the same pipeline's convert stage's control API, for lineage")
     parser.add_argument("--set", required=True, help="a WSTL set's .tar.gz, given to the replay as a fix")
+    parser.add_argument("--multi-item", help="an item of two C-CDA documents, myra-jones-v7 then alice-newman,"
+                        " for the replays §13.10 left untried")
     args = parser.parse_args()
     with open(args.key, "rb") as pem:
         issuer = serialization.load_pem_private_key(pem.read(), password=None)
@@ -454,7 +628,6 @@ def main():
     sam = who("sam", "debug.approve", "debug.request", "pipeline.view")
     vera = who("vera", "debug.request", "phi.debug", "pipeline.view")
     nobody = who("ned", "pipeline.view")
-    auditor = who("ada", "audit.read")
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     span = {"from": (started - datetime.timedelta(days=args.days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "to": (started + datetime.timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -511,6 +684,21 @@ def main():
     status, payload = api.call("POST", f"/failures/{item}/{seq}/shape", nobody,
                                {"reason": REASON, "sealTo": fingerprint}, key=False)
     report(status == 403, f"shape refused without data.shape ({status})")
+    # Tier 0x (DA4): refused where the stage has no sign-off of the export form, stamped where it has one.
+    status, payload = api.call("POST", f"/failures/{item}/{seq}/shape", dana,
+                               {"reason": REASON, "sealTo": fingerprint, "exportForm": True}, key=False)
+    if status == 200:
+        try:
+            view, _ = unsealed(private, payload)
+            form = json.loads(view)
+            report(form.get("tier") == "0x" and form.get("signOff"),
+                   f"tier 0x export form of {item}/{seq}, with the stage's sign-off reference")
+            report(not leaks(view.decode(errors="replace")), "  no sample name or identifier in the export form")
+        except Exception as failure:
+            report(False, f"export form: {failure.__class__.__name__}: {payload[:300]!r}")
+    else:
+        report(status == 403 and b"export-form-not-signed-off" in payload,
+               f"tier 0x refused: no privacy official's sign-off set at the stage ({status})")
 
     print(">> Tier 0 summed over a span (DA3), small counts left out")
     for path, what in (("/failures/shape", "failures' shapes"), ("/items/coverage", "items' coverage")):
@@ -642,13 +830,24 @@ def main():
         fix = handle.read()
     if not replay_section(api, private, fingerprint, dana, sam, item, fix):
         return 1
+    if args.multi_item:
+        print(">> Replays of more than one record, a fix that changes the outcome, the time limit (§13.14)")
+        convert = dict(stages).get("convert")
+        if convert is None or not more_replays_section(
+                api, convert, private, fingerprint,
+                lambda: who("dana", "data.shape", "debug.request", "debug.approve", "phi.debug", "pipeline.view"),
+                lambda: who("sam", "debug.approve", "debug.request", "pipeline.view"),
+                lambda: who("vic", "pipeline.view"), args.multi_item, fix):
+            return 1
 
     print(">> The audit journal")
     time.sleep(5)
     until = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=1)) \
         .strftime("%Y-%m-%dT%H:%M:%SZ")
     status, payload = api.call(
-        "GET", f"/audit/events?from={started.strftime('%Y-%m-%dT%H:%M:%SZ')}&to={until}", auditor)
+        "GET", f"/audit/events?from={started.strftime('%Y-%m-%dT%H:%M:%SZ')}&to={until}",
+        # Minted here: a token lasts 5 minutes, and the replays before this outlast it.
+        who("ada", "audit.read"))
     events = [json.loads(line) for line in payload.decode().splitlines() if line.strip()]
     names = {}
     for event in events:

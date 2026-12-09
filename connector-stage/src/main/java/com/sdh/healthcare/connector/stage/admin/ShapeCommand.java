@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage.admin;
 
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.stage.shape.ExportForm;
 import com.sdh.healthcare.connector.stage.shape.RecordShape;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.stage.shape.ShapeReport;
@@ -50,6 +51,9 @@ public final class ShapeCommand<C extends FailureAdmin>
     /** The most failures one sum reads. */
     public static final int MAX_SUMMED = 1_000;
 
+    /** The flag asking for tier 0x, the export form (DEBUG-ACCESS §5.2). */
+    public static final String EXPORT_FORM = "export-form";
+
     /** The longest span one sum covers. */
     public static final Duration MAX_SPAN = Duration.ofDays(31);
 
@@ -62,10 +66,13 @@ public final class ShapeCommand<C extends FailureAdmin>
      * @param to        its end; null for one failure
      * @param errorCode in a span, only failures with this code; null for
      *                  any
+     * @param signOff   the privacy official's sign-off of the export
+     *                  form, by reference, for tier 0x (DEBUG-ACCESS.md
+     *                  §5.2); null for tier 0
      * @param publicKey the key to seal to, PEM
      */
     public record Request(UUID itemId, Long seq, Instant from, Instant to,
-            String errorCode, Given<byte[]> publicKey)
+            String errorCode, String signOff, Given<byte[]> publicKey)
     {
     }
 
@@ -99,6 +106,7 @@ public final class ShapeCommand<C extends FailureAdmin>
                 shape --item-id <id> --seq <n> < operator-public.pem
                 shape --from <date|instant> --to <date|instant>
                       [--error-code <code>] < operator-public.pem
+                shape ... --export-form --sign-off <reference>
                     Prints a failed record's shape (DEBUG-ACCESS.md §5.1):
                     each path, how often it occurs, and its values' forms
                     and text features, every value masked. As JSON,
@@ -109,19 +117,27 @@ public final class ShapeCommand<C extends FailureAdmin>
                     stage's open failures in it, at most 1,000, each path,
                     form and feature with how many records it was seen in;
                     those seen in fewer than 11 are left out, as are
-                    restricted records. Audited with the key's SHA-256.""";
+                    restricted records. Audited with the key's SHA-256.
+                    With --export-form, tier 0x (DEBUG-ACCESS.md §5.2):
+                    the same view, marked as the export form the buyer's
+                    privacy official signed off, with that sign-off's
+                    reference, for the vendor's support. Through the
+                    control API, the reference is the stage's
+                    sdh.control.debug.export-sign-off, and is refused
+                    unset.""";
     }
 
     @Override
     public Set<String> options()
     {
-        return Set.of("item-id", "seq", "from", "to", "error-code");
+        return Set.of("item-id", "seq", "from", "to", "error-code",
+                "sign-off");
     }
 
     @Override
     public Set<String> flags()
     {
-        return Set.of();
+        return Set.of(EXPORT_FORM);
     }
 
     @Override
@@ -148,6 +164,7 @@ public final class ShapeCommand<C extends FailureAdmin>
                 span ? AuditCommands.time("to", arguments.required("to"))
                         : null,
                 arguments.option("error-code").orElse(null),
+                signOff(arguments),
                 () -> FailureCommands.input(
                         arguments.input(context::reasonInput),
                         ExportSealer.MAX_KEY_BYTES, "public key"));
@@ -204,7 +221,7 @@ public final class ShapeCommand<C extends FailureAdmin>
                     + " §5.1, §8.1); export needs phi.export");
         }
         audit.add(Attr.COUNT, report.pathCount());
-        byte[] json = report.toJson();
+        byte[] json = form(report.toJson(), request.signOff(), audit);
         try
         {
             invocation.sink().sealed(sealer.seal(json));
@@ -275,7 +292,7 @@ public final class ShapeCommand<C extends FailureAdmin>
         {
             audit.add(Attr.OUTCOME, "too-few");
         }
-        byte[] json = sum.toJson();
+        byte[] json = form(sum.toJson(), request.signOff(), audit);
         try
         {
             invocation.sink().sealed(sealer.seal(json));
@@ -327,5 +344,63 @@ public final class ShapeCommand<C extends FailureAdmin>
     @Override
     public void print(Integer result, PrintStream out)
     {
+    }
+    /**
+     * The sign-off a request for tier 0x gives: {@code --sign-off} goes
+     * with {@code --export-form}, and only with it.
+     *
+     * @param arguments the request's arguments
+     * @return the sign-off's reference; null for tier 0
+     * @throws AdminArgs.UsageException if one is given without the other,
+     *                                  or the reference isn't plain
+     */
+    public static String signOff(AdminArgs arguments)
+    {
+        boolean export = arguments.flag(EXPORT_FORM);
+        String reference = arguments.option("sign-off").orElse(null);
+        if (export != (reference != null))
+        {
+            throw new AdminArgs.UsageException("--export-form and"
+                    + " --sign-off go together");
+        }
+        if (reference == null)
+        {
+            return null;
+        }
+        try
+        {
+            return ExportForm.signOff(reference);
+        }
+        catch (IllegalArgumentException failure)
+        {
+            throw new AdminArgs.UsageException(failure.getMessage());
+        }
+    }
+
+    /**
+     * A view as it is sealed: tier 0, or tier 0x with its sign-off, which
+     * is audited. The view given is cleared once the form is made.
+     *
+     * @param json    the tier 0 view, UTF-8
+     * @param signOff the sign-off's reference; null for tier 0
+     * @param audit   the run's audit event
+     * @return what to seal
+     */
+    public static byte[] form(byte[] json, String signOff, AuditRecord audit)
+    {
+        if (signOff == null)
+        {
+            return json;
+        }
+        audit.add(Attr.TIER, "0x");
+        audit.add(Attr.SIGN_OFF, signOff);
+        try
+        {
+            return ExportForm.of(json, signOff);
+        }
+        finally
+        {
+            Arrays.fill(json, (byte) 0);
+        }
     }
 }

@@ -77,7 +77,8 @@ duties are the vendor's ([KNOWN-GAPS.md](KNOWN-GAPS.md) §4).
 > it to a customer that operates the product, and if so under what BAA: its scope (debugging inside a case only),
 > the engineers it names, how their copies are deleted and attested, and its breach-notice terms. If it isn't
 > offered, the vendor gives no support that needs access to a customer's environment, and
-> SUPPORT-AND-DEBUG-ROLES.md §4 says so.
+> SUPPORT-AND-DEBUG-ROLES.md §4 says so. Drafts for counsel to start from (2026-12-08): the debugging-support
+> schedule and the privacy official's tier 0x sign-off, in [agreements/](../agreements/README.md).
 >
 > **For review (V1b): managed services.** The product's owner and counsel to confirm that managed services are
 > offered only under agreements of their own (a BAA among them), which say how the commitments of §2 and §3 apply

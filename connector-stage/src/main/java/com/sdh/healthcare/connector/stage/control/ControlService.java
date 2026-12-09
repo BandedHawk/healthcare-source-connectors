@@ -26,6 +26,7 @@ import com.sdh.healthcare.connector.stage.admin.Invocation;
 import com.sdh.healthcare.connector.stage.admin.Operation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
 import com.sdh.healthcare.connector.stage.admin.Refusal;
+import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
 import com.sdh.healthcare.connector.stage.admin.SupportCommands;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayInputStream;
@@ -198,6 +199,12 @@ public final class ControlService implements AutoCloseable
      */
     private final String basePath;
 
+    /**
+     * The reference of the privacy official's sign-off of the tier 0x
+     * export form; null if none is set, and the export form is refused.
+     */
+    private final String exportSignOff;
+
     /** Runs approved operations; null until started. */
     private volatile ControlRunner runner;
 
@@ -291,6 +298,7 @@ public final class ControlService implements AutoCloseable
         this.results = results;
         this.approval = control.approval();
         this.basePath = control.basePath();
+        this.exportSignOff = control.debug().exportSignOff();
     }
 
     /**
@@ -564,6 +572,25 @@ public final class ControlService implements AutoCloseable
                 AdminArgs arguments = arguments(route, call.variables(),
                         body.fields()).withInput(new ByteArrayInputStream(
                                 input));
+                if (arguments.flag(ShapeCommand.EXPORT_FORM))
+                {
+                    if (exportSignOff == null)
+                    {
+                        refuse(event, audit, "export-form-not-signed-off");
+                        send(response, problem(403,
+                                "export-form-not-signed-off", "The tier 0x"
+                                        + " export form needs the buyer's"
+                                        + " privacy official's sign-off,"
+                                        + " set as"
+                                        + " sdh.control.debug.export-sign-off"
+                                        + " (DEBUG-ACCESS.md §5.2)",
+                                requestId), requestId);
+                        return;
+                    }
+                    // The reference is the stage's, never the caller's.
+                    arguments = arguments.withOption("sign-off",
+                            exportSignOff);
+                }
                 request = operation.bind(route.toCaller()
                         ? arguments.withOutputToCaller() : arguments,
                         target);

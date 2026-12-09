@@ -75,6 +75,13 @@ public record ControlRoute(String method, String path, String operation,
     /** The body field naming the change or incident an operation is for. */
     public static final String TICKET = "ticket";
 
+    /**
+     * The body field asking a tier 0 route for tier 0x, the export form
+     * (DEBUG-ACCESS.md §5.2); the API adds its sign-off's reference.
+     */
+    private static final Map<String, String> EXPORT = Map.of("exportForm",
+            "export-form");
+
     /** The flag set on a break-glass route: its result is plaintext. */
     static final String PLAINTEXT = "plaintext";
 
@@ -340,11 +347,11 @@ public record ControlRoute(String method, String path, String operation,
                         Set.of(), true, Input.SEAL),
                 new ControlRoute("POST", PREFIX
                         + "/failures/{itemId}/{seq}/shape", "shape",
-                        Map.of("itemId", "item-id", "seq", "seq"), Map.of(),
+                        Map.of("itemId", "item-id", "seq", "seq"), EXPORT,
                         Set.of(), true, Input.SEAL),
                 new ControlRoute("POST", PREFIX + "/items/{itemId}/coverage",
                         "coverage", Map.of("itemId", "item-id", "seq", "seq"),
-                        Map.of(), Set.of(), true, Input.SEAL),
+                        EXPORT, Set.of(), true, Input.SEAL),
                 new ControlRoute("POST", PREFIX + "/items/{itemId}/lineage",
                         "lineage", Map.of("itemId", "item-id", "seq", "seq",
                                 "caseId", "case-id", "tier", "tier"),
@@ -355,11 +362,11 @@ public record ControlRoute(String method, String path, String operation,
                         Map.of(), Set.of(), true, Input.SEAL_SET),
                 new ControlRoute("POST", PREFIX + "/failures/shape", "shape",
                         Map.of("from", "from", "to", "to", "errorCode",
-                                "error-code"), Map.of(), Set.of(), true,
+                                "error-code"), EXPORT, Set.of(), true,
                         Input.SEAL),
                 new ControlRoute("POST", PREFIX + "/items/coverage",
                         "coverage", Map.of("from", "from", "to", "to"),
-                        Map.of(), Set.of(), true, Input.SEAL),
+                        EXPORT, Set.of(), true, Input.SEAL),
                 new ControlRoute("POST", PREFIX + "/items/find",
                         "find-items", Map.of("from", "from", "to", "to",
                                 "resource", "resource"), Map.of(), Set.of(),

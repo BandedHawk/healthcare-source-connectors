@@ -160,6 +160,13 @@ From it, the vendor builds a synthetic document of the same structure and value 
 reproduces the fault in its own lab. Nothing of the original values survives in it but their form and length
 bucket. Faults that depend on values don't reproduce this way, and go to a case.
 
+**As built (DA4, §13.15):** tier 0's masks already give the first four, and its sums the fifth, so the export form
+is the same view, marked `"tier":"0x"` and carrying the reference of the privacy official's sign-off. The sign-off
+is the buyer's: the official decides whether the form may leave, and on what terms, and signs; the signed form is
+filed in the buyer's records, and only its reference is set at each stage, as
+`sdh.control.debug.export-sign-off`. Unset, the export form is refused. A draft of the sign-off, and of the
+debugging-support schedule its recipient works under, are in [agreements/](agreements/README.md), for counsel.
+
 ## 6. The debug case
 
 A case is the container: what may be looked at, why, and until when.
@@ -361,6 +368,8 @@ official decides who holds `phi.export`.
   (`matchesRegex`) still reads it, and a value only tested may have decided the output (a code translated by
   conditions), so "tested" sends the debugger to the set, not to "dropped".
 - **Other stages:** read coverage is for the transform stage; whether convert needs an equivalent.
+- **Tier 0x's content:** the export form is tier 0 as it is (§13.15). A privacy official who wants less in it (no
+  exact counts, no record numbers, sums only) would need the product to give a narrower form; none has asked.
 
 ## 13. Build steps (proposed)
 
@@ -369,7 +378,7 @@ official decides who holds `phi.export`.
 | DA1 | Tier 0 on one failed item, convert and transform: structure and text features, through the control API under `data.shape`, audited. **Built 2026-12-07** (§13.1) | nothing new in the access model |
 | DA2 | Read coverage per item in the transform stage, from `ReadTracking`; counts. **Built 2026-12-07** (§13.2) | DA1 |
 | DA3 | Tier 0 summed over many items (an intake, a span), small counts suppressed; items found by resource and by patient (§4). **Built 2026-12-07** (§13.3) | DA2 |
-| DA4 | The tier 0x export form | DA3; the buyer's privacy official for sign-off |
+| DA4 | The tier 0x export form. **Built 2026-12-08** (§13.15), with draft agreements for the sign-off and the vendor's support ([agreements/](agreements/README.md)) | DA3; the buyer's privacy official for sign-off |
 | DA5 | Debug cases and grants: scope, approval, separation of duties, expiry, review, closing summary, audit. **Built 2026-12-07** (§13.4) | DA1 |
 | DA6 | The lineage bundle, tiers 1 and 2. **Built 2026-12-07** (§13.6) | DA5 |
 | DA7 | The replay, with the unsigned set for a fix check, on quickrun's report mode (§8.3). **Built 2026-12-08** (§13.9), tried on the sandbox (§13.10) | DA5 |
@@ -788,8 +797,9 @@ and the replay asked for in each way the gate allows or refuses.
     1,536 is needed.
   - **The replay's time limit** now runs on one daemon timer thread, cancelled when the record's mode ends, rather
     than one delayed task per mode left waiting out its 60 seconds.
-- **Not yet tried:** a replay stopped at its time limit, two replays at once in a pod, more than one record, and a
-  fix that changes the outcome (the samples' failed item fails for its data, not the set).
+- **Not yet tried, then:** a replay stopped at its time limit, two replays at once in a pod, more than one record,
+  and a fix that changes the outcome (the samples' failed item fails for its data, not the set). Two at once was
+  tried with DA8 (§13.11); the other three on 2026-12-08 (§13.14).
 
 ### 13.11 DA8, the harness scenario and the procedure (2026-12-08)
 
@@ -919,3 +929,55 @@ DESIGN.md revision (id), §12's question on read coverage's limits.
   connectors' shape tests. transform-stage: 152 tests pass.
 - **Left:** a function that tests a value's text (`matchesRegex`, `startsWith`) reads it; telling those apart needs
   the runtime to mark its tests, not done.
+
+### 13.14 The replay's untried cases, on the sandbox (2026-12-08)
+
+After the user's "We should do the untried cases": `debug-access-check` now pushes one item of two C-CDA documents
+under a wrapper element, myra-jones-v7 (which fails the US Core set's CareTeam role check) then alice-newman
+(which maps), waits until convert has stored both records, and replays it in a case of its own (ticket OPS-4),
+with images built from (ie):
+
+| Case | Asked | Result |
+|---|---|---|
+| More than one record | the whole item, under a tier 2 diagnose grant | 2 traces, seqs 0 and 1: `TRANSFORM_CHECK_FAILED` and `mapped`, as the stage ended them (17 s) |
+| One record alone | `seq` 1 | 1 trace (16 s) |
+| A fix that changes the outcome | the failed record, under a fix-check grant, with the deployed set changed to make the missing care team role a warning | `mapped`, the role's issue now a warning (19 s) |
+| The time limit | the same record with a set ending in a loop of 9 × 10⁸ steps | `stopped` in both modes, 127 s for two modes of 60 s |
+| After the limit | the deployed set again | `mapped` (22 s): the pod serves again |
+| The case | closed | its summary lists the 6 replay reads |
+
+Both changed sets are made by the check from the deployed archive and sent as unsigned fixes, as a fix check
+sends one; the slow one was checked locally first to run past a minute on the mapped record (on the failed one,
+fail-fast stops at the check before the loop). Two runs failed before this one, each for the check, not the
+product: the item was pushed while split and convert were held for their control APIs, and the section used
+tokens minted at the start, which last 5 minutes (each call now mints its own, as the audit section does). The same
+run asked for tier 0x with no sign-off set at the stage: refused, `403 export-form-not-signed-off` (§13.15).
+A rerun with the gateway brought up again passed all 105 checks, the audit journal holding each step's event;
+its times were shorter on a warm pod (whole item 15 s, one record 9 s, the fix 8 s, the limit 123 s).
+
+### 13.15 DA4, the tier 0x export form (2026-12-08)
+
+Built after the user's "for DA4, we may create a draft form": the export form in the product, and draft agreements
+for what it and the vendor's support rest on, kept apart from the runbooks.
+
+- **In the product:** `shape` and `coverage`, for one failure or item and for a span, take `exportForm` (in a pod,
+  `--export-form --sign-off <reference>`). The view is tier 0 as it is (§5.2's five points are tier 0's masks and
+  sums), marked `"tier":"0x"` with `"signOff"`, the reference of the privacy official's sign-off (`ExportForm`,
+  connectors' `shape` package). Through the control API the reference is the stage's own setting,
+  `sdh.control.debug.export-sign-off` (`ControlSettings.Debug`), checked as a plain reference (a letter or digit,
+  then letters, digits and `. _ : / -`, 64 at most) at start; a caller can't give one (`signOff` is no field of the
+  routes), and with it unset the call is refused, `403 export-form-not-signed-off`, audited. The export's audit
+  event gains `sdh.tier=0x` and `sdh.sign_off`. `find-items` has none: which items name a patient stays inside.
+- **Kept apart:** the signed form is the buyer's, filed in its privacy records; the product holds only the
+  reference. [agreements/](agreements/README.md) holds drafts for the vendor's counsel, not legal advice and not
+  the delivery team's forms: the privacy official's sign-off (**0X**), a debugging-support schedule to the BAA
+  (**DS**, clauses DS-1 to DS-16, for named engineers in a buyer's case and tier 0x exports, for a buyer-operated
+  pipeline only), and a register the buyer keeps of which are in force, by reference, and where each is filed. The
+  runbook (DATA-FAULT-RUNBOOK.md §2.1, §9.3, §11.3, §12) and SUPPORT-AND-DEBUG-ROLES.md §4 name the kind and clause
+  a step needs and send the reader to the register; no signed paperwork sits beside them.
+- **Tests:** `ExportFormTest` (2); `FailureCommandsTest.givesTheExportFormWithItsSignOff` (the form, its audit,
+  `--export-form` and `--sign-off` only together, a name refused); `ControlSealedTest
+  .stampsTheExportFormWithTheStagesSignOff` (the stage's reference stamped, tier 0 without `exportForm`, a caller's
+  own `signOff` refused). `debug-access-check` on the sandbox asks for the export form where no sign-off is set.
+- **Left:** the agreements are drafts until counsel decides V1a. On the sandbox (§13.14) the refusal was tried
+  with no sign-off set; the stamped form is tried by `ControlSealedTest` only.

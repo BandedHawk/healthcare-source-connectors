@@ -14,7 +14,6 @@ import com.nimbusds.jose.crypto.ECDHDecrypter;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
-import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.control.ControlServer;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -58,6 +57,9 @@ class ControlSealedTest
 
     /** A reason, synthetic, within the reason's characters. */
     static final String REASON = "Ticket OPS-77: incident review";
+
+    /** The privacy official's sign-off of the export form, by reference. */
+    static final String SIGN_OFF = "PRIV-2026-031";
 
     /** Captures each test's audit events. */
     @RegisterExtension
@@ -122,6 +124,8 @@ class ControlSealedTest
         args.add("--sdh.control.permissions[pipeline.view]=viewers");
         args.add("--sdh.control.permissions[phi.export]=exporters");
         args.add("--sdh.control.permissions[keys.admin]=keyadmins");
+        args.add("--sdh.control.permissions[data.shape]=shapers");
+        args.add("--sdh.control.debug.export-sign-off=" + SIGN_OFF);
         args.add("--sdh.control.auth.jwt.jwk-set-uri=http://127.0.0.1:"
                 + keys.getAddress().getPort() + "/jwks");
         args.add("--sdh.control.auth.jwt.issuer-uri="
@@ -143,7 +147,7 @@ class ControlSealedTest
     }
 
     /**
-     * The test stage's commands: the fail store's.
+     * The test stage's commands: the fail store's, and {@code shape}.
      *
      * @return them
      */
@@ -155,7 +159,7 @@ class ControlSealedTest
                 FailureCommandsTest.TestSettings.class,
                 FailureCommandsTest.TestSettings::telemetry,
                 FailureCommandsTest.Context::new, StageAdminTest::audit),
-                FailureCommands.all());
+                FailureCommandsTest.commands());
     }
 
     /**
@@ -325,6 +329,56 @@ class ControlSealedTest
         assertThat(revoked.statusCode()).isEqualTo(403);
         assertThat(ControlServerTest.field(revoked.body(), "title"))
                 .isEqualTo("sealing-key-not-yours");
+    }
+
+    /**
+     * A failure's shape asked for in its export form is tier 0x, carrying
+     * the stage's sign-off reference, audited; the caller can't give one of
+     * their own. Asked for plainly, it stays tier 0 (DEBUG-ACCESS.md §5.2).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void stampsTheExportFormWithTheStagesSignOff() throws Exception
+    {
+        UUID item = ControlActionsTest.failed(schema);
+        String principal = "dana-" + UUID.randomUUID();
+        KeyPair pair = ec();
+        String fingerprint = String.valueOf(JSONObjectUtils.parse(register(
+                ControlServerTest.token("alice", "keyadmins"), principal,
+                pem(pair), Instant.now().plus(Duration.ofDays(30))).body())
+                .get("fingerprint"));
+        String path = "/api/v1/failures/" + item + "/2/shape";
+        String shaper = ControlServerTest.token(principal, "shapers");
+
+        HttpResponse<String> form = send("POST", path, null, shaper,
+                body("reason", REASON, "sealTo", fingerprint, "exportForm",
+                        "true"));
+        assertThat(form.statusCode()).as(form.body()).isEqualTo(200);
+        JWEObject opened = JWEObject.parse((String) JSONObjectUtils.parse(
+                form.body().split("\n")[1]).get("jwe"));
+        opened.decrypt(new ECDHDecrypter((ECPrivateKey) pair.getPrivate()));
+        assertThat(opened.getPayload().toString()).startsWith(
+                "{\"tier\":\"0x\",\"signOff\":\"" + SIGN_OFF + "\",")
+                .doesNotContain(item.toString());
+        assertThat(audit.attributes("control.shape"))
+                .containsEntry("sdh.tier", "0x")
+                .containsEntry("sdh.sign_off", SIGN_OFF)
+                .containsEntry("sdh.result", "ok");
+
+        HttpResponse<String> plain = send("POST", path, null, shaper,
+                body("reason", REASON, "sealTo", fingerprint));
+        assertThat(plain.statusCode()).as(plain.body()).isEqualTo(200);
+        opened = JWEObject.parse((String) JSONObjectUtils.parse(
+                plain.body().split("\n")[1]).get("jwe"));
+        opened.decrypt(new ECDHDecrypter((ECPrivateKey) pair.getPrivate()));
+        assertThat(opened.getPayload().toString())
+                .startsWith("{\"tier\":0,");
+
+        HttpResponse<String> own = send("POST", path, null, shaper,
+                body("reason", REASON, "sealTo", fingerprint, "exportForm",
+                        "true", "signOff", "MINE-1"));
+        assertThat(own.statusCode()).isEqualTo(400);
     }
 
     /**

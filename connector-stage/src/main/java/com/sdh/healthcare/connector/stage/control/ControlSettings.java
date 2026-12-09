@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.stage.control;
 
 import com.sdh.healthcare.connector.stage.ClientRevocation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
+import com.sdh.healthcare.connector.stage.shape.ExportForm;
 import java.nio.file.Path;
 import java.time.Duration;
 import com.sdh.healthcare.connector.stage.ListenAddress;
@@ -303,11 +304,18 @@ public record ControlSettings(@DefaultValue("8443") int port,
     /**
      * The debug cases' settings (DEBUG-ACCESS.md §6).
      *
-     * @param review how long a case may go between its security official's
-     *               reviews: at most 30 days, the longest; a buyer may set
-     *               it shorter to match its service levels
+     * @param review        how long a case may go between its security
+     *                      official's reviews: at most 30 days, the
+     *                      longest; a buyer may set it shorter to match its
+     *                      service levels
+     * @param exportSignOff the reference of the buyer's privacy official's
+     *                      sign-off of the tier 0x export form
+     *                      (DEBUG-ACCESS.md §5.2), as the buyer's records
+     *                      file it; unset, the export form is refused. The
+     *                      signed form is kept in those records, never here
      */
-    public record Debug(@DefaultValue("30d") Duration review)
+    public record Debug(@DefaultValue("30d") Duration review,
+            String exportSignOff)
     {
     }
 
@@ -427,6 +435,13 @@ public record ControlSettings(@DefaultValue("8443") int port,
         {
             wrong.add("sdh.control.debug.review must be positive and at"
                     + " most 30 days");
+        }
+        if (debug.exportSignOff() != null && !ExportForm.SIGN_OFF.matcher(
+                debug.exportSignOff()).matches())
+        {
+            wrong.add("sdh.control.debug.export-sign-off must be the"
+                    + " sign-off's reference: a letter or digit, then"
+                    + " letters, digits and . _ : / -, at most 64 in all");
         }
         if (port == probePort)
         {

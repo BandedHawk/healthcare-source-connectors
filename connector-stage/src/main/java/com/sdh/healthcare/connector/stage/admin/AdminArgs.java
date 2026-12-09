@@ -106,6 +106,27 @@ public final class AdminArgs
     }
 
     /**
+     * The same arguments, with an option the control API gives itself,
+     * such as a setting of its own the caller can't choose.
+     *
+     * @param name  the option
+     * @param value its value
+     * @return the arguments
+     * @throws UsageException if the option is given already
+     */
+    public AdminArgs withOption(String name, String value)
+    {
+        if (options.containsKey(name))
+        {
+            throw new UsageException("--" + name + " given twice");
+        }
+        Map<String, String> added = new LinkedHashMap<>(options);
+        added.put(name, value);
+        return new AdminArgs(command, added, flags, configArgs, input,
+                toCaller);
+    }
+
+    /**
      * The same arguments, for a command whose output goes to the control
      * API's caller as sealed parts (CONTROL-API-DESIGN.md §7), rather than
      * to a file: {@code restore} then takes no {@code --to}.

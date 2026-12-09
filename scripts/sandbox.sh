@@ -1492,12 +1492,33 @@ lineage_controls_down() {
 # API through the gateway (scripts/debug-access-check.py), from a port-forward to the gateway's Service, and lineage
 # on the pipeline's split and convert stages too, through control APIs made for the check (lineage_controls_up).
 # Needs failures and more than 11 stored items in the last two days: scale-demo before gateway-up gives both.
+# Pushes one item of two documents too, myra-jones-v7 (which fails) then alice-newman (which maps), for the replays
+# of more than one record, a fix that changes the outcome and the time limit (DEBUG-ACCESS.md §13.14).
 debug_access_check() {
-  local svc port=18443 forward status=0 n tries p
+  local svc port=18443 forward status=0 n tries p two multi
   svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
     -o jsonpath='{.items[0].metadata.name}')"
   [[ -n "$svc" ]] || { echo "No gateway: run scripts/sandbox.sh gateway-up" >&2; exit 1; }
   n="$(ns "$GATEWAY_PIPELINE")"
+  # Pushed before the split and convert stages are held for their control APIs, and converted before they are:
+  # the replays read its records as convert stored them (the transform stage is held by gateway-up).
+  two="$(mktemp)"
+  { echo '<documents>'
+    for p in myra-jones-v7 alice-newman-uscdi-v3; do
+      sed -E 's/<\?xml[^>]*\?>//g' "$ROOT/connector-core/src/test/resources/ccda/$p.xml"
+    done
+    echo '</documents>'; } > "$two"
+  multi="$(push "$GATEWAY_PIPELINE" "$two" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+  rm -f "$two"
+  [[ -n "$multi" ]] || { echo "The two-document item wasn't landed" >&2; return 1; }
+  say "Pushed an item of two documents: $multi; waiting for convert to store it"
+  tries=0
+  until [[ "$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c "SELECT count(*) FROM
+      convert_$(prefix "$GATEWAY_PIPELINE").stage_item WHERE item_id = '$multi' AND completed_at IS NOT NULL")" == 1 ]]
+  do
+    (( ++tries < 60 )) || { echo "Convert didn't store the two-document item in 5 minutes" >&2; return 1; }
+    sleep 5
+  done
   trap 'lineage_controls_down; trap - RETURN' RETURN
   lineage_controls_up || return 1
   kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
@@ -1515,7 +1536,7 @@ debug_access_check() {
     --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --split-url https://localhost:18453 --convert-url https://localhost:18454 \
-    --set "$STATE/wstl-us-core.tar.gz" || status=$?
+    --set "$STATE/wstl-us-core.tar.gz" --multi-item "$multi" || status=$?
   kill "$forward" 2>/dev/null || true
   return "$status"
 }

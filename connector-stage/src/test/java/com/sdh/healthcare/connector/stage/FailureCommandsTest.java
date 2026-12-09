@@ -858,4 +858,51 @@ class FailureCommandsTest
         assertThat(admin(pem, "shape", "--from", from, "--to", to,
                 "--item-id", item.toString()).status()).isEqualTo(2);
     }
+    /**
+     * {@code shape --export-form} gives tier 0x: the same view, marked as
+     * the export form, with the sign-off's reference, which is audited;
+     * the flag and the reference go together, and a reference that isn't
+     * plain is refused (DEBUG-ACCESS.md §5.2).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void givesTheExportFormWithItsSignOff() throws Exception
+    {
+        java.security.KeyPair operator = StageTestSupport.ec();
+        String pem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getMimeEncoder().encodeToString(
+                        operator.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----\n";
+        failed = "<doc><name>Synthetica</name></doc>";
+        Result shaped = admin(pem, "shape", "--item-id", item.toString(),
+                "--seq", "2", "--export-form", "--sign-off", "PO-2026-014");
+        assertThat(shaped.status()).as(shaped.out() + shaped.err())
+                .isZero();
+        String line = shaped.out().lines()
+                .filter(each -> each.startsWith("sdh-export: "))
+                .findFirst().orElseThrow();
+        com.nimbusds.jose.JWEObject jwe = com.nimbusds.jose.JWEObject.parse(
+                line.substring("sdh-export: ".length()));
+        jwe.decrypt(new com.nimbusds.jose.crypto.ECDHDecrypter(
+                (java.security.interfaces.ECPrivateKey) operator
+                        .getPrivate()));
+        String view = jwe.getPayload().toString();
+        assertThat(view).startsWith(
+                "{\"tier\":\"0x\",\"signOff\":\"PO-2026-014\",")
+                .contains("\"/doc/name/#text\"", "\"form\":\"A\"")
+                .doesNotContain("Synthetica", item.toString());
+        assertThat(audit.attributes("admin.shape"))
+                .containsEntry("sdh.tier", "0x")
+                .containsEntry("sdh.sign_off", "PO-2026-014")
+                .containsEntry("sdh.result", "ok");
+
+        assertThat(admin(pem, "shape", "--item-id", item.toString(),
+                "--seq", "2", "--export-form").status()).isEqualTo(2);
+        assertThat(admin(pem, "shape", "--item-id", item.toString(),
+                "--seq", "2", "--sign-off", "PO-1").status()).isEqualTo(2);
+        assertThat(admin(pem, "shape", "--item-id", item.toString(),
+                "--seq", "2", "--export-form", "--sign-off", "Dana's form")
+                .status()).isEqualTo(2);
+    }
 }
