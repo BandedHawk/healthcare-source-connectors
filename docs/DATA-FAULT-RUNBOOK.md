@@ -262,9 +262,12 @@ each answer is sealed and is PHI, kept inside the organization.
   `shape --item-id <id> --seq <n> --operator <you> < your-public.pem`. The structure, and each value's form:
   `99/99/9999`, `⟨NBSP⟩`, a decimal comma, mixed scripts, markup in text.
 - **The silent kind:** `POST /items/{itemId}/coverage`, or `coverage --item-id <id>`. The item mapped again by the
-  set in force, nothing stored or sent: each input path and whether it was read, where read values went (input and
+  set in force, nothing stored or sent: each input path and what the mapping did with its values (`read`; only
+  `tested`, in a condition or a comparison; only `keyed`; the rest untouched), where read values went (input and
   output paths holding the same value), resources by type, identifiers repeated. A dropped field shows as a path
-  never read; a misplaced one as a pair to the wrong output path; a duplicate as an identifier repeated.
+  never read; a misplaced one as a pair to the wrong output path; a duplicate as an identifier repeated. A path
+  only tested went nowhere as itself, but a condition on it may have translated it (`if code == "M" then "male"`):
+  read the set's conditions on it before calling it dropped.
 - **A pattern:** the same calls over a span (`from`, `to`, at most 31 days), summed, with anything seen in fewer
   than 11 records left out: a field dropped from many documents, a form only some sources send.
 
@@ -304,7 +307,8 @@ An item with a restrictive security label (confidentiality `R` or `V`, a DS4P pr
    The copy is the record as the transform stage reads it, as JSON; for a C-CDA document, ccda-quickrun's `-o`
    writes it (`ccda-json/<name>.json`). The first line is the set's digest line, as `set-digest` prints it. Then
    `matches the stage's coverage` (exit 0), or each difference by path (exit 3): a set the stage didn't run,
-   records that end differently, an input path read, unread or read in part at the stage but not in the copy, or
+   records that end differently, an input path whose values were read, tested or unread at the stage but not alike
+   in the copy, or
    a pair, resource type or repeated identifier system only one has. How many values a path holds may differ.
    Neither report holds a value, so neither does the comparison; keep the matching output in the ticket.
 4. If the copy reproduces the fault and matches, it becomes the fix's regression case, and nobody needs a grant. If
@@ -345,7 +349,8 @@ short grants), audit (each read recorded under the grant before it is made), enc
    - `stage`: the outcome as the stage runs it, fail-fast, with a data check's line and column;
    - `report`: the record in report mode, with every issue's text and place, so errors after the first show too;
    - `calls`: each function the set declares or calls natively, in order, with its file and line;
-   - `read`, `unread`: each input value's path, read or never read;
+   - `read`, `unread`: each input value's path, read or not, and for one not read its `use` (`tested`, `keyed`,
+     `unread`);
    - `output`: what the set made.
    The index names the set by name, version and digest. One replay runs at a time in a pod (`409` while another
    does), each record at most 60 seconds a mode.

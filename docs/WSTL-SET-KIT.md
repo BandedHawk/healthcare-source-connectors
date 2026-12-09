@@ -144,8 +144,8 @@ workspace.
 5. **Determinism:** every case is mapped twice, by two engines; any difference fails it.
 6. **Coverage:** every input field that no case's mapping read, by path (a CSV column by its header or position).
    Each must be read, or named in `kit.json`'s `unmapped`, with why: a dropped column is then a decision on the
-   record, not an accident. How it is found, and its limits (a field only tested counts as read), is §11,
-   question 1.
+   record, not an accident. A field only tested, in a condition or a comparison, passes with a note
+   (`coverage.field_tested`) for the reviewer. How it is found, and its limits, is §11, question 1.
 7. **Validation:** every output validated against the profile the buyer chose, from the implementation guide
    packages `kit.json` names (`.tgz` files in the workspace, so no network: AU Core, an EU profile, US Core), with
    the HL7 validator. Errors fail the check, as US Core errors do in mapping's own build; warnings are listed.
@@ -252,10 +252,11 @@ a buyer's reviewers' keys for its readers) is in PROVENANCE-MAINTENANCE.md.
    `moodCode`, template extensions) and the narrative's layout (`width`, `border`), but also, for example, a
    concern act's own code and `effectiveTime`. Those are for the standards team to confirm as meant; the kit's
    report would list them the same way. Three limits, which the guide must say:
-   - **A field only tested counts as read.** The runtime takes a value to test it (`if $root[1] then …`), so a
-     column a set tests but never maps passes coverage.
-   - **A value used only as a key** (its hash, as `unique` uses it) isn't counted, so it shows as unread: the safe
-     side.
+   - **A field only tested** (`if $root[1] then …`) is counted apart since 2026-12-08 (DEBUG-ACCESS.md §13.13):
+     the kit passes it with a note, `coverage.field_tested`, as a code translated by conditions is only tested yet
+     in the output. Until then it counted as read. A function that tests a value's text (`matchesRegex`) still
+     reads it.
+   - **A value used only as a key** (its hash, as `unique` uses it) is counted as keyed, not read.
    - **Converter metadata** (`#line`, `#col`) is left out of the report, and `unmapped` takes general paths, with
      `[*]` for every index, so a column or element is decided once, not per row.
 

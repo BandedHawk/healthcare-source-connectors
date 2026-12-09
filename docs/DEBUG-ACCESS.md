@@ -127,8 +127,9 @@ Every value is masked; what is kept is what a stage's code reacts to.
 
 - **Read coverage,** in the transform stage: which input values the mapping read, which it never read, and where
   what it read went in the output. The mechanism is `ReadTracking`, tried in DESIGN.md (go): over 17 synthetic
-  documents it left the output byte for byte the same, at no measurable cost. Its limits stand: a value only
-  tested in a condition counts as read, and one used only as a key counts as unread.
+  documents it left the output byte for byte the same, at no measurable cost. Each value is read (its content
+  taken, so it may be in the output), only tested (compared, or tested in a condition), only keyed (its hash
+  taken), or untouched; only a read value counts as read (§13.13).
 - **Counts:** resources by type, duplicates by identifier system, and the resubmission and reprocess links that
   explain a second copy (a resubmission is linked to the first, never a replacement).
 
@@ -267,10 +268,10 @@ as the work takes (§1). So it is kept, in three places, and only one of them us
 
 **The synthetic copy is the usual route.** The item's shape (§5.1) and read coverage give enough to write a stand-in
 by hand: the same paths and templates, values of the same forms (`99/99/9999`), and the same oddities (a no-break
-space, mixed scripts, markup in a text field). The debugger iterates on it with quickrun as freely as they like,
-and the copy becomes the regression test that goes with the signed fix. Whether the copy reproduces the fault is
-checked without seeing a value: its read coverage, run through quickrun, must match the real item's (the same paths
-read and unread, the same pairs, the same outcome). The transform image's `set-coverage` does that (DA7a, §13.12):
+space, mixed scripts, markup in a text field). The debugger iterates on it with quickrun as freely as they like, and
+the copy becomes the regression test that goes with the signed fix. Whether the copy reproduces the fault is checked
+without seeing a value: its read coverage, run through quickrun, must match the real item's (the same paths read,
+tested and unread, the same pairs, the same outcome). The transform image's `set-coverage` does that (DA7a, §13.12):
 it gives the report DA2 gives for a copy, and with `--against` compares it with the item's.
 
 **Whatever the route, the run must match the stage's:**
@@ -355,8 +356,10 @@ official decides who holds `phi.export`.
   24 at most; the review period is `sdh.control.debug.review`, 30 days and at most that.
 - **The codes tier's line:** settled for XML and JSON in DA6 (§13.6); delimited, X12, EDIFACT and HL7 v2 have no
   rule yet, so tier 1 withholds them and tier 2 shows them.
-- **Read coverage's limits:** whether the condition-only and key-only cases of `ReadTracking` need closing before
-  it is relied on for "dropped".
+- **Read coverage's limits:** settled 2026-12-08 (§13.13): a value only tested or only keyed is counted apart
+  from one read, so "read" no longer takes in a condition. Left: a function that tests a value's text
+  (`matchesRegex`) still reads it, and a value only tested may have decided the output (a code translated by
+  conditions), so "tested" sends the debugger to the set, not to "dropped".
 - **Other stages:** read coverage is for the transform stage; whether convert needs an equivalent.
 
 ## 13. Build steps (proposed)
@@ -434,8 +437,8 @@ DESIGN.md revision (hu).
 - **Restricted items are refused** as `shape` refuses them, on the input's labels and the output's
   (`meta.security`).
 - **Limits:**
-  - `ReadTracking`'s own: a value only tested in a condition counts as read, and one used only as a key as unread
-    (§12);
+  - `ReadTracking`'s own: until 2026-12-08 a value only tested in a condition counted as read, and one used only
+    as a key as unread; now each is counted apart (§13.13);
   - pairs are by equal text only, so a value the set changes is read but has no pair;
   - the mapping is the set in force now, so for an item mapped under an earlier version the report says what the
     current set does with it; comparing with what is stored, and the resubmission and reprocess links, are DA3's.
@@ -730,8 +733,8 @@ DESIGN.md revision (ia). Run in the stage's control API pod, the user's choice (
   - **`calls`:** each function the set declares and each native function called, in order, with its depth, package
     and name, file within the set and line (`ReplayTrace`, a runtime context wrapper; blocks and lambdas the
     transpiler makes are left out); the first 10,000 kept, all counted;
-  - **`read`, `unread`:** each input value, with its path as read coverage writes it (§13.2), read or never read
-    (`ReadTracking`);
+  - **`read`, `unread`:** each input value, with its path as read coverage writes it (§13.2), read or not
+    (`ReadTracking`); each not read with its `use`: `tested`, `keyed` or `unread` (§13.13);
   - **`output`:** what the set made, every field; the stage's provenance isn't added.
   The last part is the index: the case, grant and phase, the set's name, version and digest, whether it is the
   stage's own, and the records replayed. At most 100 records a call; past it, ask for one.
@@ -866,11 +869,11 @@ DESIGN.md revision (ic).
   version is `set-coverage/<name>@<version>/<12 digits of the digest>/local`, the stage's without its build and
   settings.
 - **The comparison:** with `--against` the item's report, as unsealed, the copy matches when the stage's version
-  names the same set and digest, the records end the same way in order, every input path is read, unread or read
-  in part alike, and the same pairs, resource types and repeated identifier systems are found. How many values a
-  path holds may differ. A report that left entries out (`notKept`) is named as a difference: compare a smaller
-  copy. Only paths, types and outcomes are printed. Exit 0 for a match, 3 for a difference, 1 for a set, record or
-  report it can't read, 2 for a wrong usage.
+  names the same set and digest, the records end the same way in order, every input path's values have the same uses
+  (read, tested, keyed, unread; since §13.13), and the same pairs, resource types and repeated identifier systems
+  are found. How many values a path holds may differ. A report that left entries out (`notKept`) is named as a
+  difference: compare a smaller copy. Only paths, types and outcomes are printed. Exit 0 for a match, 3 for a
+  difference, 1 for a set, record or report it can't read, 2 for a wrong usage.
 - **The copy's form:** the record as the transform stage reads it, JSON. For a C-CDA document ccda-quickrun's `-o`
   writes it (`ccda-json/<name>.json`).
 - **Tried by hand:** the published AliceNewman sample converted by ccda-quickrun matches, under the US Core set,
@@ -881,3 +884,35 @@ DESIGN.md revision (ic).
   refusals). transform-stage: 151 tests pass.
 - **Not done:** the coverage of a record the stage refuses as one the set doesn't read (`TRANSFORM_UNSUPPORTED`):
   the command maps whatever it is given.
+
+### 13.13 Read coverage: tested and keyed apart (2026-12-08)
+
+DESIGN.md revision (id), §12's question on read coverage's limits.
+
+- **What was wrong:** `ReadTracking` noted a value read whenever the mapping took its text, number or truth, or
+  compared it. A condition takes a value to test it, so a field a set only tests (`if $x == "H" then …`) counted as
+  read though its content went nowhere, the unsafe side for "dropped". A value only hashed (`unique`) counted as
+  unread.
+- **Now:** each value has one use, the first that applies: **read** (its content taken by anything but a test, or
+  text made of it), **tested** (only compared, or tested for presence, truth or type), **keyed** (only its hash
+  taken), **unread**. A test is told by who asks: an `equals` method, or the runtime's `isTruthy`, `isBoolean`,
+  `isString`, `isNumber` and `isTruePrimitive`, found by walking the stack past the accessors (a wrapper passing a
+  call on is skipped); asking for a kind the value isn't (a text's number) gives nothing, so it only tests it.
+  `unread()` is now every value not read, and `use(path)` gives each one's use.
+- **Where it shows:** the coverage report's `input` entries gain `tested` and `keyed` counts beside `read`
+  (`CoverageReport.Use`); `read` counts only values read, and the span sums (DA3) sum it so. `set-coverage
+  --against` compares each path's uses (`read`, `tested, unread` …); a report from before has neither count, so
+  its values are read or unread. The replay's `unread` entries name their `use`. The WSTL set kit's coverage step
+  passes a column only tested with a note, `coverage.field_tested`, counted as "only tested": it may be a code
+  translated by conditions, which the reviewer checks (the kit guide's §9).
+- **Over the US Core set** (`ReadTrackingTest`, 19 synthetic documents, 31,683 values): of 4,254 values outside
+  the converter's positions not read, 1,184 are only tested, 14 only keyed and 3,056 untouched. The 1,184 counted
+  as read before. Most are structure the set selects on: template roots (621), status and mood codes, list types,
+  type codes. Some are worth the standards team's look: `telecom.use` (68), `addr.use` (23),
+  `administrativeGenderCode.code` (19), `name.use`, `preferenceInd`, `negationInd`; likely translated by conditions,
+  so not dropped, but now visible. Tracking still changes no output, and costs nothing measurable.
+- **Tests:** `ReadTrackingTest` (a condition and a comparison either way round only test; `unique` keys; an id made
+  with `strFmt` and `hash` reads), `ReadCoverageTest.countsValuesOnlyTestedOrKeyedApart`, `SetReplayTest`; the
+  connectors' shape tests. transform-stage: 152 tests pass.
+- **Left:** a function that tests a value's text (`matchesRegex`, `startsWith`) reads it; telling those apart needs
+  the runtime to mark its tests, not done.

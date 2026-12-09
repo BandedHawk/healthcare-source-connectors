@@ -21,9 +21,11 @@ import java.util.TreeMap;
  * Built as a stage maps the item's records again, with nothing kept:
  * <ul>
  * <li><b>input:</b> each path of the input, as a general path ({@code [*]}
- * for every index), with how many values it held and how many the mapping
- * read; a path whose values were never read is where data was
- * dropped;</li>
+ * for every index), with how many values it held and what the mapping did
+ * with them ({@link Use}): how many it read, how many it only tested (in a
+ * condition or a comparison) and how many it only took the hash of. A
+ * path whose values were never read is where data was dropped, though a
+ * value only tested may have decided what the mapping made;</li>
  * <li><b>pairs:</b> where read values went, found by equal value: each
  * input path with each output path holding the same text, and how often.
  * A value the mapping changes (a date reformatted, a code translated) is
@@ -65,7 +67,25 @@ public final class CoverageReport
     /** Each record mapped, by number: its outcome. */
     private final Map<Long, String> records = new TreeMap<>();
 
-    /** Each input path: values held, values read. */
+    /**
+     * What a mapping did with an input value, from the most to the least:
+     * took its content ({@code READ}), only compared or tested it
+     * ({@code TESTED}), only took its hash ({@code KEYED}), or none of
+     * these ({@code UNREAD}).
+     */
+    public enum Use
+    {
+        /** Its content taken, so it may be in the output. */
+        READ,
+        /** Only compared, or tested for presence, truth or type. */
+        TESTED,
+        /** Only its hash taken. */
+        KEYED,
+        /** None of these. */
+        UNREAD
+    }
+
+    /** Each input path: values held, read, tested, keyed. */
     private final Map<String, long[]> input = new TreeMap<>();
 
     /** Each pair of input and output path: how often. */
@@ -110,7 +130,7 @@ public final class CoverageReport
     }
 
     /**
-     * Counts a value of the input.
+     * Counts a value of the input, read or not.
      *
      * @param path   its general path
      * @param parent the key of the object it is in; null at the top
@@ -121,6 +141,21 @@ public final class CoverageReport
     public void input(String path, String parent, String name, String value,
             boolean read)
     {
+        input(path, parent, name, value, read ? Use.READ : Use.UNREAD);
+    }
+
+    /**
+     * Counts a value of the input.
+     *
+     * @param path   its general path
+     * @param parent the key of the object it is in; null at the top
+     * @param name   its key; null for an array's item
+     * @param value  the value, which is only tested
+     * @param use    what the mapping did with it
+     */
+    public void input(String path, String parent, String name, String value,
+            Use use)
+    {
         note(parent, name, value);
         long[] counts = input.get(path);
         if (counts == null)
@@ -130,13 +165,13 @@ public final class CoverageReport
                 notKept++;
                 return;
             }
-            counts = new long[2];
+            counts = new long[4];
             input.put(path, counts);
         }
         counts[0]++;
-        if (read)
+        if (use != Use.UNREAD)
         {
-            counts[1]++;
+            counts[use.ordinal() + 1]++;
         }
     }
 
@@ -284,7 +319,9 @@ public final class CoverageReport
             json.append(separator).append("{\"path\":")
                     .append(ShapeReport.quote(each.getKey()))
                     .append(",\"values\":").append(counts[0])
-                    .append(",\"read\":").append(counts[1]).append('}');
+                    .append(",\"read\":").append(counts[1])
+                    .append(",\"tested\":").append(counts[2])
+                    .append(",\"keyed\":").append(counts[3]).append('}');
             separator = ",";
         }
         json.append("],\"pairs\":[");
