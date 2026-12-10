@@ -132,7 +132,9 @@ Every value is masked; what is kept is what a stage's code reacts to.
   what it read went in the output. The mechanism is `ReadTracking`, tried in DESIGN.md (go): over 17 synthetic
   documents it left the output byte for byte the same, at no measurable cost. Each value is read (its content
   taken, so it may be in the output), only tested (compared, or tested in a condition), only keyed (its hash
-  taken), or untouched; only a read value counts as read (§13.13).
+  taken), or untouched; only a read value counts as read (§13.13). Where a read value went is found by equal
+  text, so a value the mapping changes (a date reformatted) has no pair; each output path is counted too, so a
+  value read and lost shows as one fewer there (three allergies, two onsets: §13.17).
 - **Counts:** resources by type, duplicates by identifier system, and the resubmission and reprocess links that
   explain a second copy (a resubmission is linked to the first, never a replacement).
 
@@ -282,7 +284,10 @@ space, mixed scripts, markup in a text field). The debugger iterates on it with 
 the copy becomes the regression test that goes with the signed fix. Whether the copy reproduces the fault is checked
 without seeing a value: its read coverage, run through quickrun, must match the real item's (the same paths read,
 tested and unread, the same pairs, the same outcome). The transform image's `set-coverage` does that (DA7a, §13.12):
-it gives the report DA2 gives for a copy, and with `--against` compares it with the item's.
+it gives the report DA2 gives for a copy, and with `--against` compares it with the item's. **Write the copy at the
+item's size,** as many values at each path as the shape counts: then the counts are compared too, and a fault that
+loses one value of several at a path, which changes only a count, is shown (§13.17). A smaller copy is compared
+without its counts, and the command says so.
 
 **Whatever the route, the run must match the stage's:**
 
@@ -1026,3 +1031,72 @@ records by mapping), so tier 0 says why a record ended `TRANSFORM_UNSUPPORTED`; 
 as the item's report says it was stored, or `--mapping`, or else the set's one mapping, and ends one the set
 doesn't read as the stage does. Tests: `CoverageReportTest` (2), `SetCoverageTest.endsARecordTheSetDoesntReadAs
 TheStageDoes`; transform-stage 153, connector-stage 254, connector-record-stage 30 pass.
+
+### 13.17 A worked example: a date the set lost, found and fixed without a value (2026-12-10)
+
+DESIGN.md revision (ig), after the user asked for real examples of the artefacts that find a fault in a WSTL set,
+then "Yes, fix both".
+
+**The item.** The public HL7 sample myra-jones-v7 (no PHI), with one producer fault put in: an allergy's onset,
+`effectiveTime/low/@value`, written with a no-break space and a dash. Its care team member was given a
+`functionCode`, so that the sample maps without its own error.
+
+**What tier 0 showed, with no value:**
+
+| Artefact | What it said |
+|---|---|
+| Failure | none: the item mapped without error, so nothing was kept. The fault would be reported from downstream ("this allergy has no onset") and the item found through the resource's Provenance (§4) |
+| Shape | at `…/act/entryRelationship/observation/effectiveTime/low/@value`, 10 values: 7 of the form `99999999`, 2 `9999`, and 1 `9999⟨NBSP⟩-99`, flagged `NBSP` and `non-ascii` |
+| Coverage | the path's 10 values all read; 3 `AllergyIntolerance`, and (with the output counts added here) 2 `onsetDateTime` |
+| Set digest | the set and digest the stage ran |
+
+**The cause, from those alone:** `common::ToDate` reads `YYYY`, `YYYYMM` and `YYYYMMDD…`. Anything else gave nil,
+and each of the set's 48 date call sites then left the date out with no issue. A value in TS form that is no date
+(`20241301`) was worse: `formatDateTime` failed on the nil parse, so the whole section was left out, an error in
+report mode and the record failed in fail-fast.
+
+**What the example showed of the comparison.** A copy with a well-formed onset, which doesn't reproduce the fault,
+matched the item as well as the faithful copy did: `set-coverage` compared no counts, and a pair is found by equal
+text, so a reformatted date has no pair at all. Such a loss shows only as a count at an output path, which the
+report didn't hold.
+
+**Fixed:**
+
+- **The US Core set** (mapping): `common/date-checks.wstl` walks the document once over its time elements
+  (`effectiveTime`, `time`, `birthTime`, `expectedUseTime`, `sdtc:birthTime`, `sdtc:deceasedTime`, and
+  observation values of type `TS` or `IVL_TS`; their value, `low`, `high`, `center` and `comp`), skipping elements
+  whose content model holds no time, and warns at the element, by line and column and never the value: `not a date
+  in a form of HL7 TS the mapping reads (…); left out`, `not in HL7 TS form (…); only the date at its start used`,
+  or `the time of day can't be read; the date alone used`. They are warnings, the set's rule for an optional value
+  it can't use. `ToDate` gives nil for a date that doesn't exist instead of failing. New fixture `date-forms`: the
+  synthetic copy's form and five others, and numeric intervals that must not warn. The Patient's own `birthTime`
+  warning gives way to the walk's, and the document's `effectiveTime` is warned of only when partly lost, as one
+  that can't be read is the Composition's error. Three documents' issue baselines change, all truly: the two Epic
+  samples gain warnings for their de-identified times (minute 99), and patient-defects' `birthTime="unknown"` is
+  warned of by the walk instead. No Bundle changed.
+- **The coverage report** (connectors): an `output` section, each output path with how many values it holds,
+  summed as the other entries are.
+- **`set-coverage`** (transformer): for a copy of the item's size (the same paths, as many values at each) it
+  compares counts too: each path's read, tested and keyed values, and each output path, pair, resource type and
+  repeated identifier system. A match says `matches the stage's coverage, counts too`; a smaller copy, `… but not
+  its counts`, with why.
+
+**The example again:** the faithful copy (`1999⟨NBSP⟩-07`) matches, counts too; the well-formed one (`199907`)
+differs by `output <Bundle>.entry[*].resource<AllergyIntolerance>.onsetDateTime: 2 at the stage, 3 in the copy`.
+ccda-quickrun on the item: `warning at effectiveTime/low (line 955, column 41): not a date in a form of HL7 TS the
+mapping reads (…); left out`.
+
+**Cost:** the set's JMH benchmark on four documents, without and with the walk, alternating, twice each: time
++0% to +6% on three and −4% on the fourth, within the runs' own spread (up to 12% between two runs of one); memory
+allocated +2% to +4.5% on three. A first walk that visited every element cost 12% to 18%.
+
+**Not done:**
+
+- **The transform stage keeps no warning.** It is fail-fast and keeps only failures, so a date left out is warned
+  of in quickrun, the replay and the kit, but not in service, and the producer isn't told. KNOWN-GAPS.md §5.
+- **The set's performance baseline is stale.** Without the walk the set maps 2.5 to 5.8 times slower than
+  `performance.json` (2026-10-30) records; the set has had 37 commits since. Not looked into.
+- **The shape gives an odd form's path, not its line;** the warning gives the line.
+
+Tests: the set's 390 pass; connector-stage 255 (`CoverageReportTest.countsTheOutputsPaths`); transform-stage 154
+(`SetCoverageTest.comparesCountsForACopyOfTheItemsSize`).

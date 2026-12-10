@@ -31,6 +31,10 @@ import java.util.regex.Pattern;
  * input path with each output path holding the same text, and how often.
  * A value the mapping changes (a date reformatted, a code translated) is
  * read but has no pair;</li>
+ * <li><b>output:</b> each path of the output, as a general path, with how
+ * many values it holds. A value the mapping read but lost (a date it
+ * couldn't read, say) shows only here, as one fewer than there should be:
+ * against a copy of the item's size it is a difference;</li>
  * <li><b>resources:</b> the output's resources by type;</li>
  * <li><b>duplicates:</b> identifiers that occur more than once on
  * resources of one type, by type and identifier system, counted, never
@@ -43,7 +47,7 @@ import java.util.regex.Pattern;
  * noted, and the caller refuses the report.
  * <p>
  * It is bounded whatever the item: at most {@value #MAX_ENTRIES} input
- * paths, pairs and duplicates each, the rest counted.
+ * paths, output paths, pairs and duplicates each, the rest counted.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -99,6 +103,9 @@ public final class CoverageReport
 
     /** Each input path: values held, read, tested, keyed. */
     private final Map<String, long[]> input = new TreeMap<>();
+
+    /** Each output path: how many values it holds. */
+    private final Map<String, Long> outputs = new TreeMap<>();
 
     /** Each pair of input and output path: how often. */
     private final Map<String, Long> pairs = new TreeMap<>();
@@ -220,16 +227,19 @@ public final class CoverageReport
     }
 
     /**
-     * Notes a value of the output, which is only tested for a restrictive
+     * Counts a value of the output, which is only tested for a restrictive
      * label.
      *
+     * @param path   its general path
      * @param parent the key of the object it is in; null at the top
      * @param name   its key; null for an array's item
      * @param value  the value
      */
-    public void output(String parent, String name, String value)
+    public void output(String path, String parent, String name,
+            String value)
     {
         note(parent, name, value);
+        count(outputs, path);
     }
 
     /**
@@ -301,7 +311,8 @@ public final class CoverageReport
     /**
      * Gives this view's entries to a sum ({@link TierZeroSum}): its
      * records' outcomes, each input path with its values and reads, each
-     * pair, each resource type and each repeated identifier system.
+     * output path with its values, each pair, each resource type and each
+     * repeated identifier system.
      *
      * @param facts where they go
      */
@@ -330,6 +341,10 @@ public final class CoverageReport
         {
             facts.fact("input", each.getKey(), each.getValue()[0],
                     each.getValue()[1]);
+        }
+        for (Map.Entry<String, Long> each : outputs.entrySet())
+        {
+            facts.fact("output", each.getKey(), each.getValue(), 0);
         }
         for (Map.Entry<String, Long> each : pairs.entrySet())
         {
@@ -385,6 +400,16 @@ public final class CoverageReport
                     .append(",\"read\":").append(counts[1])
                     .append(",\"tested\":").append(counts[2])
                     .append(",\"keyed\":").append(counts[3]).append('}');
+            separator = ",";
+        }
+        json.append("],\"output\":[");
+        separator = "";
+        for (Map.Entry<String, Long> each : outputs.entrySet())
+        {
+            json.append(separator).append("{\"path\":")
+                    .append(ShapeReport.quote(each.getKey()))
+                    .append(",\"values\":").append(each.getValue())
+                    .append('}');
             separator = ",";
         }
         json.append("],\"pairs\":[");

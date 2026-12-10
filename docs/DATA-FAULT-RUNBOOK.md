@@ -341,9 +341,12 @@ the sign-off says (the support channel, attached to the ticket, never pasted in)
    writes it (`ccda-json/<name>.json`). The first line is the set's digest line, as `set-digest` prints it. Then
    `matches the stage's coverage` (exit 0), or each difference by path (exit 3): a set the stage didn't run,
    records that end differently, an input path whose values were read, tested or unread at the stage but not alike
-   in the copy, or
-   a pair, resource type or repeated identifier system only one has. How many values a path holds may differ.
-   Neither report holds a value, so neither does the comparison; keep the matching output in the ticket.
+   in the copy, or an output path, pair, resource type or repeated identifier system only one has. **Write the copy
+   at the item's size** (as many values at each path as the shape counts): then counts are compared too, and the
+   answer is `matches the stage's coverage, counts too`. A fault that loses one value of several at a path (one
+   date of ten that can't be read) changes only a count, such as one `onsetDateTime` fewer than allergies; a
+   smaller copy is compared without counts, says so, and can't show it (DEBUG-ACCESS.md §13.17). Neither report
+   holds a value, so neither does the comparison; keep the matching output in the ticket.
 
    **A record the stage refused as unsupported** (`TRANSFORM_UNSUPPORTED`) wasn't mapped because it isn't JSON in a
    mapping the set reads. The item's coverage report names each record's content type and mapping, so tier 0 says

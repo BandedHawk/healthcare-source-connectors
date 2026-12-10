@@ -51,6 +51,37 @@ class CoverageReportTest
     }
 
     /**
+     * Each output path is counted, with no value shown: a value read and
+     * lost shows as one fewer at its output path (DEBUG-ACCESS.md §13.17).
+     * Summed, each output path is an entry.
+     */
+    @Test
+    void countsTheOutputsPaths()
+    {
+        TierZeroSum sum = new TierZeroSum("coverage", 2);
+        for (int each = 0; each < 2; each++)
+        {
+            CoverageReport report = new CoverageReport("1.0");
+            report.record(0, "mapped");
+            report.output(".onsetDateTime", null, "onsetDateTime",
+                    "1999-07");
+            report.output(".onsetDateTime", null, "onsetDateTime",
+                    "2006");
+            report.output(".code.text", "code", "text", "Synthetica");
+            String json = new String(report.toJson(),
+                    StandardCharsets.UTF_8);
+            assertThat(json).contains("\"output\":[{\"path\":\".code.text\","
+                    + "\"values\":1},{\"path\":\".onsetDateTime\","
+                    + "\"values\":2}]").doesNotContain("1999", "2006",
+                            "Synthetica");
+            sum.add(report);
+        }
+        assertThat(new String(sum.toJson(), StandardCharsets.UTF_8))
+                .contains("\"output\":[{", ".onsetDateTime")
+                .doesNotContain("Synthetica");
+    }
+
+    /**
      * Summed, each mapping is an entry with how many items had it, as
      * outcomes are.
      */
