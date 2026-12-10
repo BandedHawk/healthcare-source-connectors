@@ -33,7 +33,12 @@ organization, and state law may be stricter (§ 160.203(b)).
 10. [Downstream of gold](#10-downstream-of-gold)
 11. [When a data fault is more than that](#11-when-a-data-fault-is-more-than-that)
 12. [What to keep, and for how long](#12-what-to-keep-and-for-how-long)
-13. [Quick reference](#13-quick-reference)
+13. [Findings and fixes, tier by tier](#13-findings-and-fixes-tier-by-tier)
+    1. [One fault, seen at each tier](#131-one-fault-seen-at-each-tier)
+    2. [What each tier shows, what it usually means, and the fix](#132-what-each-tier-shows-what-it-usually-means-and-the-fix)
+    3. [The limits we know of](#133-the-limits-we-know-of)
+14. [Retesting a fix on the record silver holds](#14-retesting-a-fix-on-the-record-silver-holds)
+15. [Quick reference](#15-quick-reference)
 
 ## 1. The rules behind every step
 
@@ -316,6 +321,8 @@ the sign-off says (the support channel, attached to the ticket, never pasted in)
 | A limit or the platform (`TOO_LARGE`, `SKIPPED`) | Configuration | The operator: raise the limit or the memory, then retry |
 | The set reaches for something it may not (`refused=clock`, `refused=uuid`) | The set | As for the set |
 
+Every finding at every tier, with its usual meaning and its fix, is in §13.2.
+
 **If tier 0 explains it, stop climbing.** Write down what was found, in forms and paths, in the ticket, and go to
 §9.5 to reproduce it, or to the remedy for a data or configuration fault.
 
@@ -417,6 +424,8 @@ access:** the work is against the synthetic copy.
 
 ### 9.9 Check the fix on the real records, before it is signed
 
+The steps to find the record and compare the outcomes are in §14.
+
 **Who:** the debugger, under a fix check's grant. **Rules:** integrity (an unsigned set never runs in the
 pipeline); minimum necessary (the real records never leave the cluster to try a fix).
 
@@ -479,6 +488,8 @@ are dealt with as a break-glass result is (DEBUG-ACCESS.md §9).
    unattested (`409 attestation-owed`).
 
 ### 9.13 Verify, by someone else
+
+The steps, from finding the record to checking it downstream, are in §14.
 
 **Who:** the verifier, a person who held no diagnose or fix-check grant in the case. **Rule:** separation of
 duties; the buyer, not who fixed it, says it works.
@@ -587,7 +598,170 @@ agreements in §2.1 and the tier 0x sign-off. State law or the contract may say 
 | Attestations of deletion | The case's grants; the ticket | No |
 | Signed agreements: the BAA, the debugging-support schedule, the tier 0x sign-off | The buyer's contract and privacy records, never the runbook or the ticket; their references in the agreements register (§2.1) | No |
 
-## 13. Quick reference
+## 13. Findings and fixes, tier by tier
+
+Each tier answers questions the one below can't, and each answer points to a fix and to who owns it. The table is
+the whole map: a finding not in it is the last row's. Climb only as far as the question needs (§3).
+
+### 13.1 One fault, seen at each tier
+
+A worked example on the public Myra Jones C-CDA sample, with one allergy's onset written `2003⟨no-break space⟩-01`
+(DEBUG-ACCESS.md §13.17). Each excerpt is what the product gave.
+
+- **Tier 0, the shape** (`shape`): the path, and the forms of the values at it. One of ten has a no-break space:
+
+  ```json
+  {"path": ".../act/entryRelationship/observation/effectiveTime/low/@value", "count": 10, "values": [
+    {"form": "99999999", "count": 7}, {"form": "9999", "count": 2},
+    {"form": "9999⟨NBSP⟩-99", "features": ["NBSP", "non-ascii"], "count": 1}]}
+  ```
+
+- **Tier 0, the coverage** (`coverage`): three allergies made, but two onsets. A value was read and lost:
+
+  ```json
+  {"type": "AllergyIntolerance", "count": 3}
+  {"path": "<Bundle>.entry[*].resource<AllergyIntolerance>.onsetDateTime", "values": 2}
+  ```
+
+- **Tier 0x:** the same two views in their export form, for the vendor: no item ID, `"tier": "0x"`, the privacy
+  official's sign-off reference (§9.3).
+- **Tier 1** (`lineage` at tier 1): the record itself, with codes, code systems and units shown and everything
+  else masked. It says which allergy: the food allergy (SNOMED CT 414285001) to peanut (762952008), the one whose
+  onset has the odd form; dates, text and identifiers stay forms:
+
+  ```xml
+  <effectiveTime>
+      <low value="9999⟨NBSP⟩-99"/>
+      <high value="9999"/>
+  </effectiveTime>
+  <value xsi:type="CD" code="414285001" displayName="A A A" codeSystem="2.16.840.1.113883.6.96" .../>
+  ...
+  <code code="762952008" displayName="A" codeSystem="2.16.840.1.113883.6.96" .../>
+  ```
+
+- **Tier 2** (`replay`): every value, and what the set did. The value read, the set's warning with its line and
+  column in the landed file, the outcome in fail-fast, and the allergy made with no onset:
+
+  ```json
+  {"path": "...entryRelationship[0].observation.effectiveTime.low.value", "value": "2003 -01"}
+  {"severity": "warning", "where": "effectiveTime/low", "line": 955, "column": 41,
+   "message": "not a date in a form of HL7 TS the mapping reads (...); left out"}
+  "stage": {"mode": "fail-fast", "outcome": "mapped"}
+  ```
+
+Tier 0 alone settled this one: the form named the cause, the count showed the loss. Tiers 1 and 2 only confirm it.
+The fix: the set warns at the element (DESIGN.md (ig)); the sender fixes the date, since the pipeline edits no data.
+
+### 13.2 What each tier shows, what it usually means, and the fix
+
+| Tier | What it shows | What it usually means | Fix, and who owns it |
+|---|---|---|---|
+| — | A failure at landing or split: `SOURCE_*`, `SPLIT_*`, `PARSE_*`, `LIMIT_*` (§6, §7) | The item as sent: unreadable, empty, not its format, too large; or the source or an outage | Configuration (a limit, the intake's format) by the operator; otherwise the sender resends |
+| — | A failure at convert: `CONVERT_*` with its line and column (§8) | The record's syntax: not well-formed, an encoding, a character the format forbids | The sender, guided by the line and column; the convert mapping, if the record is valid |
+| — | `TRANSFORM_TOO_LARGE`, `TRANSFORM_SKIPPED`, `TRANSFORM_UNSUPPORTED` (§9) | A limit, memory, or the wrong set for the intake | The operator: raise the limit or memory, or give the intake the right set, then retry |
+| — | `TRANSFORM_CHECK_FAILED` with its line and column | The record breaks a rule of the standard (a US Core 1..1 element missing) | The sender, told the place; the set, if its check is stricter than the standard |
+| 0 | A value of an unusual form at a path: `⟨NBSP⟩`, `99/99/9999`, a decimal comma, markup, mixed scripts | The sender's formatting, or a form the standard allows that the set doesn't read | Not allowed by the standard: the sender. Allowed: the set reads it. Either way the set warns, never guesses |
+| 0 | An input path with values, `read: 0` | A template or element the set doesn't handle | The set maps it, or names it as left out on purpose with the reason |
+| 0 | A path only `tested` | Used in a condition; may have been translated, not dropped | Read the set's conditions on it first; if it should be in the output, the set maps it |
+| 0 | Read, but an output path's count short of the resources that should carry it | A value lost inside the set: a form it can't read, a branch not taken | The set: a warning at the element (and the form handled, if the standard allows it) |
+| 0 | An input→output pair to the wrong output path | The wrong mapping | The set |
+| 0 | A resource count off, or an identifier repeated | Keying or branching: a resource made twice, or two merged | The set |
+| 0 | Summed over a span: a form or path only some sources send | One sender's habit, or a template version | The sender, or the set for the variant |
+| 0x | Tier 0 in its export form | Whatever tier 0 shows, for the vendor's support | As for tier 0; the vendor fixes a standards set |
+| 1 | The record with codes, code systems and units shown | Which entry; a code that picks a resource type, a ConceptMap entry or a unit conversion | A code system or code the set doesn't map: the set's table or ConceptMap. A local code: the sender's table, or a kit set's table |
+| 1 | A code, but not where the set looks: a `translation`, `originalText`, another system | A coding pattern the set doesn't read | The set reads the pattern, if the standard allows it |
+| 2 | Every value, and the replay's trace: read and unread values, each issue with its text, the calls, the output | A mapping that turns on a value: date precision, free text read as a finding, a lookup, a computed value | The set's logic, checked on the record with the fixed set before signing (§14) |
+| 2 | The replay's fail-fast outcome differs from its report mode | The first error hides others | All of them in one fix; the sender told of each |
+| 3 | The landed item in plaintext (break-glass) | Only a fault in the item as a whole: where split cut it, bytes before any record | Split's options, or the sender's file; never for a mapping fault |
+| any | Nothing at any tier explains it: the record maps the same in the replay and quickrun, yet the stage's output differs | The runtime, the platform, or a set changed on disk | The vendor, with the case's IDs, the set's digest and the runtime's version (`GET /version`); a security incident if output went where it shouldn't (§11.1) |
+
+**Where each fix is tested:** a sender's fix comes back as a new item, linked to the one it replaces. A set's fix is
+tested on the record silver holds before it is signed, and verified on it after (§14). A configuration fix is
+tested by the retry it allows.
+
+### 13.3 The limits we know of
+
+None of these hides a fault from every tier, but each makes one tier say less than it might:
+
+- **Pairs match by equal text.** A value the set changes (a date reformatted) has no pair, and two equal values
+  may pair by chance (an onset of `2006` pairs with another entry's end date `2006`). Read pairs with the counts.
+- **The shape gives a path, not a line.** Ten dates at one path, one of an odd form: the shape doesn't say which.
+  The set's warning gives the line; tier 1 shows which entry.
+- **A mapped record's warnings aren't kept at the stage** until the week of 2026-12-14 (KNOWN-GAPS.md §5): coverage,
+  the replay and quickrun show them meanwhile.
+- **CSV has no position inside a row** until the same week: the row's line is kept (`source_line`), the field's
+  isn't (§14, step 1).
+- **The replay keeps the first 10,000 calls.** The US Core set makes about 760,000 calls mapping the Myra Jones v7
+  sample, so the calls kept end in the header and say nothing of a section's rules. The issues, the values read
+  and unread and the output are complete; quickrun on the synthetic copy gives the set's own steps (§9.5).
+- **Tier 0 can't run a set that isn't deployed.** Coverage maps with the set in force, so before deploying, a fix is
+  tried on the real record only by the replay, at tier 2 (§14).
+
+## 14. Retesting a fix on the record silver holds
+
+A fix to a set is tested on the record the transform stage reads: convert's JSON in silver (`<pipeline>.records`),
+not the landed item in bronze. The replay and coverage read it from there, as the stage does, so nothing is
+converted again and nothing leaves the cluster. Bronze is the place only when convert itself is in question (§8):
+then the record is retried from convert, and silver holds the new one.
+
+There are two tests, by different people: the **fix check** before the set is signed (§9.9), by the debugger or the
+set's author; and the **verification** after it is deployed (§9.13), by someone who held no grant to diagnose or
+check the fix.
+
+**1. Find the record.** Each step needs only `pipeline.view` or `data.shape`, and holds no value.
+
+1. **The item.** From the ticket. If the report named a resource in the FHIR server, its Provenance names the item
+   and the set's version (TRANSFORM-PROVENANCE.md §2.5). Given only a resource ID, `POST /items/find` with
+   `resource` at the transform stage gives the item, the record's `seq` and its record ID (a span of at most 31
+   days).
+2. **The record.** A failed record: `GET /failures?itemId=<id>&all=true` gives its `seq`, its code and its line and
+   column in the landed file. A record that mapped wrongly: the item's coverage report (§9.3) lists each record by
+   `seq`, with its outcome and its mapping (`ccda/2`). An item holds one record for a C-CDA document; one a row
+   for a CSV file, where the record's `source_line` is the row's line in the file, with or without a header.
+3. **Which set made it.** `GET /items/{itemId}/status` and the coverage report name the set and its digest: the
+   fix must change that set and nothing else.
+4. **In the case.** The record's item must be one the case names (§9.6). Another example of the same fault is a
+   change of scope, approved again.
+
+**2. Before signing: the fix check.** On the synthetic copy first, then the real record.
+
+1. **On the copy, with no grant.** Run the fixed set over the synthetic copy against the item's coverage report:
+
+   ```bash
+   java -jar transform-stage.jar set-coverage <fixed set .tar.gz> <copy.json> --against <item-coverage.json>
+   ```
+
+   It reports the set's digest line first, as a set the stage didn't run, and then each difference. The
+   differences must be exactly the fix: here, one `onsetDateTime` more, or a path now read, a pair moved, a
+   resource no longer repeated. Anything else changed is a regression. Keep the output in the ticket.
+2. **On the real record, under a fix check's grant** (tier 2, `phase` `fix-check`, approved by someone else; one
+   grant at a time, so the diagnosis grant ends first). Replay it twice:
+   - with the stage's own set: `POST /items/{itemId}/replay` with `caseId`, `seq` and `sealTo`;
+   - with the fixed set: the same, and `set`, the fixed set's `.tar.gz` in base64 (at most 8 MiB).
+3. **Compare the two,** on your own machine, sealed to your key:
+   - `stage`: the fail-fast outcome is `mapped` with the fixed set, or the same failure with a clearer place;
+   - `report.issues`: the fault's issue gone or as intended (a warning where data is left out), no new error;
+   - `output`: the field the reader missed is there, at the right path; nothing else changed;
+   - `unread`: the path now read, if that was the fault.
+4. **Record the fixed set's digest** in the ticket (the replay's index gives it). It is the digest that must be
+   signed and deployed (§9.10). End the grant and attest the deletion (§9.12).
+
+**3. After deploying: the verification, at tier 0.** No grant is needed for these steps.
+
+1. **Apply the fix to the record:** `POST /failures/{itemId}/{seq}/retry` for a failed record, or
+   `POST /reprocess-runs` with the item for one that mapped wrongly (`dryRun` first). Either maps the record silver
+   holds with the deployed set, as a new revision (§9.11).
+2. **Coverage of the item** (`POST /items/{itemId}/coverage`): it maps the record again with the set now in force.
+   The same views as the diagnosis, now right: the path read, the count whole, the pair to the right output path.
+3. **The failure and the version:** `GET /failures?itemId=<id>&all=true` shows the failure `SUPERSEDED`;
+   `GET /items/{itemId}/status` and the gold record's Provenance name the new set's version.
+4. **Downstream:** the reader who reported it sees the resource right in the FHIR server.
+5. **Only if a value must be seen,** a verify grant (tier 1 unless tier 2 is needed), and `lineage` of the new
+   revision; end it as in §9.12.
+
+If the verification fails, the case stays open: roll the set back (§9.10, step 6), and the fault goes back to §9.4.
+
+## 15. Quick reference
 
 **The control API** (`/api/v1`, a token from the buyer's identity provider with MFA; every call audited; sealed
 answers need a registered key and `sealTo`):
