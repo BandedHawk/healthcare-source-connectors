@@ -393,9 +393,16 @@ public enum Attr
 
     /**
      * The SHA-256 digest of the WSTL set a replay ran (DEBUG-ACCESS.md
-     * §8.2): the stage's own, or an unsigned one given for a fix check.
+     * §8.2): the stage's own, or an unsigned one given for a fix check; or
+     * of a signed set not yet deployed that read coverage ran.
      */
     SET_DIGEST("sdh.set_digest"),
+
+    /**
+     * The key fingerprint of who signed a WSTL set not yet deployed, given
+     * to read coverage (DATA-FAULT-RUNBOOK.md §14).
+     */
+    SET_SIGNER("sdh.set_signer"),
 
     /** How many sealed parts a control API answer sent. */
     PARTS("sdh.parts"),

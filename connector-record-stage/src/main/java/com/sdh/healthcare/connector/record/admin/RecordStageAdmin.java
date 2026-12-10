@@ -640,6 +640,50 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     public int cover(UUID itemId, Long seq, CoverageReport report)
             throws Exception
     {
+        return cover(itemId, seq, report, null);
+    }
+
+    /**
+     * Readies a signed set not yet deployed to give read coverage
+     * ({@link RecordTransform#candidate}).
+     *
+     * @param set       the set's {@code .tar.gz}
+     * @param signature its signature
+     * @return the set
+     * @throws IllegalArgumentException if it won't load
+     * @throws SecurityException        if it isn't signed by one of the
+     *                                  stage's signers
+     * @throws IllegalStateException    if the stage can't take one now
+     */
+    public RecordTransform.CandidateSet candidate(Path set, byte[] signature)
+    {
+        RecordTransform step = transform();
+        if (!step.covers())
+        {
+            throw new IllegalStateException("The " + stage()
+                    + " stage gives no read coverage: only a stage that"
+                    + " maps does");
+        }
+        return step.candidate(set, signature);
+    }
+
+    /**
+     * Maps an item's records again, as {@link #cover(UUID, Long,
+     * CoverageReport)} does, with a signed set not yet deployed instead of
+     * the stage's.
+     *
+     * @param itemId    the item
+     * @param seq       the one record to map; null for all of them
+     * @param report    where their coverage is added
+     * @param candidate the set; null for the stage's own
+     * @return how many records were mapped
+     * @throws IllegalStateException if the stage's step gives no coverage,
+     *                               or the source doesn't exist
+     * @throws Exception             if the source can't be read
+     */
+    public int cover(UUID itemId, Long seq, CoverageReport report,
+            RecordTransform.CandidateSet candidate) throws Exception
+    {
         RecordTransform step = transform();
         if (!step.covers())
         {
@@ -677,7 +721,14 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                                 ? stored.mapping() : null);
                 try
                 {
-                    step.cover(each.message(), bytes, report);
+                    if (candidate == null)
+                    {
+                        step.cover(each.message(), bytes, report);
+                    }
+                    else
+                    {
+                        candidate.cover(each.message(), bytes, report);
+                    }
                 }
                 finally
                 {

@@ -39,6 +39,7 @@ import java.security.NoSuchAlgorithmException;
 import java.text.ParseException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -1690,6 +1691,12 @@ public final class ControlService implements AutoCloseable
                 sealTo = sealTo(fields);
                 input = set(fields.remove(ControlRoute.SET));
             }
+            case SEAL_SIGNED_SET ->
+            {
+                sealTo = sealTo(fields);
+                input = signedSet(fields.remove(ControlRoute.SIGNATURE),
+                        set(fields.remove(ControlRoute.SET)));
+            }
             case NONE ->
             {
             }
@@ -1780,6 +1787,38 @@ public final class ControlService implements AutoCloseable
         {
             throw new AdminArgs.UsageException("set must be base64");
         }
+    }
+
+    /**
+     * A signed set's input: its signature on a line, then the set.
+     *
+     * @param signature the signature, base64; null if no set is given
+     * @param set       the set's bytes; empty for none
+     * @return them; empty if no set is given
+     * @throws AdminArgs.UsageException if a set is given without a
+     *                                  signature, or a signature without a
+     *                                  set, or the signature isn't base64
+     */
+    private static byte[] signedSet(Object signature, byte[] set)
+    {
+        if (set.length == 0 && signature == null)
+        {
+            return set;
+        }
+        if (set.length == 0 || !(signature instanceof String text)
+                || !text.matches("[A-Za-z0-9+/=]{1,90000}"))
+        {
+            throw new AdminArgs.UsageException("A set not yet deployed is"
+                    + " given as set, its .tar.gz in base64, with"
+                    + " signature, its signature in base64 on one line");
+        }
+        byte[] line = text.getBytes(UTF_8);
+        byte[] joined = new byte[line.length + 1 + set.length];
+        System.arraycopy(line, 0, joined, 0, line.length);
+        joined[line.length] = '\n';
+        System.arraycopy(set, 0, joined, line.length + 1, set.length);
+        Arrays.fill(set, (byte) 0);
+        return joined;
     }
 
     /**

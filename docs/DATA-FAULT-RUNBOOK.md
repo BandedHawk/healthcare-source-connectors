@@ -449,7 +449,7 @@ review and its approval recorded).
    set-signing key (`sign-release.sh`), never the release key, its public key given as `set-signers.pem`.
 2. **Verify the handover.** The deployer runs `verify <bundle> --signers <pem>`: the archive matches its digest,
    the signature is a signer's, and the report says PASSED for this digest. The digest must be the one checked in
-   §9.9.
+   §9.9. Before it is deployed, the verifier maps the real records with the signed set at tier 0 (§14, step 3).
 3. **Drain.** `POST /drain` at the transform stage (`pipeline.operate`, with a reason): it pauses the stage and
    waits until no pod holds a live claim; `GET /drain` (`drain-check`) shows whether it is drained.
 4. **Deploy.** Create the new set's ConfigMap; change its name and the pin (`SDH_TRANSFORM_WSTLDIGEST`), or the
@@ -649,6 +649,17 @@ A worked example on the public Myra Jones C-CDA sample, with one allergy's onset
   "stage": {"mode": "fail-fast", "outcome": "mapped"}
   ```
 
+  And the rules that led to the warning, from the replay's calls around each issue (file and line in the set):
+
+  ```text
+  common::CheckTimes   common/date-checks.wstl:55
+  common::CheckTs      common/date-checks.wstl:69
+  common::ToDateTime   common/datetime.wstl:25
+  common::ToDate       common/datetime.wstl:11
+  common::Where, At    common/checks.wstl:23, 37
+  check::warning       (issue)
+  ```
+
 Tier 0 alone settled this one: the form named the cause, the count showed the loss. Tiers 1 and 2 only confirm it.
 The fix: the set warns at the element (DESIGN.md (ig)); the sender fixes the date, since the pipeline edits no data.
 
@@ -691,11 +702,12 @@ None of these hides a fault from every tier, but each makes one tier say less th
   the replay and quickrun show them meanwhile.
 - **CSV has no position inside a row** until the same week: the row's line is kept (`source_line`), the field's
   isn't (§14, step 1).
-- **The replay keeps the first 10,000 calls.** The US Core set makes about 760,000 calls mapping the Myra Jones v7
-  sample, so the calls kept end in the header and say nothing of a section's rules. The issues, the values read
-  and unread and the output are complete; quickrun on the synthetic copy gives the set's own steps (§9.5).
-- **Tier 0 can't run a set that isn't deployed.** Coverage maps with the set in force, so before deploying, a fix is
-  tried on the real record only by the replay, at tier 2 (§14).
+- **The replay keeps some of the calls.** The US Core set makes about 760,000 calls mapping the Myra Jones v7
+  sample; the replay keeps the first 1,000 and the 100 before each issue (DEBUG-ACCESS.md §13.18), so the rules
+  behind every issue are there, but not every rule that ran. Quickrun on the synthetic copy gives them all (§9.5).
+- **Tier 0 tries only a signed set.** Coverage maps with the set in force, or with a set not yet deployed if one of
+  the stage's signers signed it (§14, step 3). An unsigned fix is tried on the real record only by the replay, at
+  tier 2: a set could write a value into an output path's name, which coverage shows.
 
 ## 14. Retesting a fix on the record silver holds
 
@@ -705,8 +717,8 @@ converted again and nothing leaves the cluster. Bronze is the place only when co
 then the record is retried from convert, and silver holds the new one.
 
 There are two tests, by different people: the **fix check** before the set is signed (§9.9), by the debugger or the
-set's author; and the **verification** after it is deployed (§9.13), by someone who held no grant to diagnose or
-check the fix.
+set's author; and the **verification** (§9.13), by someone who held no grant to diagnose or check the fix: on the
+real record with the signed set before it is deployed, and again after.
 
 **1. Find the record.** Each step needs only `pipeline.view` or `data.shape`, and holds no value.
 
@@ -746,7 +758,18 @@ check the fix.
 4. **Record the fixed set's digest** in the ticket (the replay's index gives it). It is the digest that must be
    signed and deployed (§9.10). End the grant and attest the deletion (§9.12).
 
-**3. After deploying: the verification, at tier 0.** No grant is needed for these steps.
+**3. Between signing and deploying: the verifier, at tier 0.** No grant is needed. Once the fix is signed (§9.10,
+step 1), the verifier maps the real record with it, before it runs in the pipeline:
+
+1. `POST /items/{itemId}/coverage` with `seq`, `sealTo`, `set` (the signed set's `.tar.gz`, base64) and
+   `signature` (its signature, base64). On the CLI: `coverage --item-id <id> --seq <n>`, with the key, then the
+   signature on one line, then the set, on standard input. The stage takes only a set signed by one of its own
+   signers (`sdh.transform.wstl-signers`): otherwise `422 set-not-signed`.
+2. The report's version names the signed set. Compare it with the item's coverage under the stage's set: the
+   differences must be exactly the fix, as on the copy (step 2.1), now on the real record.
+3. If they aren't, the fix goes back to its author, and is signed again after it changes.
+
+**4. After deploying: the verification, at tier 0.** No grant is needed for these steps.
 
 1. **Apply the fix to the record:** `POST /failures/{itemId}/{seq}/retry` for a failed record, or
    `POST /reprocess-runs` with the item for one that mapped wrongly (`dryRun` first). Either maps the record silver
@@ -771,7 +794,7 @@ answers need a registered key and `sealTo`):
 | List failures | `GET /failures?itemId=<id>[&all=true]` | `pipeline.view` |
 | Item status, versions | `GET /items/{itemId}/status`, `GET /version` | `pipeline.view` |
 | Shape (tier 0; `exportForm` for tier 0x) | `POST /failures/{itemId}/{seq}/shape`; `POST /failures/shape` for a span | `data.shape` |
-| Coverage (tier 0; `exportForm` for tier 0x) | `POST /items/{itemId}/coverage`; `POST /items/coverage` for a span | `data.shape` |
+| Coverage (tier 0; `exportForm` for tier 0x; `set` and `signature` for a signed set not yet deployed) | `POST /items/{itemId}/coverage`; `POST /items/coverage` for a span | `data.shape` |
 | Find items | `POST /items/find` | `data.shape` |
 | Register a key | `POST /operator-keys` | `keys.admin` |
 | Open a case; ask for a grant | `POST /debug-cases`; `POST /debug-cases/{id}/grants` | `debug.request` |

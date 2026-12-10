@@ -69,6 +69,13 @@ public record ControlRoute(String method, String path, String operation,
      */
     public static final String SET = "set";
 
+    /**
+     * The body field a signed WSTL set's signature is given in, beside
+     * {@value #SET}, for read coverage with a set not yet deployed: as the
+     * stage's signature file holds it, base64.
+     */
+    public static final String SIGNATURE = "signature";
+
     /** The body field the patient lookup's identifiers are given in. */
     public static final String IDENTIFIERS = "identifiers";
 
@@ -118,7 +125,15 @@ public record ControlRoute(String method, String path, String operation,
          * The caller's key named by {@value ControlRoute#SEAL_TO}, then
          * the unsigned set, {@value ControlRoute#SET}, if one is given.
          */
-        SEAL_SET
+        SEAL_SET,
+
+        /**
+         * The caller's key named by {@value ControlRoute#SEAL_TO}, then,
+         * if a set is given, its signature,
+         * {@value ControlRoute#SIGNATURE}, on a line, and the set,
+         * {@value ControlRoute#SET}.
+         */
+        SEAL_SIGNED_SET
     }
 
     /**
@@ -140,7 +155,7 @@ public record ControlRoute(String method, String path, String operation,
     public boolean seals()
     {
         return input == Input.SEAL || input == Input.SEAL_LOOKUP
-                || input == Input.SEAL_SET;
+                || input == Input.SEAL_SET || input == Input.SEAL_SIGNED_SET;
     }
 
     /**
@@ -351,7 +366,7 @@ public record ControlRoute(String method, String path, String operation,
                         Set.of(), true, Input.SEAL),
                 new ControlRoute("POST", PREFIX + "/items/{itemId}/coverage",
                         "coverage", Map.of("itemId", "item-id", "seq", "seq"),
-                        EXPORT, Set.of(), true, Input.SEAL),
+                        EXPORT, Set.of(), true, Input.SEAL_SIGNED_SET),
                 new ControlRoute("POST", PREFIX + "/items/{itemId}/lineage",
                         "lineage", Map.of("itemId", "item-id", "seq", "seq",
                                 "caseId", "case-id", "tier", "tier"),

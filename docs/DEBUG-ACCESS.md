@@ -749,7 +749,9 @@ DESIGN.md revision (ia). Run in the stage's control API pod, the user's choice (
     every issue with its severity, place, text, line and column;
   - **`calls`:** each function the set declares and each native function called, in order, with its depth, package
     and name, file within the set and line (`ReplayTrace`, a runtime context wrapper; blocks and lambdas the
-    transpiler makes are left out); the first 10,000 kept, all counted;
+    transpiler makes are left out), all counted; kept, the first 1,000 and the 100 before each call that raises an
+    issue (`check::warning`, `check::error`), that call marked `issue`, up to 20,000 so kept, each numbered `n` so a
+    gap is calls left out (§13.18);
   - **`read`, `unread`:** each input value, with its path as read coverage writes it (§13.2), read or not
     (`ReadTracking`); each not read with its `use`: `tested`, `keyed` or `unread` (§13.13);
   - **`output`:** what the set made, every field; the stage's provenance isn't added.
@@ -1093,10 +1095,50 @@ allocated +2% to +4.5% on three. A first walk that visited every element cost 12
 **Not done:**
 
 - **The transform stage keeps no warning.** It is fail-fast and keeps only failures, so a date left out is warned
-  of in quickrun, the replay and the kit, but not in service, and the producer isn't told. KNOWN-GAPS.md §5.
-- **The set's performance baseline is stale.** Without the walk the set maps 2.5 to 5.8 times slower than
-  `performance.json` (2026-10-30) records; the set has had 37 commits since. Not looked into.
+  of in quickrun, the replay and the kit, but not in service, and the producer isn't told. KNOWN-GAPS.md §5;
+  planned for the week of 2026-12-14, by rule ID.
+- **The set's performance baseline was stale.** Without the walk the set maps 2.5 to 5.8 times slower than
+  `performance.json` (2026-10-30) recorded. Looked into the same day: the set grew slower a step with each mapping
+  and check added, not the JDK or runtime; the baseline was refreshed (the set's README, "Performance"), and the
+  next AWS run measures the transform stage's cost per record with it (KNOWN-GAPS.md §5).
 - **The shape gives an odd form's path, not its line;** the warning gives the line.
 
 Tests: the set's 390 pass; connector-stage 255 (`CoverageReportTest.countsTheOutputsPaths`); transform-stage 154
 (`SetCoverageTest.comparesCountsForACopyOfTheItemsSize`).
+
+### 13.18 The replay's calls around each issue, and coverage with a signed set not yet deployed (2026-12-10)
+
+DESIGN.md revision (ih), after the user asked to close the two limits DATA-FAULT-RUNBOOK.md §13.3 found, the same
+week.
+
+**The replay's calls.** It kept the first 10,000 calls. The US Core set makes 762,641 mapping the Myra Jones v7
+sample, so the calls kept ended in the document's header and said nothing of the rules behind an issue in a
+section. Now `ReplayTrace.Calls` keeps the first 1,000, and the 100 calls before each call that raises an issue,
+that call included and marked `"issue": true`, up to 20,000 so kept; every call is counted and each kept one
+numbered (`n`), so a gap is calls left out. A call is looked up (its name, file and line) only when kept. On the
+sample with the planted onset (§13.17): 3,800 calls kept of 762,641, for 28 issues, and the date's warning came
+with the rules that led to it: `common::CheckTimes`, `CheckTs` (`common/date-checks.wstl` line 69), `ToDateTime`,
+`ToDate`, `Where`, `At`, then `check::warning`.
+
+**Coverage with a signed set not yet deployed.** Coverage mapped only with the set in force, so before a fix was
+deployed it was tried on a real record only by the replay, at tier 2. Now `coverage` of an item (not a span) takes
+a set and its signature: `set` (the `.tar.gz`, base64) and `signature` (base64) in the body of
+`POST /items/{itemId}/coverage`, or on the CLI after the key, the signature on one line and then the set. The set
+must be signed by one of the stage's signers (`sdh.transform.wstl-signers`); a stage with none refuses it. An
+unsigned set isn't taken at tier 0: a set could write a value into an output path's name, and coverage shows those
+names; only a reviewed, signed set is trusted not to. The set is loaded in the same sandbox, one at a time in a pod,
+and the item's records mapped by it as coverage maps them; the report's version names it, so `set-coverage
+--against` and a reader can tell it from the stage's. Audited as `coverage` with `kind` `candidate`, `set_digest`
+and `set_signer`. Refused `422 set-not-signed`, `422 set-not-loaded` or `409 candidate-refused` (no signers, or
+another such set mapping in the pod).
+
+- **Where:** `RecordTransform.candidate(set, signature)` and `CandidateSet`, `RecordStageAdmin.candidate` and
+  `cover(..., candidate)`, `CoverageCommand` (connectors); the control route's input `SEAL_SIGNED_SET`; Attr
+  `SET_SIGNER`. `MappingTransform.candidate` and `withSigners`, `TransformConfiguration.signers`,
+  `SetSignature.signature(byte[])` (transformer).
+- **Used by:** the verifier, between signing and deploying (DATA-FAULT-RUNBOOK.md §14): the fix on the real record,
+  at tier 0, with no grant.
+- **Tests:** `SetReplayTest.keepsTheCallsBeforeAnIssuePastTheFirst`; `CandidateSetTest` (3: a signed set covers in
+  the stage's place, a stranger's signature and a set that won't load are refused and leave the pod's place free,
+  no signers refuses); `CoverageCommandTest` (2: the signature split from the set).
+- **Not run on the sandbox or AWS.**

@@ -170,7 +170,7 @@ public final class ReplayCommand<C extends ReplayAdmin>
      * @throws AdminArgs.UsageException if there is no key, or the set is
      *                                  too large
      */
-    static KeyAndSet keyAndSet(InputStream in) throws IOException
+    public static KeyAndSet keyAndSet(InputStream in) throws IOException
     {
         byte[] input = FailureCommands.input(in,
                 ExportSealer.MAX_KEY_BYTES + 1L + MAX_SET_BYTES,
@@ -346,7 +346,7 @@ public final class ReplayCommand<C extends ReplayAdmin>
      * @return the folder it is in, as {@code set.tar.gz}
      * @throws IOException if it can't be written
      */
-    private static Path unpackable(byte[] set) throws IOException
+    public static Path unpackable(byte[] set) throws IOException
     {
         Path folder = Files.createTempDirectory("replay-set-",
                 PosixFilePermissions.asFileAttribute(
@@ -360,7 +360,7 @@ public final class ReplayCommand<C extends ReplayAdmin>
      *
      * @param folder the folder
      */
-    private static void delete(Path folder)
+    public static void delete(Path folder)
     {
         try
         {

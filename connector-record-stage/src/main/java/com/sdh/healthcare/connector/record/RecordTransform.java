@@ -396,6 +396,82 @@ public interface RecordTransform
     }
 
     /**
+     * Readies a set not yet deployed to give read coverage (DEBUG-ACCESS.md
+     * §5.1): a fixed set, signed by one of the stage's signers, so a
+     * verifier sees what it would do to a real record at tier 0 before it
+     * is deployed. Only a signed set: a set could write a value into the
+     * name of an output path, and coverage shows those names, so an
+     * unsigned set is tried only under a fix check's grant, by the replay.
+     *
+     * @param set       the set's {@code .tar.gz}
+     * @param signature its signature, as the stage's signature file holds
+     *                  it
+     * @return the set, closed after its records
+     * @throws IllegalArgumentException if the set won't load
+     * @throws SecurityException        if its signature isn't by one of
+     *                                  the stage's signers
+     * @throws IllegalStateException    if the stage has no signers, or
+     *                                  another such set is loaded in the
+     *                                  pod
+     */
+    default CandidateSet candidate(Path set, byte[] signature)
+    {
+        throw new UnsupportedOperationException(
+                "The step gives no coverage with another set");
+    }
+
+    /**
+     * A signed set not yet deployed, loaded to give read coverage
+     * ({@link #candidate}).
+     */
+    interface CandidateSet extends AutoCloseable
+    {
+        /**
+         * The set's digest.
+         *
+         * @return 64 hex digits
+         */
+        String digest();
+
+        /**
+         * What the set is.
+         *
+         * @return its name and version
+         */
+        String set();
+
+        /**
+         * Who signed it.
+         *
+         * @return the signer's key fingerprint
+         */
+        String signer();
+
+        /**
+         * The version a record mapped by it would carry, as the stage's
+         * own versions are given.
+         *
+         * @return the version
+         */
+        String version();
+
+        /**
+         * Maps a record, as {@link RecordTransform#cover} does with the
+         * stage's own set.
+         *
+         * @param input  the record's message
+         * @param bytes  the record; not kept, and wiped by the caller
+         * @param report where its coverage is added
+         */
+        void cover(RecordInStorage input, byte[] bytes,
+                CoverageReport report);
+
+        /** Frees what the set was loaded into. */
+        @Override
+        void close();
+    }
+
+    /**
      * Readies a replay (DEBUG-ACCESS.md §8.2, build step DA7): the step's
      * code made ready to run records again, in report mode, with a full
      * trace, and with nothing stored, sent or logged. Called only if

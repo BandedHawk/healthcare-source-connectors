@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.record.admin;
 
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.record.RecordTransform;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
@@ -16,10 +17,13 @@ import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.Given;
 import com.sdh.healthcare.connector.stage.admin.Invocation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
+import com.sdh.healthcare.connector.stage.admin.Refusal;
+import com.sdh.healthcare.connector.stage.admin.ReplayCommand;
 import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
 import com.sdh.healthcare.connector.stage.shape.TierZeroSum;
 import java.io.PrintStream;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -46,6 +50,15 @@ import java.util.UUID;
  * identifier system and outcome with how many items it was seen in, those
  * seen in fewer than {@value TierZeroSum#MINIMUM} left out. Restricted
  * items are left out of the sum, and counted.
+ * <p>
+ * Given a signed set not yet deployed after the key (its signature, base64
+ * on one line, then its {@code .tar.gz}), an item's records are mapped by
+ * that set instead (DATA-FAULT-RUNBOOK.md §14): a verifier sees a fix's
+ * effect on the real records at tier 0, before it is deployed. The set must
+ * be signed by one of the stage's signers, since a set could write a value
+ * into an output path's name; an unsigned set is tried only under a fix
+ * check's grant, by the replay. The report's version names that set, and
+ * the audit its digest and signer.
  *
  * @param <P> the stage's settings
  *
@@ -70,10 +83,11 @@ public final class CoverageCommand<P extends RecordStageSettings>
      * @param signOff   the privacy official's sign-off of the export
      *                  form, by reference, for tier 0x (DEBUG-ACCESS.md
      *                  §5.2); null for tier 0
-     * @param publicKey the key to seal to, PEM
+     * @param given     the key to seal to, PEM, and after it any signed
+     *                  set not yet deployed, with its signature
      */
     public record Request(UUID itemId, Long seq, Instant from, Instant to,
-            String signOff, Given<byte[]> publicKey)
+            String signOff, Given<ReplayCommand.KeyAndSet> given)
     {
     }
 
@@ -107,6 +121,8 @@ public final class CoverageCommand<P extends RecordStageSettings>
                 coverage --item-id <id> [--seq <n>] < operator-public.pem
                 coverage --from <date|instant> --to <date|instant>
                          < operator-public.pem
+                coverage --item-id <id> [--seq <n>]
+                         < operator-public.pem, signature, set.tar.gz
                 coverage ... --export-form --sign-off <reference>
                     Maps an item's records again, with no side effect, and
                     prints their read coverage (DEBUG-ACCESS.md §5.1): each
@@ -122,7 +138,11 @@ public final class CoverageCommand<P extends RecordStageSettings>
                     with how many items it was seen in; those seen in fewer
                     than 11 are left out, as are restricted items. Audited
                     with the key's SHA-256. With --export-form, tier 0x, as
-                    for shape (DEBUG-ACCESS.md §5.2).""";
+                    for shape (DEBUG-ACCESS.md §5.2). With a set not yet
+                    deployed after the key (its signature, base64 on one
+                    line, then its .tar.gz), signed by one of the stage's
+                    signers, the item is mapped by that set instead, to see
+                    a fix before deploying it (DATA-FAULT-RUNBOOK.md §14).""";
     }
 
     @Override
@@ -157,9 +177,8 @@ public final class CoverageCommand<P extends RecordStageSettings>
                 span ? ShapeCommand.time("to", arguments.required("to"))
                         : null,
                 ShapeCommand.signOff(arguments),
-                () -> FailureCommands.input(
-                        arguments.input(context::reasonInput),
-                        ExportSealer.MAX_KEY_BYTES, "public key"));
+                () -> ReplayCommand.keyAndSet(
+                        arguments.input(context::reasonInput)));
     }
 
     /**
@@ -186,12 +205,37 @@ public final class CoverageCommand<P extends RecordStageSettings>
         {
             audit.add(Attr.SEQ, request.seq());
         }
-        ExportSealer sealer = new ExportSealer(request.publicKey().get());
+        ReplayCommand.KeyAndSet given = request.given().get();
+        ExportSealer sealer = new ExportSealer(given.key());
         audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());
-        // The versions the stage's mapping stamps on what it makes.
-        CoverageReport report = new CoverageReport(
-                String.join(",", context.releaseVersions()));
-        int records = context.cover(request.itemId(), request.seq(), report);
+        CoverageReport report;
+        int records;
+        if (given.set().length == 0)
+        {
+            // The versions the stage's mapping stamps on what it makes.
+            report = new CoverageReport(
+                    String.join(",", context.releaseVersions()));
+            records = context.cover(request.itemId(), request.seq(), report);
+        }
+        else
+        {
+            Signed signed = signed(given.set());
+            Path folder = ReplayCommand.unpackable(signed.set());
+            try (RecordTransform.CandidateSet candidate =
+                    candidate(context, folder, signed.signature()))
+            {
+                audit.add(Attr.KIND, "candidate");
+                audit.add(Attr.SET_DIGEST, candidate.digest());
+                audit.add(Attr.SET_SIGNER, candidate.signer());
+                report = new CoverageReport(candidate.version());
+                records = context.cover(request.itemId(), request.seq(),
+                        report, candidate);
+            }
+            finally
+            {
+                ReplayCommand.delete(folder);
+            }
+        }
         audit.add(Attr.COUNT, records);
         if (records == 0)
         {
@@ -237,7 +281,13 @@ public final class CoverageCommand<P extends RecordStageSettings>
         audit.add(Attr.KIND, "sum");
         audit.add(Attr.SELECTOR, request.from() + "/" + request.to());
         ShapeCommand.span(request.from(), request.to());
-        ExportSealer sealer = new ExportSealer(request.publicKey().get());
+        ReplayCommand.KeyAndSet given = request.given().get();
+        if (given.set().length > 0)
+        {
+            throw new AdminArgs.UsageException("A set not yet deployed is"
+                    + " given for an item, not a span");
+        }
+        ExportSealer sealer = new ExportSealer(given.key());
         audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());
         // The items whose output was stored in the span, oldest first; the
         // records themselves aren't read here.
@@ -282,6 +332,83 @@ public final class CoverageCommand<P extends RecordStageSettings>
             Arrays.fill(json, (byte) 0);
         }
         return records;
+    }
+
+    /**
+     * Splits what follows the key into the set's signature and the set.
+     *
+     * @param given the signature, base64 on one line, then the set's
+     *              {@code .tar.gz}
+     * @return them
+     * @throws AdminArgs.UsageException if there is no signature line, or
+     *                                  no set after it
+     */
+    static Signed signed(byte[] given)
+    {
+        int end = 0;
+        while (end < given.length && given[end] != '\n')
+        {
+            end++;
+        }
+        int start = end + 1;
+        if (end == 0 || start >= given.length)
+        {
+            throw new AdminArgs.UsageException("Give a signed set after the"
+                    + " key as its signature, base64 on one line, then its"
+                    + " .tar.gz");
+        }
+        int last = end;
+        while (last > 0 && given[last - 1] == '\r')
+        {
+            last--;
+        }
+        return new Signed(Arrays.copyOfRange(given, 0, last),
+                Arrays.copyOfRange(given, start, given.length));
+    }
+
+    /**
+     * Readies the set not yet deployed, a refusal for what the caller can
+     * act on.
+     *
+     * @param context   the stage
+     * @param folder    where the set was written, as {@code set.tar.gz}
+     * @param signature its signature
+     * @return the set
+     * @throws Refusal if it won't load, isn't signed by one of the stage's
+     *                 signers, or can't be taken now
+     */
+    private static RecordTransform.CandidateSet candidate(
+            RecordStageAdmin<?> context, Path folder, byte[] signature)
+    {
+        try
+        {
+            return context.candidate(folder.resolve("set.tar.gz"),
+                    signature);
+        }
+        catch (SecurityException notSigned)
+        {
+            throw new Refusal(422, "set-not-signed", notSigned.getMessage());
+        }
+        catch (IllegalArgumentException notLoaded)
+        {
+            // The message names the set's fault, never a record's value.
+            throw new Refusal(422, "set-not-loaded",
+                    notLoaded.getMessage());
+        }
+        catch (IllegalStateException cannot)
+        {
+            throw new Refusal(409, "candidate-refused", cannot.getMessage());
+        }
+    }
+
+    /**
+     * A signed set given after the key.
+     *
+     * @param signature its signature, as its signature file holds it
+     * @param set       its {@code .tar.gz}
+     */
+    record Signed(byte[] signature, byte[] set)
+    {
     }
 
     /**
