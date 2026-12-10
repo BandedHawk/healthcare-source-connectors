@@ -242,7 +242,10 @@ class ControlLineageTest
         HttpResponse<String> given = lineage(path, debugger, caseId, 1,
                 fingerprint, null);
         assertThat(given.statusCode()).as(given.body()).isEqualTo(200);
-        assertThat(given.body()).doesNotContain("Zed", "8480-6");
+        // Text of the record as it is, never a bare "Zed": three letters a
+        // sealed answer's base64 holds by chance about once in a hundred.
+        assertThat(given.body()).doesNotContain("<given>Zed", "Zed Example",
+                "8480-6");
         List<Map<String, Object>> parts = opened(given.body(), pair);
         assertThat(parts).hasSize(3);
         assertThat(parts.get(0)).containsEntry("kind", "output")
@@ -423,7 +426,10 @@ class ControlLineageTest
         HttpResponse<String> given = replay(path, debugger, caseId,
                 fingerprint, null, null);
         assertThat(given.statusCode()).as(given.body()).isEqualTo(200);
-        assertThat(given.body()).doesNotContain("Zed", "8480-6");
+        // Text of the record as it is, never a bare "Zed": three letters a
+        // sealed answer's base64 holds by chance about once in a hundred.
+        assertThat(given.body()).doesNotContain("<given>Zed", "Zed Example",
+                "8480-6");
         List<Map<String, Object>> parts = opened(given.body(), pair);
         assertThat(parts).hasSize(3);
         assertThat(parts.get(0)).containsEntry("seq", 1L)
