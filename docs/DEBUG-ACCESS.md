@@ -1141,4 +1141,9 @@ another such set mapping in the pod).
 - **Tests:** `SetReplayTest.keepsTheCallsBeforeAnIssuePastTheFirst`; `CandidateSetTest` (3: a signed set covers in
   the stage's place, a stranger's signature and a set that won't load are refused and leave the pod's place free,
   no signers refuses); `CoverageCommandTest` (2: the signature split from the set).
-- **Not run on the sandbox or AWS.**
+- **Tried on:** not yet the sandbox or AWS. `debug-access-check` now checks both: the calls kept around each issue
+  past the first 1,000 on myra-jones-v7, and coverage of the two-document item with the care team fix signed by
+  the sandbox's set signer (SANDBOX.md: the sandbox signs its set, and the stage and its control API check it),
+  refused for a stranger's signature, a signature with no set and a set over a span, and audited with digest and
+  signer. The harness's pipelines have no transform stage, so the harness's `debug` scenario can't try either;
+  on AWS, the same check against the load pipeline's transform stage, in the next AWS session.

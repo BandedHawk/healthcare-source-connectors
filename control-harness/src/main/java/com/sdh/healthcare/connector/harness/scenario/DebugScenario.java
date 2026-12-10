@@ -44,7 +44,8 @@ import java.util.UUID;
  * the close, and the close with a read unattested. The replay (DA7) is the
  * transform stage's, which no harness pipeline has: split has no such
  * operation, convert refuses it under a tier 2 grant, having no set to run,
- * and {@code scripts/sandbox.sh debug-access-check} tries it.
+ * and {@code scripts/sandbox.sh debug-access-check} tries it; so with
+ * coverage by a signed set not yet deployed (DEBUG-ACCESS.md §13.18).
  *
  * <p>The record's title carries the run's tag, a value: no tier 0 or tier
  * 1 answer, and no audit event, may hold it; tier 2 does, as stored.

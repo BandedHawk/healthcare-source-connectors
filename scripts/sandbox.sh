@@ -819,16 +819,47 @@ deploy_pipelines() {
 wstl_digest() {
   local set="$1" jar
   if [[ ! -s "$set.digest" || "$set.digest" -ot "$set" ]]; then
-    jar="$(ls "$TRANSFORMER"/transform-stage/target/transform-stage-*.jar 2>/dev/null \
-      | grep -v -e '-sources' -e '-javadoc' | head -n 1 || true)"
-    [[ -n "$jar" ]] || { echo "No transformer jar in $TRANSFORMER/transform-stage/target:" \
-      "run scripts/sandbox.sh images" >&2; exit 1; }
+    jar="$(transformer_jar)"
     java -jar "$jar" set-digest "$set" 2>/dev/null | awk '{print $1}' > "$set.digest.tmp" || true
     grep -qE '^[0-9a-f]{64}$' "$set.digest.tmp" \
       || { rm -f "$set.digest.tmp"; echo "set-digest could not read the WSTL set $set" >&2; exit 1; }
     mv "$set.digest.tmp" "$set.digest"
   fi
   cat "$set.digest"
+}
+
+# transformer_jar: the transformer's jar, for its set-digest command.
+transformer_jar() {
+  local jar
+  jar="$(ls "$TRANSFORMER"/transform-stage/target/transform-stage-*.jar 2>/dev/null \
+    | grep -v -e '-sources' -e '-javadoc' | head -n 1 || true)"
+  [[ -n "$jar" ]] || { echo "No transformer jar in $TRANSFORMER/transform-stage/target:" \
+    "run scripts/sandbox.sh images" >&2; exit 1; }
+  echo "$jar"
+}
+
+# wstl_signed <set.tar.gz>: the set signed, as a reviewer signs one (the transform stage's README, "Or sign it"):
+# the sandbox's one set signer, $STATE/keys/wstl-signing.pem (made once, EC P-256), signs the line set-digest
+# prints, into <set>.sig (DER), until the set changes. The stages check it (sdh.transform.wstl-signers), and
+# debug-access-check signs a set not yet deployed with the same key for coverage (DEBUG-ACCESS.md §13.18).
+wstl_signed() {
+  local set="$1" key="$STATE/keys/wstl-signing.pem"
+  if [[ ! -s "$key" ]]; then
+    (umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$key" 2>/dev/null)
+    openssl pkey -in "$key" -pubout -out "$STATE/keys/wstl-signing-public.pem"
+  fi
+  if [[ ! -s "$set.sig" || "$set.sig" -ot "$set" || "$set.sig" -ot "$key" ]]; then
+    java -jar "$(transformer_jar)" set-digest "$set" 2>/dev/null \
+      | openssl dgst -sha256 -sign "$key" -out "$set.sig.tmp" \
+      || { rm -f "$set.sig.tmp"; echo "Could not sign the WSTL set $set" >&2; exit 1; }
+    mv "$set.sig.tmp" "$set.sig"
+  fi
+}
+
+# signed_set: a filter turning on the README's commented signed-set lines in a transform Deployment.
+signed_set() {
+  sed -e 's/^\( *\)# \(- { name: SDH_TRANSFORM_WSTLSIGN\)/\1\2/' \
+    -e 's/^\( *\)# \(- { name: wstl-signers, \)/\1\2/'
 }
 
 # need_images: the images' digests, from the last `images` (or, with SDH_IMAGES=images-before.env, the last
@@ -977,7 +1008,9 @@ deploy_pipeline() {
           -e "s/transform-stage-\(env\|keys\|config\|wstl\)/transform-$p-\1/g" \
           -e "s/<set id>/${wstl_sha:0:12}/g" -e "s/<set digest>/$wstl_sha/g" \
           -e "s/name: transform-stage }/name: transform-$p }/" -e "s/app: transform-stage }/app: transform-$p }/g" \
-    > "$work/transform/transform.yaml"
+    | signed_set > "$work/transform/transform.yaml"
+  grep -q "name: SDH_TRANSFORM_WSTLSIGNERS" "$work/transform/transform.yaml" \
+    || { echo "The transform stage README's Deployment has no signed-set lines to turn on" >&2; exit 1; }
   cp "$DEPLOY/pipeline/landing-patch.yaml" "$DEPLOY/pipeline/landing-service.yaml" "$work/landing/"
   cp "$DEPLOY/pipeline/splitter-patch.yaml" "$work/splitter/"
   cp "$DEPLOY/pipeline/convert-patch.yaml" "$work/convert/"
@@ -995,7 +1028,8 @@ deploy_pipeline() {
     > "$work/splitter/kustomization.yaml"
   CONFIG_SHA="$(settings_digest "$work/convert-application.yml")" \
     stage_kustomization convert "convert.yaml" convert-patch.yaml "$scaling" > "$work/convert/kustomization.yaml"
-  CONFIG_SHA="$(settings_digest "$work/transform-application.yml" "$STATE/wstl-us-core.tar.gz")" \
+  CONFIG_SHA="$(settings_digest "$work/transform-application.yml" "$STATE/wstl-us-core.tar.gz" \
+               "$STATE/wstl-us-core.tar.gz.sig" "$STATE/keys/wstl-signing-public.pem")" \
     K8S_NS=sdh-fhir stage_kustomization "transform-$p" "transform.yaml" transform-patch.yaml scaled \
     > "$work/transform/kustomization.yaml"
 
@@ -1063,10 +1097,19 @@ transform_settings() {
     --dry-run=client -o yaml | kc apply -f - >/dev/null
   # The set as binary data (a ConfigMap holds no folders, so the .tar.gz as mapping packs it), immutable and
   # named for the set: the Deployment refers to it and pins its digest (wstl_digest).
+  # With its signature, set.sig: a set's ConfigMap made before the sandbox signed its sets is made again.
   local sha
   sha="$(wstl_digest "$STATE/wstl-us-core.tar.gz")"
+  wstl_signed "$STATE/wstl-us-core.tar.gz"
+  if kc -n sdh-fhir get configmap "$t-wstl-${sha:0:12}" >/dev/null 2>&1 \
+      && [[ -z "$(kc -n sdh-fhir get configmap "$t-wstl-${sha:0:12}" -o jsonpath='{.binaryData.set\.sig}')" ]]; then
+    kc -n sdh-fhir delete configmap "$t-wstl-${sha:0:12}" >/dev/null
+  fi
   kc -n sdh-fhir create configmap "$t-wstl-${sha:0:12}" --from-file=set.tar.gz="$STATE/wstl-us-core.tar.gz" \
+    --from-file=set.sig="$STATE/wstl-us-core.tar.gz.sig" \
     --dry-run=client -o yaml | sed '1a immutable: true' | kc apply -f - >/dev/null
+  kc -n sdh-fhir create configmap "$t-wstl-signers" --from-file=signers.pem="$STATE/keys/wstl-signing-public.pem" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
   kc -n sdh-fhir delete secret,configmap "fhir-$p" --ignore-not-found >/dev/null
 }
 
@@ -1366,7 +1409,9 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
           -e "s/<set id>/${wstl_sha:0:12}/g" -e "s/<set digest>/$wstl_sha/g" \
           -e "s/sdh-control-transform/$control/g" \
           -e 's/resources: { limits: { memory: [0-9]*[MG]i } }/resources: { requests: { cpu: 100m, memory: 1536Mi }, limits: { memory: 1536Mi } }/' \
-    > "$work/control.yaml"
+    | signed_set > "$work/control.yaml"
+  grep -q "name: SDH_TRANSFORM_WSTLSIGNERS" "$work/control.yaml" \
+    || { echo "The transform stage README's control Deployment has no signed-set lines to turn on" >&2; exit 1; }
   grep -qE 'requests: \{ cpu: 100m, memory: 1536Mi \}' "$work/control.yaml" \
     || { echo "The transform stage README's control Deployment isn't as gateway-up expects" >&2; exit 1; }
   kc -n sdh-fhir apply -f "$work/control.yaml" >/dev/null
@@ -1564,7 +1609,7 @@ debug_access_check() {
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --split-url https://localhost:18453 --convert-url https://localhost:18454 \
     --set "$STATE/wstl-us-core.tar.gz" --multi-item "$multi" --restricted-item "$restricted" --big-item "$big" \
-    --failed "$failed" \
+    --set-signer "$STATE/keys/wstl-signing.pem" --transformer-jar "$(transformer_jar)" --failed "$failed" \
     || status=$?
   # Tier 0x with a sign-off set: the transform stage's control API restarted with it, tried, and unset again.
   say "Setting a privacy official's sign-off ($sign_off) at the transform stage's control API"

@@ -13,7 +13,10 @@ names, it:
   - runs a debug case: opened, refused to its opener's approval, approved, a grant asked for, approved, revoked
     and attested, a verifier's grant, closed with its summary;
   - replays a failed item under tier 2 grants (DA7), and, given an item of two documents (--multi-item), replays
-    both its records and one alone, a fix that makes the failed one map, and a set stopped at its time limit;
+    both its records and one alone, a fix that makes the failed one map, and a set stopped at its time limit, and
+    checks the calls kept before each issue past the first 1,000 (DEBUG-ACCESS.md §13.18);
+  - given the sandbox's set signer (--set-signer), maps that item at tier 0 with a fix signed but not deployed,
+    and is refused a set signed by a stranger, a signature with no set and a set over a span (§13.18);
   - reads the audit journal for each step's event, and checks no event holds a sample's name or identifier.
 
 Synthetic data only: the sandbox's samples are synthetic or de-identified (connector-core/src/test/resources/ccda).
@@ -28,8 +31,10 @@ import io
 import json
 import ssl
 import struct
+import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import uuid
@@ -551,6 +556,16 @@ def more_replays_section(api, convert, private, fingerprint, dana, sam, viewer, 
            and sorted(outcomes) == ["TRANSFORM_CHECK_FAILED", "mapped"],
            f"the whole item replayed: {len(traces)} records, seqs {seqs}, stage outcomes {outcomes} ({took:.0f} s)")
     failed_seq = next((t.get("seq") for t in traces if t.get("stage", {}).get("outcome") != "mapped"), None)
+    # The calls kept (DEBUG-ACCESS.md §13.18): the first 1,000, and the 100 before each call raising an issue.
+    calls = next((t.get("calls", {}) for t in traces if t.get("seq") == failed_seq), {})
+    kept = calls.get("calls", [])
+    numbers = {c.get("n") for c in kept}
+    issues = [c for c in kept if c.get("issue")]
+    late = [c for c in issues if c.get("n", 0) > 1000]
+    report(calls.get("total", 0) > len(kept) and late and all(c["n"] - 99 in numbers for c in late)
+           and all(c.get("function", "").endswith(("::warning", "::error")) for c in issues),
+           f"the failed record's calls: {len(kept)} kept of {calls.get('total')}, {len(issues)} raising an issue,"
+           f" {len(late)} past the first 1,000, each with the 99 calls before it")
     mapped_seq = next((t.get("seq") for t in traces if t.get("stage", {}).get("outcome") == "mapped"), None)
     one, index, took = replayed(seq=mapped_seq)
     report(one is not None and len(one) == 1 and one[0].get("seq") == mapped_seq and index.get("seq") == mapped_seq,
@@ -588,6 +603,65 @@ def more_replays_section(api, convert, private, fingerprint, dana, sam, viewer, 
     reads = [r for g in answer.get("summary", {}).get("grants", []) for r in g.get("readList", [])]
     report(status == 200 and sum(1 for r in reads if r.get("operation") == "replay") >= 6,
            f"closed; its summary lists {len(reads)} reads ({status})")
+    return True
+
+
+def statement_signed(archive, jar, key):
+    """A set's signature, base64, as a reviewer makes one: the line set-digest prints, signed with SHA-256."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = f"{folder}/set.tar.gz"
+        with open(path, "wb") as handle:
+            handle.write(archive)
+        statement = subprocess.run(["java", "-jar", jar, "set-digest", path], check=True, capture_output=True,
+                                   timeout=120).stdout
+    return base64.b64encode(key.sign(statement, ec.ECDSA(hashes.SHA256()))).decode("ascii"), statement.decode()
+
+
+def candidate_section(api, private, fingerprint, dana, item, archive, signer, jar):
+    """Coverage at tier 0 with a fix signed by the stage's signer, not deployed (DEBUG-ACCESS.md §13.18): the
+    two-document item's failed record maps with it, and the report names the set; refused for a set a stranger
+    signed, a signature with no set, and a set over a span."""
+    def coverage(body, path=f"/items/{item}/coverage"):
+        return api.call("POST", path, dana(), dict({"reason": REASON, "sealTo": fingerprint}, **body), key=False)
+
+    status, payload = coverage({})
+    try:
+        own = json.loads(unsealed(private, payload)[0])
+    except Exception as failure:
+        report(False, f"coverage with the stage's set ({status}): {failure.__class__.__name__}: {payload[:300]!r}")
+        return False
+    outcomes = sorted(r.get("outcome") for r in own.get("records", []))
+    report(status == 200 and len(outcomes) == 2 and "mapped" in outcomes and outcomes != ["mapped", "mapped"],
+           f"coverage with the stage's set: outcomes {outcomes}")
+    fix = changed_set(archive, "primary/careteam.wstl", fixed)
+    with open(signer, "rb") as pem:
+        key = serialization.load_pem_private_key(pem.read(), password=None)
+    signature, statement = statement_signed(fix, jar, key)
+    encoded = base64.b64encode(fix).decode("ascii")
+    started = time.time()
+    status, payload = coverage({"set": encoded, "signature": signature})
+    took = time.time() - started
+    try:
+        signed = json.loads(unsealed(private, payload)[0])
+    except Exception as failure:
+        report(False, f"coverage with the signed fix ({status}): {failure.__class__.__name__}: {payload[:300]!r}")
+        return False
+    outcomes = sorted(r.get("outcome") for r in signed.get("records", []))
+    report(status == 200 and outcomes == ["mapped", "mapped"] and signed.get("version") != own.get("version")
+           and statement[:12] in (signed.get("version") or ""),
+           f"coverage with a fix signed, not deployed: outcomes {outcomes}, version names it"
+           f" ({statement[:12]}; {took:.0f} s)")
+    report(not leaks(json.dumps(signed)), "  no sample name or identifier in it")
+    stranger, _ = statement_signed(fix, jar, ec.generate_private_key(ec.SECP256R1()))
+    status, payload = coverage({"set": encoded, "signature": stranger})
+    report(status == 422 and b"set-not-signed" in payload, f"a set a stranger signed refused ({status})")
+    status, payload = coverage({"signature": signature})
+    report(status == 400, f"a signature with no set refused ({status})")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    status, payload = coverage({"set": encoded, "signature": signature,
+                                "from": (now - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "to": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, path="/items/coverage")
+    report(status == 400, f"a set over a span refused ({status})")
     return True
 
 
@@ -750,6 +824,8 @@ def main():
     parser.add_argument("--split-url", help="the same pipeline's split stage's control API, for lineage")
     parser.add_argument("--convert-url", help="the same pipeline's convert stage's control API, for lineage")
     parser.add_argument("--set", required=True, help="a WSTL set's .tar.gz, given to the replay as a fix")
+    parser.add_argument("--set-signer", help="the stages' set signer's private key (PEM), to sign a fix for coverage")
+    parser.add_argument("--transformer-jar", help="the transformer's jar, for set-digest")
     parser.add_argument("--restricted-item", help="an item of one C-CDA document labelled restricted (R)")
     parser.add_argument("--big-item", help="an item of 1,000 small C-CDA documents")
     parser.add_argument("--failed", help="the failure to start from, <item>/<seq>; else the newest open one")
@@ -1002,6 +1078,13 @@ def main():
                 lambda: who("sam", "debug.approve", "debug.request", "pipeline.view"),
                 lambda: who("vic", "pipeline.view"), args.multi_item, fix):
             return 1
+        if args.set_signer and args.transformer_jar:
+            print(">> Coverage with a fix signed but not deployed (§13.18)")
+            if not candidate_section(
+                    api, private, fingerprint,
+                    lambda: who("dana", "data.shape", "debug.request", "debug.approve", "phi.debug",
+                                "pipeline.view"), args.multi_item, fix, args.set_signer, args.transformer_jar):
+                return 1
     if args.restricted_item and args.big_item:
         print(">> Lineage's untried cases: a restricted record, past 1,000 forms, a grant ending mid-call (§13.16)")
         split, convert = dict(stages).get("split"), dict(stages).get("convert")
@@ -1033,6 +1116,12 @@ def main():
                  "control.debug_case_close", "control.lineage", "control.replay"):
         full = "sdh.audit." + name
         report(names.get(full, 0) > 0, f"{full}: {names.get(full, 0)}")
+    if args.multi_item and args.set_signer and args.transformer_jar:
+        candidates = [e for e in events if (e.get("event") or e.get("name")) == "sdh.audit.control.coverage"
+                      and "candidate" in json.dumps(e)]
+        report(candidates and all("set_digest" in json.dumps(e) and "set_signer" in json.dumps(e)
+                                  for e in candidates),
+               f"coverage with a signed set audited with its digest and signer: {len(candidates)}")
     report(not leaks(payload.decode(errors="replace")), "no event holds a sample name or identifier")
     print(f"{'PASSED' if failures == 0 else 'FAILED'}: {failures} failed")
     return 1 if failures else 0

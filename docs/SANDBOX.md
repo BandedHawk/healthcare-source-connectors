@@ -337,7 +337,10 @@ outcome, rules, issues and values, and under a fix check's grant with the deploy
 and two replays asked for at once give one and refuse the other; an item of two documents, pushed by the check
 before split and convert are held, is replayed whole and one record alone, with a fix that makes its failed record
 map, and with a set that runs past the time limit, stopped in both modes, the pod replaying again after it
-(DEBUG-ACCESS.md §13.14); tier 0x is refused with no sign-off set at the stage, and, with one set on the transform
+(DEBUG-ACCESS.md §13.14), its failed record's calls kept around each issue past the first 1,000; that item's
+coverage with the same fix signed by the sandbox's set signer but not deployed, its failed record mapped and the
+report naming the set, and refused for a set a stranger signed, a signature with no set and a set over a span
+(§13.18); tier 0x is refused with no sign-off set at the stage, and, with one set on the transform
 stage's control API for a second pass, carries it; a record labelled restricted is refused at tier 0 and given at
 tier 1 marked so, an item of 1,000 small documents is refused whole at split (past 1,000 forms) and read by record,
 and a grant revoked while lineage reads it stops the call, the summary listing what was read (§13.16);
@@ -404,7 +407,12 @@ a US Core check, so expect most records there. Per pipeline, in the namespace `s
 - its settings `deploy/sandbox/fhir/transform-application.yml` in the ConfigMap `transform-<pipeline>-config`; the
   set, as mapping packs it (a `.tar.gz`), in the immutable `transform-<pipeline>-wstl-<first 12 hex of its digest>`,
   with the stage pinned to the digest (`SDH_TRANSFORM_WSTLDIGEST`), made by `images` from the transformer's
-  build (`SDH_TRANSFORMER`, by default `../healthcare-data-transformer`; mapping installed first);
+  build (`SDH_TRANSFORMER`, by default `../healthcare-data-transformer`; mapping installed first); and signed, as a
+  reviewer signs one: the sandbox's one set signer (`$STATE/keys/wstl-signing.pem`, made once) signs the line
+  `set-digest` prints into `set.sig` beside the set, and the stage and its control API check it against
+  `transform-<pipeline>-wstl-signers` (`SDH_TRANSFORM_WSTLSIGNERS`), so coverage takes a set that key signed and
+  isn't deployed (DEBUG-ACCESS.md §13.18). A set's ConfigMap made before 2026-12-10, with no `set.sig`, is made
+  again by `deploy`;
 - the topics `<pipeline>.records` (its input, 6 partitions), `<pipeline>.fhir` (its output) and
   `<pipeline>.fhir.dlq`; the gold bucket and an S3 key that reads silver and writes gold; a database role; a
   Vault token that unwraps the records KEK, uses its own gold KEK (`<pipeline>-fhir`) and signs with
