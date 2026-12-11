@@ -56,6 +56,38 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
   ways, two replicas and its network policy. From the AWS PoC's; not yet run in this form.
 - `perimeter/`: the way in for a push intake and the egress allow-list, below.
 
+## Third-party images
+
+The vendor distributes four images: `landing-connector`, `split-stage`, `convert-stage` and `transform-stage`
+(and `wstl-set-kit` for those who make WSTL sets). Each carries its third-party notices in `/app/legal/`: our
+LICENSE and NOTICE, `THIRD-PARTY.txt` with every bundled component, its licenses and its own notices, the license
+texts, the SBOM, and `os-packages.txt` with every operating system package and its copyright file (DESIGN.md
+§14.2). Every image build checks them (`scripts/check-image-legal.sh`).
+
+The pipeline also runs images the vendor doesn't distribute. The buyer pulls them from their publishers, or copies
+them by digest into its own registry (INSTALL-AWS.md §3.4), and uses them under the publishers' licenses. Each
+holds its operating system packages under their own licenses, listed in the image. The versions are those tried
+(INSTALL-AWS.md §0.3).
+
+| Image | Version | What it is for | License of the software | License of the image's build files |
+|---|---|---|---|---|
+| `otel/opentelemetry-collector-contrib` | 0.162.0 | the collector (`collector/`) | Apache-2.0 | Apache-2.0 |
+| `edoburu/pgbouncer` | v1.26.1-p0 | PgBouncer, when used (`pgbouncer/`) | ISC (PgBouncer) | MIT |
+| `ghcr.io/kedacore/keda`, `keda-metrics-apiserver`, `keda-admission-webhooks` | 2.21.0 | scaling the stages (`k8s/`) | Apache-2.0 | Apache-2.0 |
+| `quay.io/jetstack/cert-manager-*` (four) | any release in support | certificates, when used | Apache-2.0 | Apache-2.0 |
+| `postgres` | 18.4 | `psql` for `postgres.sql`, where Postgres is a managed service | PostgreSQL License | MIT |
+| `apache/kafka` | 4.2.2 | the topic and ACL scripts, where Kafka is a managed service | Apache-2.0 | Apache-2.0 |
+| `prom/prometheus` | v3.5.0 | the install test only (INSTALL-AWS.md §7) | Apache-2.0 | Apache-2.0 |
+| `curlimages/curl` | any | the install test only (INSTALL-AWS.md §1.4) | curl (MIT-style) | MIT |
+
+Where Postgres and Kafka are not managed services, the buyer's own installations take the place of the last two
+rows' uses.
+
+The sandbox (SANDBOX.md) runs more, for development only: `hashicorp/vault` and `grafana/otel-lgtm` among them.
+Neither is part of a buyer's deployment, and neither is open source as a whole: Vault is under the Business Source
+License 1.1, and `grafana/otel-lgtm` bundles Grafana, Loki and Tempo under the AGPL-3.0. Review their terms before
+using either anywhere else.
+
 ## Deploying
 
 `k8s/` deploys one pipeline into its own namespace, `sdh-${PIPELINE}`, from these settings and the Deployments in

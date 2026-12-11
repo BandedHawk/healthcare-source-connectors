@@ -26,6 +26,7 @@
       <outputDirectory>scripts</outputDirectory>
       <includes>
         <include>build-image.sh</include>
+        <include>check-image-legal.sh</include>
         <include>minikube-env.sh</include>
         <include>minikube-home.sh</include>
       </includes>

@@ -11,8 +11,8 @@
      list is marked for review instead of being chosen. -->
 <#assign licensePriority = [
   "MIT", "MIT-0", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC",
-  "CC0-1.0", "CC-BY-4.0", "CC-BY-3.0", "CC-BY-SA-4.0",
-  "EPL-2.0", "EPL-1.0", "MPL-2.0", "CDDL-1.1",
+  "Unicode-3.0", "CC0-1.0", "CC-BY-4.0", "CC-BY-3.0", "CC-BY-SA-4.0",
+  "EPL-2.0", "EPL-1.0", "MPL-2.0", "MPL-1.1", "CDDL-1.1",
   "LGPL-2.1", "LGPL-3.0", "GPL-2.0-with-classpath-exception", "GPL-2.0", "GPL-3.0", "AGPL-3.0"]/>
 <#function elect licenses>
   <#list licensePriority as p>

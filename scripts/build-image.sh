@@ -120,6 +120,8 @@ else
 fi
 if [[ $status -eq 0 ]]; then
   docker image inspect "$IMAGE" --format '>> Built {{index .RepoTags 0}} ({{.Architecture}}, {{.Size}} bytes, user {{.Config.User}})'
+  # Every image carries its third-party attribution (design §14.2); an image without it isn't one we ship.
+  "$ROOT/scripts/check-image-legal.sh" "$IMAGE" "$VARIANT" || status=$?
 fi
 stop_vm_if_asked
 exit "$status"

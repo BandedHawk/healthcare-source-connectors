@@ -3036,7 +3036,7 @@ Each part builds and passes its tests before the next:
   results moved here with `split_records` upstream, the five error codes, and diagnosing a check failure with the
   engine in report mode on the exported record, its places being in the pre-convert document. No `report` command
   (§17.10.4). `DistributionSettingsTest` binds the example settings as the stage does and checks the kit's files;
-  21 tests in all. Not yet: an image test like file-connector's `CustomerImageIT` (the sandbox in 4e starts both).
+  21 tests in all. Not yet: an image test like file-connector's `CustomerImageIT` (the sandbox in 4e starts both). Its attribution part is done (design revision (ii)): the transformer's `ThirdPartyAttributionIT` checks the jar and the kit's validator, and `scripts/check-image-legal.sh` each image as `build-image.sh` builds it.
 - **4e, sandbox:** memory sums first, then the deployment and `check` (§17.10.7).
 
   **4e as designed (2026-11-10, with the user):**

@@ -7,7 +7,8 @@ so every stage's kit and images are built to the same rules:
   attribution template the root `pom.xml`'s licence and attribution steps read;
 - `docker/`: the image bases pinned by digest (`base-images.env`), the accepted vulnerabilities and the inventory
   Dockerfile every customer image ends with;
-- `scripts/`: `build-image.sh`, and the minikube scripts it runs in the `sdh-it` VM with.
+- `scripts/`: `build-image.sh`, `check-image-legal.sh`, which it runs on every image it builds (design §14.2), and the
+  minikube scripts it runs in the `sdh-it` VM with.
 
 ## Using it
 

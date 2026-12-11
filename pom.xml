@@ -49,6 +49,8 @@
     <sdh.build-image>${maven.multiModuleProjectDirectory}/scripts/build-image.sh</sdh.build-image>
     <!-- Fail on a license text that can't be fetched (design §14.2); true in -Pdist and -Pimages. -->
     <license.strict>false</license.strict>
+    <!-- Whether the attribution step expects the components Spring Boot's repackaging adds (design §14.2). -->
+    <sdh.license.packaging-extras>true</sdh.license.packaging-extras>
     <!-- -Pimages: stop the sdh-it VM once the images are built (true), or keep it running (false). -->
     <images.stop-vm>true</images.stop-vm>
     <maven.compiler.release>25</maven.compiler.release>
@@ -625,23 +627,27 @@
             <excludedGroups>^(com\.sdh\.|sdh\.mapping)</excludedGroups>
             <licensesConfigFile>${sdh.license.dir}/licenses.xml</licensesConfigFile>
             <licenseMerges>
-              <licenseMerge>Apache-2.0|The Apache Software License, Version 2.0|Apache License, Version 2.0|The Apache License, Version 2.0|Apache License 2.0|Apache 2.0|Apache 2|apache 2|AL 2.0</licenseMerge>
+              <licenseMerge>Apache-2.0|The Apache Software License, Version 2.0|Apache License, Version 2.0|The Apache License, Version 2.0|Apache License 2.0|Apache 2.0|Apache 2|apache 2|AL 2.0|Apache Software License 2.0|The Apache Software License, version 2.0|Apache License version 2.0</licenseMerge>
               <!-- The Bouncy Castle Licence is the MIT text (SPDX lists Bouncy Castle as MIT). -->
               <licenseMerge>MIT|Bouncy Castle Licence|MIT License|MIT license|The MIT License|The MIT License (MIT)|the mit license (mit)|MIT-License|mit license</licenseMerge>
               <licenseMerge>MIT-0|MIT No Attribution</licenseMerge>
               <licenseMerge>BSD-2-Clause|BSD 2-Clause License|The BSD 2-Clause License|BSD 2-Clause</licenseMerge>
               <!-- The Go license (re2j) and the Eclipse Distribution License 1.0 are BSD-3-Clause texts (SPDX). -->
-              <licenseMerge>BSD-3-Clause|BSD License|New BSD License|BSD New license|BSD 3-Clause|BSD 3-clause|bsd-3-clause|Go License|EDL 1.0|Eclipse Distribution License - v 1.0|Revised BSD</licenseMerge>
+              <licenseMerge>BSD-3-Clause|BSD License|New BSD License|BSD New license|BSD 3-Clause|BSD 3-clause|bsd-3-clause|Go License|EDL 1.0|Eclipse Distribution License - v 1.0|Revised BSD|BSD 3 Clause</licenseMerge>
               <licenseMerge>ISC|ISC License</licenseMerge>
               <licenseMerge>GPL-2.0-with-classpath-exception|GNU General Public License, version 2 with the GNU Classpath Exception|GNU General Public License, version 2 (GPL2), with the classpath exception|GPLv2 with Classpath Exception|GPL2 w/ CPE</licenseMerge>
               <licenseMerge>GPL-2.0|GNU General Public License, version 2|GPLv2|GPL v2|GNU General Public License, Version 2.0</licenseMerge>
               <licenseMerge>GPL-3.0|GNU General Public License|GPLv3|GNU General Public License, Version 3.0</licenseMerge>
-              <licenseMerge>LGPL-2.1|LGPL-2.1-only|LGPL-2.1-or-later|GNU Lesser General Public License, version 2.1|LGPLv2.1</licenseMerge>
+              <licenseMerge>LGPL-2.1|LGPL 2.1|LGPL-2.1-only|LGPL-2.1-or-later|GNU Lesser General Public License, version 2.1|LGPLv2.1</licenseMerge>
               <licenseMerge>LGPL-3.0|GNU Lesser General Public License|LGPLv3|GNU Lesser General Public License, Version 3.0</licenseMerge>
               <licenseMerge>AGPL-3.0|GNU Affero General Public License|AGPLv3|Affero General Public License</licenseMerge>
-              <licenseMerge>EPL-2.0|Eclipse Public License 2.0|Eclipse Public License, Version 2.0|EPL 2.0|Eclipse Public License - v 2.0</licenseMerge>
+              <licenseMerge>EPL-2.0|Eclipse Public License 2.0|Eclipse Public License, Version 2.0|EPL 2.0|Eclipse Public License - v 2.0|Eclipse Public License v2.0</licenseMerge>
               <licenseMerge>EPL-1.0|Eclipse Public License 1.0|EPL 1.0|Eclipse Public License - v 1.0</licenseMerge>
-              <licenseMerge>MPL-2.0|MPL 2.0|Mozilla Public License, Version 2.0</licenseMerge>
+              <licenseMerge>MPL-2.0|MPL 2.0|Mozilla Public License, Version 2.0|Mozilla Public License Version 2.0</licenseMerge>
+              <licenseMerge>MPL-1.1|MPL 1.1|Mozilla Public License 1.1</licenseMerge>
+              <licenseMerge>Unicode-3.0|Unicode License v3</licenseMerge>
+              <!-- XPP3's own license (src/license/texts/), which its POM calls the Apache Software License 1.1. -->
+              <licenseMerge>IU-Extreme-Lab-1.2|Indiana University Extreme! Lab Software License 1.2</licenseMerge>
               <licenseMerge>CDDL-1.1|CDDL 1.1</licenseMerge>
               <licenseMerge>CC0-1.0|CC0|Public Domain|Public Domain, per Creative Commons CC0|Creative Commons Zero</licenseMerge>
               <licenseMerge>CC-BY-4.0|Creative Commons Attribution 4.0|CC BY 4.0</licenseMerge>
@@ -734,6 +740,12 @@
                     <name>licenseStrict</name>
                     <value>${license.strict}</value>
                   </property>
+                  <!-- false in a module that isn't a repackaged application (the transformer's
+                       wstl-set-kit-notices): nothing adds Spring Boot's jar mode tools to it. -->
+                  <property>
+                    <name>packagingExtras</name>
+                    <value>${sdh.license.packaging-extras}</value>
+                  </property>
                 </properties>
                 <scripts>
                   <script><![CDATA[
@@ -769,6 +781,10 @@
                         "epl-2.0"                         : [spdx + "EPL-2.0.txt"],
                         "epl-1.0"                         : [spdx + "EPL-1.0.txt"],
                         "mpl-2.0"                         : [spdx + "MPL-2.0.txt"],
+                        "mpl-1.1"                         : [spdx + "MPL-1.1.txt"],
+                        "unicode-3.0"                     : [spdx + "Unicode-3.0.txt"],
+                        // Not on SPDX's list: the text as XPP3's sources carry it.
+                        "iu-extreme-lab-1.2"              : [new File(licenseDir, "texts/iu-extreme-lab-1.2.txt").toURI().toString()],
                         "cddl-1.1"                        : [spdx + "CDDL-1.1.txt"],
                         "cc0-1.0"                         : [spdx + "CC0-1.0.txt"],
                         "cc-by-4.0"                       : [spdx + "CC-BY-4.0.txt"],
@@ -872,7 +888,9 @@
                         [groupId: a.groupId, artifactId: a.artifactId, version: a.version, file: a.file]
                     }
                     def extras = new Properties()
-                    new File(licenseDir, "bundled-by-packaging.properties").withReader("UTF-8") { extras.load(it) }
+                    if (packagingExtras != "false") {
+                        new File(licenseDir, "bundled-by-packaging.properties").withReader("UTF-8") { extras.load(it) }
+                    }
                     def extrasDir = new File(project.build.directory, "packaging-extras")
                     extras.stringPropertyNames().sort().each { String ga ->
                         def (String extraGroup, String extraArtifact) = ga.split(":")
