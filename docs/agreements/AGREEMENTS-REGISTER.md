@@ -27,11 +27,11 @@ export form ([TIER-0X-SIGN-OFF.md](TIER-0X-SIGN-OFF.md)).
 
 | Step | Needs, in force | Clauses |
 |---|---|---|
-| A vendor engineer is added to a debug case's groups ([DATA-FAULT-RUNBOOK.md](../DATA-FAULT-RUNBOOK.md) §2.1, §11.3) | BAA and DS, the engineer in DS Annex A | DS-4, DS-5 |
-| A grant is approved for a vendor engineer (runbook §9.7) | as above | DS-5.3, DS-5.4 |
-| A vendor engineer attests a deletion (runbook §9.12) | as above | DS-7 |
-| A tier 0 view is exported for the vendor (runbook §9.3) | 0X, and BAA and DS unless 0X records an expert determination | DS-9; 0X §5 |
-| A security incident involving what the vendor received (runbook §11.1) | BAA and DS | DS-10 |
+| A vendor engineer is added to a debug case's groups ([DATA-FAULT-RUNBOOK.md](../DATA-FAULT-RUNBOOK.md) §2.1, §12.3) | BAA and DS, the engineer in DS Annex A | DS-4, DS-5 |
+| A grant is approved for a vendor engineer (runbook §10.7) | as above | DS-5.3, DS-5.4 |
+| A vendor engineer attests a deletion (runbook §10.12) | as above | DS-7 |
+| A tier 0 view is exported for the vendor (runbook §10.3) | 0X, and BAA and DS unless 0X records an expert determination | DS-9; 0X §5 |
+| A security incident involving what the vendor received (runbook §12.1) | BAA and DS | DS-10 |
 
 ## Citing it in a ticket
 

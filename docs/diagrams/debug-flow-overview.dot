@@ -1,0 +1,73 @@
+// The debug flow at a glance (DATA-FAULT-RUNBOOK.md §3). Rendered by docs/diagrams/render.sh; edit this, not the SVG.
+digraph debug_flow {
+  graph [fontname="Helvetica", fontsize=11, rankdir=TB, nodesep=0.35, ranksep=0.32, newrank=true,
+         label="The debug flow at a glance. Each box names the runbook section that explains it.\nColours: the most a step may see.",
+         labelloc=t, labeljust=l, pad=0.3];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled", fillcolor="#ffffff", color="#555555",
+         margin="0.14,0.06", width=2.6];
+  edge  [fontname="Helvetica", fontsize=9, color="#555555", arrowsize=0.7];
+
+  // Fill by what a step may see.
+  // none: IDs, codes, synthetic data      #eef1f5
+  // tier 0 (masked)                        #dcefdc
+  // tier 2 (values)                        #fbd5b5
+  // a signed set / integrity               #d6e4f5
+  // decision                               diamond, white
+
+  seen      [label="A fault is seen\nfailure code, producer's result,\nor a reader's report  (§6)", fillcolor="#eef1f5"];
+  ticket    [label="Open the ticket; ask:\nis it also an incident?  (§10.1)", fillcolor="#eef1f5"];
+  incident  [label="Incident response runs alongside\nprivacy official decides  (§12.1)", fillcolor="#f5d6d6"];
+  kept      [label="Read what is already kept\nfailures, status, version, metrics  (§10.2)", fillcolor="#eef1f5"];
+  tier0     [label="Tier 0: shape and coverage\nmasked, sealed, audited  (§10.3)", fillcolor="#dcefdc"];
+  kind      [label="What kind of fault?\n(§10.4, table §14.2)", shape=diamond, style=filled, fillcolor="#ffffff", width=2.2];
+
+  data      [label="The data breaks the standard\ndecline; the producer fixes\nand resends  (§9's table)", fillcolor="#eef1f5"];
+  config    [label="Configuration or a limit\nthe operator raises it  (§10.4)", fillcolor="#eef1f5"];
+  copy      [label="Reproduce with a synthetic copy\nquickrun or the kit's check  (§10.5)", fillcolor="#eef1f5"];
+  repro     [label="Does the copy\nreproduce it?", shape=diamond, style=filled, fillcolor="#ffffff", width=2.0];
+  case      [label="Open a debug case\nanother person approves  (§10.6)", fillcolor="#eef1f5"];
+  grant1    [label="Tier 1 grant: lineage, codes only\nthen tier 2 only if needed:\nlineage, replay  (§10.7)", fillcolor="#fbd5b5"];
+  fix       [label="Write the fix against the copy\nadd it as a regression case  (§10.8)", fillcolor="#eef1f5"];
+  fixcheck  [label="Fix check on the real record\nset-coverage --against the copy;\nreplay under a fix-check grant  (§10.9, §15)", fillcolor="#fbd5b5"];
+  sign      [label="Review and sign the set\nby someone who didn't write it  (§10.10)", fillcolor="#d6e4f5"];
+  precheck  [label="Verifier: coverage with the signed set\nbefore it is deployed, tier 0  (§15 step 3)", fillcolor="#dcefdc"];
+  deploy    [label="Deploy under change control\npinned or signature checked  (§10.10)", fillcolor="#d6e4f5"];
+  apply     [label="Apply it to the data\nretry failures; reprocess what\npassed wrongly  (§10.11)", fillcolor="#eef1f5"];
+  verify    [label="Verify, by someone else\ntier 0 coverage, version, downstream  (§10.13, §15 step 4)", fillcolor="#dcefdc"];
+  works     [label="Does it\nwork?", shape=diamond, style=filled, fillcolor="#ffffff", width=1.6];
+  rollback  [label="Roll back the release;\nthe case stays open  (§10.10)", fillcolor="#eef1f5"];
+  endgrant  [label="End each grant;\ndeletion attested  (§10.12)", fillcolor="#eef1f5"];
+  close     [label="Close the case on the verifier's word\nsummary to the ticket  (§10.14)", fillcolor="#eef1f5"];
+
+  seen -> ticket -> kept -> tier0 -> kind;
+  ticket -> incident [style=dashed, label=" yes"];
+  kind -> data   [label=" the data"];
+  kind -> config [label=" a limit"];
+  kind -> copy   [label=" the set"];
+  copy -> repro;
+  repro -> fix  [label=" yes"];
+  repro -> case [label=" no: values needed"];
+  case -> grant1;
+  grant1 -> copy [label=" a better copy"];
+  fix -> fixcheck -> sign -> precheck -> deploy -> apply -> verify -> works;
+  works -> endgrant [label=" yes"];
+  works -> rollback [label=" no"];
+  rollback -> fix [style=dashed];
+  endgrant -> close;
+  data -> verify [style=dashed, label=" after the resend"];
+  config -> apply [style=dashed];
+
+  { rank=same; data; config; copy; }
+  { rank=same; repro; case; }
+
+  legend [shape=plaintext, style="", label=<
+    <table border="0" cellborder="1" cellspacing="0" cellpadding="4">
+      <tr><td colspan="2"><b>The most a step may see</b></td></tr>
+      <tr><td bgcolor="#eef1f5">  </td><td align="left">IDs, codes and counts; synthetic data</td></tr>
+      <tr><td bgcolor="#dcefdc">  </td><td align="left">Tier 0: masked, sealed, audited</td></tr>
+      <tr><td bgcolor="#fbd5b5">  </td><td align="left">Tier 1 or 2: codes, then values, under a grant</td></tr>
+      <tr><td bgcolor="#d6e4f5">  </td><td align="left">A signed set: integrity</td></tr>
+      <tr><td bgcolor="#f5d6d6">  </td><td align="left">Incident response</td></tr>
+    </table>>];
+  { rank=same; close; legend; }
+}

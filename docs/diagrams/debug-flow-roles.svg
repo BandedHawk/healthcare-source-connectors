@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1390" height="1494" viewBox="0 0 1390 1494" font-family="Helvetica, Arial, sans-serif">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555555"/></marker></defs>
+<rect width="1390" height="1494" fill="#ffffff"/>
+<text x="20.0" y="22.0" font-size="12" font-weight="bold" text-anchor="start" fill="#222222">Who does each step of the debug flow. Steps go down in order; each names the runbook section that explains it.</text>
+<text x="20.0" y="38.0" font-size="10" font-weight="normal" text-anchor="start" fill="#444444">A red dashed line joins two steps that must be done by different people. Colours: the most a step may see (as in the overview).</text>
+<rect x="20" y="50" width="150" height="1344" fill="#f7f7f7" stroke="#d0d0d0"/>
+<text x="95.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Privacy official</text>
+<text x="95.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555"></text>
+<rect x="170" y="50" width="150" height="1344" fill="#ffffff" stroke="#d0d0d0"/>
+<text x="245.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Operator</text>
+<text x="245.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">pipeline.view,</text>
+<text x="245.0" y="90.5" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">pipeline.operate</text>
+<rect x="320" y="50" width="150" height="1344" fill="#f7f7f7" stroke="#d0d0d0"/>
+<text x="395.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Debugger</text>
+<text x="395.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">data.shape, debug.request,</text>
+<text x="395.0" y="90.5" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">phi.debug; buyer&#x27;s, or the</text>
+<text x="395.0" y="101.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">vendor&#x27;s under a BAA</text>
+<rect x="470" y="50" width="150" height="1344" fill="#ffffff" stroke="#d0d0d0"/>
+<text x="545.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Approver</text>
+<text x="545.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">debug.approve; the security</text>
+<text x="545.0" y="90.5" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">official and delegates</text>
+<rect x="620" y="50" width="150" height="1344" fill="#f7f7f7" stroke="#d0d0d0"/>
+<text x="695.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Key administrator</text>
+<text x="695.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">keys.admin</text>
+<rect x="770" y="50" width="150" height="1344" fill="#ffffff" stroke="#d0d0d0"/>
+<text x="845.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Set author</text>
+<text x="845.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">no API access; the vendor</text>
+<text x="845.0" y="90.5" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">(standards sets) or the buyer&#x27;s</text>
+<text x="845.0" y="101.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">delivery team (kit sets)</text>
+<rect x="920" y="50" width="150" height="1344" fill="#f7f7f7" stroke="#d0d0d0"/>
+<text x="995.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Set reviewer</text>
+<text x="995.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">holds the set-signing key</text>
+<rect x="1070" y="50" width="150" height="1344" fill="#ffffff" stroke="#d0d0d0"/>
+<text x="1145.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Verifier</text>
+<text x="1145.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">data.shape; never the</text>
+<text x="1145.0" y="90.5" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">debugger or fix checker</text>
+<rect x="1220" y="50" width="150" height="1344" fill="#f7f7f7" stroke="#d0d0d0"/>
+<text x="1295.0" y="66.0" font-size="11" font-weight="bold" text-anchor="middle" fill="#222222">Producer</text>
+<text x="1295.0" y="80.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#555555">the sender</text>
+<path d="M245.0,172.0 L245.0,186.0 L395.0,186.0 L395.0,200.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M245.0,172.0 L245.0,252.0 L95.0,252.0 L95.0,266.0" fill="none" stroke="#555555" stroke-width="1.1" stroke-dasharray="5,3" marker-end="url(#arrow)"/>
+<path d="M162.0,219.0 L328.0,219.0" fill="none" stroke="#555555" stroke-width="1.1" stroke-dasharray="1.5,3" marker-end="url(#arrow)"/>
+<path d="M395.0,238.0 L395.0,266.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M395.0,304.0 L395.0,318.0 L245.0,318.0 L245.0,332.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<text x="185.0" y="315.0" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">a limit</text>
+<path d="M395.0,304.0 L395.0,318.0 L845.0,318.0 L845.0,332.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<text x="849.0" y="315.0" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">the set</text>
+<path d="M395.0,304.0 L395.0,318.0 L1295.0,318.0 L1295.0,332.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<text x="1299.0" y="315.0" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">the data</text>
+<path d="M845.0,370.0 L845.0,384.0 L395.0,384.0 L395.0,398.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<text x="335.0" y="381.0" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">values needed</text>
+<path d="M845.0,370.0 L845.0,728.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<text x="849.0" y="549.0" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">reproduced</text>
+<path d="M395.0,436.0 L395.0,450.0 L545.0,450.0 L545.0,464.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M545.0,502.0 L545.0,516.0 L695.0,516.0 L695.0,530.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M695.0,568.0 L695.0,582.0 L545.0,582.0 L545.0,596.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M545.0,634.0 L545.0,648.0 L395.0,648.0 L395.0,662.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M395.0,700.0 L395.0,714.0 L845.0,714.0 L845.0,728.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M845.0,766.0 L845.0,780.0 L395.0,780.0 L395.0,794.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M545.0,634.0 L545.0,780.0 L395.0,780.0 L395.0,794.0" fill="none" stroke="#555555" stroke-width="1.1" stroke-dasharray="1.5,3" marker-end="url(#arrow)"/>
+<text x="549.0" y="707.0" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">fix-check</text>
+<text x="549.0" y="717.5" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">grant</text>
+<path d="M395.0,832.0 L395.0,846.0 L995.0,846.0 L995.0,860.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M995.0,898.0 L995.0,912.0 L1145.0,912.0 L1145.0,926.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M1145.0,964.0 L1145.0,978.0 L245.0,978.0 L245.0,992.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M245.0,1030.0 L245.0,1058.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M245.0,1096.0 L245.0,1110.0 L1145.0,1110.0 L1145.0,1124.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M215.0,370.0 L215.0,384.0 L174.0,384.0 L174.0,1044.0 L215.0,1044.0 L215.0,1058.0" fill="none" stroke="#555555" stroke-width="1.1" stroke-dasharray="5,3" marker-end="url(#arrow)"/>
+<path d="M1295.0,370.0 L1295.0,1110.0 L1145.0,1110.0 L1145.0,1124.0" fill="none" stroke="#555555" stroke-width="1.1" stroke-dasharray="5,3" marker-end="url(#arrow)"/>
+<text x="1299.0" y="740.0" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">after the</text>
+<text x="1299.0" y="750.5" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">resend</text>
+<path d="M1145.0,1162.0 L1145.0,1176.0 L395.0,1176.0 L395.0,1190.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<text x="335.0" y="1173.0" font-size="8.5" font-weight="normal" text-anchor="start" fill="#333333">it works</text>
+<path d="M395.0,1228.0 L395.0,1242.0 L545.0,1242.0 L545.0,1256.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M545.0,1294.0 L545.0,1322.0" fill="none" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<path d="M462.0,417.0 C492.0,417.0 448.0,483.0 478.0,483.0" fill="none" stroke="#c0392b" stroke-width="1.2" stroke-dasharray="4,3"/>
+<rect x="428.0" y="442.0" width="84" height="13" rx="3" fill="#ffffff" stroke="#c0392b" stroke-width="0.6"/>
+<text x="470.0" y="452.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#c0392b">not the opener</text>
+<path d="M912.0,747.0 C942.0,747.0 898.0,879.0 928.0,879.0" fill="none" stroke="#c0392b" stroke-width="1.2" stroke-dasharray="4,3"/>
+<rect x="878.0" y="805.0" width="84" height="13" rx="3" fill="#ffffff" stroke="#c0392b" stroke-width="0.6"/>
+<text x="920.0" y="815.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#c0392b">not the author</text>
+<path d="M462.0,813.0 C492.0,813.0 1048.0,1143.0 1078.0,1143.0" fill="none" stroke="#c0392b" stroke-width="1.2" stroke-dasharray="4,3"/>
+<rect x="728.0" y="970.0" width="84" height="13" rx="3" fill="#ffffff" stroke="#c0392b" stroke-width="0.6"/>
+<text x="770.0" y="980.0" font-size="8.5" font-weight="normal" text-anchor="middle" fill="#c0392b">not the diagnoser</text>
+<rect x="28.0" y="200.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="95.0" y="216.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Sign-off for tier 0x,</text>
+<text x="95.0" y="228.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">if the vendor helps (§2.1)</text>
+<rect x="178.0" y="134.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="245.0" y="150.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Read what is kept</text>
+<text x="245.0" y="162.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§10.2)</text>
+<rect x="28.0" y="266.0" width="134" height="38" rx="7" fill="#f5d6d6" stroke="#555555"/>
+<text x="95.0" y="282.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">If PHI went astray:</text>
+<text x="95.0" y="294.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">incident? breach? (§12.1)</text>
+<rect x="328.0" y="200.0" width="134" height="38" rx="7" fill="#dcefdc" stroke="#555555"/>
+<text x="395.0" y="216.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Tier 0: shape,</text>
+<text x="395.0" y="228.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">coverage (§10.3)</text>
+<rect x="328.0" y="266.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="395.0" y="282.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Decide the kind</text>
+<text x="395.0" y="294.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§10.4)</text>
+<rect x="178.0" y="332.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="245.0" y="348.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Raise the limit</text>
+<text x="245.0" y="360.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§10.4)</text>
+<rect x="778.0" y="332.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="845.0" y="348.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Synthetic copy: quick-</text>
+<text x="845.0" y="360.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">run, kit check (§10.5)</text>
+<rect x="1228.0" y="332.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="1295.0" y="348.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Fix the data, resend</text>
+<text x="1295.0" y="360.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§9&#x27;s table)</text>
+<rect x="328.0" y="398.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="395.0" y="414.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Open a debug case</text>
+<text x="395.0" y="426.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§10.6)</text>
+<rect x="478.0" y="464.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="545.0" y="480.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Approve the case</text>
+<text x="545.0" y="492.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§10.6)</text>
+<rect x="628.0" y="530.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="695.0" y="546.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Register the reader&#x27;s</text>
+<text x="695.0" y="558.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">sealing key (§10.6)</text>
+<rect x="478.0" y="596.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="545.0" y="612.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Approve each grant,</text>
+<text x="545.0" y="624.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">fewest hours (§10.7)</text>
+<rect x="328.0" y="662.0" width="134" height="38" rx="7" fill="#fbd5b5" stroke="#555555"/>
+<text x="395.0" y="678.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Lineage, replay</text>
+<text x="395.0" y="690.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">under the grant (§10.7)</text>
+<rect x="778.0" y="728.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="845.0" y="744.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Write the fix, add</text>
+<text x="845.0" y="756.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">a regression case (§10.8)</text>
+<rect x="328.0" y="794.0" width="134" height="38" rx="7" fill="#fbd5b5" stroke="#555555"/>
+<text x="395.0" y="810.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Fix check: replay</text>
+<text x="395.0" y="822.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">with the fix (§10.9)</text>
+<rect x="928.0" y="860.0" width="134" height="38" rx="7" fill="#d6e4f5" stroke="#555555"/>
+<text x="995.0" y="876.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Review and sign</text>
+<text x="995.0" y="888.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">the set (§10.10)</text>
+<rect x="1078.0" y="926.0" width="134" height="38" rx="7" fill="#dcefdc" stroke="#555555"/>
+<text x="1145.0" y="942.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Coverage with the signed</text>
+<text x="1145.0" y="954.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">set (§15 step 3)</text>
+<rect x="178.0" y="992.0" width="134" height="38" rx="7" fill="#d6e4f5" stroke="#555555"/>
+<text x="245.0" y="1008.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Deploy under change</text>
+<text x="245.0" y="1020.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">control (§10.10)</text>
+<rect x="178.0" y="1058.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="245.0" y="1074.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Retry, reprocess</text>
+<text x="245.0" y="1086.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§10.11)</text>
+<rect x="1078.0" y="1124.0" width="134" height="38" rx="7" fill="#dcefdc" stroke="#555555"/>
+<text x="1145.0" y="1140.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Verify after deploying</text>
+<text x="1145.0" y="1152.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§10.13, §15 step 4)</text>
+<rect x="328.0" y="1190.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="395.0" y="1206.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Delete every copy</text>
+<text x="395.0" y="1218.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">read (§10.12)</text>
+<rect x="478.0" y="1256.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="545.0" y="1272.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Revoke, attest</text>
+<text x="545.0" y="1284.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">(§10.12)</text>
+<rect x="478.0" y="1322.0" width="134" height="38" rx="7" fill="#eef1f5" stroke="#555555"/>
+<text x="545.0" y="1338.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">Close the case on the</text>
+<text x="545.0" y="1350.5" font-size="10" font-weight="normal" text-anchor="middle" fill="#222222">verifier&#x27;s word (§10.14)</text>
+<rect x="20" y="1404" width="18" height="12" fill="#eef1f5" stroke="#555555"/>
+<text x="44.0" y="1414.0" font-size="10" font-weight="normal" text-anchor="start" fill="#222222">IDs, codes, counts; synthetic data</text>
+<rect x="275" y="1404" width="18" height="12" fill="#dcefdc" stroke="#555555"/>
+<text x="299.0" y="1414.0" font-size="10" font-weight="normal" text-anchor="start" fill="#222222">Tier 0: masked, sealed, audited</text>
+<rect x="530" y="1404" width="18" height="12" fill="#fbd5b5" stroke="#555555"/>
+<text x="554.0" y="1414.0" font-size="10" font-weight="normal" text-anchor="start" fill="#222222">Tier 1 or 2: under a grant</text>
+<rect x="785" y="1404" width="18" height="12" fill="#d6e4f5" stroke="#555555"/>
+<text x="809.0" y="1414.0" font-size="10" font-weight="normal" text-anchor="start" fill="#222222">A signed set: integrity</text>
+<rect x="1040" y="1404" width="18" height="12" fill="#f5d6d6" stroke="#555555"/>
+<text x="1064.0" y="1414.0" font-size="10" font-weight="normal" text-anchor="start" fill="#222222">Incident response</text>
+<path d="M20,1434 L50,1434" stroke="#555555" stroke-width="1.1" marker-end="url(#arrow)"/>
+<text x="58.0" y="1438.0" font-size="10" font-weight="normal" text-anchor="start" fill="#222222">the flow</text>
+<path d="M275,1434 L305,1434" stroke="#555555" stroke-width="1.1" stroke-dasharray="5,3" marker-end="url(#arrow)"/>
+<text x="313.0" y="1438.0" font-size="10" font-weight="normal" text-anchor="start" fill="#222222">only if</text>
+<path d="M530,1434 L560,1434" stroke="#555555" stroke-width="1.1" stroke-dasharray="1.5,3" marker-end="url(#arrow)"/>
+<text x="568.0" y="1438.0" font-size="10" font-weight="normal" text-anchor="start" fill="#222222">needed first</text>
+</svg>

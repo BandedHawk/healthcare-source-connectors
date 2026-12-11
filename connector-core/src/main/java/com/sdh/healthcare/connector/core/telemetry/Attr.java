@@ -400,7 +400,7 @@ public enum Attr
 
     /**
      * The key fingerprint of who signed a WSTL set not yet deployed, given
-     * to read coverage (DATA-FAULT-RUNBOOK.md §14).
+     * to read coverage (DATA-FAULT-RUNBOOK.md §15).
      */
     SET_SIGNER("sdh.set_signer"),
 

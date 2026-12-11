@@ -127,7 +127,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.same_output` | whether a reprocess's output matched what it superseded, by digest | `true`, `false` |
 | `sdh.sealing_key` | a principal's sealing key, by fingerprint | SHA-256, hex |
 | `sdh.set_digest` | the WSTL set a replay ran: the stage's own, or an unsigned one for a fix check; or a signed set not yet deployed that coverage ran | SHA-256, hex, as `set-digest` prints it |
-| `sdh.set_signer` | who signed a WSTL set not yet deployed that coverage ran (DATA-FAULT-RUNBOOK.md §14) | `sha256:` and the first 16 hex digits of the SHA-256 of the signer's public key, as `transform.set_loaded` logs it |
+| `sdh.set_signer` | who signed a WSTL set not yet deployed that coverage ran (DATA-FAULT-RUNBOOK.md §15) | `sha256:` and the first 16 hex digits of the SHA-256 of the signer's public key, as `transform.set_loaded` logs it |
 | `sdh.selector` | what a reprocess run chose by | `item`, `record`, `made_by` |
 | `sdh.seq` | a record's number in its item | from 0 |
 | `sdh.setting` | a setting or JVM option, by name | such as `sdh.crypto.wrap-provider`; never its value |

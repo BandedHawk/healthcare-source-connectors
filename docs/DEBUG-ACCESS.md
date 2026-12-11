@@ -989,7 +989,7 @@ for what it and the vendor's support rest on, kept apart from the runbooks.
   the delivery team's forms: the privacy official's sign-off (**0X**), a debugging-support schedule to the BAA
   (**DS**, clauses DS-1 to DS-16, for named engineers in a buyer's case and tier 0x exports, for a buyer-operated
   pipeline only), and a register the buyer keeps of which are in force, by reference, and where each is filed. The
-  runbook (DATA-FAULT-RUNBOOK.md §2.1, §9.3, §11.3, §12) and SUPPORT-AND-DEBUG-ROLES.md §4 name the kind and clause
+  runbook (DATA-FAULT-RUNBOOK.md §2.1, §10.3, §12.3, §13) and SUPPORT-AND-DEBUG-ROLES.md §4 name the kind and clause
   a step needs and send the reader to the register; no signed paperwork sits beside them.
 - **Tests:** `ExportFormTest` (2); `FailureCommandsTest.givesTheExportFormWithItsSignOff` (the form, its audit,
   `--export-form` and `--sign-off` only together, a name refused); `ControlSealedTest
@@ -1108,7 +1108,7 @@ Tests: the set's 390 pass; connector-stage 255 (`CoverageReportTest.countsTheOut
 
 ### 13.18 The replay's calls around each issue, and coverage with a signed set not yet deployed (2026-12-10)
 
-DESIGN.md revision (ih), after the user asked to close the two limits DATA-FAULT-RUNBOOK.md §13.3 found, the same
+DESIGN.md revision (ih), after the user asked to close the two limits DATA-FAULT-RUNBOOK.md §14.3 found, the same
 week.
 
 **The replay's calls.** It kept the first 10,000 calls. The US Core set makes 762,641 mapping the Myra Jones v7
@@ -1136,7 +1136,7 @@ another such set mapping in the pod).
   `cover(..., candidate)`, `CoverageCommand` (connectors); the control route's input `SEAL_SIGNED_SET`; Attr
   `SET_SIGNER`. `MappingTransform.candidate` and `withSigners`, `TransformConfiguration.signers`,
   `SetSignature.signature(byte[])` (transformer).
-- **Used by:** the verifier, between signing and deploying (DATA-FAULT-RUNBOOK.md §14): the fix on the real record,
+- **Used by:** the verifier, between signing and deploying (DATA-FAULT-RUNBOOK.md §15): the fix on the real record,
   at tier 0, with no grant.
 - **Tests:** `SetReplayTest.keepsTheCallsBeforeAnIssuePastTheFirst`; `CandidateSetTest` (3: a signed set covers in
   the stage's place, a stranger's signature and a set that won't load are refused and leave the pod's place free,

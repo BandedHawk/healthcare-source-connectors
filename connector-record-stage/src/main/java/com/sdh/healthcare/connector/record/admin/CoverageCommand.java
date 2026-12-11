@@ -53,7 +53,7 @@ import java.util.UUID;
  * <p>
  * Given a signed set not yet deployed after the key (its signature, base64
  * on one line, then its {@code .tar.gz}), an item's records are mapped by
- * that set instead (DATA-FAULT-RUNBOOK.md §14): a verifier sees a fix's
+ * that set instead (DATA-FAULT-RUNBOOK.md §15): a verifier sees a fix's
  * effect on the real records at tier 0, before it is deployed. The set must
  * be signed by one of the stage's signers, since a set could write a value
  * into an output path's name; an unsigned set is tried only under a fix
@@ -142,7 +142,7 @@ public final class CoverageCommand<P extends RecordStageSettings>
                     deployed after the key (its signature, base64 on one
                     line, then its .tar.gz), signed by one of the stage's
                     signers, the item is mapped by that set instead, to see
-                    a fix before deploying it (DATA-FAULT-RUNBOOK.md §14).""";
+                    a fix before deploying it (DATA-FAULT-RUNBOOK.md §15).""";
     }
 
     @Override
