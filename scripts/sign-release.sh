@@ -19,6 +19,10 @@
 #     CycloneDX SBOM of each image as an attestation.
 #   - the WSTL set kit: its tarball (wstl-set-kit-<v>.tar.gz) and its image (wstl-set-kit), built from the transform
 #     stage's image by the digest just pushed.
+#   - the source of the customer images' base (sdh-base-sources-<base digest>.tar, scripts/base-sources.py): every
+#     Debian source package and the Temurin runtime's source, at the versions the images hold, which the GPL and
+#     LGPL binaries in them require be available. A detached signature, as a tarball's. One archive per base: a
+#     release on the same base makes the same bytes, and the downloads are cached.
 #   - the product's FHIR package (com.smiledigitalhealth.sdh-<v>.tgz, its own version, TRANSFORM-PROVENANCE.md
 #     §7.1), which the transform stage's -Pdist build packs: a detached signature, as a tarball's. A release
 #     (SDH_SIGNING_KEY set) is refused unless the package is recorded, file for file, in the transformer's
@@ -35,12 +39,12 @@
 #     set version is recorded there with other content or another signer (a new key means a new set version).
 # After a release, the signed package, the release's page and each new set version's page are recorded for hosting
 # with scripts/provenance-site.py, as the last lines it prints say (PROVENANCE-MAINTENANCE.md §4).
-# Writes to target/release/: the tarballs and their signatures, the FHIR package's registry signature, the public
-# key (cosign.pub), the SBOMs (each jar, customer image and service image), their vulnerability reports
-# (*.vulns.json, not published), image-digests.txt, and each set (<set>-<v>.tar.gz), its statement
-# (<set>-<v>.statement), its signature (<set>-<v>.tar.gz.sig, over the statement) and the set key's public key
-# (set-signers.pem), which a buyer gives as WSTL_SIGNATURE, WSTL_DIGEST and WSTL_SIGNERS to
-# deploy/reference/k8s/render.sh.
+# Writes to target/release/: the tarballs and their signatures, the base's source archive and its signature, the
+# FHIR package's registry signature, the public key (cosign.pub), the SBOMs (each jar, customer image and service
+# image), their vulnerability reports (*.vulns.json, not published), image-digests.txt, and each set
+# (<set>-<v>.tar.gz), its statement (<set>-<v>.statement), its signature (<set>-<v>.tar.gz.sig, over the
+# statement) and the set key's public key (set-signers.pem), which a buyer gives as WSTL_SIGNATURE, WSTL_DIGEST
+# and WSTL_SIGNERS to deploy/reference/k8s/render.sh.
 #
 # Environment:
 #   SDH_SIGNING_KEY   cosign key reference. Unset: a throwaway key pair is generated for this run (testing only).
@@ -55,6 +59,10 @@
 #                     with the Key Vault Crypto User role on the set key alone, and the release's on its key alone.
 #   SDH_TRANSFORMER   the healthcare-data-transformer folder (default: ../healthcare-data-transformer). It is built
 #                     on this repository's libraries, so they are installed in the local Maven repository first.
+#   SDH_DEBIAN_KEYRING, SDH_ADOPTIUM_KEYRING  the keyrings base-sources.py checks the sources' signatures with
+#                     (Debian's: the debian-keyring package's, current and older, separated by colons; Adoptium's
+#                     public key). Required with SDH_SIGNING_KEY; a test run without them only checks checksums.
+#   SDH_SOURCES_CACHE where base-sources.py keeps its downloads (default ~/.cache/sdh-base-sources).
 #   SDH_REGISTRY      where images are pushed and signed, e.g. myregistry.azurecr.io/sdh. Unset: a throwaway
 #                     registry (registry:2) on localhost:5000 inside the VM. Log in with `docker login` first; the
 #                     credentials in ~/.docker/config.json are passed to cosign.
@@ -330,6 +338,33 @@ done
 
 # Pushed but not yet signed: an unsigned image doesn't verify, so nothing trusts it if the scan stops the release.
 SDH_VULN_SCAN_IN_VM=1 "$ROOT/scripts/vuln-scan.sh" "$OUT"/*.cdx.json
+
+# The source of the GPL and LGPL binaries the customer images redistribute (DESIGN.md §14.2, "Source of the base
+# image"): every customer image is on the one pinned base, so its packages are read from each image and must agree;
+# base-sources.py fetches and checks each package's source at its exact version and writes one archive per base
+# digest, which is signed and verified below with the tarballs. A release checks every source's signature.
+echo ">> Source of the customer images' base"
+DISTROLESS_IMAGE="$(grep '^DISTROLESS_IMAGE=' "$ROOT/docker/base-images.env" | cut -d= -f2-)"
+OS_PACKAGES=""
+for image in landing-connector:$VERSION split-stage:$VERSION convert-stage:$VERSION \
+  transform-stage:$TRANSFORM_VERSION wstl-set-kit:$TRANSFORM_VERSION; do
+  container="$(docker create "sdh/$image")"
+  docker cp "$container:/app/legal/os-packages.txt" "$OUT/.os-packages-${image%%:*}.txt" >/dev/null
+  docker rm "$container" >/dev/null
+  if [[ -z "$OS_PACKAGES" ]]; then
+    OS_PACKAGES="$OUT/.os-packages-${image%%:*}.txt"
+  elif ! cmp -s "$OS_PACKAGES" "$OUT/.os-packages-${image%%:*}.txt"; then
+    echo "sdh/$image holds other OS packages than the rest: every customer image must be on the one base" >&2
+    exit 1
+  fi
+done
+[[ -z "${SDH_SIGNING_KEY:-}" ]] || export SDH_SOURCES_REQUIRE_SIGNATURES=1
+python3 -I "$ROOT/scripts/base-sources.py" "$OS_PACKAGES" --base "$DISTROLESS_IMAGE" --out "$OUT"
+SOURCES_NAME="sdh-base-sources-$(sed -E 's/.*@sha256:([0-9a-f]{12}).*/\1/' <<< "$DISTROLESS_IMAGE").tar"
+rm -f "$OUT"/.os-packages-*.txt
+chmod 0644 "$OUT/$SOURCES_NAME"
+put "$OUT/$SOURCES_NAME" "$SOURCES_NAME"
+TAR_NAMES+=("$SOURCES_NAME")
 
 echo ">> Signing"
 for TAR_NAME in "${TAR_NAMES[@]}"; do
