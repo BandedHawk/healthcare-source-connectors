@@ -840,7 +840,8 @@ transformer_jar() {
 
 # wstl_signed <set.tar.gz>: the set signed, as a reviewer signs one (the transform stage's README, "Or sign it"):
 # the sandbox's one set signer, $STATE/keys/wstl-signing.pem (made once, EC P-256), signs the line set-digest
-# prints, into <set>.sig (DER), until the set changes. The stages check it (sdh.transform.wstl-signers), and
+# prints, into <set>.sig (DER), kept while it still verifies: ECDSA signs differently each time, and the set's
+# ConfigMap, which holds it, is immutable. The stages check it (sdh.transform.wstl-signers), and
 # debug-access-check signs a set not yet deployed with the same key for coverage (DEBUG-ACCESS.md §13.18).
 wstl_signed() {
   local set="$1" key="$STATE/keys/wstl-signing.pem"
@@ -848,9 +849,12 @@ wstl_signed() {
     (umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$key" 2>/dev/null)
     openssl pkey -in "$key" -pubout -out "$STATE/keys/wstl-signing-public.pem"
   fi
-  if [[ ! -s "$set.sig" || "$set.sig" -ot "$set" || "$set.sig" -ot "$key" ]]; then
-    java -jar "$(transformer_jar)" set-digest "$set" 2>/dev/null \
-      | openssl dgst -sha256 -sign "$key" -out "$set.sig.tmp" \
+  local statement
+  statement="$(java -jar "$(transformer_jar)" set-digest "$set" 2>/dev/null)"
+  [[ -n "$statement" ]] || { echo "set-digest could not read the WSTL set $set" >&2; exit 1; }
+  if [[ ! -s "$set.sig" ]] || ! printf '%s\n' "$statement" | openssl dgst -sha256 \
+      -verify "$STATE/keys/wstl-signing-public.pem" -signature "$set.sig" >/dev/null 2>&1; then
+    printf '%s\n' "$statement" | openssl dgst -sha256 -sign "$key" -out "$set.sig.tmp" \
       || { rm -f "$set.sig.tmp"; echo "Could not sign the WSTL set $set" >&2; exit 1; }
     mv "$set.sig.tmp" "$set.sig"
   fi
@@ -1029,7 +1033,7 @@ deploy_pipeline() {
   CONFIG_SHA="$(settings_digest "$work/convert-application.yml")" \
     stage_kustomization convert "convert.yaml" convert-patch.yaml "$scaling" > "$work/convert/kustomization.yaml"
   CONFIG_SHA="$(settings_digest "$work/transform-application.yml" "$STATE/wstl-us-core.tar.gz" \
-               "$STATE/wstl-us-core.tar.gz.sig" "$STATE/keys/wstl-signing-public.pem")" \
+               "$STATE/keys/wstl-signing-public.pem")" \
     K8S_NS=sdh-fhir stage_kustomization "transform-$p" "transform.yaml" transform-patch.yaml scaled \
     > "$work/transform/kustomization.yaml"
 
@@ -1097,17 +1101,21 @@ transform_settings() {
     --dry-run=client -o yaml | kc apply -f - >/dev/null
   # The set as binary data (a ConfigMap holds no folders, so the .tar.gz as mapping packs it), immutable and
   # named for the set: the Deployment refers to it and pins its digest (wstl_digest).
-  # With its signature, set.sig: a set's ConfigMap made before the sandbox signed its sets is made again.
-  local sha
+  # With its signature, set.sig. One made already with a signature is left as it is (immutable, and the set the
+  # same, named by its digest); one made before the sandbox signed its sets is made again.
+  local sha held
   sha="$(wstl_digest "$STATE/wstl-us-core.tar.gz")"
   wstl_signed "$STATE/wstl-us-core.tar.gz"
-  if kc -n sdh-fhir get configmap "$t-wstl-${sha:0:12}" >/dev/null 2>&1 \
-      && [[ -z "$(kc -n sdh-fhir get configmap "$t-wstl-${sha:0:12}" -o jsonpath='{.binaryData.set\.sig}')" ]]; then
+  held="$(kc -n sdh-fhir get configmap "$t-wstl-${sha:0:12}" -o jsonpath='{.binaryData.set\.sig}' 2>/dev/null \
+    || echo none)"
+  if [[ -z "$held" ]]; then
     kc -n sdh-fhir delete configmap "$t-wstl-${sha:0:12}" >/dev/null
   fi
-  kc -n sdh-fhir create configmap "$t-wstl-${sha:0:12}" --from-file=set.tar.gz="$STATE/wstl-us-core.tar.gz" \
-    --from-file=set.sig="$STATE/wstl-us-core.tar.gz.sig" \
-    --dry-run=client -o yaml | sed '1a immutable: true' | kc apply -f - >/dev/null
+  if [[ "$held" == none || -z "$held" ]]; then
+    kc -n sdh-fhir create configmap "$t-wstl-${sha:0:12}" --from-file=set.tar.gz="$STATE/wstl-us-core.tar.gz" \
+      --from-file=set.sig="$STATE/wstl-us-core.tar.gz.sig" \
+      --dry-run=client -o yaml | sed '1a immutable: true' | kc apply -f - >/dev/null
+  fi
   kc -n sdh-fhir create configmap "$t-wstl-signers" --from-file=signers.pem="$STATE/keys/wstl-signing-public.pem" \
     --dry-run=client -o yaml | kc apply -f - >/dev/null
   kc -n sdh-fhir delete secret,configmap "fhir-$p" --ignore-not-found >/dev/null

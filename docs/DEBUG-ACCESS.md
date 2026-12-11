@@ -1141,7 +1141,12 @@ another such set mapping in the pod).
 - **Tests:** `SetReplayTest.keepsTheCallsBeforeAnIssuePastTheFirst`; `CandidateSetTest` (3: a signed set covers in
   the stage's place, a stranger's signature and a set that won't load are refused and leave the pod's place free,
   no signers refuses); `CoverageCommandTest` (2: the signature split from the set).
-- **Tried on:** not yet the sandbox or AWS. `debug-access-check` now checks both: the calls kept around each issue
+- **Tried on the sandbox (2026-12-10):** `debug-access-check` passed all 130 checks, after two fixes the run found:
+  the control API's step was built without the stage's signers (`TransformAdmin.cli()`), so it refused every set
+  not yet deployed; and the sandbox signed its set afresh at each `images`, which its immutable ConfigMap refused
+  (a signature that still verifies is now kept). The calls: 3,800 kept of 761,771 for myra-jones-v7, 28 issues, each
+  with the 99 calls before it. The signed fix: both records mapped, the report naming the set; the three refusals
+  and the audit event as expected. AWS is still owed. `debug-access-check` checks both: the calls kept around each issue
   past the first 1,000 on myra-jones-v7, and coverage of the two-document item with the care team fix signed by
   the sandbox's set signer (SANDBOX.md: the sandbox signs its set, and the stage and its control API check it),
   refused for a stranger's signature, a signature with no set and a set over a span, and audited with digest and
