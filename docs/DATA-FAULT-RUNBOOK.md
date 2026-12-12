@@ -579,6 +579,13 @@ duties; the buyer, not who fixed it, says it works.
   set and a reprocess (§10.11).
 - **A resource already in the FHIR repository** is corrected there by its own process (STAGES.md §15.1 rule 5);
   the reprocessed revision updates it when it arrives, by its stable ID.
+- **Replacements downstream are the buyer's to handle.** The pipeline records that one item or document replaces
+  another (a producer's `Replaces`, an operator's link) and delivers both, in full. It never withdraws, merges,
+  voids or overwrites anything it has delivered, and never decides that two documents are the same patient or the
+  same event. Acting on a replacement in the buyer's own systems is the buyer's process: marking a superseded
+  resource `entered-in-error` in the FHIR server, merging or unlinking patients in its master patient index,
+  voiding a claim, telling the readers who used the earlier version. The links and the producer's results are
+  what it acts on (DESIGN.md §5.3.8).
 - **Terminology findings** (a code with no system, a code not in its value set) come from the buyer's terminology
   server downstream, kept beside gold, keyed by Bundle and resource ID, never written into it.
 - **Readers** take only what they need, and name their purpose of use, so their reads are audited
