@@ -108,8 +108,10 @@ Then alert on those requests in pipeline namespaces, and review them with the da
 
 ### 2.4 Signed images only
 
-Every image is signed by digest and carries a signed SBOM (§1). An admission policy that requires both in the
-pipeline namespaces keeps out an image swapped in the registry or pushed by mistake:
+Every image is signed by digest and carries three signed attestations: its SBOM (CycloneDX), its build provenance
+(SLSA v1) and its VEX (OpenVEX), as [CHAIN-OF-CUSTODY.md](CHAIN-OF-CUSTODY.md) describes. An admission policy that
+requires the signature, the SBOM and the provenance in the pipeline namespaces keeps out an image swapped in the
+registry, pushed by mistake, or built anywhere but the vendor's release:
 
 - Sigstore's policy-controller (`ClusterImagePolicy`) or Kyverno (`verifyImages`), with the release's public key
   `cosign.pub` as the authority.
@@ -117,6 +119,74 @@ pipeline namespaces keeps out an image swapped in the registry or pushed by mist
 - Deploy by digest, never by tag, as `image-digests.txt` lists them, so what was verified is what runs.
 - Scope the policy to the product's images (`<registry>/sdh/*`), and give the platform's own images a policy of
   their own.
+- Require the provenance's builder to be the vendor's: `https://www.smiledigitalhealth.com/sdh/builders/workstation/v1`
+  today (SLSA Build level 1). When releases move to the vendor's production pipeline, its builder ID is added to the
+  release notes, and the policy then accepts that one (CHAIN-OF-CUSTODY.md §5).
+- VEX isn't required by the policy: it is for the buyer's vulnerability scanner, which reads it to leave out
+  findings the vendor has shown don't apply.
+
+With Kyverno, for example (the public key is `cosign.pub`):
+
+```yaml
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: sdh-release-images
+spec:
+  validationFailureAction: Enforce
+  webhookTimeoutSeconds: 30
+  rules:
+    - name: signed-with-provenance-and-sbom
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["sdh-*"]
+      verifyImages:
+        - imageReferences: ["<registry>/sdh/*"]
+          mutateDigest: false
+          verifyDigest: true
+          required: true
+          attestors:
+            - entries:
+                - keys:
+                    publicKeys: |-
+                      <cosign.pub>
+                    rekor:
+                      ignoreTlog: true
+                    ctlog:
+                      ignoreSCT: true
+          attestations:
+            - type: https://slsa.dev/provenance/v1
+              attestors:
+                - entries:
+                    - keys:
+                        publicKeys: |-
+                          <cosign.pub>
+                        rekor:
+                          ignoreTlog: true
+                        ctlog:
+                          ignoreSCT: true
+              conditions:
+                - all:
+                    - key: "{{ runDetails.builder.id }}"
+                      operator: Equals
+                      value: https://www.smiledigitalhealth.com/sdh/builders/workstation/v1
+            - type: https://cyclonedx.org/bom
+              attestors:
+                - entries:
+                    - keys:
+                        publicKeys: |-
+                          <cosign.pub>
+                        rekor:
+                          ignoreTlog: true
+                        ctlog:
+                          ignoreSCT: true
+```
+
+Sigstore's policy-controller expresses the same as a `ClusterImagePolicy` whose authority is the key, with
+`attestations` for the predicate types `https://slsa.dev/provenance/v1` and `https://cyclonedx.org/bom` and a CUE
+or Rego check of the builder ID; how it is told not to look for a transparency log entry depends on its version.
 
 Neither has been tried with the product's images (§6).
 

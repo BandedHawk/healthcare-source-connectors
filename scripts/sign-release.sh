@@ -19,6 +19,11 @@
 #     CycloneDX SBOM of each image as an attestation.
 #   - the WSTL set kit: its tarball (wstl-set-kit-<v>.tar.gz) and its image (wstl-set-kit), built from the transform
 #     stage's image by the digest just pushed.
+#   - the release's chain of custody (docs/security/CHAIN-OF-CUSTODY.md, scripts/release-evidence.py): SLSA v1
+#     build provenance (level 1: built on a workstation) attested to every image and, beside each signed file, as
+#     <file>.provenance.json; an OpenVEX document per image, attested to it, from docker/vuln-accepted.yaml, and the
+#     release's, vex.json, signed. A release (SDH_SIGNING_KEY set) is refused if any repository it is built from has
+#     uncommitted changes or untracked files.
 #   - the source of the customer images' base (sdh-base-sources-<base digest>.tar, scripts/base-sources.py): every
 #     Debian source package and the Temurin runtime's source, at the versions the images hold, which the GPL and
 #     LGPL binaries in them require be available. A detached signature, as a tarball's. One archive per base: a
@@ -39,12 +44,13 @@
 #     set version is recorded there with other content or another signer (a new key means a new set version).
 # After a release, the signed package, the release's page and each new set version's page are recorded for hosting
 # with scripts/provenance-site.py, as the last lines it prints say (PROVENANCE-MAINTENANCE.md §4).
-# Writes to target/release/: the tarballs and their signatures, the base's source archive and its signature, the
-# FHIR package's registry signature, the public key (cosign.pub), the SBOMs (each jar, customer image and service
-# image), their vulnerability reports (*.vulns.json, not published), image-digests.txt, and each set
-# (<set>-<v>.tar.gz), its statement (<set>-<v>.statement), its signature (<set>-<v>.tar.gz.sig, over the
-# statement) and the set key's public key (set-signers.pem), which a buyer gives as WSTL_SIGNATURE, WSTL_DIGEST
-# and WSTL_SIGNERS to deploy/reference/k8s/render.sh.
+# Writes to target/release/: the tarballs and their signatures, the base's source archive and its signature, each
+# signed file's provenance (<file>.provenance.json), provenance.json, the VEX (vex.json and its signature, and
+# <image>-<v>.vex.json), the FHIR package's registry signature, the public key (cosign.pub), the SBOMs (each jar,
+# customer image and service image), their vulnerability reports (*.vulns.json, not published), image-digests.txt,
+# and each set (<set>-<v>.tar.gz), its statement (<set>-<v>.statement), its signature (<set>-<v>.tar.gz.sig, over
+# the statement) and the set key's public key (set-signers.pem), which a buyer gives as WSTL_SIGNATURE,
+# WSTL_DIGEST and WSTL_SIGNERS to deploy/reference/k8s/render.sh.
 #
 # Environment:
 #   SDH_SIGNING_KEY   cosign key reference. Unset: a throwaway key pair is generated for this run (testing only).
@@ -63,6 +69,10 @@
 #                     (Debian's: the debian-keyring package's, current and older, separated by colons; Adoptium's
 #                     public key). Required with SDH_SIGNING_KEY; a test run without them only checks checksums.
 #   SDH_SOURCES_CACHE where base-sources.py keeps its downloads (default ~/.cache/sdh-base-sources).
+#   SDH_MAPPING, SDH_HARMONIZATION  the mapping and harmonization repositories, recorded in the provenance with
+#                     the connectors' and the transformer's (defaults ../mapping, ../healthcare-data-harmonization).
+#   SDH_SOURCE_BASE   the URI the provenance names the repositories under (default
+#                     git+https://source.smiledigitalhealth.com/sdh), never a clone's remote.
 #   SDH_REGISTRY      where images are pushed and signed, e.g. myregistry.azurecr.io/sdh. Unset: a throwaway
 #                     registry (registry:2) on localhost:5000 inside the VM. Log in with `docker login` first; the
 #                     credentials in ~/.docker/config.json are passed to cosign.
@@ -91,6 +101,19 @@ if ! "$ROOT/scripts/base-images.sh"; then
     echo "   Update the pins, rebuild and re-run the image tests first (or set SDH_ALLOW_STALE_BASE=1)" >&2
     exit 1
   fi
+fi
+
+# The release's chain of custody (docs/security/CHAIN-OF-CUSTODY.md): the repositories it is built from, recorded in
+# its provenance. A release is built from committed source only, so the commits named are what was built.
+STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+EVIDENCE_REPOS=(--repo "connectors=$ROOT" --repo "transformer=$TRANSFORMER")
+for extra in "mapping=${SDH_MAPPING:-$ROOT/../mapping}" \
+  "harmonization=${SDH_HARMONIZATION:-$ROOT/../healthcare-data-harmonization}"; do
+  [[ -d "${extra#*=}/.git" ]] && EVIDENCE_REPOS+=(--repo "${extra%%=*}=$(cd "${extra#*=}" && pwd)")
+done
+if [[ -n "${SDH_SIGNING_KEY:-}" ]]; then
+  echo ">> Source committed"
+  python3 -I "$ROOT/scripts/release-evidence.py" check-clean "${EVIDENCE_REPOS[@]}"
 fi
 
 if [[ "${SDH_SKIP_BUILD:-0}" != "1" ]]; then
@@ -195,8 +218,11 @@ AZURE_ENV=()
 for v in AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET; do
   [[ -n "${!v:-}" ]] && AZURE_ENV+=(-e "$v")
 done
+# COSIGN_MAX_ATTACHMENT_SIZE: a blob attestation is checked against its file, which cosign otherwise limits to
+# 128 MiB (the tarballs and the base's source archive are larger).
 cosign() {
   docker run --rm --network host --user 0 -v "$WORK_VOL:/work" -w /work -e COSIGN_PASSWORD \
+    -e COSIGN_MAX_ATTACHMENT_SIZE=2GiB \
     -e DOCKER_CONFIG=/work/.docker "${AZURE_ENV[@]}" "$COSIGN_IMAGE" "$@"
 }
 SYFT_ENV=()
@@ -366,6 +392,26 @@ chmod 0644 "$OUT/$SOURCES_NAME"
 put "$OUT/$SOURCES_NAME" "$SOURCES_NAME"
 TAR_NAMES+=("$SOURCES_NAME")
 
+echo ">> Provenance and VEX"
+# One provenance predicate for every artifact of the release (cosign puts each one's digest in its statement), and a
+# VEX document per image and for the release, from the acceptances the scan just applied.
+python3 -I "$ROOT/scripts/release-evidence.py" provenance --out "$OUT/provenance.json" "${EVIDENCE_REPOS[@]}" \
+  --base-images "$ROOT/docker/base-images.env" \
+  --source-base "${SDH_SOURCE_BASE:-git+https://source.smiledigitalhealth.com/sdh}" \
+  --tool "cosign=$COSIGN_IMAGE" --tool "syft=$SYFT_IMAGE" \
+  --param "version=$VERSION" --param "transformVersion=$TRANSFORM_VERSION" \
+  --param "mappingVersion=$MAPPING_VERSION" --param "fhirPackageVersion=$FHIR_PACKAGE_VERSION" \
+  --param "registry=$REGISTRY" --param "skipBuild=${SDH_SKIP_BUILD:-0}" \
+  --param "allowStaleBase=${SDH_ALLOW_STALE_BASE:-0}" \
+  --param "release=$([[ -n "${SDH_SIGNING_KEY:-}" ]] && echo true || echo false)" --started "$STARTED"
+put "$OUT/provenance.json" provenance.json
+python3 -I "$ROOT/scripts/release-evidence.py" vex --accepted "$ROOT/docker/vuln-accepted.yaml" --sboms "$OUT" \
+  --images "$OUT/image-digests.txt" --tarballs "$OUT" --release "$VERSION" --out "$OUT"
+for vex in "$OUT"/*.vex.json "$OUT/vex.json"; do put "$vex" "$(basename "$vex")"; done
+# Each artifact signed as a blob also gets the provenance, attested with the release key.
+BLOB_NAMES=("${TAR_NAMES[@]}")
+for set in "${STANDARDS_SETS[@]}"; do BLOB_NAMES+=("$set-$MAPPING_VERSION.tar.gz"); done
+
 echo ">> Signing"
 for TAR_NAME in "${TAR_NAMES[@]}"; do
   cosign sign-blob --yes --key "$KEY" --tlog-upload=false --output-signature "/work/$TAR_NAME.sig" \
@@ -399,13 +445,32 @@ for set in "${STANDARDS_SETS[@]}"; do
   chmod 0644 "$OUT/$base.tar.gz.sig"
   echo "   $base.tar.gz.sig, with the set key"
 done
+# The release's VEX, signed as a file; each blob's provenance, attested (an in-toto statement naming the blob's
+# digest, in a DSSE envelope).
+cosign sign-blob --yes --key "$KEY" --tlog-upload=false --output-signature /work/vex.json.sig /work/vex.json \
+  >/dev/null 2>&1
+get vex.json.sig "$OUT/vex.json.sig"
+chmod 0644 "$OUT/vex.json.sig"
+echo "   vex.json.sig"
+for blob in "${BLOB_NAMES[@]}"; do
+  put "$OUT/$blob" "$blob"
+  cosign attest-blob --yes --key "$KEY" --tlog-upload=false --type slsaprovenance1 \
+    --predicate /work/provenance.json --output-signature "/work/$blob.provenance.json" "/work/$blob" >/dev/null 2>&1
+  get "$blob.provenance.json" "$OUT/$blob.provenance.json"
+  chmod 0644 "$OUT/$blob.provenance.json"
+done
+echo "   provenance attested to ${#BLOB_NAMES[@]} files"
 while read -r ref; do
   name="${ref##*/}"; name="${name%@*}"
   # Signed by digest, never by tag, so the signature covers exactly these bytes.
   cosign sign --yes --key "$KEY" --tlog-upload=false "$ref" >/dev/null 2>&1
   cosign attest --yes --key "$KEY" --tlog-upload=false --type cyclonedx --predicate "/work/$name.cdx.json" \
     "$ref" >/dev/null 2>&1
-  echo "   $name, with its SBOM attested"
+  cosign attest --yes --key "$KEY" --tlog-upload=false --type slsaprovenance1 --predicate /work/provenance.json \
+    "$ref" >/dev/null 2>&1
+  vex="$(cd "$OUT" && ls "$name"-[0-9]*.vex.json)"
+  cosign attest --yes --key "$KEY" --tlog-upload=false --type openvex --predicate "/work/$vex" "$ref" >/dev/null 2>&1
+  echo "   $name, with its SBOM, provenance and VEX attested"
 done < "$OUT/image-digests.txt"
 
 echo ">> Verifying, as a customer would (public key only)"
@@ -468,7 +533,23 @@ while read -r ref; do
     ok "$name signature"; else bad "$name signature"; fi
   if cosign verify-attestation --key /work/cosign.pub --insecure-ignore-tlog=true --type cyclonedx "$ref" \
     >/dev/null 2>&1; then ok "$name SBOM attestation"; else bad "$name SBOM attestation"; fi
+  for type in slsaprovenance1 openvex; do
+    if cosign verify-attestation --key /work/cosign.pub --insecure-ignore-tlog=true --type "$type" "$ref" \
+      >/dev/null 2>&1; then ok "$name $type attestation"; else bad "$name $type attestation"; fi
+  done
 done < "$OUT/image-digests.txt"
+for blob in "${BLOB_NAMES[@]}"; do
+  [[ -f "$OUT/$blob.provenance.json" ]] || continue
+  if cosign verify-blob-attestation --key /work/cosign.pub --insecure-ignore-tlog=true --type slsaprovenance1 \
+    --signature "/work/$blob.provenance.json" "/work/$blob" >/dev/null 2>&1
+  then ok "$blob provenance"; else bad "$blob provenance"; fi
+done
+# Provenance names the blob it was attested to: another file fails against it.
+if cosign verify-blob-attestation --key /work/cosign.pub --insecure-ignore-tlog=true --type slsaprovenance1 \
+  --signature "/work/${BLOB_NAMES[0]}.provenance.json" "/work/${BLOB_NAMES[1]}" >/dev/null 2>&1
+then bad "provenance is bound to its own file"; else ok "provenance is bound to its own file"; fi
+if cosign verify-blob --key /work/cosign.pub --insecure-ignore-tlog=true --signature /work/vex.json.sig \
+  /work/vex.json >/dev/null 2>&1; then ok "vex.json signature"; else bad "vex.json signature"; fi
 # Another key must not verify.
 docker run --rm -v "$WORK_VOL:/work" busybox:1.37.0 mkdir -p /work/other >/dev/null
 docker run --rm --user 0 -v "$WORK_VOL:/work" -w /work/other -e COSIGN_PASSWORD=other "$COSIGN_IMAGE" \

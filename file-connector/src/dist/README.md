@@ -51,6 +51,25 @@ cosign verify-attestation --key cosign.pub --insecure-ignore-tlog=true --type cy
   <registry>/split-stage@sha256:<digest>
 ```
 
+It also carries its build provenance (SLSA v1: what it was built from, by which builder) and its VEX (OpenVEX:
+the vulnerabilities its scanner may report that Smile Digital Health has shown don't apply, and why), each a
+signed attestation. The tarball's provenance is the file beside it:
+
+```sh
+cosign verify-attestation --key cosign.pub --insecure-ignore-tlog=true --type slsaprovenance1 \
+  <registry>/split-stage@sha256:<digest>
+cosign verify-attestation --key cosign.pub --insecure-ignore-tlog=true --type openvex \
+  <registry>/split-stage@sha256:<digest>
+COSIGN_MAX_ATTACHMENT_SIZE=2GiB cosign verify-blob-attestation --key cosign.pub --insecure-ignore-tlog=true \
+  --type slsaprovenance1 \
+  --signature file-connector-<version>-dist.tar.gz.provenance.json file-connector-<version>-dist.tar.gz
+```
+
+`COSIGN_MAX_ATTACHMENT_SIZE` lifts cosign's 128 MiB limit on the file checked, which the tarball exceeds. The
+provenance's builder is `https://www.smiledigitalhealth.com/sdh/builders/workstation/v1`. What each step of
+the chain proves, and how to require it at deployment, is in the release's chain-of-custody guide
+(CHAIN-OF-CUSTODY.md).
+
 Signatures aren't recorded in Sigstore's public transparency log, so `--insecure-ignore-tlog=true` is expected; the
 public key is what you trust. A Kubernetes admission policy (for example Sigstore policy-controller or Kyverno) can
 require the signature before the image runs.
