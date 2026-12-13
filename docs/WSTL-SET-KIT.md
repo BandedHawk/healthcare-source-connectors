@@ -180,7 +180,10 @@ templates' files into a workspace. A set imports the helpers by name; they are o
   is), and references between the resources a record makes (a row's Observation to its Patient, by the MRN).
 - **Code-table lookup** (§5).
 - **Failures:** raising a data check's failure with a code and the input's position, quoting no value (the
-  runtime's `CheckPlugin`, which the stage already reads).
+  runtime's `CheckPlugin`, which the stage already reads). Each check names a stable rule ID
+  (`check::ruleError("LAB-1", ...)`; the helpers' own are `KIT-1` to `KIT-5`), which the set's `rules.json` lists
+  with a summary; a pipeline keeps the rule ID, severity and position of an issue, never its message, and `check`
+  fails a set whose checks and catalogue disagree (`rules.disagree`; built 2026-12-13, DESIGN.md (im)).
 
 The templates are FHIR R4 sets, one per input kind, not tied to one country's profile: a working set with cases
 that `check` passes, which a delivery team changes rather than starts from nothing.
