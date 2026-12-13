@@ -1545,6 +1545,14 @@ and `resent_at`, shown by `failures`); the docs: DESIGN.md §10.1, §5.3.3 and t
 
 ### 15.6c Corrections as built (2026-11-08, step 3b)
 
+**Withdrawn 2026-12-13 (step 5; decided 2026-12-09: the pipeline edits no data).** `correct` is gone from every
+stage and from the control API (`POST /failures/{itemId}/{seq}/correct`, `404`), so no new correction is taken. A
+record's data is its producer's to fix, resent with `Replaces` (§15.9; UPSTREAM-CORRECTIONS.md). What was built
+stays for what was submitted before: a pending correction is still applied by the stage's workers, or can be
+declined; applied ones stay readable and linked (`stage_correction`, `correction_of`, `cause` `correction`), and
+`failures --item-id` lists them. `export` stays, for diagnosis. `retry` and the bulk `retry-run` (§15.6e) use the
+same store, as corrections of kind `RETRY`. The text below is the record of what was built.
+
 Decided with the user on 2026-11-08: **the stage's workers apply a correction**, not the admin command, so no
 output is ever made outside a worker; the corrected content is kept **in Postgres**, encrypted; and **`export`
 encrypts to the operator's own public key**, so the failed record is never in the clear outside the pod.
@@ -1617,6 +1625,23 @@ workers.
 - **Not yet:** as §15.6c, but for the split stage's corrections and export.
 
 ### 15.6e Retry, release and completing again (decided 2026-11-09, step 3d)
+
+**Bulk retry, built 2026-12-13 (step 5; KNOWN-GAPS §5).** `retry-run` retries in one run the stage's failures that
+are `FAILED` (never a declined, pending or superseded one: a declined one is reopened first), chosen by error code
+(`--code`), the version that failed them (`--failed-by`) and when they failed (`--failed-from`, `--failed-to`, the
+end excluded), at least one of them, oldest first, at most `--limit` (100; at most 1,000, each read and submitted
+while the command runs). No selector holds content. `--dry-run` lists what it would retry and records nothing, and
+needs only `pipeline.view`; a run needs `pipeline.operate`, as `retry` does. A run is recorded first
+(`<schema>.stage_retry_run`: the selector, who, when, how many chosen, then how many submitted and skipped, and the
+reason, encrypted and re-keyed with the stage's other reasons), then each failure is submitted as `retry` submits
+one, its `stage_correction` row naming the run (`run_id`); a failure that changed since it was chosen, or whose
+content is no longer kept, is skipped and counted. `failure.retry_submitted`, `failure.retried` and
+`failure.retry_failed` name the run (`sdh.run_id`), and `admin.retry_run` audits the run with its count.
+`retry-run --status --run <id>` (`GET /retry-runs/{runId}`) counts its retries by state. There is no cancel: the
+run is submitted while the command runs, and each retry is taken by the stage's workers within a renewal interval,
+so the dry run and the limit are the guard. Tests: `FailureCommandsTest.retriesTheFailuresChosenInOneRun`,
+`ControlActionsTest.retriesInARunAndTakesNoCorrection`, `OperationsTest`; the harness's `failures` scenario tries a
+dry run. Not yet run on the sandbox: step 6.
 
 **Changed by §15.8.5 and §15.8.7 (decided 2026-11-09):** a retry or correction makes a revision (of one record)
 or a generation (of an item as a whole), and supersedes its failure whether or not it passes; and no operator

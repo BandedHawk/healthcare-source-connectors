@@ -26,7 +26,6 @@ import java.security.KeyPair;
 import java.security.interfaces.ECPrivateKey;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,7 +34,9 @@ import java.util.Optional;
  * Failures and remediation (CONTROL-API.md): a document that doesn't
  * convert fails at the convert stage and the rest of its batch completes;
  * the failure is listed without its content, exported sealed to the
- * exporter's own key and opened, then corrected. An item cut off part-way
+ * exporter's own key and opened; a dry retry run by its code chooses
+ * it, and it is declined for its producer. An item
+ * cut off part-way
  * fails at the split stage; it is declined, and its corrected version is
  * pushed as a new item replacing it whole, which supersedes the failure
  * once it splits with none (STAGES.md §15.9, 4b). A document of a third
@@ -66,8 +67,8 @@ public final class FailuresScenario implements Scenario
     @Override
     public String summary()
     {
-        return "failures listed, exported sealed, corrected, declined;"
-                + " resends supersede them, item and document";
+        return "failures listed, exported sealed, chosen by a retry run,"
+                + " declined; resends supersede them, item and document";
     }
 
     @Override
@@ -106,13 +107,20 @@ public final class FailuresScenario implements Scenario
                 "The export isn't the record that failed");
         harness.note("convertFailure", path);
 
-        String corrected = opened.replace("&nbsp;", " ");
-        harness.stage(Target.CONVERT).action(EXPORTER, "POST",
-                path + "/correct", Steps.body("harness correction",
-                        "record", Base64.getEncoder().encodeToString(
-                                corrected.getBytes(UTF_8)))).expect(200);
-        Harness.await("the corrected record done", Steps.ITEM, () ->
-                !isOpen(state(harness, Target.CONVERT, batch, seq)));
+        // The pipeline edits no data: no correction is taken (STAGES.md
+        // §15.6c). A retry run chooses the failure by its code, dry; the
+        // fault is the data's, so it is declined for its producer.
+        Reply dry = harness.stage(Target.CONVERT).action(OPERATOR, "POST",
+                "/retry-runs", Steps.body("harness dry retry run", "code",
+                        failure.get("errorCode"), "dryRun", true))
+                .expect(200);
+        HarnessFailure.check(dry.body().contains(batch)
+                && dry.body().contains("\"runId\":null"),
+                "A dry retry run didn't choose the failure alone: " + dry);
+        harness.stage(Target.CONVERT).action(OPERATOR, "POST",
+                path + "/decline", Steps.body("harness decline: the"
+                        + " producer resends", "category", "producer"))
+                .expect(200);
         Steps.complete(harness, Target.CONVERT, batch);
 
         String first = samples.document(Samples.EPIC, Samples.tag("cut"));

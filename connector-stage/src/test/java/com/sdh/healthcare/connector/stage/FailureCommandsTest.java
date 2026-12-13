@@ -1038,46 +1038,125 @@ class FailureCommandsTest
     }
 
     /**
-     * {@code correct} stores the corrected record, encrypted, and moves the
-     * failure to REVISION_PENDING, printing nothing of it; one too long,
-     * or a second while one is pending, is refused.
+     * {@code correct} is withdrawn: the pipeline edits no data (STAGES.md
+     * §15.6c). A correction submitted before it was stays as it is,
+     * pending and listed, and is still applied.
      */
     @Test
-    void submitsACorrection()
+    void takesNoCorrectionButKeepsOneSubmittedBefore()
     {
-        String corrected = "<synthetic corrected record/>";
-        Result submitted = admin(corrected, "correct", "--item-id",
-                item.toString(), "--seq", "2");
-        assertThat(submitted.status()).as(submitted.out() + submitted.err())
-                .isZero();
-        assertThat(submitted.out()).contains("submitted correction 1")
-                .doesNotContain(corrected);
+        assertThat(admin("<synthetic corrected record/>", "correct",
+                "--item-id", item.toString(), "--seq", "2").status())
+                .isEqualTo(2);
+        assertThat(store().failure(item, 2)).get()
+                .extracting(FailureStore.Stored::state)
+                .isEqualTo(FailureStore.State.FAILED);
+
+        assertThat(submitCorrection("<synthetic corrected record/>"))
+                .isEqualTo(1);
+        CorrectionStore corrections = new CorrectionStore(
+                StageTestSupport.database(), schema, "convert",
+                Duration.ofSeconds(5));
+        assertThat(corrections.pending(10)).singleElement()
+                .satisfies(pending -> assertThat(pending.kind())
+                        .isEqualTo(CorrectionStore.Kind.CORRECTION));
+        assertThat(admin("", "failures", "--item-id", item.toString())
+                .out()).contains("correction 1 PENDING by alice")
+                .doesNotContain("synthetic");
+    }
+
+    /**
+     * Submits a correction as {@code correct} did before it was withdrawn,
+     * as operator {@code alice}.
+     *
+     * @param corrected the corrected record
+     * @return its number
+     */
+    int submitCorrection(String corrected)
+    {
+        return new CorrectionStore(StageTestSupport.database(), schema,
+                "convert", Duration.ofSeconds(5)).submit(item, 2,
+                        corrected.getBytes(UTF_8), KEYS, KEK, "alice",
+                        CorrectionStore.Kind.CORRECTION);
+    }
+
+    /**
+     * {@code retry-run} chooses FAILED failures by code, version and time,
+     * never a declined one; a dry run records nothing; a run submits each
+     * as a retry naming the run, audited with its ID, as is what each came
+     * to, and its status counts them; nothing of the content or reason is
+     * printed.
+     */
+    @Test
+    void retriesTheFailuresChosenInOneRun()
+    {
+        assertThat(admin("", "retry-run").status()).isEqualTo(2);
+        assertThat(admin("", "retry-run", "--code", "lower").status())
+                .isEqualTo(2);
+        assertThat(admin("", "retry-run", "--code", "X", "--limit", "0")
+                .status()).isEqualTo(2);
+
+        Result none = admin("", "retry-run", "--code", "OTHER_CODE");
+        assertThat(none.status()).isZero();
+        assertThat(none.out()).contains("Nothing chosen");
+        assertThat(admin("", "retry-run", "--failed-by", "v2", "--dry-run")
+                .out()).contains("Nothing chosen");
+        assertThat(admin("", "retry-run", "--failed-to",
+                "2000-01-01T00:00:00Z", "--dry-run").out())
+                .contains("Nothing chosen");
+
+        Result dry = admin("", "retry-run", "--code", "TEST_FAILED",
+                "--failed-by", "v1", "--dry-run");
+        assertThat(dry.status()).as(dry.out() + dry.err()).isZero();
+        assertThat(dry.out()).contains("Would retry 1 failure(s)")
+                .contains(item + " seq=2 TEST_FAILED version=v1");
+        assertThat(store().failure(item, 2)).get()
+                .extracting(FailureStore.Stored::state)
+                .isEqualTo(FailureStore.State.FAILED);
+
+        Result run = admin(REASON, "retry-run", "--code", "TEST_FAILED");
+        assertThat(run.status()).as(run.out() + run.err()).isZero();
+        assertThat(run.out()).contains("1 retry(ies) submitted")
+                .contains("0 skipped").doesNotContain(REASON)
+                .doesNotContain(FAILED_CONTENT);
+        String runId = run.out().substring("Run ".length(),
+                "Run ".length() + 36);
+        assertThat(UUID.fromString(runId)).isNotNull();
+        assertThat(audit.attributes("failure.retry_submitted")
+                .get("sdh.run_id")).hasToString(runId);
         assertThat(store().failure(item, 2)).get()
                 .extracting(FailureStore.Stored::state)
                 .isEqualTo(FailureStore.State.REVISION_PENDING);
         CorrectionStore corrections = new CorrectionStore(
                 StageTestSupport.database(), schema, "convert",
                 Duration.ofSeconds(5));
-        assertThat(corrections.pending(10)).singleElement().satisfies(
-                pending ->
+        assertThat(corrections.pending(10)).singleElement()
+                .satisfies(pending ->
                 {
-                    assertThat(new String(pending.sealed(), UTF_8))
-                            .doesNotContain("corrected");
+                    assertThat(pending.kind())
+                            .isEqualTo(CorrectionStore.Kind.RETRY);
+                    assertThat(pending.runId()).hasToString(runId);
                     assertThat(new String(pending.open(KEYS), UTF_8))
-                            .isEqualTo(corrected);
-                    assertThat(pending.submittedBy()).isEqualTo("alice");
+                            .isEqualTo(FAILED_CONTENT);
                 });
-        assertThat(audit.attributes("admin.correct"))
-                .containsEntry("sdh.correction", 1L)
-                .containsEntry("sdh.result", "ok");
 
-        assertThat(admin("again", "correct", "--item-id", item.toString(),
-                "--seq", "2").status()).isEqualTo(1);
-        assertThat(admin("x".repeat(65), "correct", "--item-id",
-                item.toString(), "--seq", "2").status()).isEqualTo(2);
-        Result history = admin("", "failures", "--item-id", item.toString());
-        assertThat(history.out()).contains("correction 1 PENDING by alice")
-                .doesNotContain(corrected);
+        Result status = admin("", "retry-run", "--status", "--run",
+                runId);
+        assertThat(status.status()).as(status.out() + status.err())
+                .isZero();
+        assertThat(status.out()).contains("1 chosen, 1 submitted, 0 skipped")
+                .contains("PENDING=1").doesNotContain(REASON);
+
+        assertThat(admin(REASON, "retry-run", "--code", "TEST_FAILED")
+                .out()).contains("Nothing chosen");
+
+        corrections.finish(new CorrectionStore.Outcome(
+                corrections.pending(10).get(0), false, null, "TEST_FAILED",
+                "v1"));
+        assertThat(audit.attributes("failure.retry_failed")
+                .get("sdh.run_id")).hasToString(runId);
+        assertThat(admin("", "retry-run", "--status", "--run", runId)
+                .out()).contains("FAILED=1");
     }
 
     /**
@@ -1089,8 +1168,8 @@ class FailureCommandsTest
     @Test
     void showsEachRevisionWithItsOwnHistory()
     {
-        assertThat(admin("<synthetic still broken/>", "correct", "--item-id",
-                item.toString(), "--seq", "2").status()).isZero();
+        assertThat(submitCorrection("<synthetic still broken/>"))
+                .isEqualTo(1);
         CorrectionStore corrections = new CorrectionStore(
                 StageTestSupport.database(), schema, "convert",
                 Duration.ofSeconds(5));

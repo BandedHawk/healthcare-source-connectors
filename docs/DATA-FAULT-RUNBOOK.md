@@ -195,8 +195,8 @@ read to a fault, a time and an approval.
   grant ends. Never forward it. The private key never goes to the cluster.
 - **Never put PHI on standard output, in a shell history or in a log.** Reasons go on standard input, as the
   commands read them; `kubectl exec -i` where a command reads one.
-- **Nothing is overwritten.** A correction, a retry and a reprocess each add a new revision linked to what it
-  supersedes, which stays (§ 164.526(c)(1); STAGES.md §15.8). Gold is never edited by hand; a resource that has
+- **Nothing is overwritten, and the pipeline edits no data.** A retry, a reprocess and a producer's resend each add
+  a new revision or item linked to what it supersedes, which stays (§ 164.526(c)(1); STAGES.md §15.8). Gold is never edited by hand; a resource that has
   already reached the FHIR repository is corrected there (§11).
 - **One fault, one ticket.** The ticket carries the case's ID, every approval and attestation, and in the end the
   case's summary (§13).
@@ -270,8 +270,8 @@ configuration, not data.
 | Cause | Remedy | Rule |
 |---|---|---|
 | The producer sent a broken item | Decline the failure with a reason and the category `producer` (`POST /failures/{itemId}/{seq}/decline`, `"category": "producer"`); the producer resends a corrected item with `Replaces: <itemId>` (or the piece alone with `<itemId>:<seq>`), a new item linked to the first, both kept, which supersedes the failure once it splits with none (UPSTREAM-CORRECTIONS.md) | § 164.526(c)(1): appended and linked, never replaced |
-| One piece is broken, the rest passed | Export the piece, correct it, submit the correction: an item holding that piece alone, linked to the failed piece (STAGES.md §15.4) | as above |
-| A limit too low (`LIMIT_*`) | Raise it under change control, then `POST /failures/{itemId}/{seq}/retry` | § 164.312(c)(1): a retry is a new revision |
+| One piece is broken, the rest passed | Decline it for the producer; they resend the piece alone with `Replaces: <itemId>:<seq>`, which supersedes it once it passes (UPSTREAM-CORRECTIONS.md). The pipeline edits no data: `correct` is withdrawn (STAGES.md §15.6c) | as above |
+| A limit too low (`LIMIT_*`) | Raise it under change control, then `POST /failures/{itemId}/{seq}/retry`, or for many `POST /retry-runs` with the `code` (`dryRun` first) | § 164.312(c)(1): a retry is a new revision |
 | The splitter's fault | A fixed release, deployed as §10.10 deploys a set; then `reprocess` from the landed items | as above |
 | An item held across split versions (STAGES.md §14.3) | `POST /items/{itemId}/release` with `resume` (split on from its checkpoint under the version running now) or `close` (ends it, with a reason, for an item landed again with `resubmit`) | § 164.312(b): audited with the reason |
 
@@ -296,9 +296,8 @@ value the converter can't read.
 
 | Cause | Remedy |
 |---|---|
-| The record is wrong and should be fixed here | `export`, edit on your own machine, `POST /failures/{itemId}/{seq}/correct` (`pipeline.operate` and `phi.export`): a new revision linked to the failure |
 | The sender should fix it | Decline with the category `producer`; `producer-report` (`GET /failures/report`), run at each stage, gives the producer each such document's `<item>:<seq>`, own identity, places and every issue by rule ID and line, sealed to their key, and they resend with `Replaces`; `waiting` (`GET /failures/waiting`) lists those still unresolved after 14 days, with suggested resends to confirm with the producer, then `resolve --by` (STAGES.md §15.9; what the producer sends, UPSTREAM-CORRECTIONS.md) |
-| The converter's fault | A fixed release (§10.10's steps), then `retry` the failures, or `reprocess` from `split_records` for what passed wrongly |
+| The converter's fault | A fixed release (§10.10's steps), then `retry` the failures (`POST /retry-runs` by `code` and `failedBy` for many), or `reprocess` from `split_records` for what passed wrongly |
 
 A record that is right at convert but wrong in gold is the transform stage's: §10.
 
@@ -525,6 +524,9 @@ integrity (every change a new revision, audited).
 
 - **Records that failed:** `POST /failures/{itemId}/{seq}/retry` maps each again under the new set. It becomes the
   next revision (`g1 r1.2`); if it passes, it is stored, sent on and completes the item, the failure `SUPERSEDED`.
+  For the many one fault left, `POST /retry-runs` chooses the stage's `FAILED` failures by `code`, `failedBy` (the
+  old version) and `failedFrom`/`failedTo`, at most `limit` (1,000) a run, never a declined one; `dryRun` first.
+  Each is retried as above, naming the run; `GET /retry-runs/{runId}` counts what they came to.
 - **Records that passed wrongly:** `POST /reprocess-runs` with the items, or with `madeBy` the old version to take
   everything it made; `dryRun` first to see what would be chosen. Each is mapped again as its next revision, stored
   with `cause` `reprocess` and the run's ID, and sent on; the old row stays.
@@ -869,7 +871,8 @@ answers need a registered key and `sealTo`):
 | Lineage (tier 1 or 2) | `POST /items/{itemId}/lineage` | `phi.debug`, a grant |
 | Replay (tier 2; `set` for a fix check) | `POST /items/{itemId}/replay` | `phi.debug`, a grant |
 | Export a failure | `POST /failures/{itemId}/{seq}/export` | `phi.export` |
-| Correct, retry, decline, reopen | `POST /failures/{itemId}/{seq}/correct` (and `/retry`, `/decline`, `/reopen`) | `pipeline.operate` (and `phi.export` to correct) |
+| Retry, decline, reopen | `POST /failures/{itemId}/{seq}/retry` (and `/decline`, `/reopen`); `correct` is withdrawn | `pipeline.operate` |
+| Retry many in one run | `POST /retry-runs` (`code`, `failedBy`, `failedFrom`, `failedTo`, `limit`, `dryRun`); `GET /retry-runs/{runId}` | `pipeline.operate` (`pipeline.view` for a dry run); `pipeline.view` |
 | The producer's failure report (sealed to the producer) | `GET /failures/report?from=&to=[&csv=true]`, at each stage | `pipeline.operate` |
 | Waiting for the producer's resend; resolve by a resend; close by agreement | `GET /failures/waiting?days=`; `POST /failures/{itemId}/{seq}/resolve` (`by`), `/close` (`agreed`) | `pipeline.view`; `pipeline.operate` |
 | Pause, resume, drain | `POST /pause`, `POST /resume`, `POST /drain`; `GET /drain` | `pipeline.operate`; `pipeline.view` to check |

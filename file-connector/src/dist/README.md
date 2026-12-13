@@ -154,7 +154,7 @@ Records are stored as split, in their original form. Conversion to JSON and the 
 ```sh
 bin/file-connector                         # Java 25 on the PATH, or JAVA=/path/to/java
 JAVA_OPTS=-Xmx2g bin/file-connector        # extra JVM options
-SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, restore, failures, waiting, producer-report, decline, reopen, resolve, close, export, correct, retry, release, reprocess
+SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, restore, failures, waiting, producer-report, decline, reopen, resolve, close, export, retry, retry-run, release, reprocess
 ```
 
 Run it under a service manager (for example systemd) that restarts it when it exits. The connector exits with
@@ -509,8 +509,8 @@ failures is open, so the convert stage can complete it, or `item.progress` with 
 split counts the change when it ends. The stage notes when it last read an item's failures for its end
 (`split_item.announced_at`), and sends the end again whenever one changed since.
 
-To correct a failure, export what failed encrypted to your own key, edit it on your machine, and submit the edit.
-Keep the private key on your machine; only the public key goes to the pod:
+To see what failed, for diagnosis, export it encrypted to your own key. Keep the private key on your machine; only
+the public key goes to the pod:
 
 ```sh
 openssl ecparam -name prime256v1 -genkey -noout -out operator.key && openssl ec -in operator.key -pubout -out operator.pem
@@ -520,36 +520,36 @@ kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/ad
 For `--seq` from 0, `failed.jwe` holds the piece the splitter couldn't parse; for `--seq -1`, the whole item as
 landed. It is a JWE (`ECDH-ES+A256KW`, or `RSA-OAEP-256` for an RSA key; `A256GCM`) that only `operator.key` opens,
 with any JOSE tool (for example `step crypto jwe decrypt --key operator.key < failed.jwe`). The export is audited with
-the key's SHA-256. Then:
+the key's SHA-256. Delete `failed.jwe` when you're done. `restore` also gives a landed item whole, into the pod.
 
-```sh
-kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args correct --item-id <id> --seq <n> --operator alice < corrected.txt
-```
-
-`correct` takes a failure that is `FAILED`, keeps the edit encrypted (at most the stage's largest item), and moves
-the failure to `REVISION_PENDING`. Within a renewal interval a pod splits it, and the failure becomes `SUPERSEDED`
-whether or not it passes (STAGES.md §15.8.5):
-- a piece's correction must give exactly one record, the piece's next revision at this stage (`g1 r2`, then `r3`,
-  …); it is stored in `split_records` at the piece's number and place, with `correction_of` naming the failed row,
-  which stays;
-- the item's correction is the whole item, edited, and is cut as the item's next generation (`g2`, then `g3`, …;
-  STAGES.md §15.8.5): from its start, every record of it stored in `split_records` with `cause` `correction`, and
-  sent on with that generation, each naming the item as what it resolves. The records of the generation before are
-  kept, and superseded downstream. A correction whose generation is older than the item's when a pod comes to it (a
-  reprocess came first) isn't cut: it fails, `CORRECTION_SUPERSEDED`, its edit kept.
-
-If it passes, the new records are sent on as `record.split` with their revision, and the item's end is
-sent again (`item.split` once nothing else is open, its failed count without the corrected piece). If it fails
-(`CORRECTION_RECORD_COUNT`, or the splitter's code), nothing is stored for a piece, and the
-revision is a failure of its own, `FAILED`, which you correct in turn. `failures --item-id` shows each failure with
-its revision, its own changes (a failure superseded is changed by `pipeline`), and each correction submitted for it,
-the revision it makes and what it came to. Delete `failed.jwe` and your edits when you're done. `restore` also gives a landed item whole, into the pod.
+`correct` is withdrawn (2026-12-13; STAGES.md §15.6c): the pipeline edits no data. A record the data broke is
+declined for its producer (`decline --category producer`), who resends it naming what it replaces
+(docs/UPSTREAM-CORRECTIONS.md). A correction submitted before then is kept as it was and still applied, as the next
+revision here; `failures --item-id` shows each correction and what it came to. A piece's correction gave exactly one record, the piece's next revision
+(`correction_of` naming the failed row, which stays); the item's (`--seq -1`) is cut as the item's next generation
+(`cause` `correction`), and one older than the item's generation by then fails, `CORRECTION_SUPERSEDED`.
 
 `retry --item-id <id> --seq <n>` processes what failed again, unchanged, for a failure that wasn't the data's (a
-limit raised, the stage fixed): it needs no input, and takes a failure that is `FAILED`, as `correct` does. A pod
-splits it within a renewal interval, under the rules above, as the next revision (for `--seq -1`, the next
-generation, cut from the item as landed); if it fails, its own failure, with the retry's error code, is the one
-open.
+limit raised, the stage fixed): it needs no input, and takes a failure that is `FAILED`. A pod splits it within a
+renewal interval as the next revision (for `--seq -1`, the next generation, cut from the item as landed), and the
+failure becomes `SUPERSEDED` whether or not it passes (STAGES.md §15.8.5). If it passes, its records are sent on as
+`record.split` with their revision, and the item's end is sent again; if it fails, its own failure, with the retry's
+error code, is the one open.
+
+`retry-run` retries, in one run, the failures one fault left once it is fixed (a release or set fixed, a limit
+raised, a service back). It chooses failures that are `FAILED`, never declined ones, by `--code <code>`,
+`--failed-by <version>` (as `failures` shows it) and `--failed-from`/`--failed-to <time>` (ISO-8601, the end
+excluded), at least one of them, oldest first, at most `--limit` (100; at most 1,000). `--dry-run` lists what it
+would retry and records nothing. Otherwise the reason is read from standard input and kept encrypted, each failure
+is retried as `retry` does, and the run's ID is printed; every retry's audit events name it (`sdh.run_id`). A
+failure that changed since it was chosen, or whose content is no longer kept, is skipped and counted.
+`retry-run --status --run <id>` counts the run's retries by what they came to (`PENDING`, `PASSED`, `FAILED`).
+The control API's `POST /retry-runs` and `GET /retry-runs/{runId}` do the same.
+
+```sh
+kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args retry-run --code <code> --dry-run --operator alice
+kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args retry-run --code <code> --operator alice < reason.txt
+```
 
 A record that passed by a correction or retry names the failure it resolves in its `record.split` (`resolves`).
 Reopening a failure of an item already complete (`reopen`) makes it incomplete again: the stage sends

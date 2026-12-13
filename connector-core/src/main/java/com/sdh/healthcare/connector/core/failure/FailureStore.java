@@ -746,7 +746,34 @@ public final class FailureStore
             State to, String action, String operator, Changed changed,
             DeclineCategory category)
     {
+        auditChange(stage, itemId, seq, to, action, operator, changed,
+                category, null);
+    }
+
+    /**
+     * Audits a change of state as {@link #auditChange(String, UUID, long,
+     * State, String, String, Changed, DeclineCategory)} does, with the bulk
+     * retry run that made it.
+     *
+     * @param stage    the stage
+     * @param itemId   the failure's item
+     * @param seq      its record number
+     * @param to       the state it moved to
+     * @param action   the audit event's last part
+     * @param operator who made the change
+     * @param changed  the failure as it was
+     * @param category whose it is to fix; null if not a decline
+     * @param runId    the bulk retry run; null for none
+     */
+    public static void auditChange(String stage, UUID itemId, long seq,
+            State to, String action, String operator, Changed changed,
+            DeclineCategory category, UUID runId)
+    {
         Fields fields = Fields.of(Attr.STAGE, stage);
+        if (runId != null)
+        {
+            fields = fields.with(Attr.RUN_ID, runId);
+        }
         if (category != null)
         {
             fields = fields.with(Attr.CATEGORY, category.label());
@@ -1030,7 +1057,33 @@ public final class FailureStore
     public List<Listed> listOpenBetween(Instant from, Instant to,
             String errorCode, int limit)
     {
-        return listBetween(State.OPEN_SQL, from, to, errorCode, limit);
+        return listBetween(State.OPEN_SQL, from, to, errorCode, null,
+                limit);
+    }
+
+    /**
+     * The stage's failures a bulk retry run may choose (STAGES.md §15.6e),
+     * oldest first: those {@code FAILED}, never one declined, pending or
+     * superseded, chosen by their code, the version that failed them and
+     * when they failed; nothing of their content.
+     *
+     * @param errorCode     only failures with this code; null for any
+     * @param failedVersion only failures the stage's version of this name
+     *                      made; null for any
+     * @param from          the start of when they failed, inclusive; null
+     *                      for any
+     * @param to            its end, exclusive; null for any
+     * @param limit         the most listed
+     * @return the failures, with when each failed
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public List<Listed> listForRetry(String errorCode, String failedVersion,
+            Instant from, Instant to, int limit)
+    {
+        return listBetween("('" + State.FAILED.name() + "')",
+                from == null ? Instant.EPOCH : from,
+                to == null ? Instant.parse("9999-01-01T00:00:00Z") : to,
+                errorCode, failedVersion, limit);
     }
 
     /**
@@ -1050,7 +1103,7 @@ public final class FailureStore
     {
         return listBetween("('DECLINED') AND reason_category = '"
                 + DeclineCategory.PRODUCER.label() + "'", from, to, null,
-                limit);
+                null, limit);
     }
 
     /**
@@ -1061,12 +1114,13 @@ public final class FailureStore
      * @param from      the span's start, inclusive
      * @param to        its end, exclusive
      * @param errorCode only failures with this code; null for any
+     * @param version   only failures this version made; null for any
      * @param limit     the most listed
      * @return the failures, with when each failed
      * @throws IllegalStateException if the database can't be reached
      */
     private List<Listed> listBetween(String states, Instant from,
-            Instant to, String errorCode, int limit)
+            Instant to, String errorCode, String version, int limit)
     {
         String sql = """
                 SELECT item_id, seq, record_id, error_code, source_offset,
@@ -1075,10 +1129,11 @@ public final class FailureStore
                        error_rule, reason_category
                   FROM %s
                  WHERE stage = ? AND state IN %s
-                   AND failed_at >= ? AND failed_at < ?%s
+                   AND failed_at >= ? AND failed_at < ?%s%s
                  ORDER BY failed_at, item_id, seq
                  LIMIT ?""".formatted(table, states,
-                        errorCode == null ? "" : " AND error_code = ?");
+                        errorCode == null ? "" : " AND error_code = ?",
+                        version == null ? "" : " AND failed_version = ?");
         List<Listed> found = new ArrayList<>();
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement select = connection.prepareStatement(sql))
@@ -1093,6 +1148,10 @@ public final class FailureStore
             if (errorCode != null)
             {
                 select.setString(parameter++, errorCode);
+            }
+            if (version != null)
+            {
+                select.setString(parameter++, version);
             }
             select.setInt(parameter, limit);
             try (ResultSet rows = select.executeQuery())

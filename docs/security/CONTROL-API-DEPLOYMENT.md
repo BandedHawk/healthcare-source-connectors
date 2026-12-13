@@ -89,7 +89,7 @@ to that stage's control Service. It must:
   bundle and an audit export. Turn off response buffering for these paths. Allow a read timeout long enough for the
   largest result: minutes, not the usual 60 seconds.
 - **Limit what it lets in:** only the operators' networks, rate limits per client, and a request body limit of a
-  few MiB (`correct` takes one record).
+  few MiB.
 
 With the Gateway API, for example (one HTTPRoute and one BackendTLSPolicy per stage):
 

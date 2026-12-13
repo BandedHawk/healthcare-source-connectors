@@ -168,7 +168,7 @@ Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` b
 ```sh
 bin/convert-stage                          # Java 25 on the PATH, or JAVA=/path/to/java
 JAVA_OPTS=-Xmx2g bin/convert-stage         # extra JVM options
-SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, failures, waiting, producer-report, decline, reopen, resolve, close, export, correct, retry, reprocess
+SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, failures, waiting, producer-report, decline, reopen, resolve, close, export, retry, retry-run, reprocess
 ```
 
 Run it under a service manager (for example systemd) that restarts it when it exits. The stage exits with status
@@ -515,8 +515,8 @@ count the change within a renewal interval: `item.converted` once none of the it
 is sent (no result to the producer), and once nothing is open the item completes again under a message ID of its own
 (`~c2`, `~c3`, …; STAGES.md §15.6e). The split stage reopening an item does the same here.
 
-To correct a record that failed conversion, export it encrypted to your own key, edit it on your machine, and
-submit the edit. Keep the private key on your machine; only the public key goes to the pod:
+To see a record that failed conversion, for diagnosis, export it encrypted to your own key. Keep the private key
+on your machine; only the public key goes to the pod:
 
 ```sh
 openssl ecparam -name prime256v1 -genkey -noout -out operator.key && openssl ec -in operator.key -pubout -out operator.pem
@@ -525,27 +525,35 @@ kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/ad
 
 `failed.jwe` is a JWE (`ECDH-ES+A256KW`, or `RSA-OAEP-256` for an RSA key; `A256GCM`) that only `operator.key`
 opens, with any JOSE tool (for example `step crypto jwe decrypt --key operator.key < failed.jwe`). The export is
-audited with the key's SHA-256. Then:
+audited with the key's SHA-256. Delete `failed.jwe` when you're done.
 
-```sh
-kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args correct --item-id <id> --seq <n> --operator alice < corrected.xml
-```
-
-`correct` takes a failure that is `FAILED`, keeps the edit encrypted (at most `sdh.convert.max-bytes`), and moves
-the failure to `REVISION_PENDING`. Within a renewal interval a worker converts it as the record would have been, as
-the record's next revision at this stage (`g1 r1.2`, then `r1.3`, …; STAGES.md §15.8.5), and the failure becomes
-`SUPERSEDED` by that revision whether or not it passes. If it passes, it is stored as a new row of `records`
-(`correction_of` naming the failed row, which stays, and the revision in `generation` and `line`), sent on as
-`record.stored` with its revision, and the item completes once nothing else is open; if it fails, the revision is a
-failure of its own, `FAILED`, and you correct that one. `failures --item-id` shows each failure with its revision,
-its own changes (a failure superseded is changed by `pipeline`), and each correction submitted for it, the revision
-it makes and what it came to. Delete `failed.jwe` and your edits when you're done.
+`correct` is withdrawn (2026-12-13; STAGES.md §15.6c): the pipeline edits no data. A record the data broke is
+declined for its producer (`decline --category producer`), who resends it naming what it replaces
+(docs/UPSTREAM-CORRECTIONS.md). A correction submitted before then is kept as it was and still applied, as the next
+revision here; `failures --item-id` shows each correction and what it came to.
 
 `retry --item-id <id> --seq <n>` converts what failed again, unchanged, for a failure that wasn't the data's (a limit
-raised, the converter fixed): it needs no input, and takes a failure that is `FAILED`. It makes the next revision
-as a correction does, and is stored, sent and superseded the same way; if it fails, its own failure, with the retry's
-error code, is the one open. A record that passed by a correction or retry names the failure it resolves in its
-`record.stored` (`resolves`).
+raised, the converter fixed): it needs no input, and takes a failure that is `FAILED`. Within a renewal interval a
+worker converts it as the record's next revision at this stage (`g1 r1.2`, then `r1.3`, …; STAGES.md §15.8.5), and
+the failure becomes `SUPERSEDED` by that revision whether or not it passes. If it passes, it is stored as a new row
+of `records` (`correction_of` naming the failed row, which stays), sent on as `record.stored` naming the failure it
+resolves (`resolves`), and the item completes once nothing else is open; if it fails, its own failure, with the
+retry's error code, is the one open.
+
+`retry-run` retries, in one run, the failures one fault left once it is fixed (a release or set fixed, a limit
+raised, a service back). It chooses failures that are `FAILED`, never declined ones, by `--code <code>`,
+`--failed-by <version>` (as `failures` shows it) and `--failed-from`/`--failed-to <time>` (ISO-8601, the end
+excluded), at least one of them, oldest first, at most `--limit` (100; at most 1,000). `--dry-run` lists what it
+would retry and records nothing. Otherwise the reason is read from standard input and kept encrypted, each failure
+is retried as `retry` does, and the run's ID is printed; every retry's audit events name it (`sdh.run_id`). A
+failure that changed since it was chosen, or whose content is no longer kept, is skipped and counted.
+`retry-run --status --run <id>` counts the run's retries by what they came to (`PENDING`, `PASSED`, `FAILED`).
+The control API's `POST /retry-runs` and `GET /retry-runs/{runId}` do the same.
+
+```sh
+kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args retry-run --code <code> --dry-run --operator alice
+kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args retry-run --code <code> --operator alice < reason.txt
+```
 
 
 #### Reprocess

@@ -31,6 +31,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Function;
 import javax.sql.DataSource;
 
 /**
@@ -203,7 +204,43 @@ public final class CorrectionStore
                 "ALTER TABLE " + table
                         + " ADD COLUMN IF NOT EXISTS generation integer",
                 "ALTER TABLE " + table
-                        + " ADD COLUMN IF NOT EXISTS line integer[]");
+                        + " ADD COLUMN IF NOT EXISTS line integer[]",
+                // Added 2026-12-13 (step 5): the bulk retry run that
+                // submitted a retry; null for one submitted alone.
+                "ALTER TABLE " + table
+                        + " ADD COLUMN IF NOT EXISTS run_id uuid",
+                "CREATE INDEX IF NOT EXISTS stage_correction_run ON " + table
+                        + " (stage, run_id) WHERE run_id IS NOT NULL",
+                """
+                CREATE TABLE IF NOT EXISTS %s (
+                  stage      text        NOT NULL,
+                  run_id     uuid        NOT NULL,
+                  selector   text        NOT NULL,
+                  operator   text        NOT NULL,
+                  created_at timestamptz NOT NULL,
+                  chosen     integer     NOT NULL,
+                  submitted  integer,
+                  skipped    integer,
+                  reason_enc bytea       NOT NULL,
+                  reason_key bytea       NOT NULL,
+                  reason_kek text        NOT NULL,
+                  PRIMARY KEY (stage, run_id)
+                )""".formatted(runs(table.substring(0,
+                        table.indexOf('.')))));
+    }
+
+    /**
+     * The bulk retry runs' table in a schema (STAGES.md §15.6e): one row a
+     * run, with what chose its failures, who, when, how many and the
+     * reason, encrypted; never a failure's content.
+     *
+     * @param schema the schema
+     * @return {@code <schema>.stage_retry_run}
+     */
+    public static String runs(String schema)
+    {
+        FailureStore.table(schema);
+        return schema + ".stage_retry_run";
     }
 
     /**
@@ -790,12 +827,40 @@ public final class CorrectionStore
      *                    as a whole, or if not known
      * @param lineage     the revision it makes (STAGES.md §15.8.5); null if
      *                    not known
+     * @param runId       the bulk retry run that submitted it; null for
+     *                    none
      */
     public record Pending(UUID itemId, long seq, int correction,
             String submittedBy, Instant submittedAt, byte[] sealed,
             byte[] key, String keyRef, long length, Kind kind,
-            String recordId, Lineage lineage)
+            String recordId, Lineage lineage, UUID runId)
     {
+
+        /**
+         * A correction or retry submitted alone.
+         *
+         * @param itemId      the failure's item
+         * @param seq         its record number
+         * @param correction  the correction's number for the failure
+         * @param submittedBy who submitted it
+         * @param submittedAt when
+         * @param sealed      the content, encrypted
+         * @param key         its data key, wrapped
+         * @param keyRef      the KEK it is wrapped with
+         * @param length      the content's length, in bytes
+         * @param kind        a correction or a retry
+         * @param recordId    the failed object's record ID; null if not
+         *                    known
+         * @param lineage     the revision it makes; null if not known
+         */
+        public Pending(UUID itemId, long seq, int correction,
+                String submittedBy, Instant submittedAt, byte[] sealed,
+                byte[] key, String keyRef, long length, Kind kind,
+                String recordId, Lineage lineage)
+        {
+            this(itemId, seq, correction, submittedBy, submittedAt, sealed,
+                    key, keyRef, length, kind, recordId, lineage, null);
+        }
 
         /**
          * A correction or retry, with no revision noted.
@@ -931,6 +996,33 @@ public final class CorrectionStore
     public int submit(UUID itemId, long seq, byte[] content, KeyProvider keys,
             String keyRef, String operator, Kind kind)
     {
+        return submit(itemId, seq, content, keys, keyRef, operator, kind,
+                null);
+    }
+
+    /**
+     * Submits a correction or retry as {@link #submit(UUID, long, byte[],
+     * KeyProvider, String, String, Kind)} does, as part of a bulk retry
+     * run.
+     *
+     * @param itemId   the failure's item
+     * @param seq      its record number
+     * @param content  what is submitted; not kept in the clear
+     * @param keys     wraps the content's data key
+     * @param keyRef   the KEK to wrap it with
+     * @param operator who submits it
+     * @param kind     a correction or a retry
+     * @param runId    the bulk retry run; null for none
+     * @return its number for the failure, from 1
+     * @throws FailureStore.RefusedException if the failure isn't there, or
+     *                                       not in a state it may be
+     *                                       corrected from
+     * @throws IllegalStateException         if the database can't be
+     *                                       reached
+     */
+    public int submit(UUID itemId, long seq, byte[] content, KeyProvider keys,
+            String keyRef, String operator, Kind kind, UUID runId)
+    {
         String next = """
                 SELECT COALESCE(max(correction), 0) + 1 FROM %s
                  WHERE stage = ? AND item_id = ? AND seq = ?"""
@@ -939,9 +1031,9 @@ public final class CorrectionStore
                 INSERT INTO %s (stage, item_id, seq, correction, state,
                        submitted_at, submitted_by, content_enc, content_key,
                        content_kek, content_length, kind, record_id,
-                       generation, line)
+                       generation, line, run_id)
                 VALUES (?, ?, ?, ?, 'PENDING', clock_timestamp(), ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?)""".formatted(table);
+                        ?, ?, ?, ?, ?, ?, ?)""".formatted(table);
         int[] number = new int[1];
         FailureStore.Changed changed;
         try (Connection connection = dataSource.getConnection())
@@ -1001,6 +1093,7 @@ public final class CorrectionStore
                     add.setString(11, changed.before().failure().recordId());
                     add.setInt(12, revision.generation());
                     add.setArray(13, FailureStore.line(connection, revision));
+                    add.setObject(14, runId);
                     add.executeUpdate();
                 }
                 finally
@@ -1023,8 +1116,177 @@ public final class CorrectionStore
         FailureStore.auditChange(stage, itemId, seq,
                 FailureStore.State.REVISION_PENDING, kind == Kind.RETRY
                         ? "retry_submitted" : "correction_submitted",
-                operator, changed);
+                operator, changed, null, runId);
         return number[0];
+    }
+
+    /**
+     * A bulk retry run as recorded (STAGES.md §15.6e), and what its
+     * retries have come to so far.
+     *
+     * @param runId     the run
+     * @param selector  what chose its failures, as the operator gave it
+     * @param operator  who started it
+     * @param createdAt when
+     * @param chosen    how many failures it chose
+     * @param submitted how many it submitted a retry of; null while it is
+     *                  still submitting
+     * @param skipped   how many it chose but couldn't submit (changed
+     *                  meanwhile, or their content gone); null likewise
+     * @param states    its retries counted by state: PENDING, PASSED or
+     *                  FAILED
+     */
+    public record Run(UUID runId, String selector, String operator,
+            Instant createdAt, int chosen, Integer submitted,
+            Integer skipped, Map<String, Integer> states)
+    {
+
+        /**
+         * Copies the counts.
+         *
+         * @param runId     the run
+         * @param selector  what chose its failures
+         * @param operator  who started it
+         * @param createdAt when
+         * @param chosen    how many failures it chose
+         * @param submitted how many it submitted
+         * @param skipped   how many it skipped
+         * @param states    its retries by state
+         */
+        public Run
+        {
+            states = Map.copyOf(states);
+        }
+    }
+
+    /**
+     * Records a bulk retry run before it submits anything, so each retry
+     * can name it.
+     *
+     * @param selector what chose its failures; no content
+     * @param operator who starts it
+     * @param chosen   how many failures it chose
+     * @param reason   seals the reason under the run's ID
+     * @return the run's ID
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public UUID recordRun(String selector, String operator, int chosen,
+            Function<UUID, FailureReason> reason)
+    {
+        UUID runId = UUID.randomUUID();
+        FailureReason sealed = reason.apply(runId);
+        String sql = """
+                INSERT INTO %s (stage, run_id, selector, operator, created_at,
+                       chosen, reason_enc, reason_key, reason_kek)
+                VALUES (?, ?, ?, ?, clock_timestamp(), ?, ?, ?, ?)"""
+                .formatted(runs(schema()));
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement insert = connection.prepareStatement(sql))
+        {
+            insert.setQueryTimeout(timeout);
+            insert.setString(1, stage);
+            insert.setObject(2, runId);
+            insert.setString(3, selector);
+            insert.setString(4, operator);
+            insert.setInt(5, chosen);
+            insert.setBytes(6, sealed.sealed());
+            insert.setBytes(7, sealed.key());
+            insert.setString(8, sealed.keyRef());
+            insert.executeUpdate();
+            return runId;
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Correction store unavailable",
+                    failure);
+        }
+    }
+
+    /**
+     * Notes how many of a run's failures were submitted and skipped, once
+     * it has been through them all.
+     *
+     * @param runId     the run
+     * @param submitted how many were submitted
+     * @param skipped   how many were skipped
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public void finishRun(UUID runId, int submitted, int skipped)
+    {
+        String sql = """
+                UPDATE %s SET submitted = ?, skipped = ?
+                 WHERE stage = ? AND run_id = ?""".formatted(runs(schema()));
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement update = connection.prepareStatement(sql))
+        {
+            update.setQueryTimeout(timeout);
+            update.setInt(1, submitted);
+            update.setInt(2, skipped);
+            update.setString(3, stage);
+            update.setObject(4, runId);
+            update.executeUpdate();
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Correction store unavailable",
+                    failure);
+        }
+    }
+
+    /**
+     * A bulk retry run of the stage, with its retries counted by state;
+     * not its reason.
+     *
+     * @param runId the run
+     * @return it; empty if the stage has no such run
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public Optional<Run> run(UUID runId)
+    {
+        String select = """
+                SELECT selector, operator, created_at, chosen, submitted,
+                       skipped
+                  FROM %s
+                 WHERE stage = ? AND run_id = ?""".formatted(runs(schema()));
+        String count = """
+                SELECT state, count(*) FROM %s
+                 WHERE stage = ? AND run_id = ?
+                 GROUP BY state""".formatted(table);
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement run = connection.prepareStatement(select);
+                PreparedStatement states = connection.prepareStatement(count))
+        {
+            run.setQueryTimeout(timeout);
+            run.setString(1, stage);
+            run.setObject(2, runId);
+            states.setQueryTimeout(timeout);
+            states.setString(1, stage);
+            states.setObject(2, runId);
+            Map<String, Integer> counted = new TreeMap<>();
+            try (ResultSet rows = states.executeQuery())
+            {
+                while (rows.next())
+                {
+                    counted.put(rows.getString(1), rows.getInt(2));
+                }
+            }
+            try (ResultSet rows = run.executeQuery())
+            {
+                if (!rows.next())
+                {
+                    return Optional.empty();
+                }
+                return Optional.of(new Run(runId, rows.getString(1),
+                        rows.getString(2), rows.getTimestamp(3).toInstant(),
+                        rows.getInt(4), (Integer) rows.getObject(5),
+                        (Integer) rows.getObject(6), counted));
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Correction store unavailable",
+                    failure);
+        }
     }
 
     /**
@@ -1039,7 +1301,7 @@ public final class CorrectionStore
         String sql = """
                 SELECT item_id, seq, correction, submitted_by, submitted_at,
                        content_enc, content_key, content_kek, content_length,
-                       kind, record_id, generation, line
+                       kind, record_id, generation, line, run_id
                   FROM %s
                  WHERE stage = ? AND state = 'PENDING'
                  ORDER BY submitted_at
@@ -1066,7 +1328,7 @@ public final class CorrectionStore
         String sql = """
                 SELECT item_id, seq, correction, submitted_by, submitted_at,
                        content_enc, content_key, content_kek, content_length,
-                       kind, record_id, generation, line
+                       kind, record_id, generation, line, run_id
                   FROM %s
                  WHERE stage = ? AND item_id = ? AND seq = ?
                    AND correction = ? AND state = 'PENDING'"""
@@ -1157,7 +1419,8 @@ public final class CorrectionStore
                             rows.getString(8), rows.getLong(9),
                             Kind.of(rows.getString(10)), rows.getString(11),
                             rows.getObject(12) == null ? null
-                                    : FailureStore.lineage(rows, 12)));
+                                    : FailureStore.lineage(rows, 12),
+                            rows.getObject(14, UUID.class)));
                 }
             }
             return found;
@@ -1428,6 +1691,10 @@ public final class CorrectionStore
         if (outcome.errorCode() != null)
         {
             fields = fields.with(Attr.ERROR_CODE, outcome.errorCode());
+        }
+        if (pending.runId() != null)
+        {
+            fields = fields.with(Attr.RUN_ID, pending.runId());
         }
         Telemetry.get().audit("failure." + outcome.action(), fields);
         FailureStore.auditSuperseded(stage, finished.superseded(),

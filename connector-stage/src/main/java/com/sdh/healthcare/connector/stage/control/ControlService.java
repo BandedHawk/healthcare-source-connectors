@@ -1651,24 +1651,6 @@ public final class ControlService implements AutoCloseable
         switch (call.route().input())
         {
             case REASON -> input = text.getBytes(UTF_8);
-            case RECORD ->
-            {
-                Object record = fields.remove(ControlRoute.RECORD);
-                if (!(record instanceof String encoded))
-                {
-                    throw new AdminArgs.UsageException("The corrected"
-                            + " record is required, base64, as record");
-                }
-                try
-                {
-                    input = Base64.getDecoder().decode(encoded);
-                }
-                catch (IllegalArgumentException notBase64)
-                {
-                    throw new AdminArgs.UsageException("record must be"
-                            + " base64");
-                }
-            }
             case PUBLIC_KEY ->
             {
                 Object key = fields.remove(ControlRoute.PUBLIC_KEY);

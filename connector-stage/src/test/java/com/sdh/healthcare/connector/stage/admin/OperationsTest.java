@@ -79,8 +79,8 @@ class OperationsTest
                 Map.entry("reopen", "pipeline.operate ACTION"),
                 Map.entry("resolve", "pipeline.operate ACTION"),
                 Map.entry("close", "pipeline.operate ACTION"),
-                Map.entry("correct", "pipeline.operate ACTION"),
                 Map.entry("retry", "pipeline.operate ACTION"),
+                Map.entry("retry-run", "pipeline.operate ACTION"),
                 Map.entry("reprocess", "pipeline.operate LONG"),
                 Map.entry("export", "phi.export SEALED"),
                 Map.entry("patients", "phi.export SEALED"),
@@ -98,8 +98,8 @@ class OperationsTest
 
     /**
      * A request asks for less, or more, than the usual permission: listing
-     * releases or a run's status is a viewer's; a correction is an
-     * operator's and PHI export's. Only queries still run when the audit
+     * releases, a run's status or a dry retry run is a viewer's. Only
+     * queries still run when the audit
      * journal can't be written.
      */
     @Test
@@ -117,12 +117,13 @@ class OperationsTest
                 null, false, null)))
                 .containsExactly(Permission.PIPELINE_VIEW);
 
-        FailureCommands.CorrectCommand<FailureAdmin> correct =
-                new FailureCommands.CorrectCommand<>();
-        assertThat(correct.permissions(new FailureCommands.CorrectCommand
-                .Request(UUID.randomUUID(), 1, null)))
-                .isEqualTo(EnumSet.of(Permission.PIPELINE_OPERATE,
-                        Permission.PHI_EXPORT));
+        RetryRunCommand<FailureAdmin> retries = new RetryRunCommand<>();
+        assertThat(retries.permissions(new RetryRunCommand.Request(false,
+                null, "X", null, null, null, 1, true, null)))
+                .containsExactly(Permission.PIPELINE_VIEW);
+        assertThat(retries.permissions(new RetryRunCommand.Request(false,
+                null, "X", null, null, null, 1, false, null)))
+                .containsExactly(Permission.PIPELINE_OPERATE);
 
         assertThat(new StuckCommand<>().readsOnly()).isTrue();
         assertThat(version.readsOnly()).isFalse();

@@ -672,6 +672,52 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
+  /retry-runs:
+    post:
+      operationId: retryRun
+      summary: Retries the stage's FAILED failures in one run, or lists what it would retry
+      description: >-
+        Chooses failures that are `FAILED` by `code`, `failedBy` (the
+        version that failed them), `failedFrom` and `failedTo` (when they
+        failed, the end excluded); at least one is needed. Oldest first,
+        at most `limit` (100 unless given; at most 1000). Each is retried
+        as `/failures/{itemId}/{seq}/retry` does, naming the run; declined
+        failures are never chosen. The reason is kept encrypted with the
+        run. Nothing of any record is answered. Permission
+        `pipeline.operate`; a dry run `pipeline.view`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  properties:
+                    code: {type: string, pattern: "^[A-Z0-9_]{1,64}$"}
+                    failedBy: {type: string}
+                    failedFrom: {type: string, format: date-time}
+                    failedTo: {type: string, format: date-time}
+                    limit: {type: integer, minimum: 1, maximum: 1000}
+                    dryRun: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /retry-runs/{runId}:
+    get:
+      operationId: retryRunStatus
+      summary: A retry run, its retries counted by what they came to
+      description: Permission `pipeline.view`.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
   /audit/verify:
     get:
       operationId: auditVerify
@@ -807,32 +853,6 @@ paths:
         - {$ref: "#/components/parameters/itemIdPath"}
         - {$ref: "#/components/parameters/seqPath"}
       requestBody: {$ref: "#/components/requestBodies/Reasoned"}
-      responses:
-        "200": {$ref: "#/components/responses/Answer"}
-        default: {$ref: "#/components/responses/Problem"}
-  /failures/{itemId}/{seq}/correct:
-    post:
-      operationId: failureCorrect
-      summary: Submits a corrected record for a failure
-      description: >-
-        The record, base64 in `record`, is stored encrypted and processed
-        by the stage's workers as any input; it is never answered or
-        audited. Permissions `pipeline.operate` and `phi.export`.
-      parameters:
-        - {$ref: "#/components/parameters/idempotencyKey"}
-        - {$ref: "#/components/parameters/itemIdPath"}
-        - {$ref: "#/components/parameters/seqPath"}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              allOf:
-                - {$ref: "#/components/schemas/Reasoned"}
-                - type: object
-                  required: [record]
-                  properties:
-                    record: {type: string, contentEncoding: base64}
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}

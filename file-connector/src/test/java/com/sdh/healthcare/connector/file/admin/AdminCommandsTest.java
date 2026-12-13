@@ -892,8 +892,9 @@ class AdminCommandsTest
 
     /**
      * An item the split stage failed as a whole is exported, encrypted to
-     * the operator's key, and corrected: the stage's loop cuts the
-     * correction as the item's next generation, every record of it, and
+     * the operator's key; {@code correct} is withdrawn, but a correction
+     * submitted before is applied: the stage's loop cuts the correction as
+     * the item's next generation, every record of it, and
      * the failure is {@code SUPERSEDED} (STAGES.md §15.6d, §15.8.5). Its
      * own item, so the others' failures stay.
      *
@@ -935,9 +936,20 @@ class AdminCommandsTest
                         .getPrivate()));
         assertThat(jwe.getPayload().toString()).isEqualTo(bad);
 
-        failureCommand(bad.replace("\"never closed\n",
-                "\"now closed\"\n"), "correct", "--item-id", itemId,
-                "--seq", "-1");
+        // As correct submitted one before it was withdrawn (STAGES.md
+        // §15.6c): one already submitted is still applied, and nothing
+        // new is taken.
+        assertThat(SplitAdmin.commands()).extracting(AdminCommand::name)
+                .doesNotContain("correct").contains("retry", "retry-run");
+        try (SplitAdminContext context = new SplitAdminContext(properties))
+        {
+            context.correctionsToChange().submit(item.itemId(), -1,
+                    bad.replace("\"never closed\n", "\"now closed\"\n")
+                            .getBytes(UTF_8), context.reasonKeys(),
+                    context.reasonKek(), "alice",
+                    com.sdh.healthcare.connector.core.failure.CorrectionStore
+                            .Kind.CORRECTION);
+        }
         assertThat(runtime.corrections().applyPending()).isEqualTo(1);
 
         try (SplitAdminContext context = new SplitAdminContext(properties))

@@ -38,7 +38,7 @@ public final class StageKeys
 
     /**
      * The tables every stage keeps: failures and their events,
-     * corrections, reprocess runs and release acceptances.
+     * corrections, bulk retry runs, reprocess runs and release acceptances.
      *
      * @param schema the registry's schema
      * @return them
@@ -55,6 +55,9 @@ public final class StageKeys
                 new WrappedRows(CorrectionStore.table(schema), List.of(STAGE,
                         "item_id", "seq", "correction"), "content_key",
                         "content_kek", STAGE),
+                new WrappedRows(CorrectionStore.runs(schema),
+                        List.of("run_id"), "reason_key", "reason_kek",
+                        STAGE),
                 new WrappedRows(ReprocessStore.runs(schema),
                         List.of("run_id"), "reason_key", "reason_kek",
                         STAGE),

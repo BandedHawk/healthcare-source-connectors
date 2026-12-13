@@ -54,9 +54,6 @@ public record ControlRoute(String method, String path, String operation,
     /** The body field every action needs. */
     public static final String REASON = "reason";
 
-    /** The body field a corrected record is given in, base64. */
-    public static final String RECORD = "record";
-
     /** The body field naming the caller's key to seal a result to. */
     public static final String SEAL_TO = "sealTo";
 
@@ -101,9 +98,6 @@ public record ControlRoute(String method, String path, String operation,
 
         /** The reason, which the command keeps encrypted. */
         REASON,
-
-        /** The corrected record, {@value ControlRoute#RECORD}, base64. */
-        RECORD,
 
         /** A public key, {@value ControlRoute#PUBLIC_KEY}, PEM. */
         PUBLIC_KEY,
@@ -270,6 +264,9 @@ public record ControlRoute(String method, String path, String operation,
                 new ControlRoute("GET", PREFIX + "/reprocess-runs/{runId}",
                         "reprocess", Map.of("runId", "run"), Map.of(),
                         Set.of("status"), false, Input.NONE),
+                new ControlRoute("GET", PREFIX + "/retry-runs/{runId}",
+                        "retry-run", Map.of("runId", "run"), Map.of(),
+                        Set.of("status"), false, Input.NONE),
                 query("/audit/verify", "audit-verify",
                         Map.of("from", "from", "to", "to", "stale", "stale"),
                         Map.of()),
@@ -311,9 +308,11 @@ public record ControlRoute(String method, String path, String operation,
                         Input.REASON),
                 action("POST", "/failures/{itemId}/{seq}/close", "close",
                         failure, Map.of(), Set.of("agreed"), Input.REASON),
-                action("POST", "/failures/{itemId}/{seq}/correct",
-                        "correct", failure, Map.of(), Set.of(),
-                        Input.RECORD),
+                action("POST", "/retry-runs", "retry-run", Map.of("code",
+                        "code", "failedBy", "failed-by", "failedFrom",
+                        "failed-from", "failedTo", "failed-to", "limit",
+                        "limit"), Map.of("dryRun", "dry-run"), Set.of(),
+                        Input.REASON),
                 action("POST", "/version/accept", "version", Map.of(),
                         Map.of(), Set.of("accept"), Input.REASON),
                 action("POST", "/items/{itemId}/release", "release",

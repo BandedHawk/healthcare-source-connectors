@@ -30,7 +30,6 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -293,39 +292,59 @@ class ControlActionsTest
     }
 
     /**
-     * A correction is given in the body, base64, and needs PHI export's
-     * permission as well as an operator's.
+     * The correction route is withdrawn (STAGES.md §15.6c); a retry run is
+     * a viewer's to try dry and an operator's to start, chooses only
+     * FAILED failures, submits each as a retry and is followed by its
+     * ID.
      *
      * @throws Exception if the test fails to run
      */
     @Test
-    void takesACorrectedRecordFromTheBody() throws Exception
+    void retriesInARunAndTakesNoCorrection() throws Exception
     {
         UUID item = failed(schema);
-        String path = "/api/v1/failures/" + item + "/2/correct";
-        String record = Base64.getEncoder().encodeToString(
-                "<synthetic fixed/>".getBytes(UTF_8));
-        String body = body("reason", REASON, "record", record);
-        HttpResponse<String> operatorOnly = send("POST", path, key(),
-                ControlServerTest.token("olga", "operators"), body);
-        assertThat(operatorOnly.statusCode()).isEqualTo(403);
-        assertThat(ControlServerTest.field(operatorOnly.body(), "detail"))
-                .contains("phi.export");
+        String operator = ControlServerTest.token("olga", "operators");
+        HttpResponse<String> correct = send("POST", "/api/v1/failures/"
+                + item + "/2/correct", key(), operator, body("reason",
+                        REASON, "record", "PHN5bnRoZXRpYy8+"));
+        assertThat(correct.statusCode()).isEqualTo(404);
 
-        HttpResponse<String> notBase64 = send("POST", path, key(),
-                ControlServerTest.token("ed", "operators", "exporters"),
-                body("reason", REASON, "record", "%%%"));
-        assertThat(notBase64.statusCode()).isEqualTo(400);
+        HttpResponse<String> nothing = send("POST", "/api/v1/retry-runs",
+                key(), operator, body("reason", REASON));
+        assertThat(nothing.statusCode()).isEqualTo(400);
 
-        HttpResponse<String> corrected = send("POST", path, key(),
-                ControlServerTest.token("ed", "operators", "exporters"),
-                body);
-        assertThat(corrected.statusCode()).as(corrected.body())
-                .isEqualTo(200);
-        assertThat(JSONObjectUtils.parse(corrected.body()))
-                .containsEntry("correction", 1L)
-                .containsEntry("bytes", 18L);
-        assertThat(corrected.body()).doesNotContain("synthetic");
+        HttpResponse<String> dry = send("POST", "/api/v1/retry-runs", key(),
+                ControlServerTest.token("vic", "viewers"), body("reason",
+                        REASON, "code", "TEST_FAILED", "dryRun", "true"));
+        assertThat(dry.statusCode()).as(dry.body()).isEqualTo(200);
+        assertThat(dry.body()).contains(item.toString());
+        assertThat(JSONObjectUtils.parse(dry.body()))
+                .containsEntry("runId", null);
+
+        HttpResponse<String> viewer = send("POST", "/api/v1/retry-runs",
+                key(), ControlServerTest.token("vic", "viewers"),
+                body("reason", REASON, "code", "TEST_FAILED"));
+        assertThat(viewer.statusCode()).isEqualTo(403);
+
+        HttpResponse<String> run = send("POST", "/api/v1/retry-runs", key(),
+                operator, body("reason", REASON, "code", "TEST_FAILED"));
+        assertThat(run.statusCode()).as(run.body()).isEqualTo(200);
+        Map<String, Object> answered = JSONObjectUtils.parse(run.body());
+        assertThat(answered).containsEntry("chosen", 1L)
+                .containsEntry("submitted", 1L)
+                .containsEntry("skipped", 0L);
+        String runId = (String) answered.get("runId");
+        assertThat(runId).isNotNull();
+
+        HttpResponse<String> status = get("/api/v1/retry-runs/" + runId,
+                ControlServerTest.token("vic", "viewers"));
+        assertThat(status.statusCode()).as(status.body()).isEqualTo(200);
+        assertThat(JSONObjectUtils.parse(status.body()))
+                .containsEntry("chosen", 1L)
+                .containsEntry("submitted", 1L)
+                .containsEntry("selector", "code=TEST_FAILED limit=100")
+                .doesNotContainKey("reason");
+        assertThat(status.body()).doesNotContain(REASON);
     }
 
     /**

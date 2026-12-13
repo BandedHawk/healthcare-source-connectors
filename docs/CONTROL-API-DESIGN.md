@@ -136,8 +136,8 @@ bundle, as every waiver is.
 
 ## 4. Authorization
 
-- Each operation names one permission (§5). Correcting a failure is the only one that needs two:
-  `pipeline.operate`, and `phi.export`, because whoever corrects a record has read it.
+- Each operation names one permission (§5). Correcting a failure was the only one that needed two (`pipeline.operate`
+  and `phi.export`); `correct` is withdrawn (2026-12-13, STAGES.md §15.6c): the pipeline edits no data.
 - The caller's roles (from the token's claim, or from the `roles` map for mTLS) are mapped to permissions by
   `sdh.control.permissions`. A permission no role is mapped to is granted to no one.
 - A refusal answers `403` with the permission named, and is audited (`decision=denied`). A missing or invalid
@@ -182,7 +182,8 @@ travel only in request bodies.
 | | `POST /failures/{itemId}/{seq}/release` | release it | action | `failures release` |
 | | `POST /items/{itemId}/resubmit` | land the item again, as a new item linked to it (landing node) | long | `resubmit` |
 | | `POST /version/accept` | accept the running version | action | `version --accept` |
-| `pipeline.operate` + `phi.export` | `POST /failures/{itemId}/{seq}/correct` | submit a corrected record (body: the record) | action | `failures correct` |
+| | `POST /retry-runs` | retry a stage's `FAILED` failures in one run, chosen by `code`, `failedBy`, `failedFrom`, `failedTo`, at most `limit` (1,000); `dryRun` lists them (`pipeline.view`) | action | `retry-run` |
+| `pipeline.view` | `GET /retry-runs/{runId}` | a retry run, its retries counted by what they came to | query | `retry-run --status` |
 | `data.shape` | `POST /failures/{itemId}/{seq}/shape` | a failed record's tier 0 view, every value masked, sealed (DEBUG-ACCESS.md §5.1, DA1) | sealed | `shape` |
 | | `POST /items/{itemId}/coverage` | an item's read coverage, its records mapped again, no value shown, sealed (DEBUG-ACCESS.md §5.1, DA2); with `set` and `signature`, mapped by a signed set not yet deployed (§13.18) | sealed | `coverage` |
 | | `POST /failures/shape` | the views of a span's open failures summed (`from`, `to`, `errorCode`), small counts left out, sealed (DEBUG-ACCESS.md §13.3, DA3) | sealed | `shape` |
@@ -399,7 +400,7 @@ what is older than the policy in force. That keeps to the rule that the product 
 ## 13. Chosen here, for the user to review
 
 - The CLI refuses four-eyes operations under the `hipaa` profile, unless waived (§3).
-- `correct` needs `phi.export` as well as `pipeline.operate` (§4).
+- `correct` needed `phi.export` as well as `pipeline.operate` (§4); withdrawn 2026-12-13.
 - A `keys.admin` can't register a sealing key for themselves (§7).
 - The break-glass plaintext is held encrypted for one fetch by the requester, for at most an hour (§6).
 - Rotation and retention move from settings to database rows, with settings as starting value and bounds (§11).
@@ -470,7 +471,7 @@ depends on neither of the others.
   - `CliOperation<C, Q, R>`: an operation with its CLI binding, `bind(arguments, context)` and
     `print(result, out)`. It is an `AdminCommand`, so `AdminCli` is unchanged.
 - **Every command is an operation:** `status` (both), `stuck`, `drain-check`, `version`, `reprocess`, `failures`,
-  `decline`, `reopen`, `correct`, `retry`, `export`, `patients`, `audit-verify`, `audit-export`, `audit-prune`,
+  `decline`, `reopen`, `retry`, `retry-run`, `export`, `patients`, `audit-verify`, `audit-export`, `audit-prune`,
   `restore`, `release` and `resubmit`. Each keeps its class, its options and its text.
   - Their requests and results are records. A result holds rows (registry rows, leases, failures, runs), not text.
   - What a result can't hold is streamed to the `Sink`: the audit journal's events as rows, and sealed parts.
@@ -568,15 +569,15 @@ depends on neither of the others.
   | `POST failures/{itemId}/{seq}/decline`, `…/reopen` | `decline`, `reopen` | |
   | `POST failures/{itemId}/{seq}/resolve` | `resolve` | `by` |
   | `POST failures/{itemId}/{seq}/close` | `close --agreed` | |
-  | `POST failures/{itemId}/{seq}/correct` | `correct` | `record`, base64 |
+  | `POST retry-runs` | `retry-run` | `code`, `failedBy`, `failedFrom`, `failedTo`, `limit`, `dryRun` |
   | `POST version/accept` | `version --accept` | |
   | `POST items/{itemId}/release` | `release` (file connector) | `resume`, `close` |
   | `POST items/{itemId}/resubmit` | `resubmit` (landing node) | `again` |
 
   §5's failure `release` is `reopen` here, the CLI's name for it.
 - **The body** is a JSON object of at most 16 MiB (`413` over that). A field the route doesn't take, or one that
-  repeats a path variable, is `400`. What the CLI reads from standard input, the reason or the corrected record,
-  is read from the body instead (`AdminArgs.withInput`): the control process's own standard input is never read.
+  repeats a path variable, is `400`. What the CLI reads from standard input, the reason, is read from the body
+  instead (`AdminArgs.withInput`): the control process's own standard input is never read.
 - **Every action needs a `reason`** of 1 to 200 letters, digits, spaces and `. , : _ # / -`. It is audited as
   `sdh.action_reason`, and kept on the operation's record. The commands that kept a reason before (decline,
   reopen, version accept, release) still keep it encrypted.
@@ -609,8 +610,8 @@ depends on neither of the others.
   `Accepted` answer and the `Operation` schema are in `openapi-v1.yaml`.
 - **Tests:** `ControlActionsTest` serves the fail store's commands and a followed test operation over TLS. It
   checks the refusals (no key, no reason, a reason outside its characters, a field the route doesn't take, no
-  permission, an operation the stage hasn't), one decline per key with its replay and audit, a reused key, a
-  correction from the body (needing `phi.export`), a `202` with its record brought up to date, the record when the
+  permission, an operation the stage hasn't), one decline per key with its replay and audit, a reused key, no
+  correction route and a retry run (dry, refused to a viewer, run and followed), a `202` with its record brought up to date, the record when the
   stage can't be read, and the pages. `ControlStoreTest` checks the keys, the records and their pages, and the
   leases.
 - **Not yet:** four eyes (C5: approve, reject and the `awaiting-approval` state); a runner for operations a
@@ -1001,7 +1002,8 @@ depends on neither of the others.
     none stuck.
   - `failures`: a batch with an unconvertible document settles with one failure open and isn't complete; the
     failure is listed without its content, refused for export without `phi.export`, exported sealed to the
-    exporter's key and opened, corrected, and the item completes. An item cut off fails at split, is declined, and
+    exporter's key and opened; a dry retry run by its code chooses it, and it is declined for its producer,
+    so the item completes. An item cut off fails at split, is declined, and
     its corrected version pushed with `Replaces` completes; the declined failure stays.
   - `breakglass`: a plaintext restore refused without the permission and without a ticket; four eyes (the
     requester can't approve); the result refused to another, fetched once by the requester, then `410`; the ticket
