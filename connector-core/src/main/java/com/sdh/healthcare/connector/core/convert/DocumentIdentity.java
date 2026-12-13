@@ -116,6 +116,28 @@ public final class DocumentIdentity
     }
 
     /**
+     * A document's own identity, in the clear, for the producer's failure
+     * report only (STAGES.md §15.9, 4e), which is sealed to the producer
+     * whose document it is: never kept, logged or audited.
+     *
+     * @param format    the record's format
+     * @param mapping   its JSON mapping; null if it is as split
+     * @param bytes     the record
+     * @param csvColumn the column of a CSV row holding its key; null if
+     *                  none
+     * @return the identity's parts, such as a C-CDA {@code setId}'s root
+     *         and extension; empty if none can be read
+     */
+    public static Optional<List<String>> parts(String format,
+            String mapping, byte[] bytes, Integer csvColumn)
+    {
+        return identity(format, mapping, bytes, csvColumn)
+                .map(identity -> List.of(identity.split(
+                        String.valueOf(SEPARATOR), -1)))
+                .map(all -> all.subList(1, all.size()));
+    }
+
+    /**
      * A document's identity, in the clear, held only in memory.
      *
      * @param format    the record's format

@@ -9,12 +9,19 @@ package com.sdh.healthcare.connector.stage;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.nimbusds.jose.JWEObject;
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.crypto.ECDHDecrypter;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInStorage;
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.MessageType;
+import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
@@ -23,8 +30,12 @@ import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
+import com.sdh.healthcare.connector.stage.admin.FailedDocument;
+import com.sdh.healthcare.connector.stage.admin.FailureAdmin;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
+import com.sdh.healthcare.connector.stage.admin.ProducerReportCommand;
+import com.sdh.healthcare.connector.stage.admin.ProducerSeal;
 import com.sdh.healthcare.connector.stage.admin.ReplayAdmin;
 import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
 import java.io.ByteArrayInputStream;
@@ -34,8 +45,13 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPair;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.interfaces.ECPrivateKey;
+import java.security.interfaces.ECPublicKey;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -43,7 +59,9 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,6 +103,19 @@ class FailureCommandsTest
 
     /** What the next command reads as its standard input. */
     static volatile byte[] input = new byte[0];
+
+    /** The producer's key pair; null for a stage with none set. */
+    static volatile KeyPair producer;
+
+    /** The stage's signing key pair. */
+    static volatile KeyPair stageKey;
+
+    /** Whether the stage runs its step again for the producer's report. */
+    static volatile boolean rerun;
+
+    /** What the stage's table keeps of failed documents, by item:seq. */
+    static final Map<String, FailedDocument> DOCUMENTS =
+            new ConcurrentHashMap<>();
 
     /** The items the stage was told had changed. */
     static final List<UUID> CHANGED = new CopyOnWriteArrayList<>();
@@ -256,6 +287,49 @@ class FailureCommandsTest
         /**
          * The item's forms, as {@link ControlLineageTest} stores them.
          */
+        @Override
+        public Optional<FailedDocument> failedDocument(UUID itemId, long seq)
+        {
+            return Optional.ofNullable(DOCUMENTS.get(itemId + ":" + seq));
+        }
+
+        @Override
+        public FailureAdmin.IssueRun issueRun()
+        {
+            if (!rerun)
+            {
+                return null;
+            }
+            return new FailureAdmin.IssueRun()
+            {
+                @Override
+                public List<RecordIssue> issues(UUID itemId, long seq)
+                {
+                    return List.of(
+                            new RecordIssue(RecordIssue.Severity.WARNING,
+                                    "DATE-1", new SourcePosition(6, 2)),
+                            new RecordIssue(RecordIssue.Severity.ERROR,
+                                    "TEST-1", new SourcePosition(7, 3)),
+                            new RecordIssue(RecordIssue.Severity.ERROR,
+                                    "TEST-2", new SourcePosition(9, 1)));
+                }
+
+                @Override
+                public void close()
+                {
+                }
+            };
+        }
+
+        @Override
+        public ProducerSeal producerSeal() throws Exception
+        {
+            return producer == null ? null
+                    : new ProducerSeal(producer.getPublic(), "producer-1",
+                            new ECDSASigner((ECPrivateKey)
+                                    stageKey.getPrivate()), "stage-1");
+        }
+
         @Override
         public List<LineageAdmin.Form> forms(UUID itemId, Long seq)
         {
@@ -435,6 +509,10 @@ class FailureCommandsTest
         CHANGED.clear();
         input = new byte[0];
         failed = FAILED_CONTENT;
+        producer = null;
+        stageKey = null;
+        rerun = false;
+        DOCUMENTS.clear();
     }
 
     /**
@@ -709,6 +787,158 @@ class FailureCommandsTest
                 "--seq", "2", "--category", "set").status()).isZero();
         assertThat(admin("", "waiting", "--days", "0").out())
                 .startsWith("0 declined for the producer");
+    }
+
+    /**
+     * {@code producer-report} lists the failures in the span declined for
+     * the producer, with what the stage's table keeps of each and its own
+     * identity, signed with the stage's key and sealed to the producer's,
+     * so only they read it; at a stage that runs its step again, every
+     * issue it raises. An open failure, one declined for another, and one
+     * closed by agreement are left out; CSV gives a line per issue.
+     * Refused with no producer's key, or a span over 31 days. No reason is
+     * in it, and the audit names the key and the count.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void makesTheProducersFailureReportSealedToTheirKey() throws Exception
+    {
+        String from = LocalDate.now().minusDays(1).toString();
+        String to = LocalDate.now().plusDays(1).toString();
+        Result none = admin("", "producer-report", "--from", from, "--to",
+                to);
+        assertThat(none.status()).isEqualTo(1);
+        assertThat(none.err()).contains("sdh.results.recipient");
+
+        producer = StageTestSupport.ec();
+        stageKey = StageTestSupport.ec();
+        DOCUMENTS.put(item + ":2", new FailedDocument("ccda", null,
+                List.of("2.16.840.1.113883.19.5", "set-77"),
+                "sha-of-the-item", Instant.parse("2026-12-01T10:00:00Z"), 10,
+                new SourcePosition(5, 1), new SourcePosition(7, 3), 0,
+                "broker-message-1", null, List.of(
+                        new RecordIssue(RecordIssue.Severity.WARNING,
+                                "DATE-1", new SourcePosition(6, 2)),
+                        new RecordIssue(RecordIssue.Severity.ERROR,
+                                "TEST-1", new SourcePosition(7, 3))), 2));
+        Result untriaged = admin("", "producer-report", "--from", from,
+                "--to", to);
+        assertThat(untriaged.status()).as(untriaged.out() + untriaged.err())
+                .isZero();
+        assertThat(untriaged.out()).startsWith("0 failed documents");
+        assertThat(open(untriaged.out()).get("failures")).asList().isEmpty();
+
+        assertThat(admin(REASON, "decline", "--item-id", item.toString(),
+                "--seq", "2", "--category", "producer").status()).isZero();
+        Result made = admin("", "producer-report", "--from", from, "--to",
+                to);
+        assertThat(made.status()).as(made.out() + made.err()).isZero();
+        assertThat(made.out()).startsWith("1 failed documents at the"
+                + " convert stage").contains("2 issues")
+                .doesNotContain("sha-of-the-item").doesNotContain("set-77")
+                .doesNotContain("broker-message-1");
+        Map<String, Object> report = open(made.out());
+        assertThat(report).containsEntry("type", "sdh-failure-report")
+                .containsEntry("stage", "convert")
+                .containsEntry("format", "json")
+                .containsEntry("truncated", false);
+        assertThat(report.toString()).doesNotContain(REASON);
+        Map<String, Object> document = only(report);
+        assertThat(document).containsEntry("ref", item + ":2")
+                .containsEntry("errorCode", "TEST_FAILED")
+                .containsEntry("rule", "TEST-1")
+                .containsEntry("format", "ccda")
+                .containsEntry("documentIdentity",
+                        List.of("2.16.840.1.113883.19.5", "set-77"))
+                .containsEntry("itemSha256", "sha-of-the-item")
+                .containsEntry("issuesFrom", "kept")
+                .containsEntry("startsAt", Map.of("line", 5L, "column", 1L))
+                .containsEntry("errorAt", Map.of("line", 7L, "column", 3L))
+                .containsKey("declinedAt");
+        assertThat(document.get("message").toString())
+                .contains("broker-message-1");
+        assertThat((List<?>) document.get("issues")).hasSize(2);
+        assertThat(audit.all("admin.producer_report").getLast())
+                .containsEntry("sdh.recipient_key", new ProducerSeal(
+                        producer.getPublic(), "producer-1", null, null)
+                        .fingerprint())
+                .containsEntry("sdh.count", 1L)
+                .containsEntry("sdh.result", "ok");
+        assertThat(audit.all("admin.producer_report").toString())
+                .doesNotContain("set-77");
+
+        rerun = true;
+        Map<String, Object> rerunReport = only(open(admin("",
+                "producer-report", "--from", from, "--to", to).out()));
+        assertThat(rerunReport).containsEntry("issuesFrom", "report-mode");
+        assertThat((List<?>) rerunReport.get("issues")).hasSize(3);
+
+        Map<String, Object> rendered = open(admin("", "producer-report",
+                "--from", from, "--to", to, "--csv").out());
+        assertThat(rendered).containsEntry("format", "csv")
+                .doesNotContainKey("failures");
+        List<String> lines = ((String) rendered.get("csv")).lines().toList();
+        assertThat(lines).hasSize(4);
+        assertThat(lines.get(0)).startsWith("ref,item_id,seq,stage,failed_at");
+        assertThat(lines.get(1)).startsWith(item + ":2," + item + ",2,"
+                + "convert,").contains(",ccda,2.16.840.1.113883.19.5|set-77,")
+                .endsWith(",warning,DATE-1,6,2");
+
+        assertThat(admin(REASON, "reopen", "--item-id", item.toString(),
+                "--seq", "2").status()).isZero();
+        assertThat(admin(REASON, "decline", "--item-id", item.toString(),
+                "--seq", "2", "--category", "set").status()).isZero();
+        assertThat(open(admin("", "producer-report", "--from", from, "--to",
+                to).out()).get("failures")).asList().isEmpty();
+        assertThat(admin(REASON, "reopen", "--item-id", item.toString(),
+                "--seq", "2").status()).isZero();
+        assertThat(admin(REASON, "decline", "--item-id", item.toString(),
+                "--seq", "2", "--category", "producer").status()).isZero();
+        assertThat(admin(REASON, "close", "--item-id", item.toString(),
+                "--seq", "2", "--agreed").status()).isZero();
+        assertThat(open(admin("", "producer-report", "--from", from, "--to",
+                to).out()).get("failures")).asList().isEmpty();
+        assertThat(admin("", "producer-report", "--from", "2026-01-01",
+                "--to", "2026-03-01").status()).isEqualTo(2);
+    }
+
+    /**
+     * Opens the producer's report as the producer would: decrypts it with
+     * their key, and verifies it with the stage's.
+     *
+     * @param out what the command printed
+     * @return the report
+     * @throws Exception if it can't be opened or verified
+     */
+    static Map<String, Object> open(String out) throws Exception
+    {
+        String line = out.lines()
+                .filter(each -> each.startsWith(
+                        ProducerReportCommand.LINE_PREFIX))
+                .findFirst().orElseThrow();
+        JWEObject jwe = JWEObject.parse(line.substring(
+                ProducerReportCommand.LINE_PREFIX.length()));
+        assertThat(jwe.getHeader().getKeyID()).isEqualTo("producer-1");
+        jwe.decrypt(new ECDHDecrypter((ECPrivateKey) producer.getPrivate()));
+        JWSObject jws = jwe.getPayload().toJWSObject();
+        assertThat(jws.verify(new ECDSAVerifier((ECPublicKey)
+                stageKey.getPublic()))).isTrue();
+        return JSONObjectUtils.parse(jws.getPayload().toString());
+    }
+
+    /**
+     * The one document a report lists.
+     *
+     * @param report the report
+     * @return the document
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> only(Map<String, Object> report)
+    {
+        List<Object> failures = (List<Object>) report.get("failures");
+        assertThat(failures).hasSize(1);
+        return (Map<String, Object>) failures.get(0);
     }
 
     /**

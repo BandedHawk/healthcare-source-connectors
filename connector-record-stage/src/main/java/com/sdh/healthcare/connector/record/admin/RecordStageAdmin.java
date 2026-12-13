@@ -7,9 +7,11 @@
 package com.sdh.healthcare.connector.record.admin;
 
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInStorage;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordLocation;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
@@ -27,6 +29,7 @@ import com.sdh.healthcare.connector.record.RecordTransform;
 import com.sdh.healthcare.connector.record.SourceInputs;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.record.runtime.StageTables;
+import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.PartWay;
@@ -49,6 +52,8 @@ import com.sdh.healthcare.connector.stage.admin.DataCommands;
 import com.sdh.healthcare.connector.stage.admin.DrainAdmin;
 import com.sdh.healthcare.connector.stage.admin.DrainCheckCommand;
 import com.sdh.healthcare.connector.stage.admin.DrainCommand;
+import com.sdh.healthcare.connector.stage.admin.FailedDocument;
+import com.sdh.healthcare.connector.stage.admin.FailureAdmin;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.KeyCommands;
 import com.sdh.healthcare.connector.stage.admin.PatientAdmin;
@@ -59,6 +64,7 @@ import com.sdh.healthcare.connector.stage.admin.ReplayCommand;
 import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
 import com.sdh.healthcare.connector.stage.admin.PatientsCommand;
 import com.sdh.healthcare.connector.stage.admin.PatientsIndexCommand;
+import com.sdh.healthcare.connector.stage.admin.ProducerSeal;
 import com.sdh.healthcare.connector.stage.admin.ReprocessCommand;
 import com.sdh.healthcare.connector.stage.admin.RestoreCommands;
 import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
@@ -1096,6 +1102,152 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         return new StageRegistry(database.dataSource(),
                 settings.stage().registrySchema(), stage(), "admin",
                 DATABASE_WAIT).suggestions(itemId, seq, after, limit);
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The document's newest failed row in the stage's sink, its queue
+     * message's broker IDs decrypted, and its own identity read from the
+     * record as it failed ({@link #failedContent}), wiped once read.
+     */
+    @Override
+    public Optional<FailedDocument> failedDocument(UUID itemId, long seq)
+            throws Exception
+    {
+        Optional<FailedDocument> found = FailedDocument.read(
+                tables().existingSink().table(), itemId, seq, keys().wrap());
+        if (found.isEmpty())
+        {
+            return found;
+        }
+        return Optional.of(found.get().identifiedFrom(
+                () -> failedContent(itemId, seq),
+                settings.stage().identityColumn()));
+    }
+
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The stage's step, loaded again in report mode
+     * ({@link RecordTransform#reporting}), maps each failed document's
+     * input from the source, read through an audited reader
+     * ({@link AdminCli#ADMIN_READER}) and wiped once mapped, and its issues
+     * are put in the item by the input's origin, as the stage puts them.
+     */
+    @Override
+    public FailureAdmin.IssueRun issueRun() throws Exception
+    {
+        RecordTransform step = transform();
+        if (!step.reports())
+        {
+            return null;
+        }
+        RecordTable source = tables().existingSource();
+        QueueReader reader = QueueReader.builder()
+                .catalog(tables().sourceCatalog())
+                .expectedCatalogName(source.catalogName())
+                .keyProvider(keys().wrap())
+                // An operator's read of PHI, in the command's journal.
+                .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
+                .audit(new TelemetryReadAudit()).build();
+        RecordTransform.Reporting reporting;
+        try
+        {
+            reporting = step.reporting();
+        }
+        catch (RuntimeException failure)
+        {
+            reader.close();
+            throw failure;
+        }
+        SourceInputs inputs = new SourceInputs(source, messages);
+        return new FailureAdmin.IssueRun()
+        {
+            @Override
+            public List<RecordIssue> issues(UUID itemId, long seq)
+                    throws Exception
+            {
+                for (ReprocessInputs.Input each : inputs.current(itemId))
+                {
+                    if (each.failed() || each.chosen().seq() != seq)
+                    {
+                        continue;
+                    }
+                    byte[] bytes = reader.readRecord(each.message(),
+                            (int) Math.min(Integer.MAX_VALUE - 8,
+                                    step.maxBytes()));
+                    try
+                    {
+                        List<RecordIssue> raised = reporting.issues(
+                                each.message(), bytes);
+                        return raised == null ? null
+                                : inItem(each.message(), raised);
+                    }
+                    finally
+                    {
+                        Arrays.fill(bytes, (byte) 0);
+                    }
+                }
+                return null;
+            }
+
+            @Override
+            public void close()
+            {
+                try
+                {
+                    reporting.close();
+                }
+                finally
+                {
+                    try
+                    {
+                        reader.close();
+                    }
+                    catch (Exception ignored)
+                    {
+                        // Closing a reader only lets go of its catalog.
+                    }
+                }
+            }
+        };
+    }
+
+    /**
+     * Issues raised in a record, put in its item by the record's origin.
+     *
+     * @param input  the record
+     * @param issues the issues, placed in the record
+     * @return them, placed in the item; a place outside the record's
+     *         known start is left out
+     */
+    private static List<RecordIssue> inItem(RecordInStorage input,
+            List<RecordIssue> issues)
+    {
+        List<RecordIssue> placed = new ArrayList<>(issues.size());
+        for (RecordIssue issue : issues)
+        {
+            placed.add(new RecordIssue(issue.severity(), issue.rule(),
+                    issue.at() == null || input.origin() == null ? null
+                            : input.origin().toFile(issue.at())));
+        }
+        return placed;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @return signed with the stage's key, sealed to
+     *         {@code sdh.results.recipient}, if a PEM is set
+     */
+    @Override
+    public ProducerSeal producerSeal() throws Exception
+    {
+        CommonSettings.Recipient pinned = settings.results().recipient();
+        return pinned == null || pinned.pem() == null ? null
+                : ProducerSeal.of(pinned, signingKeys());
     }
 
     @Override

@@ -168,7 +168,7 @@ Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` b
 ```sh
 bin/convert-stage                          # Java 25 on the PATH, or JAVA=/path/to/java
 JAVA_OPTS=-Xmx2g bin/convert-stage         # extra JVM options
-SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, failures, waiting, decline, reopen, resolve, close, export, correct, retry, reprocess
+SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, failures, waiting, producer-report, decline, reopen, resolve, close, export, correct, retry, reprocess
 ```
 
 Run it under a service manager (for example systemd) that restarts it when it exits. The stage exits with status
@@ -494,6 +494,18 @@ Bundle's `identifier`, a CSV row's key column named by `sdh.stage.identity-colum
 `<item>:<seq>` with what became of each here: possible resends, to confirm with the producer before `resolve --by`.
 Nothing is linked by them, no identifier is kept in the clear, and none is shown. The convert and transform stages
 must be given the same `sdh.stage.identity-column`, counted from 0.
+
+`producer-report --from <date|instant> --to <date|instant> [--csv]` makes the producer's failure report (STAGES.md
+§15.9): each document that failed here in the span (at most 31 days, the first 1,000) and was declined for the producer
+(`decline --category producer`), not since superseded by a resend or agreement, with the pipeline's name for it
+(`<item>:<seq>`, which the producer's resend names in `Replaces`), its own identity (as `waiting` reads it, here in the
+clear, for the producer only), the item's SHA-256 and when it landed, where the document starts and failed in the item,
+its queue message, the error and its rule, and the issues the stage kept on its row, each by rule ID, line and column,
+never a value. It is signed with the stage's key and sealed to the producer's key pinned by `sdh.results.recipient`
+(`pem`, `sha256`, `kid`; it may be set with results off), so the operator can't read it, and printed on a line starting
+`sdh-producer-report: ` for the operator to hand to the producer by the route agreed with them. With `--csv` the report
+holds a CSV rendering, a line per issue. Run it at each stage: each keeps its own failures. Audited with the key's
+SHA-256 and the count (`admin.producer_report`); needs `pipeline.operate`.
 
 The reason (at most 4 KiB) is kept encrypted with the stage's records KEK, one entry per change, and is never
 printed or logged (`failure.declined`, `failure.reopened`). They write only to the fail store. The stage's workers

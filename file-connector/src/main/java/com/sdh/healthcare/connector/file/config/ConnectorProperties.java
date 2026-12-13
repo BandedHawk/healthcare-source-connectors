@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.runtime.config.CommonSettings.Lease;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Orphans;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Queue;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Replaced;
+import com.sdh.healthcare.connector.runtime.config.CommonSettings.Results;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.RetentionBounds;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Retry;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Telemetry;
@@ -51,6 +52,10 @@ import org.springframework.util.unit.DataSize;
  * @param telemetry      the telemetry export
  * @param encryptWorkers hash, encrypt and seal threads; 0 for one per CPU
  *                       core
+ * @param results        the producer's results: only the recipient, the
+ *                       producer's public key, is read here, for the
+ *                       producer's failure report (STAGES.md §15.9, 4e);
+ *                       the record stage sends results
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -66,7 +71,8 @@ public record ConnectorProperties(
         @DefaultValue Retry retry,
         @DefaultValue Maintenance maintenance,
         @DefaultValue Telemetry telemetry,
-        @DefaultValue("0") int encryptWorkers)
+        @DefaultValue("0") int encryptWorkers,
+        @DefaultValue Results results)
         implements ConnectorSettings
 {
 

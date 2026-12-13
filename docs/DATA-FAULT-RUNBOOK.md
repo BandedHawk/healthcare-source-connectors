@@ -297,7 +297,7 @@ value the converter can't read.
 | Cause | Remedy |
 |---|---|
 | The record is wrong and should be fixed here | `export`, edit on your own machine, `POST /failures/{itemId}/{seq}/correct` (`pipeline.operate` and `phi.export`): a new revision linked to the failure |
-| The sender should fix it | Decline with the category `producer`, and the producer resends with `Replaces`; `waiting` (`GET /failures/waiting`) lists those still unresolved after 14 days, with suggested resends to confirm with the producer, then `resolve --by` (STAGES.md §15.9) |
+| The sender should fix it | Decline with the category `producer`; `producer-report` (`GET /failures/report`), run at each stage, gives the producer each such document's `<item>:<seq>`, own identity, places and every issue by rule ID and line, sealed to their key, and they resend with `Replaces`; `waiting` (`GET /failures/waiting`) lists those still unresolved after 14 days, with suggested resends to confirm with the producer, then `resolve --by` (STAGES.md §15.9) |
 | The converter's fault | A fixed release (§10.10's steps), then `retry` the failures, or `reprocess` from `split_records` for what passed wrongly |
 
 A record that is right at convert but wrong in gold is the transform stage's: §10.

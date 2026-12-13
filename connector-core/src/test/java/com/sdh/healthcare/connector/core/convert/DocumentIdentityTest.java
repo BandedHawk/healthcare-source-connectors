@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.core.split.SplitConfig;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -143,6 +144,11 @@ class DocumentIdentityTest
         assertThat(DocumentIdentity.identity("fhir", null,
                 "{\"resourceType\":\"Patient\",\"identifier\":{\"value\":\"1\"}}"
                         .getBytes(UTF_8), null)).isEmpty();
+        // Its parts, for the producer's failure report, without the format.
+        assertThat(DocumentIdentity.parts("fhir", null, bundle, null))
+                .contains(List.of("urn:ietf:rfc:3986", "urn:uuid:1"));
+        assertThat(DocumentIdentity.parts("fhir", null, new byte[0], null))
+                .isEmpty();
     }
 
     /**

@@ -580,6 +580,39 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
+  /failures/report:
+    get:
+      operationId: producer-report
+      summary: The producer's failure report for a span, sealed to the producer
+      description: >-
+        Each document that failed at the stage in the span (at most 31 days,
+        the first 1,000) and still stands, open or declined: the pipeline's
+        name for it (`<item>:<seq>`, which the producer's resend quotes in
+        `Replaces`), the item's SHA-256 and when it landed, where the
+        document starts and failed in the item, its queue message, the error
+        and its rule, and every issue the stage raises on it by rule ID,
+        line and column (at the transform stage, from the set run again in
+        report mode). Never a value. `report` is signed with the stage's key
+        and sealed (JWE) to the producer's key pinned in
+        `sdh.results.recipient`, which only the producer can open; the
+        answer also gives the counts and that key's SHA-256. With `csv`,
+        the report holds a CSV rendering, a line per issue. Made at each
+        stage. Permission `pipeline.operate`.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: {type: string, description: "A date or an instant"}
+        - name: to
+          in: query
+          required: true
+          schema: {type: string, description: "A date or an instant"}
+        - name: csv
+          in: query
+          schema: {type: boolean, default: false}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
   /reprocess-runs:
     post:
       operationId: reprocess

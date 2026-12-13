@@ -34,6 +34,7 @@ import com.sdh.healthcare.connector.core.storage.IngestTables;
 import com.sdh.healthcare.connector.file.config.ConnectorProperties;
 import com.sdh.healthcare.connector.file.runtime.ConnectorRuntime;
 import com.sdh.healthcare.connector.reader.QueueReader;
+import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.PartWay;
@@ -49,7 +50,9 @@ import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
 import com.sdh.healthcare.connector.stage.admin.DataAdmin;
 import com.sdh.healthcare.connector.stage.admin.DrainAdmin;
+import com.sdh.healthcare.connector.stage.admin.FailedDocument;
 import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
+import com.sdh.healthcare.connector.stage.admin.ProducerSeal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -445,6 +448,41 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
         return new CorrectionStore(database.dataSource(),
                 properties.stage().registrySchema(), ItemProcessor.STAGE,
                 Duration.ofSeconds(10));
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The piece's newest failed row of {@code split_records}, and its own
+     * identity, if it can be read from the piece.
+     */
+    @Override
+    public Optional<FailedDocument> failedDocument(UUID itemId, long seq)
+            throws Exception
+    {
+        Optional<FailedDocument> found = FailedDocument.read(splitRecords(),
+                itemId, seq, keys().wrap());
+        if (found.isEmpty())
+        {
+            return found;
+        }
+        return Optional.of(found.get().identifiedFrom(
+                () -> failedContent(itemId, seq), null));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @return signed with the stage's key, sealed to
+     *         {@code sdh.results.recipient}, if a PEM is set
+     */
+    @Override
+    public ProducerSeal producerSeal() throws Exception
+    {
+        CommonSettings.Recipient pinned = properties.results() == null
+                ? null : properties.results().recipient();
+        return pinned == null || pinned.pem() == null ? null
+                : ProducerSeal.of(pinned, signingKeys());
     }
 
     /**

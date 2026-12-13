@@ -7,11 +7,13 @@
 package com.sdh.healthcare.connector.stage.admin;
 
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.stage.StageRegistry;
 import java.io.InputStream;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -205,5 +207,73 @@ public interface FailureAdmin
             java.time.Instant after, int limit) throws Exception
     {
         return List.of();
+    }
+
+    /**
+     * Runs the stage's step again on failed documents to list every issue
+     * it raises, in report mode, for the producer's failure report
+     * (STAGES.md §15.9, 4e). Nothing is stored or sent.
+     */
+    interface IssueRun extends AutoCloseable
+    {
+
+        /**
+         * Every issue the step raises on a document that failed here, in
+         * report mode: each by severity, rule ID and place in the item,
+         * never a message.
+         *
+         * @param itemId the document's item
+         * @param seq    its number
+         * @return the issues, in the order raised; null if the document
+         *         isn't one the step reads, such as one stored as it came
+         * @throws Exception if the document can't be read
+         */
+        List<RecordIssue> issues(UUID itemId, long seq) throws Exception;
+
+        /** Releases the step's second copy. */
+        @Override
+        void close();
+    }
+
+    /**
+     * What the stage's table keeps of a document that failed here, for
+     * the producer's failure report (STAGES.md §15.9, 4e).
+     *
+     * @param itemId the document's item
+     * @param seq    its number
+     * @return what is kept; empty if the stage keeps no row for it, such
+     *         as for an item failed as a whole
+     * @throws Exception if the table can't be read
+     */
+    default Optional<FailedDocument> failedDocument(UUID itemId, long seq)
+            throws Exception
+    {
+        return Optional.empty();
+    }
+
+    /**
+     * Readies the stage's step to list every issue it raises on documents
+     * that failed here, in report mode (STAGES.md §15.9, 4e). Only a stage
+     * whose step checks has one: the transform stage.
+     *
+     * @return the run, to be closed; null if the stage's step has none
+     * @throws Exception if the step can't be readied
+     */
+    default IssueRun issueRun() throws Exception
+    {
+        return null;
+    }
+
+    /**
+     * How the stage seals the producer's failure report (STAGES.md §15.9,
+     * 4e): its signer, and the producer's key that its settings pin
+     * ({@code sdh.results.recipient}), which may be set with results off.
+     *
+     * @return the seal; null if the stage has no producer's key
+     * @throws Exception if the key can't be read, or isn't the one pinned
+     */
+    default ProducerSeal producerSeal() throws Exception
+    {
+        return null;
     }
 }

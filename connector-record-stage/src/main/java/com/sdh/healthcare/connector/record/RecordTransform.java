@@ -443,6 +443,54 @@ public interface RecordTransform
     }
 
     /**
+     * The step loaded again in report mode, to list every issue it raises
+     * on a record, for the producer's failure report (STAGES.md §15.9,
+     * 4e). Nothing is stored or sent.
+     */
+    interface Reporting extends AutoCloseable
+    {
+
+        /**
+         * Every issue the step raises on a record, in report mode, each by
+         * severity, rule ID and place in the record, never a message.
+         *
+         * @param input the record, as stored
+         * @param bytes its content
+         * @return the issues, in the order raised; null if the record isn't
+         *         one the step reads
+         */
+        List<RecordIssue> issues(RecordInStorage input, byte[] bytes);
+
+        /** Lets go of the step's second copy. */
+        @Override
+        void close();
+    }
+
+    /**
+     * Whether the step can list every issue it raises on a record, in
+     * report mode ({@link #reporting}).
+     *
+     * @return false unless overridden
+     */
+    default boolean reports()
+    {
+        return false;
+    }
+
+    /**
+     * Readies the step, loaded again in report mode, to list every issue
+     * it raises on records (STAGES.md §15.9, 4e).
+     *
+     * @return the step, to be closed
+     * @throws UnsupportedOperationException unless overridden
+     */
+    default Reporting reporting()
+    {
+        throw new UnsupportedOperationException("The step has no report"
+                + " mode");
+    }
+
+    /**
      * Whether the step can run a record again under a full trace, its
      * replay (DEBUG-ACCESS.md §8.2, build step DA7).
      *

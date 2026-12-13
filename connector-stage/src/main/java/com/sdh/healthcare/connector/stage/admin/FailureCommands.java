@@ -59,8 +59,9 @@ public final class FailureCommands
      *
      * @param <C> the stage's context
      * @return {@code failures}, {@code decline}, {@code reopen},
-     *         {@code resolve}, {@code close}, {@code correct},
-     *         {@code retry} and {@code export}
+     *         {@code waiting}, {@code producer-report}, {@code resolve},
+     *         {@code close}, {@code correct}, {@code retry} and
+     *         {@code export}
      */
     public static <C extends FailureAdmin> List<AdminCommand<C>> all()
     {
@@ -90,7 +91,7 @@ public final class FailureCommands
                             or declined; an item already complete is
                             reopened, here and downstream, and completes
                             again, numbered after the last."""),
-                new WaitingCommand<>(),
+                new WaitingCommand<>(), new ProducerReportCommand<>(),
                 new ResolveCommand<>(false), new ResolveCommand<>(true),
                 new CorrectCommand<>(), new RetryCommand<>(),
                 new ExportCommand<>());

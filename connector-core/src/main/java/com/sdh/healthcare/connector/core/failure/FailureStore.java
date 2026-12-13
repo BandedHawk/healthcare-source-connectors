@@ -1030,6 +1030,44 @@ public final class FailureStore
     public List<Listed> listOpenBetween(Instant from, Instant to,
             String errorCode, int limit)
     {
+        return listBetween(State.OPEN_SQL, from, to, errorCode, limit);
+    }
+
+    /**
+     * The stage's failures declined for the producer that failed in a
+     * span, oldest first, for the producer's failure report (STAGES.md
+     * §15.9, 4e): those triage judged theirs to fix, and no resend or
+     * agreement has superseded.
+     *
+     * @param from  the span's start, inclusive
+     * @param to    its end, exclusive
+     * @param limit the most listed
+     * @return the failures, with when each failed
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public List<Listed> listForProducerBetween(Instant from, Instant to,
+            int limit)
+    {
+        return listBetween("('DECLINED') AND reason_category = '"
+                + DeclineCategory.PRODUCER.label() + "'", from, to, null,
+                limit);
+    }
+
+    /**
+     * The stage's failures in some states that failed in a span, oldest
+     * first.
+     *
+     * @param states    the states, as an SQL list of literals
+     * @param from      the span's start, inclusive
+     * @param to        its end, exclusive
+     * @param errorCode only failures with this code; null for any
+     * @param limit     the most listed
+     * @return the failures, with when each failed
+     * @throws IllegalStateException if the database can't be reached
+     */
+    private List<Listed> listBetween(String states, Instant from,
+            Instant to, String errorCode, int limit)
+    {
         String sql = """
                 SELECT item_id, seq, record_id, error_code, source_offset,
                        failed_version, state, failed_at, changed_at,
@@ -1039,7 +1077,7 @@ public final class FailureStore
                  WHERE stage = ? AND state IN %s
                    AND failed_at >= ? AND failed_at < ?%s
                  ORDER BY failed_at, item_id, seq
-                 LIMIT ?""".formatted(table, State.OPEN_SQL,
+                 LIMIT ?""".formatted(table, states,
                         errorCode == null ? "" : " AND error_code = ?");
         List<Listed> found = new ArrayList<>();
         try (Connection connection = dataSource.getConnection();

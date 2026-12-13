@@ -2408,6 +2408,31 @@ supersede its failure; the link is now taken from the message whatever was made.
 `RecordStageProcessorTest.keepsTheResendsLinkAndTheDocumentsIdentity`. Differs from the plan in one way: the CSV key
 column is a stage setting, not declared in the WSTL set, as convert reads it before any set runs; the action column
 is left out, as a suggestion needs only the key.
+
+**As built (4e, 2026-12-13).** `producer-report --from --to [--csv]` (`GET /failures/report`, `pipeline.operate`) is
+made at each stage, as each keeps its own failures in its own schema and the control API has no pipeline-wide
+endpoint; a pipeline has one intake, so one producer. It lists the failures that failed in the span (at most 31 days,
+the first 1,000, `truncated` past that) declined with the category `producer` and not superseded, the failures
+triage judged the producer's. For each: `<item>:<seq>` (the item alone for one failed as a whole), when it failed and
+was declined, the error code and the rule that failed it; from the stage's table (`FailedDocument`), the record's
+format, the item's SHA-256 and landing time, the byte offset and the line and column where the document starts
+(`startsAt`, the row's line where a CSV failure has no field place) and where it failed (`errorAt`), and its queue
+message (index, broker ID, the message it replaces); the document's own identity, read from the failed record by
+`DocumentIdentity.parts` (a C-CDA `setId`, an X12 `CLM01`, a FHIR Bundle's `identifier`, a CSV key column), held only
+in memory and only in the sealed report; and its issues by severity, rule ID, line and column: at the transform stage
+from the stage's set loaded again in report mode (`RecordTransform.reporting`, one at a time in a pod, its digest
+checked against the set the stage runs; `issuesFrom: report-mode`), so all of them, past the first error, as
+mapping's report-mode baseline lists them (`MappingTransformTest`); elsewhere those the stage kept on the row (`kept`).
+Totals by error code and rule. The report (JSON, type `sdh-failure-report`, version 1; or with `--csv` the same
+totals and a CSV rendering, a line per issue) is signed with the stage's key and sealed (JWS in JWE, `MessageSealer`,
+as producer results are) to the producer's key pinned by `sdh.results.recipient`, which the split stage now takes too,
+results on or off; the operator gets it on a line starting `sdh-producer-report: ` and can't open it. Audited as
+`admin.producer_report` with the span, the key's SHA-256 and the count, never an identifier. Tests:
+`FailureCommandsTest.makesTheProducersFailureReportSealedToTheirKey`,
+`MappingTransformTest.listsEveryIssueReportModeRaisesForTheProducersReport`, `DocumentIdentityTest`. Not in it, from
+the KNOWN-GAPS plan: the producer's own reference (it isn't in the stages' tables), a configured list of error codes
+always the producer's (the operator declines each), and an issue's path. Sending it is the operator's: the results
+queue doesn't carry it.
 **Decided with the user 2026-12-13:**
 
 1. **A whole-item `Replaces`** (no sequence number) supersedes the old item's failures at a stage only once the new
@@ -2429,7 +2454,7 @@ is left out, as a suggestion needs only the key.
 | 4b | `Replaces: <item>:<seq>` at every intake, the CSV sidecar, and the queue property; split gives each record its link; each record stage supersedes the replaced failure when the resend passes it (how `RESEND`), and links a resend that fails again; the whole-item rule (1) (**built 2026-12-13**, DESIGN.md (iq)) |
 | 4c | Operator actions: `resolve --by <item>:<seq>`, under the same pass check; `close --agreed` (3); the ticket read from standard input, kept encrypted as a reason (**built 2026-12-13**, DESIGN.md (ir)) |
 | 4d | The waiting view: failures declined `producer` and not superseded after N days, IDs, codes and times only, with suggested candidates by document identity digest (2) (**built 2026-12-13**, DESIGN.md (is)) |
-| 4e | The producer failure report: one producer and span, sealed to the producer's key, made in the control API pod; per failed document its identities and place, and every issue from the set run once in report mode (the replay engine), each by rule ID, line and column, never a value; a row's line where a CSV failure has no field place; totals; JSON and a CSV rendering |
+| 4e | The producer failure report: one producer and span, sealed to the producer's key, made in the control API pod; per failed document its identities and place, and every issue from the set run once in report mode (the replay engine), each by rule ID, line and column, never a value; a row's line where a CSV failure has no field place; totals; JSON and a CSV rendering (**built 2026-12-13**, DESIGN.md (it)) |
 | 4f | A buyer-facing guide to upstream corrections, for producers and the buyer's operators: what the producer receives, exactly what to send back and how (each intake's header, marker file, sidecar and queue property, with examples), what they get in return, and the cases with no link; the runbook's sections, DEBUG-ACCESS, the sandbox's checks and the harness |
 
 ## 16. Items with no records (decided and built 2026-11-09)
