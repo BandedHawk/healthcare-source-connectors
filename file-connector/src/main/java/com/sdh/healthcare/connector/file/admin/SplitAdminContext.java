@@ -11,6 +11,7 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
+import com.sdh.healthcare.connector.core.checkpoint.Checkpoint;
 import com.sdh.healthcare.connector.core.checkpoint.CheckpointCodec;
 import com.sdh.healthcare.connector.core.checkpoint.HoldReleases;
 import com.sdh.healthcare.connector.core.checkpoint.ItemCheckpoints;
@@ -586,6 +587,60 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
             return reader.readRecord(SplitMessages.recordSplit(itemId,
                     where.row(), ref, LandedRefs.NONE), max);
         }
+    }
+
+    /**
+     * What became of a document at the split stage, from its item's
+     * checkpoint and fail store (STAGES.md §15.9, 4c): it passed once its
+     * item was split to the end and it has no failure of its own, nor its
+     * item one as a whole; an item as a whole passed once split to the end
+     * with no failure open or declined.
+     *
+     * @param itemId the document's item
+     * @param seq    its number, or {@link FailureStore#WHOLE_ITEM}
+     * @return what became of it
+     * @throws Exception if the checkpoint's key can't be loaded
+     */
+    @Override
+    public Passage passage(UUID itemId, long seq) throws Exception
+    {
+        Checkpoint checkpoint = checkpoints().load(itemId)
+                .map(ItemCheckpoints.Stored::checkpoint).orElse(null);
+        if (checkpoint == null
+                || checkpoint.state() != Checkpoint.State.COMPLETED)
+        {
+            return Passage.UNSEEN;
+        }
+        FailureStore failures = failures();
+        if (seq == FailureStore.WHOLE_ITEM)
+        {
+            FailureStore.Counts counts = failures.counts(itemId);
+            return counts.open() + counts.declined() == 0 ? Passage.PASSED
+                    : Passage.FAILED;
+        }
+        if (failing(failures, itemId, FailureStore.WHOLE_ITEM)
+                || failing(failures, itemId, seq))
+        {
+            return Passage.FAILED;
+        }
+        return seq < checkpoint.recordCount() ? Passage.PASSED
+                : Passage.UNSEEN;
+    }
+
+    /**
+     * Whether a place has a failure not superseded: one a correction
+     * resolved doesn't count.
+     *
+     * @param failures the fail store
+     * @param itemId   the item
+     * @param seq      the place
+     * @return true if it has
+     */
+    private static boolean failing(FailureStore failures, UUID itemId,
+            long seq)
+    {
+        return failures.failure(itemId, seq).filter(stored -> stored.state()
+                != FailureStore.State.SUPERSEDED).isPresent();
     }
 
     /**

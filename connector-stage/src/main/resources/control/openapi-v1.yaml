@@ -665,12 +665,25 @@ paths:
       operationId: failureDecline
       summary: "Declines a failure: nothing more is done with it"
       description: >-
-        The reason is kept encrypted. Permission `pipeline.operate`.
+        Whose it is to fix, `category`, is kept in the clear; the reason
+        is kept encrypted. Permission `pipeline.operate`.
       parameters:
         - {$ref: "#/components/parameters/idempotencyKey"}
         - {$ref: "#/components/parameters/itemIdPath"}
         - {$ref: "#/components/parameters/seqPath"}
-      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [category]
+                  properties:
+                    category:
+                      type: string
+                      enum: [producer, set, pipeline, other]
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
@@ -680,6 +693,53 @@ paths:
       summary: Reopens a declined failure
       description: >-
         The reason is kept encrypted. Permission `pipeline.operate`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - {$ref: "#/components/parameters/itemIdPath"}
+        - {$ref: "#/components/parameters/seqPath"}
+      requestBody: {$ref: "#/components/requestBodies/Reasoned"}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /failures/{itemId}/{seq}/resolve:
+    post:
+      operationId: failureResolve
+      summary: Resolves a failure by the document its producer resent
+      description: >-
+        For a resend that named none: supersedes the failure, open or
+        declined, by `by`, `<item>:<seq>` (an item for seq -1), once that
+        has passed the stage; refused while it hasn't. The reason, the
+        ticket the producer's word is kept under, is kept encrypted.
+        Permission `pipeline.operate`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - {$ref: "#/components/parameters/itemIdPath"}
+        - {$ref: "#/components/parameters/seqPath"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [by]
+                  properties:
+                    by:
+                      type: string
+                      pattern: "^[0-9a-fA-F-]{36}(:(0|[1-9][0-9]*))?$"
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /failures/{itemId}/{seq}/close:
+    post:
+      operationId: failureClose
+      summary: Closes a failure as agreed with its producer
+      description: >-
+        For a producer who resent it but can't say which document it
+        was: supersedes the failure, open or declined, by agreement. The
+        reason, the ticket the agreement is kept under, is kept encrypted
+        and is its only link. Permission `pipeline.operate`.
       parameters:
         - {$ref: "#/components/parameters/idempotencyKey"}
         - {$ref: "#/components/parameters/itemIdPath"}

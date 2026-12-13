@@ -2377,6 +2377,18 @@ failure changed (§15.3). Audited as `failure.superseded` with `reason` `RESEND`
 that passes, one of a declined failure, one that fails, one of a document that didn't fail, an item resent whole).
 Not yet run on the sandbox or AWS.
 
+
+**As built (4c, 2026-12-13).** `resolve --item-id <id> --seq <n> --by <item>:<seq>` supersedes a failure, open or
+declined, by `RESEND`, naming the document, once the stage says that document passed it (`FailureAdmin.passage`):
+for a record stage, the newest object the registry holds for it, stored and neither late nor superseded, has output;
+for the split stage, its item was split to the end and neither it nor its item as a whole has a failure standing. For
+`--seq -1`, `--by` is an item, which must have ended at the stage with no failure open or declined. It is refused
+while the document hasn't passed (`UNSEEN` or `FAILED`), for the failure's own item, and for a failure under
+correction. `close --item-id <id> --seq <n> --agreed` supersedes one by `AGREEMENT`. Each reads the ticket, and any
+notes, from standard input and keeps it encrypted as a reason, in the failure's event; it is audited as
+`failure.resolved` or `failure.closed`, with `reason` (`RESEND`, `AGREEMENT`) and, for `resolve`, `superseded_by`,
+never the ticket. The control API takes `POST /failures/{itemId}/{seq}/resolve` (body `by`, `reason`) and `…/close`.
+Tests: `FailureCommandsTest.resolvesAFailureByADocumentThatPassed`, `closesAFailureByAgreement`.
 **Decided with the user 2026-12-13:**
 
 1. **A whole-item `Replaces`** (no sequence number) supersedes the old item's failures at a stage only once the new
@@ -2396,7 +2408,7 @@ Not yet run on the sandbox or AWS.
 |---|---|
 | 4a | `decline` takes a category, `producer`, `set`, `pipeline` or `other`, kept in the clear; the fail store keeps each record failure's rule ID; `failures` shows both and filters by state and category (**built 2026-12-13**, DESIGN.md (ip)) |
 | 4b | `Replaces: <item>:<seq>` at every intake, the CSV sidecar, and the queue property; split gives each record its link; each record stage supersedes the replaced failure when the resend passes it (how `RESEND`), and links a resend that fails again; the whole-item rule (1) (**built 2026-12-13**, DESIGN.md (iq)) |
-| 4c | Operator actions: `resolve --by <item>:<seq> --ticket <ref>`, under the same pass check; `close --agreed --ticket <ref>` (3) |
+| 4c | Operator actions: `resolve --by <item>:<seq>`, under the same pass check; `close --agreed` (3); the ticket read from standard input, kept encrypted as a reason (**built 2026-12-13**, DESIGN.md (ir)) |
 | 4d | The waiting view: failures declined `producer` and not superseded after N days, IDs, codes and times only, with suggested candidates by document identity digest (2) |
 | 4e | The producer failure report: one producer and span, sealed to the producer's key, made in the control API pod; per failed document its identities and place, and every issue from the set run once in report mode (the replay engine), each by rule ID, line and column, never a value; a row's line where a CSV failure has no field place; totals; JSON and a CSV rendering |
 | 4f | A buyer-facing guide to upstream corrections, for producers and the buyer's operators: what the producer receives, exactly what to send back and how (each intake's header, marker file, sidecar and queue property, with examples), what they get in return, and the cases with no link; the runbook's sections, DEBUG-ACCESS, the sandbox's checks and the harness |

@@ -175,6 +175,8 @@ travel only in request bodies.
 | | `DELETE /reprocess-runs/{id}` | cancel it | action | `reprocess --cancel` |
 | | `POST /failures/{itemId}/{seq}/retry` | retry a failure | action | `failures retry` |
 | | `POST /failures/{itemId}/{seq}/decline` | decline it, with a reason and whose it is to fix (`category`: `producer`, `set`, `pipeline`, `other`) | action | `failures decline` |
+| | `POST /failures/{itemId}/{seq}/resolve` | resolve it by the document its producer confirms resent it (`by`, `<item>:<seq>`), once that has passed the stage, with the ticket as the reason | action | `resolve` |
+| | `POST /failures/{itemId}/{seq}/close` | close it as agreed with its producer, with the ticket as the reason | action | `close --agreed` |
 | | `POST /failures/{itemId}/{seq}/release` | release it | action | `failures release` |
 | | `POST /items/{itemId}/resubmit` | land the item again, as a new item linked to it (landing node) | long | `resubmit` |
 | | `POST /version/accept` | accept the running version | action | `version --accept` |
@@ -560,6 +562,8 @@ depends on neither of the others.
   | `DELETE reprocess-runs/{runId}` | `reprocess --cancel` | |
   | `POST failures/{itemId}/{seq}/retry` | `retry` | |
   | `POST failures/{itemId}/{seq}/decline`, `…/reopen` | `decline`, `reopen` | |
+  | `POST failures/{itemId}/{seq}/resolve` | `resolve` | `by` |
+  | `POST failures/{itemId}/{seq}/close` | `close --agreed` | |
   | `POST failures/{itemId}/{seq}/correct` | `correct` | `record`, base64 |
   | `POST version/accept` | `version --accept` | |
   | `POST items/{itemId}/release` | `release` (file connector) | `resume`, `close` |

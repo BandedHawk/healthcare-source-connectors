@@ -1307,6 +1307,52 @@ public final class StageRegistry
     }
 
     /**
+     * What became of a document at the stage, for an operator who names it
+     * as the one that resent a failure (STAGES.md §15.9, 4c): its newest
+     * object here, stored and neither superseded nor late, passed or
+     * failed.
+     *
+     * @param itemId the document's item
+     * @param seq    its number
+     * @return {@code PASSED} if its newest object here was stored with
+     *         output, {@code FAILED} if it failed, empty if the stage has
+     *         none
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public Optional<String> passage(UUID itemId, long seq)
+    {
+        String sql = """
+                SELECT state FROM %s
+                 WHERE stage = ? AND item_id = ? AND seq = ?
+                   AND state <> 'CLAIMED' AND NOT late
+                   AND superseded_at IS NULL
+                 ORDER BY generation DESC, line DESC LIMIT 1"""
+                .formatted(records);
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement select = connection.prepareStatement(sql))
+        {
+            select.setQueryTimeout(queryTimeoutSeconds);
+            select.setString(1, stage);
+            select.setObject(2, itemId);
+            select.setLong(3, seq);
+            try (ResultSet rows = select.executeQuery())
+            {
+                if (!rows.next())
+                {
+                    return Optional.empty();
+                }
+                return Optional.of("FAILED".equals(rows.getString(1))
+                        ? "FAILED" : "PASSED");
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Stage registry unavailable",
+                    failure);
+        }
+    }
+
+    /**
      * Keeps a note of what made the stage's outputs, once: a note already
      * kept under its ID is left as it is (TRANSFORM-PROVENANCE.md §3.2).
      *

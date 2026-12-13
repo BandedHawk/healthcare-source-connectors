@@ -75,6 +75,8 @@ class OperationsTest
                 Map.entry("version", "pipeline.operate ACTION"),
                 Map.entry("decline", "pipeline.operate ACTION"),
                 Map.entry("reopen", "pipeline.operate ACTION"),
+                Map.entry("resolve", "pipeline.operate ACTION"),
+                Map.entry("close", "pipeline.operate ACTION"),
                 Map.entry("correct", "pipeline.operate ACTION"),
                 Map.entry("retry", "pipeline.operate ACTION"),
                 Map.entry("reprocess", "pipeline.operate LONG"),

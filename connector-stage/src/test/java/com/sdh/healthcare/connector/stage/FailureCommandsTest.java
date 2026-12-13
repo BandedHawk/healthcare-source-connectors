@@ -13,8 +13,11 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInStorage;
+import com.sdh.healthcare.connector.contract.message.Lineage;
+import com.sdh.healthcare.connector.contract.message.MessageType;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
@@ -228,6 +231,15 @@ class FailureCommandsTest
         {
             CHANGED.add(itemId);
             return "told the stage";
+        }
+
+        @Override
+        public Passage passage(UUID itemId, long seq)
+        {
+            return seq == FailureStore.WHOLE_ITEM ? Passage.UNSEEN
+                    : StageTestSupport.registry(settings.registrySchema(),
+                            "pod-a").passage(itemId, seq)
+                            .map(Passage::valueOf).orElse(Passage.UNSEEN);
         }
 
         /**
@@ -614,6 +626,111 @@ class FailureCommandsTest
                 .out()).doesNotContain("category=");
         assertThat(admin("", "failures", "--all", "--state", "FAILED")
                 .status()).isEqualTo(2);
+    }
+
+    /**
+     * Stores a document of another item at this stage, seq 0, passed or
+     * failed.
+     *
+     * @param other  its item
+     * @param failed whether it failed
+     */
+    void storeOther(UUID other, boolean failed)
+    {
+        StageRegistry registry = StageTestSupport.registry(schema, "pod-a");
+        registry.claim("o-" + other, other, Duration.ofMinutes(5));
+        registry.store(List.of(new StageRegistry.Entry("o-" + other, other,
+                "d-o", "v1", failed, failed ? null : new OutboundMessage(
+                        "m-o", MessageType.RECORD_STORED, other, "o-" + other,
+                        new byte[] {1}), failed ? new FailureStore.Failure(
+                                other, 0, "o-" + other, "TEST_FAILED", 10,
+                                "v1") : null, null, 0, Lineage.FIRST)));
+    }
+
+    /**
+     * {@code resolve} supersedes a failure by the document its producer
+     * confirms resent it, by RESEND, only once that document has passed
+     * the stage: refused while the stage hasn't seen it, or it failed, or
+     * it is of the failure's own item. The ticket is kept encrypted, out of
+     * the audit, and the failure counts as resolved.
+     */
+    @Test
+    void resolvesAFailureByADocumentThatPassed()
+    {
+        UUID other = UUID.randomUUID();
+        String ticket = "TICKET-4821 producer confirmed by phone";
+        Result unseen = admin(ticket, "resolve", "--item-id",
+                item.toString(), "--seq", "2", "--by", other + ":0");
+        assertThat(unseen.status()).isEqualTo(1);
+        assertThat(unseen.err()).contains("hasn't passed").contains("UNSEEN");
+        assertThat(admin(ticket, "resolve", "--item-id", item.toString(),
+                "--seq", "2", "--by", item + ":1").status()).isEqualTo(2);
+        assertThat(admin(ticket, "resolve", "--item-id", item.toString(),
+                "--seq", "2", "--by", other.toString()).status())
+                .isEqualTo(2);
+        UUID failing = UUID.randomUUID();
+        storeOther(failing, true);
+        assertThat(admin(ticket, "resolve", "--item-id", item.toString(),
+                "--seq", "2", "--by", failing + ":0").err())
+                .contains("FAILED");
+        assertThat(store().counts(item))
+                .isEqualTo(new FailureStore.Counts(1, 0, 0));
+        assertThat(CHANGED).isEmpty();
+
+        storeOther(other, false);
+        Result resolved = admin(ticket, "resolve", "--item-id",
+                item.toString(), "--seq", "2", "--by", other + ":0");
+        assertThat(resolved.status()).as(resolved.out() + resolved.err())
+                .isZero();
+        assertThat(resolved.out()).contains("FAILED -> SUPERSEDED")
+                .contains("by " + other + ":0").doesNotContain(ticket);
+        assertThat(store().counts(item))
+                .isEqualTo(new FailureStore.Counts(0, 0, 1));
+        assertThat(CHANGED).containsExactly(item);
+        assertThat(audit.attributes("failure.resolved"))
+                .containsEntry("sdh.operator", "alice")
+                .containsEntry("sdh.from_state", "FAILED")
+                .containsEntry("sdh.state", "SUPERSEDED")
+                .containsEntry("sdh.reason", "RESEND")
+                .containsEntry("sdh.superseded_by", other + ":0")
+                .doesNotContainValue(ticket);
+        FailureStore.Event event = store().events(item, 2).getLast();
+        assertThat(event.reason().open(KEYS, item, 2, event.event()))
+                .isEqualTo(ticket);
+        assertThat(admin(ticket, "resolve", "--item-id", item.toString(),
+                "--seq", "2", "--by", other + ":0").status()).isEqualTo(1);
+    }
+
+    /**
+     * {@code close --agreed} closes a declined failure by agreement,
+     * keeping the ticket encrypted; without {@code --agreed} nothing
+     * changes.
+     */
+    @Test
+    void closesAFailureByAgreement()
+    {
+        String ticket = "TICKET-4822 whole day resent, agreed";
+        assertThat(admin(REASON, "decline", "--item-id", item.toString(),
+                "--seq", "2", "--category", "producer").status()).isZero();
+        Result unagreed = admin(ticket, "close", "--item-id",
+                item.toString(), "--seq", "2");
+        assertThat(unagreed.status()).isEqualTo(2);
+        assertThat(unagreed.err()).contains("--agreed");
+        Result closed = admin(ticket, "close", "--item-id", item.toString(),
+                "--seq", "2", "--agreed");
+        assertThat(closed.status()).as(closed.out() + closed.err()).isZero();
+        assertThat(closed.out()).contains("DECLINED -> SUPERSEDED")
+                .contains("by agreement").doesNotContain(ticket);
+        assertThat(store().counts(item))
+                .isEqualTo(new FailureStore.Counts(0, 0, 1));
+        assertThat(audit.attributes("failure.closed"))
+                .containsEntry("sdh.from_state", "DECLINED")
+                .containsEntry("sdh.reason", "AGREEMENT")
+                .doesNotContainKey("sdh.superseded_by")
+                .doesNotContainValue(ticket);
+        assertThat(admin("", "failures", "--item-id", item.toString())
+                .out()).contains("DECLINED -> SUPERSEDED by alice (reason"
+                        + " kept, encrypted)");
     }
 
     /** A failure that isn't there can't be declined. */

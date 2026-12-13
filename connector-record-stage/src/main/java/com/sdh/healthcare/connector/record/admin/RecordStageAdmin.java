@@ -1050,6 +1050,35 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
      * Leaves the item to the stage's workers, which look again at items
      * whose failures changed (STAGES.md §15.3).
      */
+    /**
+     * What became of a document at the stage, from its registry: its
+     * newest object here; for an item as a whole, whether it ended here
+     * with no failure open or declined (STAGES.md §15.9, 4c).
+     *
+     * @param itemId the document's item
+     * @param seq    its number, or {@link FailureStore#WHOLE_ITEM}
+     * @return what became of it
+     */
+    @Override
+    public Passage passage(UUID itemId, long seq)
+    {
+        StageRegistry registry = new StageRegistry(database.dataSource(),
+                settings.stage().registrySchema(), stage(), "admin",
+                DATABASE_WAIT);
+        if (seq == FailureStore.WHOLE_ITEM)
+        {
+            if (registry.ended(itemId).isEmpty())
+            {
+                return Passage.UNSEEN;
+            }
+            FailureStore.Counts counts = failures().counts(itemId);
+            return counts.open() + counts.declined() == 0 ? Passage.PASSED
+                    : Passage.FAILED;
+        }
+        return registry.passage(itemId, seq).map(Passage::valueOf)
+                .orElse(Passage.UNSEEN);
+    }
+
     @Override
     public String changed(UUID itemId, AuditRecord audit)
     {

@@ -647,6 +647,35 @@ public final class FailureStore
             State to, String action, String operator, ReasonSealer reason,
             DeclineCategory category, InTransaction also)
     {
+        return change(itemId, seq, from, to, action, operator, reason,
+                category, also, true);
+    }
+
+    /**
+     * Changes a failure's state as {@link #change(UUID, long,
+     * java.util.Set, State, String, String, ReasonSealer, DeclineCategory,
+     * InTransaction)} does, audited or not.
+     *
+     * @param itemId   the failure's item
+     * @param seq      its record number
+     * @param from     the states it may be changed from
+     * @param to       the state it moves to
+     * @param action   the audit event's last part
+     * @param operator who made the change
+     * @param reason   encrypts the reason; null for none
+     * @param category whose it is to fix; null for a change that isn't a
+     *                 decline, which clears it
+     * @param also     done in the same transaction; null for nothing
+     * @param audited  whether to audit it here; false if the caller does
+     * @return the failure as it was, and the event's number
+     * @throws RefusedException      if it isn't there, or not in a state
+     *                               it may be changed from
+     * @throws IllegalStateException if the database can't be reached
+     */
+    private Changed change(UUID itemId, long seq, java.util.Set<State> from,
+            State to, String action, String operator, ReasonSealer reason,
+            DeclineCategory category, InTransaction also, boolean audited)
+    {
         Changed changed;
         try (Connection connection = dataSource.getConnection())
         {
@@ -673,8 +702,11 @@ public final class FailureStore
             throw new IllegalStateException("Fail store unavailable",
                     failure);
         }
-        auditChange(stage, itemId, seq, to, action, operator, changed,
-                category);
+        if (audited)
+        {
+            auditChange(stage, itemId, seq, to, action, operator, changed,
+                    category);
+        }
         return changed;
     }
 
@@ -2060,6 +2092,80 @@ public final class FailureStore
         auditSuperseded(stage, superseded, Superseded.RESEND,
                 by.toString());
         return superseded;
+    }
+
+    /**
+     * An operator resolves a failure that no link resolved (STAGES.md
+     * §15.9, 4c): in one transaction, with the row locked, it moves the
+     * failure, open or declined, to {@code SUPERSEDED}, keeps how and by
+     * what, and adds the change as an event with who, when and the reason,
+     * encrypted: the ticket the producer's word is kept under. The caller
+     * checks first that the document it names passed the stage. Audited
+     * {@code failure.<action>}, with how and by what, never the reason.
+     *
+     * @param itemId   the failure's item
+     * @param seq      its record number; {@link #WHOLE_ITEM} for the item
+     * @param how      {@link Superseded#RESEND} for a document the
+     *                 producer says resent it, {@link Superseded#AGREEMENT}
+     *                 for one closed as agreed
+     * @param by       the document or item that resent it; null for an
+     *                 agreement
+     * @param action   the audit event's last part, such as
+     *                 {@code resolved}
+     * @param operator who made the change
+     * @param reason   encrypts the reason, given the event's number
+     * @return the failure as it was, and the event's number
+     * @throws RefusedException      if it isn't there, or neither open nor
+     *                               declined
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public Changed resolve(UUID itemId, long seq, Superseded how, String by,
+            String action, String operator, ReasonSealer reason)
+    {
+        if (how != Superseded.RESEND && how != Superseded.AGREEMENT)
+        {
+            throw new IllegalArgumentException(
+                    "An operator resolves by RESEND or AGREEMENT only");
+        }
+        String update = """
+                UPDATE %s
+                   SET superseded_how = ?, superseded_by = ?
+                 WHERE stage = ? AND item_id = ? AND seq = ?
+                   AND generation = ? AND line = ?""".formatted(table);
+        Changed changed = change(itemId, seq,
+                java.util.EnumSet.of(State.FAILED, State.DECLINED),
+                State.SUPERSEDED, action, operator, reason, null,
+                (connection, before) ->
+                {
+                    Failure failure = before.before().failure();
+                    try (PreparedStatement set =
+                            connection.prepareStatement(update))
+                    {
+                        set.setQueryTimeout(queryTimeoutSeconds);
+                        set.setString(1, how.name());
+                        set.setString(2, by);
+                        set.setString(3, stage);
+                        set.setObject(4, itemId);
+                        set.setLong(5, seq);
+                        set.setInt(6, failure.lineage().generation());
+                        set.setArray(7, line(connection, failure.lineage()));
+                        set.executeUpdate();
+                    }
+                }, false);
+        Fields fields = Fields.of(Attr.STAGE, stage)
+                .with(Attr.ITEM_ID, itemId)
+                .with(Attr.SEQ, seq)
+                .with(Attr.STATE, State.SUPERSEDED.name())
+                .with(Attr.FROM_STATE, changed.before().state().name())
+                .with(Attr.OPERATOR, operator)
+                .with(Attr.ERROR_CODE, changed.before().failure().errorCode())
+                .with(Attr.REASON, how.name());
+        if (by != null)
+        {
+            fields = fields.with(Attr.SUPERSEDED_BY, by);
+        }
+        Telemetry.get().audit("failure." + action, fields);
+        return changed;
     }
 
     /**

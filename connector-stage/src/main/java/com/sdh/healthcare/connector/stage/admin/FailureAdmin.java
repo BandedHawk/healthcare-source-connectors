@@ -24,6 +24,22 @@ public interface FailureAdmin
 {
 
     /**
+     * What became of a document at the stage, for {@code resolve}
+     * (STAGES.md §15.9, 4c).
+     */
+    enum Passage
+    {
+        /** Its newest object here passed: stored, with output. */
+        PASSED,
+
+        /** Its newest object here failed. */
+        FAILED,
+
+        /** The stage has none of it yet. */
+        UNSEEN
+    }
+
+    /**
      * The stage, as its fail store names it.
      *
      * @return the stage, such as {@code split}
@@ -152,4 +168,21 @@ public interface FailureAdmin
      *                   stage's pods act on it
      */
     String changed(UUID itemId, AuditRecord audit) throws Exception;
+
+    /**
+     * What became of a document, or an item as a whole, at the stage: an
+     * operator may resolve a failure by it only once it has passed
+     * (STAGES.md §15.9, 4c). An item as a whole has passed once it has
+     * ended here with no failure open or declined.
+     *
+     * @param itemId the document's item
+     * @param seq    its number; {@link FailureStore#WHOLE_ITEM} for the
+     *               item as a whole
+     * @return what became of it; null if the stage can't tell, and refuses
+     * @throws Exception if what is kept can't be read
+     */
+    default Passage passage(UUID itemId, long seq) throws Exception
+    {
+        return null;
+    }
 }

@@ -168,7 +168,7 @@ Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` b
 ```sh
 bin/convert-stage                          # Java 25 on the PATH, or JAVA=/path/to/java
 JAVA_OPTS=-Xmx2g bin/convert-stage         # extra JVM options
-SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, failures, decline, reopen, export, correct, retry, reprocess
+SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, failures, decline, reopen, resolve, close, export, correct, retry, reprocess
 ```
 
 Run it under a service manager (for example systemd) that restarts it when it exits. The stage exits with status
@@ -478,6 +478,14 @@ audit log. Give `-i` to `kubectl exec`:
 ```sh
 kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args decline --item-id <id> --seq -1 --category producer --operator alice < reason.txt
 ```
+
+`resolve --item-id <id> --seq <n> --by <item>:<seq>` resolves a failure, open or declined, by the document its
+producer confirms resent it when the resend named none (no `Replaces`): it is `SUPERSEDED` by that document only once
+the document has passed this stage, and refused while it hasn't (STAGES.md §15.9). Documents are never matched by
+content. For `--seq -1`, `--by` is an item, which must have ended here with no failure open or declined. `close
+--item-id <id> --seq <n> --agreed` closes one as agreed with a producer who resent it but can't say which document it
+was. Both count as resolving the failure, and each reads the ticket the producer's word or the agreement is kept under,
+with any notes, from standard input, kept encrypted as a reason (`failure.resolved`, `failure.closed`).
 
 The reason (at most 4 KiB) is kept encrypted with the stage's records KEK, one entry per change, and is never
 printed or logged (`failure.declined`, `failure.reopened`). They write only to the fail store. The stage's workers

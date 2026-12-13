@@ -12,6 +12,7 @@ import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.DeclineCategory;
 import com.sdh.healthcare.connector.core.failure.FailureReason;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import java.io.IOException;
 import java.io.InputStream;
@@ -56,7 +57,8 @@ public final class FailureCommands
      *
      * @param <C> the stage's context
      * @return {@code failures}, {@code decline}, {@code reopen},
-     *         {@code correct}, {@code retry} and {@code export}
+     *         {@code resolve}, {@code close}, {@code correct},
+     *         {@code retry} and {@code export}
      */
     public static <C extends FailureAdmin> List<AdminCommand<C>> all()
     {
@@ -86,6 +88,7 @@ public final class FailureCommands
                             or declined; an item already complete is
                             reopened, here and downstream, and completes
                             again, numbered after the last."""),
+                new ResolveCommand<>(false), new ResolveCommand<>(true),
                 new CorrectCommand<>(), new RetryCommand<>(),
                 new ExportCommand<>());
     }
@@ -768,6 +771,295 @@ public final class FailureCommands
                     + (result.category() == null ? ""
                             : ", for the " + result.category().label())
                     + ", the reason kept encrypted");
+            String next = result.next().get();
+            if (next != null)
+            {
+                out.println(next);
+            }
+        }
+    }
+
+    /**
+     * Resolves a failure that no link resolved (STAGES.md §15.9, 4c):
+     * {@code resolve}, by the document the producer confirms resent it,
+     * once that document has passed the stage; {@code close --agreed}, as
+     * agreed with a producer who can't say which document resent it. Both
+     * keep the ticket, read from standard input, encrypted as a reason.
+     *
+     * @param <C> the stage's context
+     */
+    static final class ResolveCommand<C extends FailureAdmin>
+            implements CliOperation<C, ResolveCommand.Request,
+                    ResolveCommand.Result>, Answering<ResolveCommand.Result>
+    {
+
+        /**
+         * What is asked.
+         *
+         * @param itemId the failure's item
+         * @param seq    its record number; -1 for the item as a whole
+         * @param by     the document, {@code <item>:<seq>}, or for the
+         *               item as a whole the item, that resent it; null to
+         *               close by agreement
+         * @param ticket the ticket and notes, kept encrypted
+         */
+        record Request(UUID itemId, long seq, String by, Given<String> ticket)
+        {
+        }
+
+        /**
+         * What was done.
+         *
+         * @param stage  the stage
+         * @param itemId the failure's item
+         * @param seq    its record number
+         * @param before its state before
+         * @param by     what resent it; null if closed by agreement
+         * @param next   what the stage does next, as the context says
+         */
+        record Result(String stage, UUID itemId, long seq,
+                FailureStore.State before, String by, Partial<String> next)
+        {
+        }
+
+        /** Whether it closes by agreement, not by a document. */
+        private final boolean agreed;
+
+        /**
+         * Creates the command.
+         *
+         * @param agreed true for {@code close --agreed}, false for
+         *               {@code resolve}
+         */
+        ResolveCommand(boolean agreed)
+        {
+            this.agreed = agreed;
+        }
+
+        @Override
+        public String name()
+        {
+            return agreed ? "close" : "resolve";
+        }
+
+        @Override
+        public Permission permission()
+        {
+            return Permission.PIPELINE_OPERATE;
+        }
+
+        @Override
+        public Kind kind()
+        {
+            return Kind.ACTION;
+        }
+
+        @Override
+        public String usage()
+        {
+            return agreed ? """
+                    close --item-id <id> --seq <n> --agreed < ticket.txt
+                        Closes a failure, open or declined, as agreed with
+                        its producer, who resent it but can't say which
+                        document it was, such as when they resent the whole
+                        day's feed: SUPERSEDED, by agreement. Counts as
+                        resolving it. The ticket the agreement is kept
+                        under, and any notes, read from standard input
+                        (kubectl exec -i), kept encrypted: its only link.
+                        --seq -1 is the item as a whole."""
+                    : """
+                    resolve --item-id <id> --seq <n> --by <item>:<seq>
+                            < ticket.txt
+                        Resolves a failure, open or declined, by the
+                        document its producer confirms resent it, when the
+                        resend named none (Replaces): SUPERSEDED, by that
+                        document, once it has passed this stage; refused
+                        while it hasn't. For --seq -1, the item as a whole,
+                        --by is an item, which must have ended here with no
+                        failure open or declined. The ticket the producer's
+                        word is kept under, and any notes, read from
+                        standard input, kept encrypted. Never matched by
+                        content.""";
+        }
+
+        @Override
+        public Set<String> options()
+        {
+            return agreed ? Set.of("item-id", "seq")
+                    : Set.of("item-id", "seq", "by");
+        }
+
+        @Override
+        public Set<String> flags()
+        {
+            return agreed ? Set.of("agreed") : Set.of();
+        }
+
+        @Override
+        public Request bind(AdminArgs arguments, C context)
+        {
+            UUID itemId = itemId(arguments.required("item-id"));
+            long seq = seq(arguments.required("seq"));
+            String by = null;
+            if (agreed)
+            {
+                if (!arguments.flag("agreed"))
+                {
+                    throw new AdminArgs.UsageException("close needs --agreed:"
+                            + " it closes a failure only as agreed with its"
+                            + " producer");
+                }
+            }
+            else
+            {
+                by = by(arguments.required("by"), itemId, seq);
+            }
+            return new Request(itemId, seq, by,
+                    () -> reason(arguments.input(context::reasonInput)));
+        }
+
+        /**
+         * Reads what resent a failure: a document, or for an item as a
+         * whole an item, never the failure's own item.
+         *
+         * @param text   as typed
+         * @param itemId the failure's item
+         * @param seq    its number
+         * @return it, as the fail store keeps it
+         * @throws AdminArgs.UsageException if it isn't one, or is the
+         *                                  failure's own item
+         */
+        static String by(String text, UUID itemId, long seq)
+        {
+            UUID item;
+            String by;
+            if (seq == FailureStore.WHOLE_ITEM)
+            {
+                try
+                {
+                    item = UUID.fromString(text.strip());
+                }
+                catch (IllegalArgumentException notUuid)
+                {
+                    throw new AdminArgs.UsageException("--by must be an item"
+                            + " ID for --seq -1, the item as a whole");
+                }
+                by = item.toString();
+            }
+            else
+            {
+                RecordRef ref = RecordRef.parse(text.strip()).orElseThrow(
+                        () -> new AdminArgs.UsageException("--by must be a"
+                                + " document, <item>:<seq>"));
+                item = ref.itemId();
+                by = ref.toString();
+            }
+            if (item.equals(itemId))
+            {
+                throw new AdminArgs.UsageException("--by must be another"
+                        + " item: a resend lands as an item of its own");
+            }
+            return by;
+        }
+
+        @Override
+        public Result run(Request request, C context, Invocation invocation)
+                throws Exception
+        {
+            AuditRecord audit = invocation.audit();
+            UUID itemId = request.itemId();
+            long seq = request.seq();
+            audit.add(Attr.STAGE, context.stage());
+            audit.add(Attr.ITEM_ID, itemId);
+            audit.add(Attr.SEQ, seq);
+            if (request.by() != null)
+            {
+                audit.add(Attr.SUPERSEDED_BY, request.by());
+                FailureAdmin.Passage passage = context.passage(
+                        byItem(request.by()), bySeq(request.by()));
+                if (passage != FailureAdmin.Passage.PASSED)
+                {
+                    throw new IllegalStateException(passage == null
+                            ? "The " + context.stage() + " stage can't tell"
+                                    + " whether a document passed it"
+                            : "The document named hasn't passed the "
+                                    + context.stage() + " stage ("
+                                    + passage + "): resolve it once it"
+                                    + " has");
+                }
+            }
+            String text = request.ticket().get();
+            FailureStore failures = context.failuresToChange();
+            KeyProvider keys = context.reasonKeys();
+            String kek = context.reasonKek();
+            FailureStore.Changed changed;
+            try
+            {
+                changed = failures.resolve(itemId, seq, agreed
+                        ? FailureStore.Superseded.AGREEMENT
+                        : FailureStore.Superseded.RESEND, request.by(),
+                        agreed ? "closed" : "resolved", audit.operator(),
+                        event -> FailureReason.seal(keys, kek, itemId, seq,
+                                event, text));
+            }
+            catch (FailureStore.RefusedException refused)
+            {
+                throw new IllegalStateException(refused.getMessage());
+            }
+            audit.add(Attr.FROM_STATE, changed.before().state().name());
+            audit.add(Attr.STATE, FailureStore.State.SUPERSEDED.name());
+            return new Result(context.stage(), itemId, seq,
+                    changed.before().state(), request.by(),
+                    Partial.of(() -> context.changed(itemId, audit)));
+        }
+
+        /**
+         * The item of what resent a failure.
+         *
+         * @param by a document, {@code <item>:<seq>}, or an item
+         * @return its item
+         */
+        private static UUID byItem(String by)
+        {
+            int colon = by.indexOf(':');
+            return UUID.fromString(colon < 0 ? by : by.substring(0, colon));
+        }
+
+        /**
+         * The number of what resent a failure.
+         *
+         * @param by a document, {@code <item>:<seq>}, or an item
+         * @return its number; {@link FailureStore#WHOLE_ITEM} for an item
+         */
+        private static long bySeq(String by)
+        {
+            int colon = by.indexOf(':');
+            return colon < 0 ? FailureStore.WHOLE_ITEM
+                    : Long.parseLong(by.substring(colon + 1));
+        }
+
+        @Override
+        public Map<String, Object> answer(Result result)
+        {
+            return Answers.object("stage", result.stage(), "itemId",
+                    result.itemId(), "seq", result.seq(), "before",
+                    result.before(), "state",
+                    FailureStore.State.SUPERSEDED, "how", agreed
+                            ? FailureStore.Superseded.AGREEMENT
+                            : FailureStore.Superseded.RESEND, "by",
+                    result.by(), "next",
+                    Answers.part(result.next(), next -> next));
+        }
+
+        @Override
+        public void print(Result result, PrintStream out) throws Exception
+        {
+            out.println((agreed ? "closed" : "resolved") + " failure "
+                    + result.seq() + " of " + result.itemId() + " at the "
+                    + result.stage() + " stage: " + result.before()
+                    + " -> SUPERSEDED, " + (agreed ? "by agreement"
+                            : "by " + result.by())
+                    + ", the ticket kept encrypted");
             String next = result.next().get();
             if (next != null)
             {
