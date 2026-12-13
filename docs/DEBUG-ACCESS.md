@@ -1159,3 +1159,21 @@ another such set mapping in the pod).
   refused for a stranger's signature, a signature with no set and a set over a span, and audited with digest and
   signer. The harness's pipelines have no transform stage, so the harness's `debug` scenario can't try either;
   on AWS, the same check against the load pipeline's transform stage, in the next AWS session.
+
+### 13.19 The producer's failure report on the sandbox, and resends in the harness (2026-12-13)
+
+Part 4f of STAGES.md §15.9. **The sandbox** (`debug-access-check`, `--producer-key`): the sandbox now pins a
+producer's key at each pipeline's transform stage (`sdh.results.recipient`, results off; `<pipeline>-producer.pem`
+in the state directory, unencrypted, standing for a key only the producer holds). The check declines the failure
+it started from for the producer, makes the report through the gateway, opens it with the producer's key and checks
+it is signed, lists the failure with every issue from the set in report mode, each with a rule and a line, the
+failing rule and its place; that the answer in the clear names no document; that a viewer is refused; then reopens
+the failure as it was, and finds `admin.producer_report` in the audit. **The harness** (`failures` scenario): a whole
+item resent now supersedes the split stage's declined failure (it was left declined before part 4b); and a document
+failing at the convert stage, declined for the producer, is listed as waiting, then listed in the producer's report
+where the target pins a producer's key (Testcontainers; not yet the sandbox's or AWS's harness pipelines), and its
+corrected copy pushed alone with `Replaces: <item>:<seq>` supersedes it and takes it off the waiting list. The guide
+for buyers and producers is UPSTREAM-CORRECTIONS.md (D23). **The harness's `failures` scenario passes on
+Testcontainers (2026-12-13)**, after fixing the two faults its first runs found: the split stage's fast path never
+superseded by a clean resend, and the stage messages dropped a pushed or marked document's link (STAGES.md §15.9).
+The sandbox check is **not yet run**: step 6 of the week's plan, with the full harness.

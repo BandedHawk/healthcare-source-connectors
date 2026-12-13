@@ -18,9 +18,18 @@ import com.sdh.healthcare.connector.harness.Samples;
 import com.sdh.healthcare.connector.harness.Scenario;
 import com.sdh.healthcare.connector.harness.Target;
 import com.sdh.healthcare.connector.harness.Unsealer;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.JWEObject;
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.crypto.ECDHDecrypter;
+import java.security.KeyPair;
+import java.security.interfaces.ECPrivateKey;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Failures and remediation (CONTROL-API.md): a document that doesn't
@@ -28,7 +37,14 @@ import java.util.Map;
  * the failure is listed without its content, exported sealed to the
  * exporter's own key and opened, then corrected. An item cut off part-way
  * fails at the split stage; it is declined, and its corrected version is
- * pushed as a new item linked to it: the failure is kept, never replaced.
+ * pushed as a new item replacing it whole, which supersedes the failure
+ * once it splits with none (STAGES.md §15.9, 4b). A document of a third
+ * item fails at the convert stage and is declined for its producer: it is
+ * listed as waiting for the producer's resend, and in the producer's
+ * failure report, sealed to the producer's key where the target pins one
+ * (4d, 4e); the producer's corrected document, pushed alone naming it as
+ * {@code <item>:<seq>}, supersedes it when it passes (4b). The earlier
+ * failures are kept, never replaced.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -51,7 +67,7 @@ public final class FailuresScenario implements Scenario
     public String summary()
     {
         return "failures listed, exported sealed, corrected, declined;"
-                + " a resubmission linked";
+                + " resends supersede them, item and document";
     }
 
     @Override
@@ -117,8 +133,97 @@ public final class FailuresScenario implements Scenario
         String resent = Steps.push(harness, Samples.batch(first, second),
                 Map.of("Replaces", cut));
         Steps.complete(harness, Target.CONVERT, resent);
-        HarnessFailure.check("DECLINED".equals(state(harness, Target.SPLIT,
-                cut, splitSeq)), "The declined failure changed");
+        Harness.await("the declined split failure superseded by the resend",
+                Steps.ITEM, () -> "SUPERSEDED".equals(state(harness,
+                        Target.SPLIT, cut, splitSeq)));
+
+        resendOneDocument(harness, samples);
+    }
+
+    /**
+     * A document that fails at the convert stage, declined for its
+     * producer, waiting for their resend and in their failure report, then
+     * superseded by their corrected document sent alone, naming it.
+     *
+     * @param harness the harness
+     * @param samples the samples
+     * @throws Exception if a step fails
+     */
+    @SuppressWarnings("unchecked")
+    private static void resendOneDocument(Harness harness, Samples samples)
+            throws Exception
+    {
+        String good = samples.document(Samples.SYNTHEA,
+                Samples.tag("resend"));
+        String fixed = samples.document(Samples.ALICE, Samples.tag("resend"));
+        String batch = Steps.push(harness, Samples.batch(good,
+                Samples.unconvertible(fixed)));
+        Steps.settled(harness, Target.CONVERT, batch);
+        long seq = Steps.number(open(harness, Target.CONVERT, batch), "seq");
+        String ref = batch + ":" + seq;
+        harness.stage(Target.CONVERT).action(OPERATOR, "POST", "/failures/"
+                + batch + "/" + seq + "/decline",
+                Steps.body("harness decline: the producer resends",
+                        "category", "producer")).expect(200);
+        Reply waiting = harness.stage(Target.CONVERT).get(VIEWER,
+                "/failures/waiting?days=0").expect(200);
+        HarnessFailure.check(waiting.body().contains(batch),
+                "The declined failure isn't waiting for the producer: "
+                        + waiting);
+
+        Optional<KeyPair> producer = harness.target().producerKey();
+        if (producer.isPresent())
+        {
+            String from = LocalDate.now(ZoneOffset.UTC).minusDays(1)
+                    .toString();
+            String to = LocalDate.now(ZoneOffset.UTC).plusDays(1).toString();
+            Map<String, Object> answer = harness.stage(Target.CONVERT).get(
+                    OPERATOR, "/failures/report?from=" + from + "&to=" + to)
+                    .expect(200).json();
+            HarnessFailure.check(!answer.toString().contains(batch),
+                    "The report's answer names a document in the clear");
+            Map<String, Object> report = opened(String.valueOf(
+                    answer.get("report")), producer.get());
+            HarnessFailure.check(report.toString().contains(ref)
+                    && "convert".equals(report.get("stage")),
+                    "The producer's report doesn't list " + ref);
+        }
+        else
+        {
+            Harness.say("  no producer's key at this target: its failure"
+                    + " report is left untried");
+        }
+
+        String resend = Steps.push(harness, fixed.getBytes(UTF_8),
+                Map.of("Replaces", ref));
+        Steps.complete(harness, Target.CONVERT, resend);
+        Harness.await("the declined convert failure superseded by its"
+                + " resend", Steps.ITEM, () -> "SUPERSEDED".equals(state(
+                        harness, Target.CONVERT, batch, seq)));
+        HarnessFailure.check(!harness.stage(Target.CONVERT).get(VIEWER,
+                "/failures/waiting?days=0").expect(200).body()
+                .contains(batch), "A superseded failure still waiting");
+    }
+
+    /**
+     * Opens the producer's failure report as the producer would: decrypted
+     * with their key, its signature's payload read.
+     *
+     * @param jwe      the sealed report
+     * @param producer the producer's key pair
+     * @return the report
+     * @throws Exception if it can't be opened
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> opened(String jwe, KeyPair producer)
+            throws Exception
+    {
+        JWEObject sealed = JWEObject.parse(jwe);
+        sealed.decrypt(new ECDHDecrypter((ECPrivateKey) producer
+                .getPrivate()));
+        JWSObject signed = sealed.getPayload().toJWSObject();
+        return new ObjectMapper().readValue(signed.getPayload().toBytes(),
+                Map.class);
     }
 
     /**

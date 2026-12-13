@@ -813,6 +813,46 @@ def dana_name(bearer):
     return json.loads(unb64(bearer.split(".")[1]))["sub"]
 
 
+def producer_report_section(api, producer, operator, viewer, item, seq, span):
+    """The producer's failure report at the transform stage (STAGES.md §15.9, 4e): the failure declined for the
+    producer, then listed in the report with every issue the set raises in report mode, sealed to the producer's
+    key; refused without pipeline.operate; the failure reopened after, as it was."""
+    query = f"/failures/report?from={span['from'][:10]}&to={span['to'][:10]}"
+    status, answer = api.json("POST", f"/failures/{item}/{seq}/decline", operator,
+                              {"reason": REASON, "category": "producer"})
+    report(status == 200, f"{item}/{seq} declined for the producer ({status})")
+    try:
+        status, answer = api.json("GET", query, viewer)
+        report(status == 403, f"the report refused without pipeline.operate ({status})")
+        status, answer = api.json("GET", query, operator)
+        report(status == 200 and answer.get("stage") == "transform" and answer.get("report"),
+               f"the report made: {answer.get('documents')} documents, {answer.get('issues')} issues ({status})")
+        clear = json.dumps({k: v for k, v in answer.items() if k != "report"})
+        report(item not in clear and not leaks(clear), "  its answer names no document or identifier")
+        _, signed = open_jwe(producer, answer["report"])
+        header, payload, _ = signed.decode("ascii").split(".")
+        report(json.loads(unb64(header)).get("alg", "").startswith("ES"), "  signed with the stage's key")
+        opened = json.loads(unb64(payload))
+        mine = [d for d in opened.get("failures", []) if d.get("ref") == f"{item}:{seq}"]
+        report(opened.get("type") == "sdh-failure-report" and len(mine) == 1,
+               f"  opened with the producer's key: {item}:{seq} listed")
+        if mine:
+            document = mine[0]
+            issues = document.get("issues", [])
+            report(document.get("issuesFrom") == "report-mode" and issues
+                   and all(i.get("rule") and i.get("line") for i in issues),
+                   f"  {len(issues)} issues from the set in report mode, each with a rule and a line")
+            report(document.get("rule") and document.get("errorAt"),
+                   f"  the failing rule {document.get('rule')} at {document.get('errorAt')}")
+            print(f"     its own identity: {'read' if document.get('documentIdentity') else 'none read'}"
+                  f"; format {document.get('format')}")
+    except Exception as failure:
+        report(False, f"the producer's report: {failure.__class__.__name__}: {failure}")
+    finally:
+        status, _ = api.json("POST", f"/failures/{item}/{seq}/reopen", operator, {"reason": REASON})
+        report(status == 200, f"{item}/{seq} reopened, as it was ({status})")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
@@ -830,6 +870,8 @@ def main():
     parser.add_argument("--big-item", help="an item of 1,000 small C-CDA documents")
     parser.add_argument("--failed", help="the failure to start from, <item>/<seq>; else the newest open one")
     parser.add_argument("--export-sign-off", help="only try tier 0x, with the stage's sign-off set to this")
+    parser.add_argument("--producer-key", help="the producer's private key (PEM), which the transform stage seals"
+                        " the producer's failure report to")
     parser.add_argument("--multi-item", help="an item of two C-CDA documents, myra-jones-v7 then alice-newman,"
                         " for the replays §13.10 left untried")
     args = parser.parse_args()
@@ -1096,6 +1138,13 @@ def main():
                 args.restricted_item, args.big_item):
             return 1
 
+    if args.producer_key:
+        print(">> The producer's failure report (STAGES.md §15.9, 4e)")
+        with open(args.producer_key, "rb") as pem:
+            producer = serialization.load_pem_private_key(pem.read(), password=None)
+        producer_report_section(api, producer, role("olga", "pipeline.operate", "pipeline.view"), viewer,
+                                item, seq, span)
+
     print(">> The audit journal")
     time.sleep(5)
     until = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=1)) \
@@ -1115,6 +1164,9 @@ def main():
                  "control.debug_grant_approve", "control.debug_grant_revoke", "control.debug_grant_attest",
                  "control.debug_case_close", "control.lineage", "control.replay"):
         full = "sdh.audit." + name
+        report(names.get(full, 0) > 0, f"{full}: {names.get(full, 0)}")
+    if args.producer_key:
+        full = "sdh.audit.admin.producer_report"
         report(names.get(full, 0) > 0, f"{full}: {names.get(full, 0)}")
     if args.multi_item and args.set_signer and args.transformer_jar:
         candidates = [e for e in events if (e.get("event") or e.get("name")) == "sdh.audit.control.coverage"

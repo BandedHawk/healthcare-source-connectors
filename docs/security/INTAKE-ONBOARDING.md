@@ -54,6 +54,11 @@ producer's to keep; the pipeline never holds it.
    Receipts and results are sealed to the key; the producer's private key never comes near the pipeline.
 6. **Deploy the change** (UPGRADES.md §3.5, steps 5 and 6): the landing node audits `settings.changed` and
    `intake.changed` at its start.
+7. **Corrections.** Agree with the producer how a failed document comes back to them and how they send its
+   correction (UPSTREAM-CORRECTIONS.md, D23): the route for their failure report, which needs their public key
+   pinned as `sdh.results.recipient` at the split, convert and transform stages even with results off, and their
+   `Replaces` header. Give them §2 to §6 of that guide, the stages' public signing keys and the WSTL set's rule
+   catalogue.
 
 ## 3. A source the landing node reads
 
@@ -86,7 +91,9 @@ the producer to set `message_id`, or a message delivered again after a crash is 
 **An Iceberg table** (`type: iceberg`): a catalog login that may read the table only; the producer appends, never
 overwrites (`intake.table_rewrite`), and keeps snapshots for longer than the node could be down.
 
-For each: **deploy the change** as in §2, step 6.
+For each: **deploy the change** as in §2, step 6, and agree corrections as in §2, step 7: for these sources the
+producer names what a resend corrects in a marker file, a table append's property or a queue property
+(UPSTREAM-CORRECTIONS.md §4).
 
 ## 4. Checking it, and the record
 

@@ -200,8 +200,7 @@ public final class SplitMessages
     {
         Map<FailureStore.Failure, String> failed = new LinkedHashMap<>();
         Map<RecordRef, String> passed = new LinkedHashMap<>();
-        if (refs.recordReplaces().isEmpty()
-                || checkpoint.state() != Checkpoint.State.COMPLETED)
+        if (refs.recordReplaces().isEmpty() || !splitToTheEnd(checkpoint))
         {
             return new Resends(failed, passed);
         }
@@ -228,6 +227,32 @@ public final class SplitMessages
             }
         });
         return new Resends(failed, passed);
+    }
+
+    /**
+     * Whether an item was split to its end: archiving, as when its end is
+     * first sent, or complete, as when it is sent again.
+     *
+     * @param checkpoint the item's checkpoint
+     * @return true if every document of it has been split
+     */
+    public static boolean splitToTheEnd(Checkpoint checkpoint)
+    {
+        return checkpoint.state() == Checkpoint.State.ARCHIVING
+                || checkpoint.state() == Checkpoint.State.COMPLETED;
+    }
+
+    /**
+     * Whether what landing kept about an item names anything it replaces,
+     * a whole item or documents, so its end must go through the fail store
+     * to supersede what it corrects (STAGES.md §15.9).
+     *
+     * @param refs what landing kept
+     * @return true if it names something
+     */
+    public static boolean resends(LandedRefs refs)
+    {
+        return refs.replaces() != null || !refs.recordReplaces().isEmpty();
     }
 
     /**

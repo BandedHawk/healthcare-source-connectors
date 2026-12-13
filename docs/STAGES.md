@@ -2375,7 +2375,15 @@ the end with none). `RESEND`, and `AGREEMENT` for 4c, count as resolving a failu
 failure changed (§15.3). Audited as `failure.superseded` with `reason` `RESEND`. Tests: `ReplacingTest`,
 `SplitResendsTest`, `PushServiceTest.keepsTheDocumentAPushCorrects`, and five `StageRegistryTest` cases (a resend
 that passes, one of a declined failure, one that fails, one of a document that didn't fail, an item resent whole).
-Not yet run on the sandbox or AWS.
+Not yet run on the sandbox or AWS. **Fixed 2026-12-13 (4f):** at the split stage, a resend that split clean took
+the fast path to its end (§18.3, part A), which skips the fail store, and its end was first sent while the item was
+`ARCHIVING`, not `COMPLETED`, which the check asked for: so neither a whole item resent nor a document its marker
+named superseded anything there. The harness's `failures` scenario found it. Now the fast path supersedes what a
+clean resend corrects before sending its end, and an item archiving counts as split to its end
+(`SplitMessages.splitToTheEnd`); `ItemProcessorTest.supersedesWhatACleanResendCorrects` drives the real path.
+And the stage messages' codec wrote a record's link only for a document that came in a queue message, so a pushed
+or marked document's `<item>:<seq>` was lost between split and convert, and no later stage superseded anything by
+it; the link is now written for every record (`PayloadCodec`, `ContractRoundTripTest`). The same run found it.
 
 
 **As built (4c, 2026-12-13).** `resolve --item-id <id> --seq <n> --by <item>:<seq>` supersedes a failure, open or
@@ -2455,7 +2463,7 @@ queue doesn't carry it.
 | 4c | Operator actions: `resolve --by <item>:<seq>`, under the same pass check; `close --agreed` (3); the ticket read from standard input, kept encrypted as a reason (**built 2026-12-13**, DESIGN.md (ir)) |
 | 4d | The waiting view: failures declined `producer` and not superseded after N days, IDs, codes and times only, with suggested candidates by document identity digest (2) (**built 2026-12-13**, DESIGN.md (is)) |
 | 4e | The producer failure report: one producer and span, sealed to the producer's key, made in the control API pod; per failed document its identities and place, and every issue from the set run once in report mode (the replay engine), each by rule ID, line and column, never a value; a row's line where a CSV failure has no field place; totals; JSON and a CSV rendering (**built 2026-12-13**, DESIGN.md (it)) |
-| 4f | A buyer-facing guide to upstream corrections, for producers and the buyer's operators: what the producer receives, exactly what to send back and how (each intake's header, marker file, sidecar and queue property, with examples), what they get in return, and the cases with no link; the runbook's sections, DEBUG-ACCESS, the sandbox's checks and the harness |
+| 4f | A buyer-facing guide to upstream corrections, for producers and the buyer's operators: what the producer receives, exactly what to send back and how (each intake's header, marker file, sidecar and queue property, with examples), what they get in return, and the cases with no link; the runbook's sections, DEBUG-ACCESS, the sandbox's checks and the harness (**written 2026-12-13**: UPSTREAM-CORRECTIONS.md, D23; DESIGN.md (iu)) |
 
 ## 16. Items with no records (decided and built 2026-11-09)
 

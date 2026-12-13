@@ -86,6 +86,22 @@ class SplitResendsTest
     }
 
     /**
+     * An item archiving, as its end is first sent, is split to its end as
+     * a complete one is, and its resends are sorted the same.
+     */
+    @Test
+    void sortsTheResendsOfAnItemBeingArchived()
+    {
+        Checkpoint archiving = completed().withState(
+                Checkpoint.State.ARCHIVING);
+        assertThat(SplitMessages.splitToTheEnd(archiving)).isTrue();
+        assertThat(SplitMessages.resends(refs())).isTrue();
+        assertThat(SplitMessages.resends(LandedRefs.NONE)).isFalse();
+        assertThat(SplitMessages.resends(archiving, List.of(), refs())
+                .passed()).hasSize(3);
+    }
+
+    /**
      * An item that failed as a whole, or isn't split to the end, passes
      * none of its documents.
      */

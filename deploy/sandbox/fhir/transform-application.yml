@@ -6,8 +6,12 @@
 # Deployment's SDH_TRANSFORM_WSTLDIGEST. ${...} in capitals with a prefix are filled in
 # by scripts/sandbox.sh; ${S3_SECRET_ACCESS_KEY} and ${SDH_LEASE_JDBC_PASSWORD} are left for Spring, from the
 # secret transform-<pipeline>-env. Keys are in the secret transform-<pipeline>-keys, at /run/secrets. Producer
-# results are off, as at the other stages here (docs/SANDBOX.md).
+# results are off, as at the other stages here (docs/SANDBOX.md); the producer's key is pinned all the same, for
+# the producer's failure report (STAGES.md §15.9, 4e), which debug-access-check opens.
 sdh:
+  results:
+    enabled: false
+    recipient: { kid: producer-${PIPELINE}, pem: /run/secrets/producer.pem, sha256: "${PRODUCER_SHA256}" }
   # Synthetic data only, on plaintext in-cluster services and Vault over HTTP: the HIPAA profile is off (design
   # §7.6). A deployment holding PHI leaves it at its default, hipaa.
   compliance: { profile: none }

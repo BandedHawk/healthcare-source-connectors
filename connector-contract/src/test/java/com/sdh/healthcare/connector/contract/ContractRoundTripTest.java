@@ -253,6 +253,16 @@ class ContractRoundTripTest
                 .doesNotContainKeys("errorCode", "errorLine", "mapping",
                         "message", "messageRef", "messageReplaces",
                         "version");
+        // A pushed document's link names an earlier document and no
+        // message: kept all the same, so the next stage can act on it
+        // (STAGES.md §15.9).
+        ConnectorMessage.RecordSplit resent = new ConnectorMessage.RecordSplit(
+                "ID8", itemId, 0, 0, 20, "ccda", "application/xml", 20, 1,
+                ref, null, null, null, -1, null, itemId + ":41");
+        assertThat(PayloadCodec.toJson(resent)).doesNotContainKeys("message",
+                "messageRef").containsEntry("messageReplaces", itemId + ":41");
+        assertThat(PayloadCodec.fromJson(PayloadCodec.toJson(resent)))
+                .isEqualTo(resent);
         assertThat(PayloadCodec.toJson(new ConnectorMessage.ItemConverted(
                 itemId, "claims", 1, 0, java.time.Instant.EPOCH)))
                 .doesNotContainKeys("versions", "producerRef", "replaces",

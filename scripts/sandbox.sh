@@ -931,13 +931,22 @@ deploy_pipeline() {
   # Gold's readers' key pair (STAGES.md §17.10.10, point 4): the transform stage seals to its public half. No
   # reader is deployed; one added later is given the private half, which stays here.
   ec_key "$STATE/keys/$p-consumer" "$(secret "consumer-passphrase-$p")"
-  export INBOX_SHA256 CONVERT_INBOX_SHA256 RECIPIENT_SHA256 CONSUMER_SHA256
+  # The producer's key pair, whose public half the transform stage pins (sdh.results.recipient, results off) to
+  # seal the producer's failure report to (STAGES.md §15.9, 4e); debug-access-check opens the report with the
+  # private half, as the producer would. Unencrypted, as the harness's issuer key is: it stands for a key the
+  # producer holds, never the pipeline.
+  if [[ ! -s "$STATE/keys/$p-producer.pem" ]]; then
+    (umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$STATE/keys/$p-producer.pem")
+    openssl pkey -in "$STATE/keys/$p-producer.pem" -pubout -out "$STATE/keys/$p-producer-public.pem"
+  fi
+  export INBOX_SHA256 CONVERT_INBOX_SHA256 RECIPIENT_SHA256 CONSUMER_SHA256 PRODUCER_SHA256
+  PRODUCER_SHA256="$(fingerprint "$STATE/keys/$p-producer-public.pem")"
   INBOX_SHA256="$(fingerprint "$STATE/keys/$p-inbox-public.pem")"
   CONVERT_INBOX_SHA256="$(fingerprint "$STATE/keys/$p-convert-inbox-public.pem")"
   RECIPIENT_SHA256="$(fingerprint "$STATE/keys/$p-fhir-recipient-public.pem")"
   CONSUMER_SHA256="$(fingerprint "$STATE/keys/$p-consumer-public.pem")"
   local vars='$PIPELINE $ICEBERG_PREFIX $PRODUCER_SUBJECT $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256'
-  vars+=' $CONSUMER_SHA256 $KAFKA_BROKERS $SPLIT_FORMAT $SDH_DATABASE $BRONZE_BUCKET $SILVER_BUCKET'
+  vars+=' $CONSUMER_SHA256 $PRODUCER_SHA256 $KAFKA_BROKERS $SPLIT_FORMAT $SDH_DATABASE $BRONZE_BUCKET $SILVER_BUCKET'
   local stage
   for stage in landing splitter convert; do
     envsubst "$vars" < "$DEPLOY/pipeline/$stage-application.yml" > "$work/$stage-application.yml"
@@ -1092,6 +1101,7 @@ transform_settings() {
   apply_secret sdh-fhir "$t-keys" --from-file=inbox.pem="$STATE/keys/$p-fhir-recipient.pem" \
     --from-file=inbox-public.pem="$STATE/keys/$p-fhir-recipient-public.pem" \
     --from-file=recipient.pem="$STATE/keys/$p-consumer-public.pem" \
+    --from-file=producer.pem="$STATE/keys/$p-producer-public.pem" \
     --from-file=convert-signer.pem="$STATE/keys/$p-convert-signing-public.pem" \
     --from-file=vault-token="$STATE/secrets/vault-token-fhir-$p"
   apply_secret sdh-fhir "$t-env" --from-literal=S3_SECRET_ACCESS_KEY="$(secret "s3-fhir-$p")" \
@@ -1548,7 +1558,8 @@ lineage_controls_down() {
 # Pushes one item of two documents too, myra-jones-v7 (which fails) then alice-newman (which maps), for the replays
 # of more than one record, a fix that changes the outcome and the time limit (DEBUG-ACCESS.md §13.14); a copy of
 # myra-jones-v7 labelled restricted (confidentiality R), and an item of 1,000 small documents, for lineage's
-# untried cases (§13.16). Then sets a privacy official's sign-off at the transform stage's control API and tries
+# untried cases (§13.16); and the producer's failure report, opened with the producer's key (STAGES.md §15.9, 4e),
+# the failure declined for it and reopened after. Then sets a privacy official's sign-off at the transform stage's control API and tries
 # tier 0x with it, and unsets it.
 debug_access_check() {
   local svc port=18443 forward status=0 n tries p two multi restricted big marker i
@@ -1618,7 +1629,7 @@ debug_access_check() {
     --split-url https://localhost:18453 --convert-url https://localhost:18454 \
     --set "$STATE/wstl-us-core.tar.gz" --multi-item "$multi" --restricted-item "$restricted" --big-item "$big" \
     --set-signer "$STATE/keys/wstl-signing.pem" --transformer-jar "$(transformer_jar)" --failed "$failed" \
-    || status=$?
+    --producer-key "$STATE/keys/$GATEWAY_PIPELINE-producer.pem" || status=$?
   # Tier 0x with a sign-off set: the transform stage's control API restarted with it, tried, and unset again.
   say "Setting a privacy official's sign-off ($sign_off) at the transform stage's control API"
   kc -n sdh-fhir set env "deploy/$control" "SDH_CONTROL_DEBUG_EXPORTSIGNOFF=$sign_off" >/dev/null

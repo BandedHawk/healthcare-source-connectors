@@ -7,12 +7,14 @@
 package com.sdh.healthcare.connector.harness;
 
 import java.net.URI;
+import java.security.KeyPair;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import javax.net.ssl.SSLContext;
 
@@ -214,6 +216,20 @@ public interface Target extends AutoCloseable
     default boolean restores()
     {
         return false;
+    }
+
+    /**
+     * The producer's key pair, whose public half the split and convert
+     * stages pin as {@code sdh.results.recipient}, for the failures
+     * scenario to open the producer's failure report as the producer would
+     * (STAGES.md §15.9, 4e); empty where the target pins none, and the
+     * report is then left untried.
+     *
+     * @return the key pair
+     */
+    default Optional<KeyPair> producerKey()
+    {
+        return Optional.empty();
     }
 
     /**

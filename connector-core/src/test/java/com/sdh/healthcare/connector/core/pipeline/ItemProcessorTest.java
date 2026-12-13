@@ -33,6 +33,7 @@ import com.sdh.healthcare.connector.core.landing.ItemLander;
 import com.sdh.healthcare.connector.core.landing.LandedItem;
 import com.sdh.healthcare.connector.core.landing.LandedItemSource;
 import com.sdh.healthcare.connector.core.landing.LandedRefs;
+import com.sdh.healthcare.connector.core.landing.Replacing;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.landing.NewItem;
 import com.sdh.healthcare.connector.core.landing.MessageIndex;
@@ -850,6 +851,50 @@ class ItemProcessorTest
         assertThat(failures.listItem(original.itemId())).singleElement()
                 .satisfies(listed -> assertThat(listed.resentCount())
                         .isEqualTo(1));
+    }
+
+    /**
+     * A resend that splits clean, on the fast path, supersedes what it
+     * corrects (STAGES.md §15.9): an earlier item it replaces whole, its
+     * failure declined for the producer, and an earlier document its
+     * marker names by {@code <item>:<seq>}, with how {@code RESEND}.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void supersedesWhatACleanResendCorrects() throws Exception
+    {
+        FailureStore failures = failures();
+        LandedItem broken = land("1,ok\n2,\"never closed\n");
+        process(processor(), broken);
+        failures.change(broken.itemId(), FailureStore.WHOLE_ITEM,
+                java.util.Set.of(FailureStore.State.FAILED),
+                FailureStore.State.DECLINED, "the producer resends", "alice",
+                null);
+        LandedItem whole = land("1,ok\n2,\"now closed\"\n");
+        assertThat(processor().process(whole.itemId(), whole.digest(),
+                () -> LandedItemSource.open(landed, whole.itemId(), keys),
+                lease(), new LandedRefs(null, broken.itemId(), null, null,
+                        null)).result())
+                .isEqualTo(ItemProcessor.Result.COMPLETED);
+        assertThat(failures.failure(broken.itemId(), FailureStore.WHOLE_ITEM))
+                .hasValueSatisfying(stored -> assertThat(stored.state())
+                        .isEqualTo(FailureStore.State.SUPERSEDED));
+
+        LandedItem batch = batchWithABadMessage(new ArrayList<>());
+        process(processor(), batch);
+        assertThat(failures.failure(batch.itemId(), 1)).isPresent();
+        LandedItem one = land("2,\"now closed\"\n");
+        LandedRefs named = new LandedRefs(null, null, null, null, null, null,
+                null, null, Replacing.parse(batch.itemId() + ":1")
+                        .records());
+        assertThat(processor().process(one.itemId(), one.digest(),
+                () -> LandedItemSource.open(landed, one.itemId(), keys),
+                lease(), named).result())
+                .isEqualTo(ItemProcessor.Result.COMPLETED);
+        assertThat(failures.failure(batch.itemId(), 1)).hasValueSatisfying(
+                stored -> assertThat(stored.state())
+                        .isEqualTo(FailureStore.State.SUPERSEDED));
     }
 
     /**

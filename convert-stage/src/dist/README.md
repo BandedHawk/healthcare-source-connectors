@@ -506,6 +506,7 @@ never a value. It is signed with the stage's key and sealed to the producer's ke
 `sdh-producer-report: ` for the operator to hand to the producer by the route agreed with them. With `--csv` the report
 holds a CSV rendering, a line per issue. Run it at each stage: each keeps its own failures. Audited with the key's
 SHA-256 and the count (`admin.producer_report`); needs `pipeline.operate`.
+What the producer does with it, and exactly what they send back at each intake: UPSTREAM-CORRECTIONS.md (D23).
 
 The reason (at most 4 KiB) is kept encrypted with the stage's records KEK, one entry per change, and is never
 printed or logged (`failure.declined`, `failure.reopened`). They write only to the fail store. The stage's workers

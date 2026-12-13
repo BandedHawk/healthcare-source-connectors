@@ -1086,6 +1086,10 @@ public final class ItemProcessor
         UUID itemId = checkpoint.itemId();
         if (completion > 0 && endedAt != null && checkpoint.clean())
         {
+            // A clean item has no failure of its own, so every document a
+            // resend names passed: what it corrects is superseded first, so
+            // a crash before its end is sent leaves nothing undone.
+            supersedeCorrected(checkpoint, landing.refs());
             Ended announced = announceClean(checkpoint, landing, endedAt,
                     completion);
             long completing = System.nanoTime();
@@ -1124,6 +1128,44 @@ public final class ItemProcessor
         Telemetry.get().itemCompleted();
         return new Outcome(checkpoint.itemId(), Result.COMPLETED,
                 checkpoint.recordCount(), null);
+    }
+
+    /**
+     * Supersedes what a clean item's documents correct (STAGES.md §15.9):
+     * the earlier documents its marker or header names, and an earlier item
+     * it replaces whole. Nothing if there is no fail store or nothing named.
+     *
+     * @param checkpoint its checkpoint, split to the end with no failure
+     * @param refs       what landing kept about it
+     */
+    private void supersedeCorrected(Checkpoint checkpoint, LandedRefs refs)
+    {
+        if (failures == null || !SplitMessages.resends(refs))
+        {
+            return;
+        }
+        SplitMessages.Resends resends = SplitMessages.resends(checkpoint,
+                List.of(), refs);
+        failures.resends(resends.failed(), resends.passed());
+        supersedeWholeItem(checkpoint, refs);
+    }
+
+    /**
+     * Supersedes the failures of an earlier item that an item resent whole
+     * corrects, once that item is split to its end with no failure of its
+     * own (STAGES.md §15.9).
+     *
+     * @param checkpoint the item's checkpoint, with no failure
+     * @param refs       what landing kept about it
+     */
+    private void supersedeWholeItem(Checkpoint checkpoint, LandedRefs refs)
+    {
+        UUID earlier = refs.replaces();
+        if (earlier != null && SplitMessages.splitToTheEnd(checkpoint)
+                && !earlier.equals(checkpoint.itemId()))
+        {
+            failures.supersedeItemResent(earlier, checkpoint.itemId());
+        }
     }
 
     /**
@@ -1243,13 +1285,9 @@ public final class ItemProcessor
             SplitMessages.Resends resends = SplitMessages.resends(checkpoint,
                     found, landing.refs());
             failures.resends(resends.failed(), resends.passed());
-            UUID earlier = landing.refs().replaces();
-            if (earlier != null && found.isEmpty()
-                    && checkpoint.state() == Checkpoint.State.COMPLETED
-                    && !earlier.equals(itemId))
+            if (found.isEmpty())
             {
-                // Resent whole, and split with no failure (§15.9).
-                failures.supersedeItemResent(earlier, itemId);
+                supersedeWholeItem(checkpoint, landing.refs());
             }
             // Before the counts are read, so a change after is sent again.
             readAt = pipeline.databaseNow();

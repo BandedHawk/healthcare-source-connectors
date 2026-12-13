@@ -119,9 +119,11 @@ public final class PayloadCodec
                 {
                     payload.put("message", record.message());
                     putIfSet(payload, "messageRef", record.messageRef());
-                    putIfSet(payload, "messageReplaces",
-                            record.messageReplaces());
                 }
+                // What the document replaces: an earlier message, or an
+                // earlier document named by a push or a marker, which is
+                // in no message (STAGES.md §15.9).
+                putIfSet(payload, "messageReplaces", record.messageReplaces());
                 // Carried from the item by every stage (STAGES.md §1).
                 if (record.landedAt() != null)
                 {

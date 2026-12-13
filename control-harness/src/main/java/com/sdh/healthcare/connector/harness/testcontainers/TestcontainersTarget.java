@@ -37,6 +37,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import javax.net.ssl.SSLContext;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -130,6 +131,12 @@ public final class TestcontainersTarget implements Target
 
     /** Trusts the servers. */
     private final SSLContext trust;
+
+    /**
+     * The producer's key pair, pinned at the split and convert stages for
+     * the producer's failure report; results stay off.
+     */
+    private final KeyPair producerKey = Pki.ec();
 
     /** The listed producer's client certificate. */
     private final SSLContext producer;
@@ -265,6 +272,7 @@ public final class TestcontainersTarget implements Target
         KeyPair splitInbox = Pki.ec();
         KeyPair convertInbox = Pki.ec();
         KeyPair reader = Pki.ec();
+        Path producerPem = pki.publicKey("producer", producerKey);
         Path splitInboxPem = pki.encryptedKey("split-inbox", splitInbox,
                 passphrase);
         Path convertInboxPem = pki.encryptedKey("convert-inbox",
@@ -352,6 +360,7 @@ public final class TestcontainersTarget implements Target
                 LANDING + "-" + PIPELINE);
         split.put("sdh.crypto.keys.landing-signer.pem",
                 landingSigner.toString());
+        results(split, producerPem);
         settings.put(SPLIT, split);
 
         Map<String, String> convert = common(CONVERT);
@@ -393,6 +402,7 @@ public final class TestcontainersTarget implements Target
                 SPLIT + "-" + PIPELINE);
         convert.put("sdh.crypto.keys.landing-signer.pem",
                 splitSigner.toString());
+        results(convert, producerPem);
         settings.put(CONVERT, convert);
 
         for (String stage : List.of(LANDING, SPLIT, CONVERT))
@@ -748,6 +758,27 @@ public final class TestcontainersTarget implements Target
         JdbcCatalog catalog = new JdbcCatalog();
         catalog.initialize("sdh", properties);
         return catalog;
+    }
+
+    @Override
+    public Optional<KeyPair> producerKey()
+    {
+        return Optional.of(producerKey);
+    }
+
+    /**
+     * Pins the producer's key at a stage, results left off, for its
+     * failure report.
+     *
+     * @param stage the stage's settings
+     * @param pem   the producer's public key
+     * @throws Exception if its fingerprint can't be taken
+     */
+    private void results(Map<String, String> stage, Path pem) throws Exception
+    {
+        stage.put("sdh.results.recipient.kid", "producer-" + PIPELINE);
+        stage.put("sdh.results.recipient.pem", pem.toString());
+        stage.put("sdh.results.recipient.sha256", fingerprint(producerKey));
     }
 
     @Override

@@ -269,7 +269,7 @@ configuration, not data.
 
 | Cause | Remedy | Rule |
 |---|---|---|
-| The producer sent a broken item | Decline the failure with a reason and the category `producer` (`POST /failures/{itemId}/{seq}/decline`, `"category": "producer"`); the producer resends a corrected item with `Replaces: <itemId>`, a new item linked to the first, both kept | § 164.526(c)(1): appended and linked, never replaced |
+| The producer sent a broken item | Decline the failure with a reason and the category `producer` (`POST /failures/{itemId}/{seq}/decline`, `"category": "producer"`); the producer resends a corrected item with `Replaces: <itemId>` (or the piece alone with `<itemId>:<seq>`), a new item linked to the first, both kept, which supersedes the failure once it splits with none (UPSTREAM-CORRECTIONS.md) | § 164.526(c)(1): appended and linked, never replaced |
 | One piece is broken, the rest passed | Export the piece, correct it, submit the correction: an item holding that piece alone, linked to the failed piece (STAGES.md §15.4) | as above |
 | A limit too low (`LIMIT_*`) | Raise it under change control, then `POST /failures/{itemId}/{seq}/retry` | § 164.312(c)(1): a retry is a new revision |
 | The splitter's fault | A fixed release, deployed as §10.10 deploys a set; then `reprocess` from the landed items | as above |
@@ -297,7 +297,7 @@ value the converter can't read.
 | Cause | Remedy |
 |---|---|
 | The record is wrong and should be fixed here | `export`, edit on your own machine, `POST /failures/{itemId}/{seq}/correct` (`pipeline.operate` and `phi.export`): a new revision linked to the failure |
-| The sender should fix it | Decline with the category `producer`; `producer-report` (`GET /failures/report`), run at each stage, gives the producer each such document's `<item>:<seq>`, own identity, places and every issue by rule ID and line, sealed to their key, and they resend with `Replaces`; `waiting` (`GET /failures/waiting`) lists those still unresolved after 14 days, with suggested resends to confirm with the producer, then `resolve --by` (STAGES.md §15.9) |
+| The sender should fix it | Decline with the category `producer`; `producer-report` (`GET /failures/report`), run at each stage, gives the producer each such document's `<item>:<seq>`, own identity, places and every issue by rule ID and line, sealed to their key, and they resend with `Replaces`; `waiting` (`GET /failures/waiting`) lists those still unresolved after 14 days, with suggested resends to confirm with the producer, then `resolve --by` (STAGES.md §15.9; what the producer sends, UPSTREAM-CORRECTIONS.md) |
 | The converter's fault | A fixed release (§10.10's steps), then `retry` the failures, or `reprocess` from `split_records` for what passed wrongly |
 
 A record that is right at convert but wrong in gold is the transform stage's: §10.
@@ -870,6 +870,8 @@ answers need a registered key and `sealTo`):
 | Replay (tier 2; `set` for a fix check) | `POST /items/{itemId}/replay` | `phi.debug`, a grant |
 | Export a failure | `POST /failures/{itemId}/{seq}/export` | `phi.export` |
 | Correct, retry, decline, reopen | `POST /failures/{itemId}/{seq}/correct` (and `/retry`, `/decline`, `/reopen`) | `pipeline.operate` (and `phi.export` to correct) |
+| The producer's failure report (sealed to the producer) | `GET /failures/report?from=&to=[&csv=true]`, at each stage | `pipeline.operate` |
+| Waiting for the producer's resend; resolve by a resend; close by agreement | `GET /failures/waiting?days=`; `POST /failures/{itemId}/{seq}/resolve` (`by`), `/close` (`agreed`) | `pipeline.view`; `pipeline.operate` |
 | Pause, resume, drain | `POST /pause`, `POST /resume`, `POST /drain`; `GET /drain` | `pipeline.operate`; `pipeline.view` to check |
 | Reprocess | `POST /reprocess-runs`; `GET /reprocess-runs/{runId}` | `pipeline.operate`; `pipeline.view` |
 | Audit | `GET /audit/events` | `audit.read` |
