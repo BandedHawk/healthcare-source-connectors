@@ -18,12 +18,14 @@ in the vendor's production pipeline: §5 says what that changes.
 5. [Build levels: what the provenance proves](#5-build-levels-what-the-provenance-proves)
 6. [The standards and rules it answers](#6-the-standards-and-rules-it-answers)
 7. [Not yet in place](#7-not-yet-in-place)
+8. [What the chain covers, and whose custody the rest is](#8-what-the-chain-covers-and-whose-custody-the-rest-is)
+9. [Protecting how the software is made: the vendor's duty](#9-protecting-how-the-software-is-made-the-vendors-duty)
 
 ## 1. The links of the chain
 
 | Link | Evidence | Standard |
 |---|---|---|
-| Source to build | the provenance names each repository's commit, and that its tree was clean; a release is refused from uncommitted source | SLSA v1 provenance (in-toto) |
+| Source to build | the provenance names each repository's commit, and that its tree was clean; a release is refused from uncommitted source. Each standards WSTL set is built from the mapping repository's recorded commit during the release, and refused unless the same bytes as the set the transformer was tested with | SLSA v1 provenance (in-toto) |
 | Build to artifact | the provenance names the builder, its script's SHA-256, the JDK and Maven versions, the pinned base images by digest and the release's parameters, and cosign binds it to each artifact's digest | SLSA v1 provenance |
 | What is inside | an SBOM of every image and every application jar | CycloneDX, CISA's minimum elements |
 | Known vulnerabilities | the release is refused on any High or Critical vulnerability with a fix, unless accepted with a reason; each acceptance is published as a VEX statement | OpenVEX |
@@ -140,3 +142,49 @@ Tracked in [KNOWN-GAPS.md](KNOWN-GAPS.md) §3:
   §6).
 - **A public record of releases**: signatures aren't in a transparency log; the provenance site records the
   transform stage's releases and WSTL sets, but not every artifact.
+
+## 8. What the chain covers, and whose custody the rest is
+
+The transform stage is shipped without a WSTL set; a pipeline is given its set at run time, and loads it only if a
+key in `sdh.transform.wstl-signers` signed it ([WSTL-SET-KIT.md](../WSTL-SET-KIT.md) §9).
+
+| What | Made by | In this chain | Whose custody |
+|---|---|---|---|
+| The stages, their images and tarballs, the WSTL set kit and its templates, the FHIR package | the vendor | yes | the vendor's, until the buyer receives it |
+| The standards WSTL sets (`ccda-us-core-6.1` today) | the vendor | yes: signed with the set key, with the release's provenance | the vendor's, until the buyer receives it |
+| A WSTL set the buyer makes with the kit, and its signing key | the buyer, or its delivery team | **no** | **the buyer's**: its source, review, testing, signing and keeping, and the key its pipelines trust for it |
+| Once received: the buyer's registry, keys in `wstl-signers`, admission policy, deployment | the buyer | no | the buyer's (HIPAA-OPERATIONS.md) |
+
+For a set it makes, the buyer is in the vendor's place: what this document asks of the vendor, it should ask of its
+own set's making, in proportion. At least: the set's source in version control with review; a signing key of its
+own in a key vault, never the vendor's; a record of which signed set (by digest) each pipeline ran, and when; and
+the set's coverage and test results kept with it, as the kit's handover bundle holds them
+([WSTL-SET-KIT.md](../WSTL-SET-KIT.md) §7). The kit's templates the
+buyer copies are the vendor's, and in this chain; what the buyer builds from them is not.
+
+## 9. Protecting how the software is made: the vendor's duty
+
+This chain proves that what a buyer runs is what the vendor signed, unaltered since. It can't prove that what the
+vendor signed was what it meant to build. The supply-chain attacks that mattered most compromised a vendor's source
+or build, not the delivery: the build was then signed faithfully. A buyer can't see into the vendor's source
+control, build or keys, and has only this evidence to go on.
+
+**Protecting the production of the code against supply-chain attack is therefore the vendor's responsibility, not
+the buyer's.** It is a commitment the vendor makes ([VENDOR-COMMITMENTS.md](VENDOR-COMMITMENTS.md) §1.5), and what
+an attestation against SSDF PS.1 would answer for. It covers:
+
+- **Source**: who can change the repositories a release is built from (individual accounts, multi-factor
+  authentication, least privilege, prompt removal on leaving); every change reviewed by someone other than its
+  author; commits and tags signed; release branches protected.
+- **Dependencies**: each new or updated third-party component and base image reviewed before use; versions and
+  digests pinned; the licence and vulnerability checks a release already makes.
+- **Build**: releases built on a hosted, isolated builder from the reviewed source only, with no hand steps between
+  source and signature (SLSA Build level 3, §5); the builder's own configuration under the same review as the code.
+- **Keys**: the release and set keys used only by the builder, in a key vault, each signing logged; no person able
+  to sign a release by hand.
+- **Response**: a key or build found compromised is revoked, the affected releases identified from the store of
+  releases and rebuilt, and buyers told with what to check and replace.
+
+Today, with releases built on a workstation, only part of this is in place (§5, §7); the rest comes with the
+production pipeline, and is tracked in [KNOWN-GAPS.md](KNOWN-GAPS.md) §3 until then.
+

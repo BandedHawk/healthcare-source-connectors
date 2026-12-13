@@ -93,8 +93,9 @@ stage's first release run, all 39 checks passing; DESIGN.md §14.4, "Runs".)
 
 - **No release has been published.** The release registry, and where tarballs, signatures and `cosign.pub` are
   published, are not set up (DESIGN.md §14.4).
-- **Releases are built and signed on a workstation,** not in the standard CI pipeline, so there is no build
-  provenance attestation (SLSA) yet.
+- **Releases are built and signed on a workstation,** not in the standard CI pipeline, so their build provenance is
+  at SLSA Build level 1 only ([CHAIN-OF-CUSTODY.md](CHAIN-OF-CUSTODY.md) §5), and the source and build protections
+  of §1.5 are not yet in place.
 - **No dynamic security scans, and no secrets scanning,** run on the PoC's builds: they are part of the standard
   process, not of the PoC's tooling. **Static analysis** runs only as an interim, report-only step
   (`./mvnw -Psast verify`: SpotBugs with Find Security Bugs, and PMD), until the standard process's scans replace
@@ -105,6 +106,17 @@ stage's first release run, all 39 checks passing; DESIGN.md §14.4, "Runs".)
   demand for them.
 - **No penetration test of the product by the vendor.** Customers test their own deployments (HIPAA.md §11.1 P13);
   a product fault a customer's test finds is the vendor's to fix.
+
+### 1.5 Protecting how the software is made
+
+The vendor is responsible for protecting the production of its software against supply-chain attack: the source a
+release is built from, the third-party components and base images it takes in, the build itself, and the keys that
+sign it. A buyer can verify that what it received is what the vendor signed
+([CHAIN-OF-CUSTODY.md](CHAIN-OF-CUSTODY.md)), but not how it was made; that part rests on the vendor. What it
+covers is listed in CHAIN-OF-CUSTODY.md §9; most of it comes with the production pipeline (§1.4).
+
+The buyer's own WSTL sets, made with the kit and signed with the buyer's keys, are the buyer's to protect in the same
+way (CHAIN-OF-CUSTODY.md §8).
 
 ## 2. Security fixes
 

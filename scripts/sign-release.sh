@@ -35,8 +35,9 @@
 #     signed in the FHIR package registry's form (<package>.tgz.sigstore.json, PROVENANCE-RUNBOOKS.md Gap 2): the
 #     release key over an in-toto statement naming the package and its sha512, which the registry checks against
 #     the keys its package-feeds.json lists for the feed.
-#   - each standards WSTL set the release ships (STANDARDS_SETS, from the mapping project at the transformer's
-#     mapping.version, as installed in the local Maven repository): its statement, the line the transform stage's
+#   - each standards WSTL set the release ships (STANDARDS_SETS, built from the mapping repository at the
+#     transformer's mapping.version, and refused unless the same bytes as the set installed in the local Maven
+#     repository, which the transformer was tested with): its statement, the line the transform stage's
 #     set-digest prints (<digest>  <name>@<version>), with the vendor's set-signing key, which is NOT the release
 #     key (PROVENANCE-RUNBOOKS.md R2): a pipeline loads a set only if a key in sdh.transform.wstl-signers signed it
 #     (WSTL-SET-KIT.md §9), and a compromise of either key leaves the other's signatures standing. A release is
@@ -167,18 +168,32 @@ fhir_unrecorded() {
 }
 fhir_recorded "$TRANSFORMER/fhir-package/package" || fhir_unrecorded "fhir-package/package"
 
-# The standards sets the release ships, each signed with the set key (PROVENANCE-RUNBOOKS.md R4): the mapping
-# project's artifacts at the version the transformer builds and tests with.
+# The standards sets the release ships, each signed with the set key (PROVENANCE-RUNBOOKS.md R4): built here
+# from the mapping repository the provenance names (committed, in a release), so the set shipped is the commit
+# recorded; and the same bytes as the set the transformer was built and tested with, from the local Maven
+# repository. The mapping build is reproducible (project.build.outputTimestamp), so a difference means the
+# installed set came from other source: install the mapping project again.
 STANDARDS_SETS=(ccda-us-core-6.1)
+declare -A SET_MODULE=([ccda-us-core-6.1]=us-core-6.1)
+MAPPING="$(cd "${SDH_MAPPING:-$ROOT/../mapping}" && pwd)"
 MAPPING_VERSION="$(cd "$TRANSFORMER" && ./mvnw -q -N help:evaluate -Dexpression=mapping.version -DforceStdout)"
 LOCAL_REPO="$(cd "$TRANSFORMER" && ./mvnw -q -N help:evaluate -Dexpression=settings.localRepository -DforceStdout)"
 TRANSFORM_JAR="$TRANSFORM/target/transform-stage-$TRANSFORM_VERSION.jar"
 [[ -f "$TRANSFORM_JAR" ]] || { echo "No transform stage jar at $TRANSFORM_JAR" >&2; exit 1; }
 declare -A SET_FILE=() SET_STATEMENT=()
 for set in "${STANDARDS_SETS[@]}"; do
-  SET_FILE[$set]="$LOCAL_REPO/sdh/mapping/$set/$MAPPING_VERSION/$set-$MAPPING_VERSION.tar.gz"
-  [[ -f "${SET_FILE[$set]}" ]] \
-    || { echo "No set at ${SET_FILE[$set]}: install the mapping project (mvn install) first" >&2; exit 1; }
+  tested="$LOCAL_REPO/sdh/mapping/$set/$MAPPING_VERSION/$set-$MAPPING_VERSION.tar.gz"
+  [[ -f "$tested" ]] \
+    || { echo "No set at $tested: install the mapping project (mvn install) first" >&2; exit 1; }
+  (cd "$MAPPING" && mvn -q -o -pl "${SET_MODULE[$set]}" package -DskipTests)
+  SET_FILE[$set]="$MAPPING/${SET_MODULE[$set]}/target/$set-$MAPPING_VERSION.tar.gz"
+  [[ -f "${SET_FILE[$set]}" ]] || { echo "The mapping build made no set at ${SET_FILE[$set]}" >&2; exit 1; }
+  if ! cmp -s "$tested" "${SET_FILE[$set]}"; then
+    message="The set $set built from $MAPPING differs from the one the transformer was tested with ($tested):"
+    message+=" install the mapping project again, then build and test the transformer"
+    [[ -n "${SDH_SIGNING_KEY:-}" ]] && { echo "$message" >&2; exit 1; }
+    echo "Warning, test run only: $message" >&2
+  fi
   # The stage's own statement of the set, which is what a pipeline checks the signature against.
   SET_STATEMENT[$set]="$(java -jar "$TRANSFORM_JAR" set-digest "${SET_FILE[$set]}")"
   [[ "${SET_STATEMENT[$set]}" == *"  $set@$MAPPING_VERSION" ]] \
