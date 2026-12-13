@@ -1645,7 +1645,7 @@ public final class IngestPipeline implements AutoCloseable
                 record.origin(),
                 record.error() == null ? null : record.error().name(),
                 record.errorAt(), message, refs.messageRef(message),
-                refs.messageReplaced(message), version, resolves)
+                refs.replaced(message, record.seq()), version, resolves)
                 .withLandedAt(refs.landedAt())
                 .withItemSha256(refs.itemSha256());
     }

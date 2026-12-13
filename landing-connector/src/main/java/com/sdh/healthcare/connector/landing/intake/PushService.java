@@ -12,6 +12,8 @@ import com.sdh.healthcare.connector.core.landing.LandedItem;
 import com.sdh.healthcare.connector.core.landing.LandingCheckpoint;
 import com.sdh.healthcare.connector.core.landing.LandingLedger;
 import com.sdh.healthcare.connector.core.landing.NewItem;
+import com.sdh.healthcare.connector.core.landing.RecordRef;
+import com.sdh.healthcare.connector.core.landing.Replacing;
 import com.sdh.healthcare.connector.core.landing.SourceRef;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
@@ -27,6 +29,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -125,13 +128,35 @@ public final class PushService implements LandingIntake
      *                       {@code X-Correlation-Id}, kept encrypted and
      *                       sent back in its receipt and result; null if
      *                       none
-     * @param replaces       the earlier item it replaces, from
+     * @param replaces       the earlier item it replaces, whole, from
      *                       {@code Replaces}, recorded as a link; null if
-     *                       none
+     *                       none, or a document is named
+     * @param replacesRecord the earlier document its one document
+     *                       replaces, from {@code Replaces} given as
+     *                       {@code <itemId>:<seq>} (STAGES.md §15.9); null
+     *                       if a whole item, or nothing, is named
      */
     public record Push(String sender, String idempotencyKey,
-            long contentLength, String correlationId, UUID replaces)
+            long contentLength, String correlationId, UUID replaces,
+            RecordRef replacesRecord)
     {
+
+        /**
+         * A push that names, at most, a whole item it replaces.
+         *
+         * @param sender         who sent it
+         * @param idempotencyKey the sender's key for it; null if none
+         * @param contentLength  the stated length of its body; -1 if not
+         *                       stated
+         * @param correlationId  the producer's own reference; null if none
+         * @param replaces       the earlier item it replaces; null if none
+         */
+        public Push(String sender, String idempotencyKey,
+                long contentLength, String correlationId, UUID replaces)
+        {
+            this(sender, idempotencyKey, contentLength, correlationId,
+                    replaces, null);
+        }
 
         /**
          * A push without a correlation ID or a replaced item.
@@ -143,12 +168,30 @@ public final class PushService implements LandingIntake
          */
         public Push(String sender, String idempotencyKey, long contentLength)
         {
-            this(sender, idempotencyKey, contentLength, null, null);
+            this(sender, idempotencyKey, contentLength, null, null, null);
         }
     }
 
     /** The intake's name. */
     private final String intake;
+
+    /**
+     * What a push replaces: its one document, number 0, replacing the
+     * document it names, or a whole item.
+     *
+     * @param push the push
+     * @return what it replaces
+     */
+    private static Replacing replacing(Push push)
+    {
+        if (push.replacesRecord() == null)
+        {
+            return Replacing.item(push.replaces());
+        }
+        TreeMap<Long, RecordRef> records = new TreeMap<>();
+        records.put(0L, push.replacesRecord());
+        return Replacing.records(records);
+    }
 
     /** The landing storage. */
     private final IntakeService.Storage storage;
@@ -387,8 +430,10 @@ public final class PushService implements LandingIntake
                 ref = SourceRef.of(storage.ids(), intake,
                         "push\u0000item\u0000" + itemId, -1, "");
             }
-            if (push.replaces() != null
-                    && !storage.ledger().contains(intake, push.replaces()))
+            UUID earlier = push.replacesRecord() != null
+                    ? push.replacesRecord().itemId() : push.replaces();
+            if (earlier != null
+                    && !storage.ledger().contains(intake, earlier))
             {
                 Telemetry.get().auditWarn("push.unknown_replaces",
                         Fields.of(Attr.INTAKE, intake));
@@ -406,8 +451,8 @@ public final class PushService implements LandingIntake
         try
         {
             landed = storage.lander().land(
-                    new NewItem(itemId, ItemKind.PUSH, ref,
-                            push.correlationId(), push.replaces()),
+                    NewItem.replacing(itemId, ItemKind.PUSH, ref,
+                            push.correlationId(), replacing(push)),
                     offset ->
                     {
                         if (offset != 0)

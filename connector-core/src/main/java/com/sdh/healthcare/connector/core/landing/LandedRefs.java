@@ -13,6 +13,9 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.apache.iceberg.data.Record;
 
@@ -44,14 +47,48 @@ import org.apache.iceberg.data.Record;
  *                        output's Provenance (TRANSFORM-PROVENANCE.md
  *                        §2.5); null if landing has none (an item resumed
  *                        after a restart, or purged)
+ * @param recordReplaces  each document's number and the earlier document
+ *                        it replaces, as its producer said (STAGES.md
+ *                        §15.9); empty if none does
  * @author Jonas Barnett
  * @since 0.1.0
  */
 public record LandedRefs(String producerRef, UUID replaces,
         MessageIndex messageIndex, List<String> messageRefs,
         List<String> messageReplaces, UUID sameAs, Instant landedAt,
-        String itemSha256)
+        String itemSha256, SortedMap<Long, RecordRef> recordReplaces)
 {
+
+    /**
+     * Keeps the documents' links unchangeable.
+     */
+    public LandedRefs
+    {
+        recordReplaces = Collections.unmodifiableSortedMap(new TreeMap<>(
+                recordReplaces == null ? Map.of() : recordReplaces));
+    }
+
+    /**
+     * What landing kept about an item none of whose documents names one it
+     * replaces.
+     *
+     * @param producerRef     as in the record, above
+     * @param replaces        as in the record, above
+     * @param messageIndex    as in the record, above
+     * @param messageRefs     as in the record, above
+     * @param messageReplaces as in the record, above
+     * @param sameAs          as in the record, above
+     * @param landedAt        as in the record, above
+     * @param itemSha256      as in the record, above
+     */
+    public LandedRefs(String producerRef, UUID replaces,
+            MessageIndex messageIndex, List<String> messageRefs,
+            List<String> messageReplaces, UUID sameAs, Instant landedAt,
+            String itemSha256)
+    {
+        this(producerRef, replaces, messageIndex, messageRefs,
+                messageReplaces, sameAs, landedAt, itemSha256, null);
+    }
 
     /** An item with nothing kept: not landed, or its summary is gone. */
     public static final LandedRefs NONE =
@@ -103,7 +140,7 @@ public record LandedRefs(String producerRef, UUID replaces,
     {
         return new LandedRefs(producerRef, replaces, messageIndex,
                 messageRefs, messageReplaces, earlier, landedAt,
-                itemSha256);
+                itemSha256, recordReplaces);
     }
 
     /**
@@ -129,7 +166,11 @@ public record LandedRefs(String producerRef, UUID replaces,
                 summary.struct().field(LandingTables.ITEM_SHA256) == null
                         ? null
                         : (String) summary.getField(
-                                LandingTables.ITEM_SHA256));
+                                LandingTables.ITEM_SHA256),
+                summary.struct().field(LandingTables.RECORD_REPLACES) == null
+                        ? null
+                        : Replacing.records((String) summary.getField(
+                                LandingTables.RECORD_REPLACES)));
     }
 
     /**
@@ -193,6 +234,29 @@ public record LandedRefs(String producerRef, UUID replaces,
     public String messageReplaced(int message)
     {
         return at(messageReplaces, message);
+    }
+
+    /**
+     * What a document of the item replaces, as its producer said: the
+     * earlier message its message replaces, for a batch of queue messages,
+     * or else the earlier document, {@code <itemId>:<seq>} (STAGES.md
+     * §15.9). Every stage carries it on the record and its messages; a
+     * stage supersedes a failure of that earlier document once this one
+     * passes it.
+     *
+     * @param message the document's message's number; -1 if not a batch
+     * @param seq     the document's number in the item
+     * @return what it replaces; null if nothing
+     */
+    public String replaced(int message, long seq)
+    {
+        String earlier = messageReplaced(message);
+        if (earlier != null)
+        {
+            return earlier;
+        }
+        RecordRef record = recordReplaces.get(seq);
+        return record == null ? null : record.toString();
     }
 
     /**

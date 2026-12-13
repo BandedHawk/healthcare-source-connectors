@@ -158,6 +158,15 @@ public final class LandingTables
     /** The seq the links of {@value #MESSAGE_REPLACES_ENC} are encrypted as. */
     public static final long MESSAGE_REPLACES_SEQ = -3;
 
+    /**
+     * The earlier document each document of the item replaces, as its
+     * producer said (STAGES.md §15.9): {@code <n>=<itemId>:<seq>} each,
+     * joined by semicolons ({@link Replacing#recordsText}); null for an
+     * item none of whose documents names one. In the clear: it holds only
+     * the pipeline's own IDs and numbers. Links only.
+     */
+    public static final String RECORD_REPLACES = "record_replaces";
+
     /** The columns of {@value #LANDED_ITEMS}. */
     public static final Schema LANDED_ITEMS_SCHEMA = new Schema(
             required(1, ITEM_ID, Types.UUIDType.get()),
@@ -194,7 +203,9 @@ public final class LandingTables
             optional(28, MESSAGE_REFS_ENC, Types.BinaryType.get(),
                     "encrypted broker IDs of the messages of a batch"),
             optional(29, MESSAGE_REPLACES_ENC, Types.BinaryType.get(),
-                    "encrypted links to the messages its messages replace"));
+                    "encrypted links to the messages its messages replace"),
+            optional(30, RECORD_REPLACES, Types.StringType.get(),
+                    "the earlier documents its documents replace"));
 
     /** The columns of {@value #LEDGER}. */
     public static final Schema LEDGER_SCHEMA = new Schema(

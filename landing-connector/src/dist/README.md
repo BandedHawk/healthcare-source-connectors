@@ -219,11 +219,15 @@ no lists, while the responder can't be reached: the producer's pushes fail until
 profile one or the other is required with `mtls` (`push-revocation`). The node reaches the responder, usually
 plain HTTP on port 80 (NETWORK.md §3). Events: `landing.push.crl_reloaded`, `landing.push.crl_unreadable`.
 
-**Resubmissions.** A producer that sends a corrected file can say which item it replaces: a `Replaces` header on a
-push, or, on a directory, SFTP, SMB or bucket intake, a file `<name>.sdh-replaces` beside `<name>` holding the
-earlier item's ID, put there before `<name>` is ready. Both items are kept in full; only the link is recorded. A
-marker that isn't a valid ID of an item this intake landed is ignored and reported as `item.replaces_ignored`, and
-the file is landed without the link. Marker files are never landed, and on a read-write intake are deleted once
+**Resubmissions.** A producer that sends a corrected file can say what it replaces: a `Replaces` header on a
+push, or, on a directory, SFTP, SMB or bucket intake, a file `<name>.sdh-replaces` beside `<name>`, put there
+before `<name>` is ready. Either names a whole earlier item by its ID, or the earlier document the one document
+corrects, as `<itemId>:<seq>` from the producer's failure report; the marker file may instead hold a line per
+document of a file of several, `<n> <itemId>:<seq>`, `n` counted from 0 as the failure report numbers documents
+(STAGES.md §15.9). A queue message names one in its `sdh_replaces` property the same way. A corrected document
+that passes the stage where the one it corrects failed resolves that failure there. Both items are kept in full;
+only the link is recorded. A marker that names an item this intake didn't land, or is in none of these forms, is
+ignored and reported as `item.replaces_ignored`, and the file is landed without the link. Marker files are never landed, and on a read-write intake are deleted once
 the file has landed.
 
 Landed items are kept forever unless you set `sdh.maintenance.retention.landed-items` (at least `7d`, so the

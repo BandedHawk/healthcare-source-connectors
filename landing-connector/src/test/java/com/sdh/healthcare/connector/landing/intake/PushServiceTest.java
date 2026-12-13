@@ -33,6 +33,7 @@ import com.sdh.healthcare.connector.core.landing.LandingCheckpoint;
 import com.sdh.healthcare.connector.core.landing.LandingLedger;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.landing.NewItem;
+import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.landing.SourceRef;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
@@ -64,6 +65,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.KeyGenerator;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.Record;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -575,6 +577,37 @@ class PushServiceTest
                 .isEqualTo(PushService.Status.UNKNOWN_REPLACES);
         assertThat(sent).hasSize(landed);
         assertThat(results).hasSize(2);
+    }
+
+    /**
+     * A push naming the earlier document its one document corrects,
+     * {@code <itemId>:<seq>}, keeps that document's link on the landed
+     * item, and names no whole item it replaces (STAGES.md §15.9); one
+     * naming a document of an item this intake didn't land is refused.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void keepsTheDocumentAPushCorrects() throws Exception
+    {
+        PushService service = service(0);
+        UUID earlier = push(service, "sender", null, "one").receipt()
+                .itemId();
+        PushService.Result second = service.receive(new PushService.Push(
+                "sender", null, 3, null, null, new RecordRef(earlier, 41)),
+                new ByteArrayInputStream("two".getBytes()));
+        assertThat(second.status()).isEqualTo(PushService.Status.LANDED);
+        items.refresh();
+        Record summary = LandedItems.summary(items,
+                second.receipt().itemId()).orElseThrow();
+        assertThat(summary.getField(LandingTables.RECORD_REPLACES))
+                .isEqualTo("0=" + earlier + ":41");
+        assertThat(summary.getField(LandingTables.REPLACES_ITEM_ID))
+                .isNull();
+        assertThat(service.receive(new PushService.Push("sender", null, 5,
+                null, null, new RecordRef(UUID.randomUUID(), 0)),
+                new ByteArrayInputStream("three".getBytes())).status())
+                .isEqualTo(PushService.Status.UNKNOWN_REPLACES);
     }
 
     /**

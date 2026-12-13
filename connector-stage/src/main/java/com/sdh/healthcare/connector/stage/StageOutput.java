@@ -28,10 +28,31 @@ package com.sdh.healthcare.connector.stage;
  *               named one
  * @author Jonas Barnett
  * @since 0.1.0
+ * @param replaces   the earlier document its producer sent the record
+ *                   to correct, {@code <itemId>:<seq>} (STAGES.md §15.9),
+ *                   or a message link; null if none
  */
 public record StageOutput<O>(String digest, boolean failed, O value,
-        String errorCode, String provenance, String errorRule)
+        String errorCode, String provenance, String errorRule,
+        String replaces)
 {
+
+    /**
+     * An output that names no earlier document.
+     *
+     * @param digest     its digest
+     * @param failed     whether it failed
+     * @param value      what was made
+     * @param errorCode  why it failed; null if it passed
+     * @param provenance what makes its provenance again; null if none
+     * @param errorRule  the rule ID of the check that failed it; null if
+     *                   none
+     */
+    public StageOutput(String digest, boolean failed, O value,
+            String errorCode, String provenance, String errorRule)
+    {
+        this(digest, failed, value, errorCode, provenance, errorRule, null);
+    }
 
     /**
      * An output whose failure no check's rule named.

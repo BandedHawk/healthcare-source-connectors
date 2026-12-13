@@ -10,6 +10,7 @@ import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.MessageType;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.maintenance.JdbcReplacedFiles;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import com.sdh.healthcare.connector.core.storage.SchemaChanges;
@@ -214,13 +215,61 @@ public final class StageRegistry
      * @param provenance what the stage needs to make the output's
      *                 provenance again (TRANSFORM-PROVENANCE.md §3.2);
      *                 null if it keeps none
+     * @param replaces the earlier document its producer sent it to
+     *                 correct, {@code <itemId>:<seq>} (STAGES.md §15.9):
+     *                 if it passes, that document's failure here is
+     *                 superseded; if it fails, its failure is linked to
+     *                 it; null if none, or a message link
      */
     public record Entry(String recordId, UUID itemId, String digest,
             String version, boolean failed, OutboundMessage message,
             FailureStore.Failure failure, CorrectionStore.Outcome correction,
             long seq, Lineage lineage, Reprocessed reprocess,
-            String provenance)
+            String provenance, String replaces)
     {
+
+        /**
+         * An entry that names no earlier document.
+         *
+         * @param recordId   the record's id
+         * @param itemId     the id of its item
+         * @param digest     its output's digest
+         * @param version    the version its output was made with
+         * @param failed     whether it failed
+         * @param message    the message it is to be sent as, sealed
+         * @param failure    the failure to record, or null
+         * @param correction what a correction came to, or null
+         * @param seq        its place in its item's generation, or -1
+         * @param lineage    the lineage it was made under
+         * @param reprocess  the reprocess run that made it, or null
+         * @param provenance what makes its provenance again, or null
+         */
+        public Entry(String recordId, UUID itemId, String digest,
+                String version, boolean failed, OutboundMessage message,
+                FailureStore.Failure failure,
+                CorrectionStore.Outcome correction, long seq, Lineage lineage,
+                Reprocessed reprocess, String provenance)
+        {
+            this(recordId, itemId, digest, version, failed, message, failure,
+                    correction, seq, lineage, reprocess, provenance, null);
+        }
+
+        /**
+         * The same entry, naming the earlier document it corrects.
+         *
+         * @param earlier what its record message says it replaces: a
+         *                document, {@code <itemId>:<seq>}, is kept; a
+         *                message link, or null, is left out
+         * @return the entry
+         */
+        public Entry replacing(String earlier)
+        {
+            String kept = RecordRef.parse(earlier).map(RecordRef::toString)
+                    .orElse(null);
+            return new Entry(recordId, itemId, digest, version, failed,
+                    message, failure, correction, seq, lineage, reprocess,
+                    provenance, kept);
+        }
 
         /**
          * An entry that keeps no provenance.
@@ -1033,6 +1082,8 @@ public final class StageRegistry
             {
                 Set<Key> marked = new HashSet<>();
                 List<FailureStore.Failure> failed = new ArrayList<>();
+                // A failed resend's failure and the document it corrects.
+                Map<FailureStore.Failure, String> resends = new HashMap<>();
                 List<Entry> corrections = new ArrayList<>();
                 List<Entry> reprocessed = new ArrayList<>();
                 Currency currency = new Currency(connection);
@@ -1104,6 +1155,16 @@ public final class StageRegistry
                         if (!placed.late() && entry.failure() != null)
                         {
                             failed.add(entry.failure());
+                            if (entry.replaces() != null)
+                            {
+                                resends.put(entry.failure(),
+                                        entry.replaces());
+                            }
+                        }
+                        else if (!placed.late() && !entry.failed()
+                                && entry.replaces() != null)
+                        {
+                            currency.resent(entry);
                         }
                         if (entry.reprocess() != null
                                 && ReprocessStore.noteOutcome(connection,
@@ -1123,6 +1184,8 @@ public final class StageRegistry
                 List<FailureStore.Failure> added = FailureStore.insert(
                         connection, failures, stage, failed,
                         queryTimeoutSeconds);
+                FailureStore.linkResends(connection, failures, stage,
+                        resends, queryTimeoutSeconds);
                 List<FailureStore.Failure> late = new ArrayList<>();
                 for (Map.Entry<FailureStore.Failure, String> lateFailure
                         : currency.lateFailures.entrySet())
@@ -1545,6 +1608,27 @@ public final class StageRegistry
                     connection, failures, stage, entry.itemId(), seq,
                     placed.older(), entry.lineage(), queryTimeoutSeconds),
                 FailureStore.Superseded.REVISION, by});
+        }
+
+        /**
+         * Supersedes the failure here of the earlier document a passing
+         * record was sent to correct (STAGES.md §15.9), by that record,
+         * audited once committed. The earlier item's workers count the
+         * change, as for any failure changed.
+         *
+         * @param entry the record, passed, naming the earlier document
+         * @throws SQLException if a statement fails
+         */
+        void resent(Entry entry) throws SQLException
+        {
+            RecordRef earlier = RecordRef.parse(entry.replaces())
+                    .orElseThrow();
+            String by = new RecordRef(entry.itemId(),
+                    Math.max(0, entry.seq())).toString();
+            superseded.add(new Object[] {FailureStore.supersedeResent(
+                    connection, failures, stage, earlier.itemId(),
+                    earlier.seq(), by, queryTimeoutSeconds),
+                FailureStore.Superseded.RESEND, by});
         }
 
         /**
@@ -2422,14 +2506,14 @@ public final class StageRegistry
                          WHERE f.stage = i.stage AND f.item_id = i.item_id
                            AND f.generation = i.generation
                            AND f.state = 'SUPERSEDED'
-                           AND COALESCE(f.superseded_how, 'REVISION')
-                               = 'REVISION'),
+                           AND %6$s),
                        i.completion, i.generation, i.reported,
                        i.completed_at
                   FROM %1$s i
                  WHERE i.stage = ? AND i.item_id = ANY (?)
                    AND %5$s""".formatted(items, records, failures,
-                FailureStore.State.OPEN_SQL, condition);
+                FailureStore.State.OPEN_SQL, condition,
+                FailureStore.Superseded.resolvingSql("f."));
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement select = connection.prepareStatement(sql))
         {
@@ -2733,6 +2817,43 @@ public final class StageRegistry
             throw new IllegalStateException("Stage registry unavailable",
                     failure);
         }
+    }
+
+    /**
+     * Supersedes every failure here of the earlier item an item resent
+     * whole corrects (STAGES.md §15.9), once the item has completed the
+     * stage with no failure of its own, audited. The earlier item's
+     * workers count the change, as for any failure changed.
+     *
+     * @param earlier the earlier item
+     * @param by      the item that completed with no failure
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public void resentItem(UUID earlier, UUID by)
+    {
+        List<FailureStore.Stored> superseded;
+        try (Connection connection = dataSource.getConnection())
+        {
+            connection.setAutoCommit(false);
+            try
+            {
+                superseded = FailureStore.supersedeItemResent(connection,
+                        failures, stage, earlier, by, queryTimeoutSeconds);
+                connection.commit();
+            }
+            catch (SQLException | RuntimeException failure)
+            {
+                connection.rollback();
+                throw failure;
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Stage registry unavailable",
+                    failure);
+        }
+        FailureStore.auditSuperseded(stage, superseded,
+                FailureStore.Superseded.RESEND, by.toString());
     }
 
     /**

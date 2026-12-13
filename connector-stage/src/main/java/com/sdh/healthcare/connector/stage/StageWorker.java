@@ -578,7 +578,7 @@ public final class StageWorker<O> implements BatchHandler,
                 new CorrectionStore.Outcome(pending, passed, recordId, code,
                         made.version(), passed ? null : result.errorRule()),
                 pending.seq(), lineage, null,
-                result.provenance());
+                result.provenance()).replacing(result.replaces());
         if (registry.store(List.of(entry)).contains(entry.key())
                 && entry.message() != null)
         {
@@ -1212,9 +1212,29 @@ public final class StageWorker<O> implements BatchHandler,
                     made.failed() || message == null ? null
                             : outbound(message),
                     made.failed() ? failure(result) : null, null,
-                    input.seq(), input.lineage(), again, made.provenance()));
+                    input.seq(), input.lineage(), again, made.provenance())
+                    .replacing(made.replaces()));
         }
         return entries;
+    }
+
+    /**
+     * If an item resent whole, naming the earlier item it corrects, has
+     * completed the stage with no failure of its own there, supersedes the
+     * earlier item's failures here (STAGES.md §15.9).
+     *
+     * @param progress the item, completed
+     */
+    private void resentWhole(ItemProgress progress)
+    {
+        UUID earlier = progress.total() instanceof ConnectorMessage.ItemEnd
+                end ? end.replaces() : null;
+        if (earlier != null && !earlier.equals(progress.itemId())
+                && progress.failed() == 0 && progress.open() == 0
+                && progress.declined() == 0 && progress.resolved() == 0)
+        {
+            registry.resentItem(earlier, progress.itemId());
+        }
     }
 
     /**
@@ -1325,6 +1345,7 @@ public final class StageWorker<O> implements BatchHandler,
                 runStep(() -> processor.itemCompleted(progress));
             }
             registry.markCompleted(progress.itemId());
+            resentWhole(progress);
             // The same event as the split stage's, so one query over the
             // stages finds an item lost between two (STAGES.md §13.2).
             Telemetry.get().audit("stage.item_completed",

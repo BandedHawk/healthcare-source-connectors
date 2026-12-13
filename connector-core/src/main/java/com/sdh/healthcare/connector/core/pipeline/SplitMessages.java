@@ -17,10 +17,14 @@ import com.sdh.healthcare.connector.core.checkpoint.Checkpoint;
 import com.sdh.healthcare.connector.core.checkpoint.Checkpoint.Failure;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.landing.LandedRefs;
+import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -65,7 +69,7 @@ public final class SplitMessages
                 row.sourceOffset(), row.sourceLength(), row.format(),
                 row.contentType(), row.plaintextLength(), row.chunkCount(),
                 ref, row.origin(), row.errorCode(), row.errorAt(), message,
-                refs.messageRef(message), refs.messageReplaced(message),
+                refs.messageRef(message), refs.replaced(message, row.seq()),
                 row.stageVersion(), row.correctionOf(), row.lineage(), false,
                 cause(row), row.landedAt() != null ? row.landedAt()
                         : refs.landedAt(),
@@ -177,6 +181,64 @@ public final class SplitMessages
                     row.lineage().first() ? null : row.lineage()));
         }
         return failures;
+    }
+
+    /**
+     * What an item's documents that name an earlier document came to at the
+     * split stage (STAGES.md §15.9): those that failed, by their failure,
+     * and those that passed, by the earlier document. Only documents named
+     * by the item's replaces marker or header; a queue message's link is
+     * acted on by the stages after, which have its record.
+     *
+     * @param checkpoint the item's checkpoint
+     * @param failures   its failures, as {@link #failures} made them
+     * @param refs       what landing kept about it
+     * @return the failed resends and the documents passed ones correct
+     */
+    public static Resends resends(Checkpoint checkpoint,
+            List<FailureStore.Failure> failures, LandedRefs refs)
+    {
+        Map<FailureStore.Failure, String> failed = new LinkedHashMap<>();
+        Map<RecordRef, String> passed = new LinkedHashMap<>();
+        if (refs.recordReplaces().isEmpty()
+                || checkpoint.state() != Checkpoint.State.COMPLETED)
+        {
+            return new Resends(failed, passed);
+        }
+        Map<Long, FailureStore.Failure> bySeq = new HashMap<>();
+        for (FailureStore.Failure failure : failures)
+        {
+            if (failure.seq() == FailureStore.WHOLE_ITEM)
+            {
+                return new Resends(failed, passed);
+            }
+            bySeq.put(failure.seq(), failure);
+        }
+        refs.recordReplaces().forEach((seq, earlier) ->
+        {
+            FailureStore.Failure failure = bySeq.get(seq);
+            if (failure != null)
+            {
+                failed.put(failure, earlier.toString());
+            }
+            else if (seq < checkpoint.recordCount())
+            {
+                passed.put(earlier,
+                        new RecordRef(checkpoint.itemId(), seq).toString());
+            }
+        });
+        return new Resends(failed, passed);
+    }
+
+    /**
+     * What an item's resent documents came to at the split stage.
+     *
+     * @param failed each failed one's failure and the earlier document
+     * @param passed each earlier document a passed one corrects, and it
+     */
+    public record Resends(Map<FailureStore.Failure, String> failed,
+            Map<RecordRef, String> passed)
+    {
     }
 
     /**

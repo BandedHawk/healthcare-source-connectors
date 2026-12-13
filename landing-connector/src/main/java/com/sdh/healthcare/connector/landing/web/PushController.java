@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.landing.web;
 
+import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
@@ -78,8 +79,10 @@ public class PushController
     public static final String CORRELATION_ID = "X-Correlation-Id";
 
     /**
-     * The header naming the earlier item a push replaces, by its item ID.
-     * It is recorded as a link only: both items are kept in full.
+     * The header naming what a push replaces: an earlier item, by its item
+     * ID, or the earlier document its one document replaces, as
+     * {@code <itemId>:<seq>} (STAGES.md §15.9). It is recorded as a link
+     * only: both are kept in full.
      */
     public static final String REPLACES = "Replaces";
 
@@ -190,12 +193,15 @@ public class PushController
             return answer(HttpStatus.BAD_REQUEST, null);
         }
         UUID replaces = null;
+        RecordRef replacesRecord = null;
         if (request.getHeader(REPLACES) != null)
         {
+            String given = request.getHeader(REPLACES).trim();
+            replacesRecord = RecordRef.parse(given).orElse(null);
             try
             {
-                replaces = UUID.fromString(request.getHeader(REPLACES)
-                        .trim());
+                replaces = replacesRecord != null ? null
+                        : UUID.fromString(given);
             }
             catch (IllegalArgumentException notAnId)
             {
@@ -204,7 +210,7 @@ public class PushController
         }
         PushService.Result result = service.receive(new PushService.Push(
                 sender, key, request.getContentLengthLong(), correlationId,
-                replaces), request.getInputStream());
+                replaces, replacesRecord), request.getInputStream());
         return switch (result.status())
         {
             case LANDED, REPLAYED -> answer(HttpStatus.ACCEPTED,

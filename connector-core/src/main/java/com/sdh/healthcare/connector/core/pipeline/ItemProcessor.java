@@ -1237,7 +1237,20 @@ public final class ItemProcessor
         }
         else
         {
-            failures.record(SplitMessages.failures(checkpoint, failed));
+            List<FailureStore.Failure> found =
+                    SplitMessages.failures(checkpoint, failed);
+            failures.record(found);
+            SplitMessages.Resends resends = SplitMessages.resends(checkpoint,
+                    found, landing.refs());
+            failures.resends(resends.failed(), resends.passed());
+            UUID earlier = landing.refs().replaces();
+            if (earlier != null && found.isEmpty()
+                    && checkpoint.state() == Checkpoint.State.COMPLETED
+                    && !earlier.equals(itemId))
+            {
+                // Resent whole, and split with no failure (§15.9).
+                failures.supersedeItemResent(earlier, itemId);
+            }
             // Before the counts are read, so a change after is sent again.
             readAt = pipeline.databaseNow();
             counts = failures.counts(itemId);

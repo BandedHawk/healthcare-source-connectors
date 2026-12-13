@@ -12,10 +12,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.MessageType;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
+import com.sdh.healthcare.connector.core.failure.DeclineCategory;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -792,6 +794,157 @@ class StageRegistryTest
         return first.store(List.of(new StageRegistry.Entry(recordId, item,
                 "d-" + id, "v1", failed, message, failure, null, seq,
                 lineage)));
+    }
+
+    /**
+     * Stores a record of another item that names an earlier document as
+     * the one it corrects (STAGES.md §15.9).
+     *
+     * @param resend   the item it is of
+     * @param recordId the record
+     * @param failed   whether it failed
+     * @param earlier  the document it corrects, {@code <itemId>:<seq>}
+     */
+    void storeResend(UUID resend, String recordId, boolean failed,
+            String earlier)
+    {
+        first.claim(recordId, resend, LONG);
+        FailureStore.Failure failure = failed ? new FailureStore.Failure(
+                resend, 0, recordId, "TEST_FAILED", 10, "v1") : null;
+        OutboundMessage message = failed ? null : new OutboundMessage(
+                "m-" + recordId, MessageType.RECORD_STORED, resend, recordId,
+                new byte[] {1});
+        first.store(List.of(new StageRegistry.Entry(recordId, resend,
+                "d-" + recordId, "v1", failed, message, failure, null, 0,
+                Lineage.FIRST).replacing(earlier)));
+    }
+
+    /**
+     * A column of the failure at a number of an item, as stored.
+     *
+     * @param itemId the item
+     * @param seq    the number
+     * @param column the column
+     * @return its value
+     * @throws SQLException if the database fails
+     */
+    String failureColumn(UUID itemId, long seq, String column)
+            throws SQLException
+    {
+        try (Connection connection = StageTestSupport.database()
+                .getConnection();
+                PreparedStatement select = connection.prepareStatement(
+                        "SELECT " + column + " FROM " + schema
+                                + ".stage_failure WHERE item_id = ?"
+                                + " AND seq = ?"))
+        {
+            select.setObject(1, itemId);
+            select.setLong(2, seq);
+            try (ResultSet rows = select.executeQuery())
+            {
+                return rows.next() ? rows.getString(1) : null;
+            }
+        }
+    }
+
+    /**
+     * A document its producer resent to correct one that failed here, and
+     * that passes, supersedes that failure by RESEND, naming itself, and
+     * the earlier item counts it as resolved (STAGES.md §15.9).
+     *
+     * @throws SQLException if the database fails
+     */
+    @Test
+    void aResendThatPassesSupersedesTheFailureItCorrects()
+            throws SQLException
+    {
+        storeAt("r3", 3, Lineage.FIRST, true);
+        UUID resend = UUID.randomUUID();
+        storeResend(resend, "s0", false, item + ":3");
+        assertThat(first.failureStore().failures(item)).singleElement()
+                .extracting(FailureStore.Stored::state)
+                .isEqualTo(FailureStore.State.SUPERSEDED);
+        assertThat(failureColumn(item, 3, "superseded_how"))
+                .isEqualTo("RESEND");
+        assertThat(failureColumn(item, 3, "superseded_by"))
+                .isEqualTo(resend + ":0");
+        assertThat(first.failureStore().counts(item).resolved()).isOne();
+        assertThat(audit.names()).contains("failure.superseded");
+    }
+
+    /**
+     * A declined failure is superseded by a resend too: declining it for
+     * the producer is what asks for one.
+     */
+    @Test
+    void aResendSupersedesADeclinedFailure()
+    {
+        storeAt("r3", 3, Lineage.FIRST, true);
+        first.failureStore().change(item, 3,
+                Set.of(FailureStore.State.FAILED),
+                FailureStore.State.DECLINED, "decline", "tester", null,
+                DeclineCategory.PRODUCER, null);
+        storeResend(UUID.randomUUID(), "s0", false, item + ":3");
+        assertThat(first.failureStore().failures(item)).singleElement()
+                .extracting(FailureStore.Stored::state)
+                .isEqualTo(FailureStore.State.SUPERSEDED);
+    }
+
+    /**
+     * A resend that fails again is a failure of its own, linked to the
+     * one it was to correct, which stays as it was.
+     *
+     * @throws SQLException if the database fails
+     */
+    @Test
+    void aResendThatFailsIsLinkedAndLeavesTheFailure() throws SQLException
+    {
+        storeAt("r3", 3, Lineage.FIRST, true);
+        UUID resend = UUID.randomUUID();
+        storeResend(resend, "s0", true, item + ":3");
+        assertThat(first.failureStore().failures(item)).singleElement()
+                .extracting(FailureStore.Stored::state)
+                .isEqualTo(FailureStore.State.FAILED);
+        assertThat(failureColumn(resend, 0, "resend_of"))
+                .isEqualTo(item + ":3");
+    }
+
+    /**
+     * A resend naming a document that didn't fail here, or by a message
+     * link, changes nothing.
+     */
+    @Test
+    void aResendOfADocumentThatPassedHereChangesNothing()
+    {
+        storeAt("r3", 3, Lineage.FIRST, true);
+        storeResend(UUID.randomUUID(), "s0", false, item + ":4");
+        storeResend(UUID.randomUUID(), "s1", false, item + "/msg-3");
+        assertThat(first.failureStore().failures(item)).singleElement()
+                .extracting(FailureStore.Stored::state)
+                .isEqualTo(FailureStore.State.FAILED);
+    }
+
+    /**
+     * An item resent whole supersedes every open or declined failure of
+     * the earlier item, by RESEND, naming itself.
+     *
+     * @throws SQLException if the database fails
+     */
+    @Test
+    void anItemResentWholeSupersedesTheEarlierItemsFailures()
+            throws SQLException
+    {
+        storeAt("r2", 2, Lineage.FIRST, true);
+        storeAt("r3", 3, Lineage.FIRST, true);
+        UUID resend = UUID.randomUUID();
+        first.resentItem(item, resend);
+        assertThat(first.failureStore().failures(item))
+                .extracting(FailureStore.Stored::state)
+                .containsOnly(FailureStore.State.SUPERSEDED);
+        assertThat(failureColumn(item, 2, "superseded_by"))
+                .isEqualTo(resend.toString());
+        assertThat(first.failureStore().counts(item).resolved())
+                .isEqualTo(2);
     }
 
     /**

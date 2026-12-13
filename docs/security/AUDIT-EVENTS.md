@@ -274,7 +274,7 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | `failure.retry_failed` | I | as above | a retry failed again |
 | `failure.corrected` | I | as above | a correction passed: the corrected record is stored and sent on |
 | `failure.correction_failed` | I | as above | a correction failed; the failure stays open |
-| `failure.superseded` | I | `stage`, `item_id`, `seq`, `state`, `lineage`, `superseded_by`, `reason` | a failure was superseded by a correction's revision or a newer generation; kept, linked to what replaced it |
+| `failure.superseded` | I | `stage`, `item_id`, `seq`, `state`, `lineage`, `superseded_by`, `reason` | a failure was superseded by a correction's revision, a newer generation, or a producer's resend that passed (`reason` `RESEND`, `superseded_by` the resent document `<itemId>:<seq>`, or the item resent whole; STAGES.md §15.9); kept, linked to what replaced it |
 | `failure.resent` | I | `stage`, `item_id`, `seq`, `state`, `copy_id`, `operator`, `error_code` | an exact copy of an item reached the stage; each open failure of the earlier item is flagged, naming the copy (STAGES.md §15.5a). The copy is processed on its own |
 | `failure.states_moved` | I | `stage`, `count`, `failed_count` | at startup, failures in states an earlier build used were moved to the current ones, once (STAGES.md §15.8.5) |
 

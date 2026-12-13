@@ -17,6 +17,7 @@ import com.sdh.healthcare.connector.core.landing.LandingLedger;
 import com.sdh.healthcare.connector.core.landing.LedgerIndex;
 import com.sdh.healthcare.connector.core.landing.NewItem;
 import com.sdh.healthcare.connector.core.landing.MessageIndex;
+import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.landing.SourceRef;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
@@ -455,15 +456,19 @@ public final class BatchService implements LandingIntake, BatchHandler
     }
 
     /**
-     * The earlier message a message names as the one it replaces, if it
-     * is well formed and its item one this intake landed. The link is only
+     * The earlier message, or document, a message names as the one it
+     * replaces, if it is well formed and its item one this intake landed:
+     * {@code <itemId>/<messageId>} for a message, or
+     * {@code <itemId>:<seq>} for a document by the pipeline's own name
+     * (STAGES.md §15.9). The link is only
      * recorded; nothing is replaced. One that isn't is reported and left
      * out, and the message is landed all the same, so nothing is lost.
      *
      * @param text  the message's {@link #REPLACES_HEADER}; null if not set
      * @param known whether each item named so far in the batch was landed
      *              by this intake
-     * @return the link, {@code <itemId>/<messageId>}; null if none
+     * @return the link, {@code <itemId>/<messageId>} or
+     *         {@code <itemId>:<seq>}; null if none
      * @throws IOException if the ledger can't be read
      */
     private String link(String text, Map<UUID, Boolean> known)
@@ -471,6 +476,23 @@ public final class BatchService implements LandingIntake, BatchHandler
     {
         if (text == null)
         {
+            return null;
+        }
+        Optional<RecordRef> record = RecordRef.parse(text);
+        if (record.isPresent())
+        {
+            UUID earlier = record.get().itemId();
+            Boolean landed = known.get(earlier);
+            if (landed == null)
+            {
+                landed = storage.ledger().contains(intake, earlier);
+                known.put(earlier, landed);
+            }
+            if (landed)
+            {
+                return record.get().toString();
+            }
+            IntakeService.ignoredLink(intake, "UNKNOWN");
             return null;
         }
         int slash = text.indexOf('/');

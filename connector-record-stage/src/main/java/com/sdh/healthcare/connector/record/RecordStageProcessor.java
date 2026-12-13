@@ -671,7 +671,7 @@ public final class RecordStageProcessor
         StageOutput<Prepared> output = processed(message, attempt, cause);
         return new StageOutput<>(output.digest(), output.failed(),
                 output.value().causedBy(cause), output.errorCode(),
-                output.provenance(), output.errorRule());
+                output.provenance(), output.errorRule(), output.replaces());
     }
 
     /**
@@ -756,7 +756,8 @@ public final class RecordStageProcessor
         }
         return new Corrected<>(new StageOutput<>(made.digest(), made.failed(),
                 made.value().correcting(original.recordId()),
-                made.errorCode(), made.provenance(), made.errorRule()),
+                made.errorCode(), made.provenance(), made.errorRule(),
+                made.replaces()),
                 version);
     }
 
@@ -958,7 +959,9 @@ public final class RecordStageProcessor
     {
         return new StageOutput<>(digest, prepared.error() != null, prepared,
                 prepared.error() == null ? null : prepared.error().name(),
-                null, prepared.error() == null ? null : errorRule(prepared));
+                null, prepared.error() == null ? null : errorRule(prepared),
+                prepared.input() == null ? null
+                        : prepared.input().messageReplaces());
     }
 
     /**

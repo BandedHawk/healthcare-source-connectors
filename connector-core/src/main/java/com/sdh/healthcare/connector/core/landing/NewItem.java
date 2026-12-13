@@ -9,7 +9,10 @@ package com.sdh.healthcare.connector.core.landing;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -36,13 +39,58 @@ import java.util.UUID;
  *                        {@code <itemId>/<messageId>} (null for a message
  *                        without one), kept only encrypted; null if none
  *                        does, and for other items
+ * @param recordReplaces  for an item whose documents each replace an
+ *                        earlier document, each document's number and the
+ *                        one it replaces (STAGES.md §15.9); empty if none
+ *                        does
  * @author Jonas Barnett
  * @since 0.1.0
  */
 public record NewItem(UUID itemId, ItemKind kind, SourceRef source,
         String originalName, UUID replaces, MessageIndex messageIndex,
-        List<String> messageRefs, List<String> messageReplaces)
+        List<String> messageRefs, List<String> messageReplaces,
+        SortedMap<Long, RecordRef> recordReplaces)
 {
+
+    /**
+     * Creates an item none of whose documents names one it replaces.
+     *
+     * @param itemId          the item's ID
+     * @param kind            what kind of item it is
+     * @param source          where it came from; null if not known
+     * @param originalName    its name or path; null if it has none
+     * @param replaces        the item it replaces; null if none
+     * @param messageIndex    where each message starts, for a message
+     *                        batch; null for other items
+     * @param messageRefs     each message's broker ID; null if not recorded
+     * @param messageReplaces the message each message replaces; null if
+     *                        none does
+     */
+    public NewItem(UUID itemId, ItemKind kind, SourceRef source,
+            String originalName, UUID replaces, MessageIndex messageIndex,
+            List<String> messageRefs, List<String> messageReplaces)
+    {
+        this(itemId, kind, source, originalName, replaces, messageIndex,
+                messageRefs, messageReplaces, null);
+    }
+
+    /**
+     * An item, not a message batch, that replaces what its producer said:
+     * an item, or documents (STAGES.md §15.9).
+     *
+     * @param itemId       the item's ID
+     * @param kind         what kind of item it is
+     * @param source       where it came from; null if not known
+     * @param originalName its name or path; null if it has none
+     * @param replacing    what it replaces
+     * @return the item
+     */
+    public static NewItem replacing(UUID itemId, ItemKind kind,
+            SourceRef source, String originalName, Replacing replacing)
+    {
+        return new NewItem(itemId, kind, source, originalName,
+                replacing.item(), null, null, null, replacing.records());
+    }
 
     /**
      * Creates an item, checking that it has an ID and a kind.
@@ -57,6 +105,8 @@ public record NewItem(UUID itemId, ItemKind kind, SourceRef source,
      * @param messageRefs     each message's broker ID; null if not recorded
      * @param messageReplaces the message each message replaces; null if none
      *                        does
+     * @param recordReplaces  each document's number and the one it
+     *                        replaces; null or empty if none does
      * @throws NullPointerException     if the ID or kind is null
      * @throws IllegalArgumentException if a message batch has no record
      *                                  index, or another item has one, or
@@ -91,6 +141,8 @@ public record NewItem(UUID itemId, ItemKind kind, SourceRef source,
         messageReplaces = messageReplaces == null ? null
                 : Collections.unmodifiableList(
                         new ArrayList<>(messageReplaces));
+        recordReplaces = Collections.unmodifiableSortedMap(new TreeMap<>(
+                recordReplaces == null ? Map.of() : recordReplaces));
     }
 
     /**

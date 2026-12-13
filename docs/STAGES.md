@@ -2350,9 +2350,32 @@ nothing until it reaches X's stage.
 
 | How they send | How they say "this replaces `7f3c…:41`" |
 |---|---|
-| One document per push or file | `Replaces: 7f3c…:41` (header or marker file, as `Replaces: <item>` today) |
-| A file of several documents | a sidecar `<file>.sdh-replaces`, a line per document: its position in the file and what it replaces (`0 7f3c…:41`), or one line naming the item the whole file replaces |
-| Queue messages | the message's `Replaces` property, `<item>:<seq>` (`messageReplaces` today names a message) |
+| A push of one document | the `Replaces: 7f3c…:41` header |
+| A file of one document (directory, SFTP, SMB, bucket) | the marker file `<file>.sdh-replaces` beside it, holding `7f3c…:41` |
+| A file of several documents | the same marker file, a line per document: its number in the file, from 0 as the failure report numbers them, and what it replaces (`0 7f3c…:41`); `#` lines and blank lines are left out; or one line naming the item the whole file replaces |
+| A table append | the snapshot's `sdh.replaces` property, in any of the marker's forms |
+| Queue messages | the message's `sdh_replaces` header, attribute or property, `7f3c…:41` (or, as before, `<item>/<messageId>` naming a message) |
+
+**As built (4b, 2026-12-13):** `RecordRef` is the pipeline's name for a document, `<itemId>:<seq>`; `Replacing` reads
+the three forms (a whole item, one document, a line per document) and refuses a marker that mixes a whole item with
+documents, names a number twice or names more than 10,000 documents; a marker may be up to 1 MiB. Every item named
+must be one the intake landed, else the link is left out (`item.replaces_ignored`, or `400 unknown-replaces` for a
+push) and the item is landed all the same. Landing keeps the documents' links on the item's summary row,
+`record_replaces`, in the clear: it holds only the pipeline's own IDs and numbers. A per-document link sets no
+whole-item link (`replaces_item_id`), so `replaces` on an item always means the whole item. Split gives each
+record its link on its record message (the field a queue message's link already used), and every stage carries it
+on. Each stage's commit, in the transaction that stores the record (`StageRegistry`), supersedes the earlier
+document's failure there, open or declined, of any generation, when the record passes, and notes the earlier
+document on the failure (`resend_of`) when it fails; a correction or retry under way is left to finish. The split
+stage, which has no stage registry, does the same at the item's end for the documents its marker or header named;
+a queue message's link is acted on from the convert stage on. A whole item resent supersedes the earlier item's
+open and declined failures at a stage once it completes there with no failure of its own (the split stage: split to
+the end with none). `RESEND`, and `AGREEMENT` for 4c, count as resolving a failure in an item's counts, as
+`REVISION` does, so the earlier item ends once none of its failures is open; its workers see the change as for any
+failure changed (§15.3). Audited as `failure.superseded` with `reason` `RESEND`. Tests: `ReplacingTest`,
+`SplitResendsTest`, `PushServiceTest.keepsTheDocumentAPushCorrects`, and five `StageRegistryTest` cases (a resend
+that passes, one of a declined failure, one that fails, one of a document that didn't fail, an item resent whole).
+Not yet run on the sandbox or AWS.
 
 **Decided with the user 2026-12-13:**
 
@@ -2372,7 +2395,7 @@ nothing until it reaches X's stage.
 | Part | What |
 |---|---|
 | 4a | `decline` takes a category, `producer`, `set`, `pipeline` or `other`, kept in the clear; the fail store keeps each record failure's rule ID; `failures` shows both and filters by state and category (**built 2026-12-13**, DESIGN.md (ip)) |
-| 4b | `Replaces: <item>:<seq>` at every intake, the CSV sidecar, and the queue property; split gives each record its link; each record stage supersedes the replaced failure when the resend passes it (how `RESEND`), and links a resend that fails again; the whole-item rule (1) |
+| 4b | `Replaces: <item>:<seq>` at every intake, the CSV sidecar, and the queue property; split gives each record its link; each record stage supersedes the replaced failure when the resend passes it (how `RESEND`), and links a resend that fails again; the whole-item rule (1) (**built 2026-12-13**, DESIGN.md (iq)) |
 | 4c | Operator actions: `resolve --by <item>:<seq> --ticket <ref>`, under the same pass check; `close --agreed --ticket <ref>` (3) |
 | 4d | The waiting view: failures declined `producer` and not superseded after N days, IDs, codes and times only, with suggested candidates by document identity digest (2) |
 | 4e | The producer failure report: one producer and span, sealed to the producer's key, made in the control API pod; per failed document its identities and place, and every issue from the set run once in report mode (the replay engine), each by rule ID, line and column, never a value; a row's line where a CSV failure has no field place; totals; JSON and a CSV rendering |

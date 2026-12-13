@@ -15,6 +15,7 @@ import com.sdh.healthcare.connector.core.landing.LandingCheckpoint;
 import com.sdh.healthcare.connector.core.landing.LandingLedger;
 import com.sdh.healthcare.connector.core.landing.LedgerIndex;
 import com.sdh.healthcare.connector.core.landing.NewItem;
+import com.sdh.healthcare.connector.core.landing.Replacing;
 import com.sdh.healthcare.connector.core.landing.SourceRef;
 import com.sdh.healthcare.connector.core.pipeline.Outage;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
@@ -85,8 +86,11 @@ import org.slf4j.LoggerFactory;
 public final class IntakeService implements LandingIntake
 {
 
-    /** The most a replaces marker is read: an item ID and some spaces. */
-    private static final int MAX_REPLACES_BYTES = 256;
+    /**
+     * The most a replaces marker is read: an item ID, or a line for each
+     * of up to {@link Replacing#MAX_RECORDS} documents (STAGES.md §15.9).
+     */
+    private static final int MAX_REPLACES_BYTES = 1 << 20;
 
     /** The longest wait after repeated errors. */
     private static final Duration MAX_BACKOFF = Duration.ofMinutes(5);
@@ -430,8 +434,9 @@ public final class IntakeService implements LandingIntake
             {
                 unfinishedListed = true;
                 landWaiting();
-                land(new NewItem(unfinished.itemId(), unfinished.kind(),
-                        ref, item.ref(), replaces(item)), item);
+                land(NewItem.replacing(unfinished.itemId(),
+                        unfinished.kind(), ref, item.ref(), replaces(item)),
+                        item);
             }
             return;
         }
@@ -450,7 +455,7 @@ public final class IntakeService implements LandingIntake
         }
         if (readiness.ready(item))
         {
-            NewItem ready = new NewItem(UuidV7.next(clock.millis()),
+            NewItem ready = NewItem.replacing(UuidV7.next(clock.millis()),
                     source.kind(), ref, item.ref(), replaces(item));
             if (grouping.groups(item.size()))
             {
@@ -713,18 +718,19 @@ public final class IntakeService implements LandingIntake
     }
 
     /**
-     * The earlier item an item names, by a value its source gives or by
-     * its replaces marker, if it is one this intake landed (design
-     * §5.3.8). The link is only recorded; nothing is
-     * replaced. A marker that is malformed or names another item is
-     * reported and left out, and the item is landed all the same, so
-     * nothing is lost; a marker that can't be read is tried again.
+     * What an item replaces, by a value its source gives or by its
+     * replaces marker: an earlier item, or earlier documents, each of an
+     * item this intake landed (design §5.3.8, STAGES.md §15.9). The link
+     * is only recorded; nothing is replaced. A marker that is malformed
+     * or names another intake's item is reported and left out, and the
+     * item is landed all the same, so nothing is lost; a marker that
+     * can't be read is tried again.
      *
      * @param item the item about to be landed
-     * @return the earlier item; null if none
+     * @return what it replaces; {@link Replacing#NONE} if nothing
      * @throws IOException if the source can't be read
      */
-    private UUID replaces(ListedItem item) throws IOException
+    private Replacing replaces(ListedItem item) throws IOException
     {
         Optional<String> given = source.replacesValue(item);
         if (given.isPresent())
@@ -732,14 +738,14 @@ public final class IntakeService implements LandingIntake
             if (given.get().length() > MAX_REPLACES_BYTES)
             {
                 ignoredLink(intake, "MALFORMED");
-                return null;
+                return Replacing.NONE;
             }
             return linkedItem(given.get());
         }
         Optional<ListedItem> marker = source.replacesMarker(item);
         if (marker.isEmpty())
         {
-            return null;
+            return Replacing.NONE;
         }
         byte[] text;
         try (InputStream input = source.open(marker.get(), 0))
@@ -748,42 +754,46 @@ public final class IntakeService implements LandingIntake
         }
         catch (ItemLander.ItemChangedException gone)
         {
-            return null;
+            return Replacing.NONE;
         }
         if (text.length > MAX_REPLACES_BYTES)
         {
             ignoredLink(intake, "MALFORMED");
-            return null;
+            return Replacing.NONE;
         }
         return linkedItem(new String(text, StandardCharsets.US_ASCII));
     }
 
     /**
-     * The earlier item a producer named, if it is one this intake landed;
-     * if not, reports it and gives null.
+     * What a producer named, if every item it names is one this intake
+     * landed; if not, reports it and gives nothing.
      *
-     * @param text the item ID as the producer gave it
-     * @return the earlier item; null if it isn't one
+     * @param text what the producer gave, in any of {@link Replacing}'s
+     *             forms
+     * @return what is replaced; {@link Replacing#NONE} if it isn't one
      * @throws IOException if the ledger can't be read
      */
-    private UUID linkedItem(String text) throws IOException
+    private Replacing linkedItem(String text) throws IOException
     {
-        String reason;
+        Replacing given;
         try
         {
-            UUID earlier = UUID.fromString(text.strip());
-            if (storage.ledger().contains(intake, earlier))
-            {
-                return earlier;
-            }
-            reason = "UNKNOWN";
+            given = Replacing.parse(text);
         }
         catch (IllegalArgumentException malformed)
         {
-            reason = "MALFORMED";
+            ignoredLink(intake, "MALFORMED");
+            return Replacing.NONE;
         }
-        ignoredLink(intake, reason);
-        return null;
+        for (UUID earlier : given.items())
+        {
+            if (!storage.ledger().contains(intake, earlier))
+            {
+                ignoredLink(intake, "UNKNOWN");
+                return Replacing.NONE;
+            }
+        }
+        return given;
     }
 
     /**

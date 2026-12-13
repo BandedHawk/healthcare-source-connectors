@@ -1494,6 +1494,8 @@ public final class ItemLander
                                         StandardCharsets.UTF_8))));
             }
             row.setField(REPLACES_ITEM_ID, item.replaces());
+            row.setField(RECORD_REPLACES, new Replacing(item.replaces(),
+                    item.recordReplaces()).recordsText());
             if (item.messageIndex() != null)
             {
                 MessageIndex messageIndex = item.messageIndex();

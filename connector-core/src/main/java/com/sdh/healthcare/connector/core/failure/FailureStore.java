@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.core.failure;
 
 import com.sdh.healthcare.connector.contract.message.Lineage;
+import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
@@ -23,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -197,7 +199,41 @@ public final class FailureStore
          * The failed object arrived after a newer one at its place, and was
          * superseded as it was stored: it never counted.
          */
-        ARRIVAL
+        ARRIVAL,
+
+        /**
+         * A document its producer sent as its correction, naming it as the
+         * one it replaces, passed the stage (STAGES.md §15.9): it counts
+         * as resolving the failure, by that document, in another item.
+         */
+        RESEND,
+
+        /**
+         * An operator closed it as agreed with its producer, who couldn't
+         * say which document resent it (STAGES.md §15.9): it counts as
+         * resolving it, by the ticket the agreement is kept under.
+         */
+        AGREEMENT;
+
+        /**
+         * The ways that count as resolving a failure, as SQL, a null way
+         * among them (rows from before ways were kept).
+         */
+        public static final String RESOLVING_SQL = resolvingSql("");
+
+        /**
+         * The ways that count as resolving a failure, as SQL, for the
+         * failures' table under an alias.
+         *
+         * @param alias the alias and its dot, such as {@code "f."}; empty
+         *              for none
+         * @return the condition
+         */
+        public static String resolvingSql(String alias)
+        {
+            return "COALESCE(" + alias + "superseded_how, 'REVISION')"
+                    + " IN ('REVISION', 'RESEND', 'AGREEMENT')";
+        }
     }
 
     /**
@@ -404,6 +440,10 @@ public final class FailureStore
                         + " error_rule text",
                 "ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS"
                         + " reason_category text",
+                // Added 2026-12-13 (STAGES.md §15.9, 4b): the earlier
+                // document a failed resend was sent to correct.
+                "ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS"
+                        + " resend_of text",
                 """
                 DO $$
                 BEGIN
@@ -1388,6 +1428,64 @@ public final class FailureStore
     }
 
     /**
+     * Notes what an item's resent documents came to at a stage with no
+     * stage registry (the split stage), in a transaction of its own
+     * (STAGES.md §15.9): each failed one's failure, just recorded, is
+     * linked to the earlier document it was to correct, and each earlier
+     * document a passed one corrects has its failure superseded, by
+     * {@link Superseded#RESEND}, audited.
+     *
+     * @param failed each failed resend's failure and the earlier document,
+     *               {@code <itemId>:<seq>}
+     * @param passed each earlier document and the resend that passed,
+     *               {@code <itemId>:<seq>}
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public void resends(Map<Failure, String> failed,
+            Map<RecordRef, String> passed)
+    {
+        if (failed.isEmpty() && passed.isEmpty())
+        {
+            return;
+        }
+        List<Object[]> superseded = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection())
+        {
+            connection.setAutoCommit(false);
+            try
+            {
+                linkResends(connection, table, stage, failed,
+                        queryTimeoutSeconds);
+                for (Map.Entry<RecordRef, String> resend : passed.entrySet())
+                {
+                    superseded.add(new Object[] {supersedeResent(connection,
+                            table, stage, resend.getKey().itemId(),
+                            resend.getKey().seq(), resend.getValue(),
+                            queryTimeoutSeconds), resend.getValue()});
+                }
+                connection.commit();
+            }
+            catch (SQLException | RuntimeException failure)
+            {
+                connection.rollback();
+                throw failure;
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Fail store unavailable",
+                    failure);
+        }
+        for (Object[] change : superseded)
+        {
+            @SuppressWarnings("unchecked")
+            List<Stored> stored = (List<Stored>) change[0];
+            auditSuperseded(stage, stored, Superseded.RESEND,
+                    (String) change[1]);
+        }
+    }
+
+    /**
      * Records failures on a connection, as part of the caller's
      * transaction; for a stage that marks its records stored in the same
      * one, so a record is never stored failed without its failure. The
@@ -1546,14 +1644,14 @@ public final class FailureStore
                 SELECT count(*) FILTER (WHERE state IN %2$s),
                        count(*) FILTER (WHERE state = 'DECLINED'),
                        count(*) FILTER (WHERE state = 'SUPERSEDED'
-                           AND COALESCE(superseded_how, 'REVISION')
-                               = 'REVISION')
+                           AND %3$s)
                   FROM %1$s
                  WHERE stage = ? AND item_id = ?
                    AND generation = (SELECT COALESCE(max(generation), 1)
                                        FROM %1$s g
                                       WHERE g.stage = ? AND g.item_id = ?)"""
-                .formatted(table, State.OPEN_SQL);
+                .formatted(table, State.OPEN_SQL,
+                        Superseded.RESOLVING_SQL);
         try (PreparedStatement select = connection.prepareStatement(sql))
         {
             select.setQueryTimeout(queryTimeoutSeconds);
@@ -1872,6 +1970,140 @@ public final class FailureStore
         return supersede(connection, table, stage, itemId,
                 "seq = ? AND state = 'REVISION_PENDING'",
                 Superseded.REVISION, newer.toString(), timeout, seq);
+    }
+
+    /**
+     * Supersedes the failure of an earlier document that a document passing
+     * the stage was sent to correct (STAGES.md §15.9), on a connection, as
+     * part of the caller's transaction, as {@link #supersedeRevision} does,
+     * by {@link Superseded#RESEND}: only a failure open or declined, of any
+     * generation, so a correction or retry under way is left to finish.
+     *
+     * @param connection the transaction's connection
+     * @param table      the failures' table, with its schema
+     * @param stage      the stage
+     * @param itemId     the earlier document's item
+     * @param seq        its number
+     * @param by         the document that passed, {@code <itemId>:<seq>}
+     * @param timeout    how long a statement may run, in seconds
+     * @return the failures superseded, as they were; empty if none was
+     * @throws SQLException if a statement fails
+     */
+    public static List<Stored> supersedeResent(Connection connection,
+            String table, String stage, UUID itemId, long seq, String by,
+            int timeout) throws SQLException
+    {
+        return supersede(connection, table, stage, itemId,
+                "seq = ? AND state IN ('FAILED', 'DECLINED')",
+                Superseded.RESEND, by, timeout, seq);
+    }
+
+    /**
+     * Supersedes every failure of an earlier item that an item resent whole
+     * corrects (STAGES.md §15.9), once that item has passed the stage with
+     * no failure of its own there, on a connection, as part of the caller's
+     * transaction, by {@link Superseded#RESEND}: only failures open or
+     * declined, so a correction or retry under way is left to finish.
+     *
+     * @param connection the transaction's connection
+     * @param table      the failures' table, with its schema
+     * @param stage      the stage
+     * @param itemId     the earlier item
+     * @param by         the item that passed
+     * @param timeout    how long a statement may run, in seconds
+     * @return the failures superseded, as they were
+     * @throws SQLException if a statement fails
+     */
+    public static List<Stored> supersedeItemResent(Connection connection,
+            String table, String stage, UUID itemId, UUID by, int timeout)
+            throws SQLException
+    {
+        return supersede(connection, table, stage, itemId,
+                "state IN ('FAILED', 'DECLINED')", Superseded.RESEND,
+                by.toString(), timeout);
+    }
+
+    /**
+     * Supersedes every failure of an earlier item that an item resent whole
+     * corrects, in a transaction of its own, audited, as {@link
+     * #supersedeItemResent(Connection, String, String, UUID, UUID, int)}
+     * does.
+     *
+     * @param itemId the earlier item
+     * @param by     the item that passed the stage with no failure
+     * @return the failures superseded, as they were
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public List<Stored> supersedeItemResent(UUID itemId, UUID by)
+    {
+        List<Stored> superseded;
+        try (Connection connection = dataSource.getConnection())
+        {
+            connection.setAutoCommit(false);
+            try
+            {
+                superseded = supersedeItemResent(connection, table, stage,
+                        itemId, by, queryTimeoutSeconds);
+                connection.commit();
+            }
+            catch (SQLException | RuntimeException failure)
+            {
+                connection.rollback();
+                throw failure;
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Fail store unavailable",
+                    failure);
+        }
+        auditSuperseded(stage, superseded, Superseded.RESEND,
+                by.toString());
+        return superseded;
+    }
+
+    /**
+     * Notes, on failures just recorded in the caller's transaction, the
+     * earlier document each was sent to correct (STAGES.md §15.9): a resend
+     * that fails again is a failure of its own, linked to the one it was
+     * to correct, which stays as it was.
+     *
+     * @param connection the transaction's connection
+     * @param table      the failures' table, with its schema
+     * @param stage      the stage
+     * @param links      each failure and the earlier document,
+     *                   {@code <itemId>:<seq>}
+     * @param timeout    how long a statement may run, in seconds
+     * @throws SQLException if a statement fails
+     */
+    public static void linkResends(Connection connection, String table,
+            String stage, Map<Failure, String> links, int timeout)
+            throws SQLException
+    {
+        if (links.isEmpty())
+        {
+            return;
+        }
+        String sql = """
+                UPDATE %s SET resend_of = ?
+                 WHERE stage = ? AND item_id = ? AND seq = ?
+                   AND generation = ? AND line = ?""".formatted(table);
+        try (PreparedStatement update = connection.prepareStatement(sql))
+        {
+            update.setQueryTimeout(timeout);
+            for (Map.Entry<Failure, String> link : links.entrySet())
+            {
+                Failure failure = link.getKey();
+                update.setString(1, link.getValue());
+                update.setString(2, stage);
+                update.setObject(3, failure.itemId());
+                update.setLong(4, failure.seq());
+                update.setInt(5, failure.lineage().generation());
+                update.setArray(6, line(connection, failure.lineage()));
+                update.addBatch();
+            }
+            update.executeBatch();
+        }
     }
 
     /**
