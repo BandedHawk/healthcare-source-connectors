@@ -26,16 +26,57 @@ package com.sdh.healthcare.connector.stage;
  * @param errorRule the rule ID of the check that failed it, for the fail
  *               store (STAGES.md §15.9, 4a); null if it passed or no check
  *               named one
- * @author Jonas Barnett
- * @since 0.1.0
  * @param replaces   the earlier document its producer sent the record
  *                   to correct, {@code <itemId>:<seq>} (STAGES.md §15.9),
  *                   or a message link; null if none
+ * @param identity   the keyed digest of the document's own identity
+ *                   (STAGES.md §15.9, 4d), kept on its registry row so a
+ *                   later document of the same identity can be suggested
+ *                   as its producer's resend; null if it has none that
+ *                   could be read
+ * @author Jonas Barnett
+ * @since 0.1.0
  */
 public record StageOutput<O>(String digest, boolean failed, O value,
         String errorCode, String provenance, String errorRule,
-        String replaces)
+        String replaces, String identity)
 {
+
+    /**
+     * An output whose document's identity isn't known.
+     *
+     * @param digest     its digest
+     * @param failed     whether it failed
+     * @param value      what was made
+     * @param errorCode  why it failed; null if it passed
+     * @param provenance what makes its provenance again; null if none
+     * @param errorRule  the rule ID of the check that failed it; null if
+     *                   none
+     * @param replaces   the earlier document it corrects; null if none
+     */
+    public StageOutput(String digest, boolean failed, O value,
+            String errorCode, String provenance, String errorRule,
+            String replaces)
+    {
+        this(digest, failed, value, errorCode, provenance, errorRule,
+                replaces, null);
+    }
+
+    /**
+     * The same output, naming the earlier document it corrects and its
+     * document's identity.
+     *
+     * @param earlier  the earlier document, or a message link; null if
+     *                 none
+     * @param digested the keyed digest of its document's identity; null if
+     *                 none
+     * @return the output
+     */
+    public StageOutput<O> naming(String earlier, String digested)
+    {
+        return new StageOutput<>(digest, failed, value, errorCode,
+                provenance, errorRule, earlier, digested);
+    }
 
     /**
      * An output that names no earlier document.

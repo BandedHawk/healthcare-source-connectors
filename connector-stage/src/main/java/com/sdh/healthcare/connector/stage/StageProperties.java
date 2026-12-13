@@ -66,6 +66,13 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                       "Registry retention"); by default for ever
  * @param readyAddress   the address the ready port binds (NETWORK.md
  *                       §2); unset for every interface
+ * @param identityColumn for a stage reading CSV, the column of a row,
+ *                       counted from 0, that holds its key, from which a
+ *                       later row may be suggested as the producer's
+ *                       resend of a failed one (STAGES.md §15.9, 4d);
+ *                       null if rows have none. Kept only as a keyed
+ *                       digest. The convert and transform stages must be
+ *                       given the same.
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -82,7 +89,8 @@ public record StageProperties(ReceiveProperties input,
         @DefaultValue TableSettings source, @DefaultValue TableSettings sink,
         @DefaultValue("true") boolean autostart,
         @DefaultValue Commit commit, @DefaultValue Duties duties,
-        @DefaultValue Retention retention, String readyAddress)
+        @DefaultValue Retention retention, String readyAddress,
+        Integer identityColumn)
 {
 
     /**
@@ -108,6 +116,11 @@ public record StageProperties(ReceiveProperties input,
         {
             throw new IllegalArgumentException("sdh.stage.registry-schema"
                     + " must be a lower-case identifier");
+        }
+        if (identityColumn != null && identityColumn < 0)
+        {
+            throw new IllegalArgumentException(
+                    "sdh.stage.identity-column must not be negative");
         }
         if (nextRegistrySchema != null && !nextRegistrySchema.isEmpty()
                 && !SCHEMA.matcher(nextRegistrySchema).matches())

@@ -548,6 +548,35 @@ paths:
           in: query
           description: Every failure, not only open ones.
           schema: {type: boolean, default: false}
+        - name: state
+          in: query
+          description: Only failures in this state.
+          schema:
+            type: string
+            enum: [FAILED, REVISION_PENDING, DECLINED, SUPERSEDED]
+        - name: category
+          in: query
+          description: Only failures declined for this party.
+          schema: {type: string, enum: [producer, set, pipeline, other]}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /failures/waiting:
+    get:
+      operationId: waiting
+      summary: Failures waiting for their producer's resend, with suggestions
+      description: >-
+        Failures declined for the producer and not superseded, declined at
+        least `days` ago, the longest waiting first; under each, later
+        documents of another item whose own identity has the same keyed
+        digest, as `<item>:<seq>` with what became of each at the stage. A
+        suggestion links nothing: an operator confirms it with the producer,
+        then resolves the failure. Never content or an identifier.
+        Permission `pipeline.view`.
+      parameters:
+        - name: days
+          in: query
+          schema: {type: integer, minimum: 0, maximum: 3650, default: 14}
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}

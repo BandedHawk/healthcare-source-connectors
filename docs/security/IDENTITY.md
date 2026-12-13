@@ -157,7 +157,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 
 | Permission | Operations | Needs four eyes |
 |---|---|---|
-| `pipeline.view` | `status`, `stuck`, `drain-check`, `version`, `control-state`, `health`, `settings`, `compliance`, `support-bundle`, `failures` (the list), `reprocess` (a run's status), `debug-cases`, `debug-case` (the debug cases and their grants: no PHI); the operations list | — |
+| `pipeline.view` | `status`, `stuck`, `drain-check`, `version`, `control-state`, `health`, `settings`, `compliance`, `support-bundle`, `failures` (the list), `waiting` (failures waiting for their producer's resend, with suggested resends by identity digest), `reprocess` (a run's status), `debug-cases`, `debug-case` (the debug cases and their grants: no PHI); the operations list | — |
 | `pipeline.operate` | `pause`, `resume`, `drain`, `reprocess` (start and cancel), `retry`, `decline`, `reopen`, `resolve`, `close`, `correct` (with `phi.export`), `release` (split), `resubmit` (landing), `version` (to accept one) | — |
 | `data.shape` | `shape` (a failed record's tier 0 view, every value masked, sealed; or a span's open failures' views summed, small counts left out; convert and transform), `coverage` (an item's read coverage, its records mapped again, no value shown, sealed; or a span's items' summed; transform), `find-items` (the records naming a patient, or holding a FHIR resource, by item, seq and record ID, sealed); DEBUG-ACCESS.md §4, §5.1 | — |
 | `debug.request` | `debug-case-open` (a debug case over at most 100 items, to wait for approval), `debug-grant-request` (a tier 1 or 2 grant in an open case, for oneself or another); DEBUG-ACCESS.md §6, §7 | the case's and grant's own approval (below) |

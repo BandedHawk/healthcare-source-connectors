@@ -26,6 +26,7 @@ import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.RecordOrigin;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
+import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
@@ -530,6 +531,52 @@ class RecordStageProcessorTest
                             new RecordIds(new byte[32]).of(
                                     "{\"A\":1}".getBytes(UTF_8)));
                 });
+    }
+
+    /**
+     * A record the step makes output of keeps its message's link to the
+     * document its producer resent it to correct, so its passing can
+     * supersede that failure, and the keyed digest of its document's own
+     * identity, read from the form the stage has it in (STAGES.md §15.9,
+     * 4b, 4d); a record with no identity that can be read has none.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void keepsTheResendsLinkAndTheDocumentsIdentity() throws Exception
+    {
+        RecordStageProcessor processor = new RecordStageProcessor(
+                new UpperTransform(StageMessages.TRANSFORM, true), reader,
+                new RecordStageProcessor.Tables(table("records", records),
+                        new RecordStageProcessor.Sink(table(GOLD, gold), kms,
+                                KEK, new RecordIds(new byte[32])), null),
+                64L << 20, null, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        String document = "{\"ClinicalDocument\":{\"setId\":{\"root\":"
+                + "\"1.2.3\",\"extension\":\"S-1\"}}}";
+        List<RecordStored> stored = converted(document, "{\"a\":1}");
+        String earlier = UUID.randomUUID() + ":4";
+        RecordStored first = stored.get(0);
+        RecordStored resend = new RecordStored(first.recordId(),
+                first.itemId(), first.seq(), first.sourceOffset(),
+                first.sourceLength(), first.format(), first.contentType(),
+                first.mapping(), first.plaintextLength(), first.chunkCount(),
+                first.storage(), first.origin(), first.version(),
+                first.resolves(), first.lineage(), first.superseded(),
+                first.cause(), first.message(), first.messageRef(), earlier);
+
+        StageOutput<RecordStageProcessor.Prepared> output =
+                processor.process(resend, 1);
+        assertThat(output.failed()).isFalse();
+        assertThat(output.replaces()).isEqualTo(earlier);
+        assertThat(output.identity()).isNotNull()
+                .isEqualTo(new DocumentIdentity(new RecordIds(new byte[32]),
+                        null).digest("ccda", "ccda/2",
+                                document.getBytes(UTF_8)).orElseThrow())
+                .doesNotContain("S-1");
+        StageOutput<RecordStageProcessor.Prepared> none =
+                processor.process(stored.get(1), 1);
+        assertThat(none.identity()).isNull();
+        assertThat(none.replaces()).isNull();
     }
 
     /**

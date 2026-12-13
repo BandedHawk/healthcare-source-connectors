@@ -20,6 +20,7 @@ import com.sdh.healthcare.connector.contract.position.LineCounter;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.ConversionBudget;
+import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
@@ -416,6 +417,12 @@ public final class RecordStageProcessor
     private final GroupAppender.Committer committer;
 
     /**
+     * Reads each document's own identity and digests it (STAGES.md §15.9,
+     * 4d); null if the sink has no ID key.
+     */
+    private final DocumentIdentity identities;
+
+    /**
      * The stage's registry, for the output a record would supersede and
      * the stage's notes, when its step adds to its outputs
      * ({@link RecordTransform#finishes}); null if there is none.
@@ -490,6 +497,40 @@ public final class RecordStageProcessor
             Clock clock, BacklogWatch backlog,
             GroupAppender.Committer committer, StageRegistry registry)
     {
+        this(transform, reader, tables, memoryBytes, results, clock, backlog,
+                committer, registry, null);
+    }
+
+    /**
+     * Creates the processor, told which column of a CSV row holds its key.
+     *
+     * @param transform      the stage's own step
+     * @param reader         reads records from the source
+     * @param tables         where records are read, stored and reported
+     *                       from
+     * @param memoryBytes    the heap the transforms running at once may use
+     * @param results        sends the producer's results; null if they are
+     *                       off
+     * @param clock          stamps batches, completions and outputs
+     * @param backlog        told of each record that comes off the queue;
+     *                       null if none
+     * @param committer      commits every pod's batches together; null for
+     *                       each batch to commit its own
+     * @param registry       the stage's registry; null if there is none
+     * @param identityColumn the column of a CSV row, from 0, holding its
+     *                       key, for its document identity (STAGES.md
+     *                       §15.9, 4d); null if rows have none
+     */
+    public RecordStageProcessor(RecordTransform transform, QueueReader reader,
+            Tables tables, long memoryBytes, ResultReporter results,
+            Clock clock, BacklogWatch backlog,
+            GroupAppender.Committer committer, StageRegistry registry,
+            Integer identityColumn)
+    {
+        this.identities = tables.sink() == null
+                || tables.sink().ids() == null ? null
+                        : new DocumentIdentity(tables.sink().ids(),
+                                identityColumn);
         this.registry = registry;
         this.committer = committer;
         this.transform = transform;
@@ -646,7 +687,11 @@ public final class RecordStageProcessor
             throws InterruptedException
     {
         RecordInStorage input = (RecordInStorage) message;
-        StageOutput<Prepared> output = prepare(input, attempt, cause);
+        // The link is the record message's, whatever was made of it: an
+        // output the step made carries none of its own (STAGES.md §15.9).
+        StageOutput<Prepared> prepared = prepare(input, attempt, cause);
+        StageOutput<Prepared> output = prepared.naming(
+                input.messageReplaces(), prepared.identity());
         if (output.failed() && rebuilt.contains(rebuiltKey(input)))
         {
             Telemetry.get().auditWarn("stage.placement_unknown",
@@ -671,7 +716,8 @@ public final class RecordStageProcessor
         StageOutput<Prepared> output = processed(message, attempt, cause);
         return new StageOutput<>(output.digest(), output.failed(),
                 output.value().causedBy(cause), output.errorCode(),
-                output.provenance(), output.errorRule(), output.replaces());
+                output.provenance(), output.errorRule(), output.replaces(),
+                output.identity());
     }
 
     /**
@@ -757,7 +803,7 @@ public final class RecordStageProcessor
         return new Corrected<>(new StageOutput<>(made.digest(), made.failed(),
                 made.value().correcting(original.recordId()),
                 made.errorCode(), made.provenance(), made.errorRule(),
-                made.replaces()),
+                input.messageReplaces(), made.identity()),
                 version);
     }
 
@@ -817,6 +863,9 @@ public final class RecordStageProcessor
     private StageOutput<Prepared> applyTo(RecordInStorage input, byte[] raw,
             ConnectorMessage.Cause cause, String correctionOf)
     {
+        // Read before the step, which may wipe the record, from the form
+        // the stage has it in (STAGES.md §15.9, 4d).
+        String identity = identity(input.format(), mapping(input), raw);
         RecordTransform.Result result;
         try
         {
@@ -830,13 +879,20 @@ public final class RecordStageProcessor
                     input.format(), bug.getClass().getName());
             ErrorCode code = transform.unexpected();
             return output(new Prepared(input, raw, transform.asIs(input),
-                    code, 0, null, null, null), digest(raw, code, null));
+                    code, 0, null, null, null), digest(raw, code, null))
+                    .naming(null, identity);
         }
-        return switch (result)
+        StageOutput<Prepared> output = switch (result)
         {
             case RecordTransform.Result.Made made ->
             {
                 Arrays.fill(raw, (byte) 0);
+                // Or from what the step made, if the stage's own form had
+                // none: convert's JSON of a format read only as JSON.
+                String found = identity != null ? identity
+                        : identity(input.format(),
+                                made.representation().mapping(),
+                                made.bytes());
                 // Digested as the step made it, before anything is added:
                 // what says whether two outputs are the same (STAGES.md
                 // §15.8.2; TRANSFORM-PROVENANCE.md §3.6).
@@ -852,7 +908,7 @@ public final class RecordStageProcessor
                         finished.bytes(), made.representation(), null, -1,
                         null, null, null, made.confidentiality(), recordId,
                         inItem(input, made.issues())),
-                        null, finished.provenance());
+                        null, finished.provenance()).naming(null, found);
             }
             case RecordTransform.Result.Failed failed -> output(
                     new Prepared(input, raw, transform.asIs(input),
@@ -860,6 +916,39 @@ public final class RecordStageProcessor
                             failedAt(input, raw, failed), null, null, null,
                             null, inItem(input, failed.issues())),
                     digest(raw, failed.code(), null));
+        };
+        return output.identity() != null ? output
+                : output.naming(output.replaces(), identity);
+    }
+
+    /**
+     * The keyed digest of a document's identity (STAGES.md §15.9, 4d).
+     *
+     * @param format  the record's format
+     * @param mapping the JSON mapping it is in; null if as split
+     * @param bytes   the record
+     * @return the digest; null if it has no identity, or the stage no ID
+     *         key
+     */
+    private String identity(String format, String mapping, byte[] bytes)
+    {
+        return identities == null ? null
+                : identities.digest(format, mapping, bytes).orElse(null);
+    }
+
+    /**
+     * The JSON mapping a record message says its record is in.
+     *
+     * @param input the record's message
+     * @return the mapping; null for a record as split
+     */
+    private static String mapping(RecordInStorage input)
+    {
+        return switch (input)
+        {
+            case ConnectorMessage.RecordStored stored -> stored.mapping();
+            case ConnectorMessage.RecordTransformed made -> made.mapping();
+            case ConnectorMessage.RecordSplit split -> null;
         };
     }
 

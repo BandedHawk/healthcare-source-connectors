@@ -154,7 +154,7 @@ Records are stored as split, in their original form. Conversion to JSON and the 
 ```sh
 bin/file-connector                         # Java 25 on the PATH, or JAVA=/path/to/java
 JAVA_OPTS=-Xmx2g bin/file-connector        # extra JVM options
-SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, restore, failures, decline, reopen, resolve, close, export, correct, retry, release, reprocess
+SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, restore, failures, waiting, decline, reopen, resolve, close, export, correct, retry, release, reprocess
 ```
 
 Run it under a service manager (for example systemd) that restarts it when it exits. The connector exits with
@@ -484,6 +484,10 @@ content. For `--seq -1`, `--by` is an item, which must have ended here with no f
 --item-id <id> --seq <n> --agreed` closes one as agreed with a producer who resent it but can't say which document it
 was. Both count as resolving the failure, and each reads the ticket the producer's word or the agreement is kept under,
 with any notes, from standard input, kept encrypted as a reason (`failure.resolved`, `failure.closed`).
+
+`waiting [--days <n>]` lists the failures declined for the producer and not superseded since, declined at least
+`--days` ago (14 by default), the longest waiting first, for following up with the producer (STAGES.md §15.9). This
+stage reads no document's identity, so it suggests no resend; the convert and transform stages do.
 
 The reason (at most 4 KiB) is kept encrypted with the stage's records KEK, one entry per change, and is never
 printed or logged (`failure.declined`, `failure.reopened`). They write only to the fail store. Within a renewal

@@ -71,6 +71,9 @@ class FailureCommandsTest
     static final KeyProvider KEYS = new AesKeyWrapProvider(Map.of(KEK,
             new SecretKeySpec(new byte[32], "AES")));
 
+    /** The keyed digest of the failed document's identity, for tests. */
+    static final String IDENTITY = "identity-digest-x";
+
     /** A reason, synthetic. */
     static final String REASON = "Synthetic test reason 7f3a";
 
@@ -240,6 +243,14 @@ class FailureCommandsTest
                     : StageTestSupport.registry(settings.registrySchema(),
                             "pod-a").passage(itemId, seq)
                             .map(Passage::valueOf).orElse(Passage.UNSEEN);
+        }
+
+        @Override
+        public List<StageRegistry.Suggestion> suggestions(UUID itemId,
+                long seq, java.time.Instant after, int limit)
+        {
+            return StageTestSupport.registry(settings.registrySchema(),
+                    "pod-a").suggestions(itemId, seq, after, limit);
         }
 
         /**
@@ -419,7 +430,8 @@ class FailureCommandsTest
         registry.store(List.of(StageAdminTest.entry("r1", item, false),
                 new StageRegistry.Entry("r2", item, "d-r2", "v1", true, null,
                         new FailureStore.Failure(item, 2, "r2",
-                                "TEST_FAILED", 10, "v1").withRule("TEST-1"))));
+                                "TEST_FAILED", 10, "v1").withRule("TEST-1"),
+                        null, 2, Lineage.FIRST).identified(IDENTITY)));
         CHANGED.clear();
         input = new byte[0];
         failed = FAILED_CONTENT;
@@ -630,12 +642,25 @@ class FailureCommandsTest
 
     /**
      * Stores a document of another item at this stage, seq 0, passed or
-     * failed.
+     * failed, of the same identity as the failure's.
      *
      * @param other  its item
      * @param failed whether it failed
      */
     void storeOther(UUID other, boolean failed)
+    {
+        storeOther(other, failed, IDENTITY);
+    }
+
+    /**
+     * Stores a document of another item at this stage, seq 0, passed or
+     * failed.
+     *
+     * @param other  its item
+     * @param failed whether it failed
+     * @param identity the keyed digest of its identity; null for none
+     */
+    void storeOther(UUID other, boolean failed, String identity)
     {
         StageRegistry registry = StageTestSupport.registry(schema, "pod-a");
         registry.claim("o-" + other, other, Duration.ofMinutes(5));
@@ -644,7 +669,46 @@ class FailureCommandsTest
                         "m-o", MessageType.RECORD_STORED, other, "o-" + other,
                         new byte[] {1}), failed ? new FailureStore.Failure(
                                 other, 0, "o-" + other, "TEST_FAILED", 10,
-                                "v1") : null, null, 0, Lineage.FIRST)));
+                                "v1") : null, null, 0, Lineage.FIRST)
+                .identified(identity)));
+    }
+
+    /**
+     * {@code waiting} lists failures declined for the producer, declined
+     * at least the days given ago, with the later documents of another
+     * item and the same identity digest as possible resends; never one of
+     * another identity, nor one declined for another party, and never an
+     * identifier.
+     */
+    @Test
+    void listsTheFailuresWaitingForTheProducerWithSuggestions()
+    {
+        assertThat(admin("", "waiting", "--days", "0").out())
+                .startsWith("0 declined for the producer");
+        assertThat(admin(REASON, "decline", "--item-id", item.toString(),
+                "--seq", "2", "--category", "producer").status()).isZero();
+        UUID resent = UUID.randomUUID();
+        storeOther(resent, false);
+        UUID unrelated = UUID.randomUUID();
+        storeOther(unrelated, false, "another-identity");
+        Result waiting = admin("", "waiting", "--days", "0");
+        assertThat(waiting.status()).as(waiting.err()).isZero();
+        assertThat(waiting.out())
+                .startsWith("1 declined for the producer")
+                .contains(item + " seq=2").contains("category=producer")
+                .contains("may be resent as " + resent + ":0 (PASSED here")
+                .doesNotContain(unrelated.toString())
+                .doesNotContain(IDENTITY);
+        assertThat(admin("", "waiting").out())
+                .startsWith("0 declined for the producer");
+        assertThat(admin("", "waiting", "--days", "-1").status())
+                .isEqualTo(2);
+        assertThat(admin(REASON, "reopen", "--item-id", item.toString(),
+                "--seq", "2").status()).isZero();
+        assertThat(admin(REASON, "decline", "--item-id", item.toString(),
+                "--seq", "2", "--category", "set").status()).isZero();
+        assertThat(admin("", "waiting", "--days", "0").out())
+                .startsWith("0 declined for the producer");
     }
 
     /**

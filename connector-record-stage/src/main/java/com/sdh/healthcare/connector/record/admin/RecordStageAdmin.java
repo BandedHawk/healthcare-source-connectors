@@ -1079,6 +1079,25 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .orElse(Passage.UNSEEN);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * From the stage's registry, which keeps the keyed digest of each
+     * document's identity it read (STAGES.md §15.9, 4d).
+     */
+    @Override
+    public List<StageRegistry.Suggestion> suggestions(UUID itemId, long seq,
+            Instant after, int limit)
+    {
+        if (seq == FailureStore.WHOLE_ITEM)
+        {
+            return List.of();
+        }
+        return new StageRegistry(database.dataSource(),
+                settings.stage().registrySchema(), stage(), "admin",
+                DATABASE_WAIT).suggestions(itemId, seq, after, limit);
+    }
+
     @Override
     public String changed(UUID itemId, AuditRecord audit)
     {

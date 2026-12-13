@@ -9,7 +9,9 @@ package com.sdh.healthcare.connector.stage.admin;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.stage.StageRegistry;
 import java.io.InputStream;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -184,5 +186,24 @@ public interface FailureAdmin
     default Passage passage(UUID itemId, long seq) throws Exception
     {
         return null;
+    }
+
+    /**
+     * Documents that may be the producer's resend of one that failed here,
+     * found by the keyed digest of the documents' own identity (STAGES.md
+     * §15.9, 4d): for an operator to confirm with the producer, then
+     * {@code resolve --by}. A stage that keeps no identities has none.
+     *
+     * @param itemId the failed document's item
+     * @param seq    its number
+     * @param after  when it failed
+     * @param limit  the most suggested
+     * @return the documents, oldest first
+     * @throws Exception if what is kept can't be read
+     */
+    default List<StageRegistry.Suggestion> suggestions(UUID itemId, long seq,
+            java.time.Instant after, int limit) throws Exception
+    {
+        return List.of();
     }
 }

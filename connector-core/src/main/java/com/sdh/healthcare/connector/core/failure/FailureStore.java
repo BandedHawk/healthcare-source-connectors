@@ -1151,6 +1151,61 @@ public final class FailureStore
     }
 
     /**
+     * The failures waiting for their producer's resend (STAGES.md §15.9,
+     * 4d): declined for the producer, not superseded since, and declined
+     * longer ago than given, the longest waiting first.
+     *
+     * @param waited how long ago, at least, each was declined
+     * @param limit  the most listed
+     * @return the failures, with when each failed and was declined
+     * @throws IllegalArgumentException if the wait is negative
+     * @throws IllegalStateException    if the database can't be reached
+     */
+    public List<Listed> waiting(java.time.Duration waited, int limit)
+    {
+        if (waited.isNegative())
+        {
+            throw new IllegalArgumentException("The wait must not be"
+                    + " negative");
+        }
+        String sql = """
+                SELECT item_id, seq, record_id, error_code, source_offset,
+                       failed_version, state, failed_at, changed_at,
+                       changed_by, generation, line, resent_count, resent_at,
+                       error_rule, reason_category
+                  FROM %s
+                 WHERE stage = ? AND state = 'DECLINED'
+                   AND reason_category = ?
+                   AND changed_at <= clock_timestamp()
+                       - ? * interval '1 second'
+                 ORDER BY changed_at, item_id, seq
+                 LIMIT ?""".formatted(table);
+        List<Listed> found = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement select = connection.prepareStatement(sql))
+        {
+            select.setQueryTimeout(queryTimeoutSeconds);
+            select.setString(1, stage);
+            select.setString(2, DeclineCategory.PRODUCER.label());
+            select.setLong(3, waited.toSeconds());
+            select.setInt(4, limit);
+            try (ResultSet rows = select.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(listed(rows));
+                }
+            }
+            return found;
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Fail store unavailable",
+                    failure);
+        }
+    }
+
+    /**
      * An item's failures, in sequence order, with when each failed and was
      * last changed.
      *

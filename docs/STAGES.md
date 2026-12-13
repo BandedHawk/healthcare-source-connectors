@@ -2389,6 +2389,25 @@ notes, from standard input and keeps it encrypted as a reason, in the failure's 
 `failure.resolved` or `failure.closed`, with `reason` (`RESEND`, `AGREEMENT`) and, for `resolve`, `superseded_by`,
 never the ticket. The control API takes `POST /failures/{itemId}/{seq}/resolve` (body `by`, `reason`) and `…/close`.
 Tests: `FailureCommandsTest.resolvesAFailureByADocumentThatPassed`, `closesAFailureByAgreement`.
+
+**As built (4d, 2026-12-13).** `DocumentIdentity` reads a document's own identity from the form each record stage has
+it in, so the same document gives the same identity at convert and transform: a C-CDA `setId` (its root and
+extension; the document's `id` if there is no `setId`) from the XML or from `ccda/2`, the first `CLM01` from `x12/1`,
+a FHIR Bundle's `identifier`, and for `csv-row/2` the field in `sdh.stage.identity-column` (counted from 0, the same
+at both stages; none if unset). Reading it never fails a record: a damaged document has none. It is kept only as an
+HMAC under the pipeline's ID key with a label of its own (`document-identity`, as the patient index's keys are), on
+the record's registry row (`identity_digest`, indexed), never the identity. `waiting [--days <n>]` (14 by default)
+lists failures declined `producer` and not superseded, declined at least that long ago, the longest waiting first,
+and under each up to 5 documents of another item with the same digest stored at the stage after the failure, as
+`<item>:<seq>` and what became of each (`PASSED`, `FAILED`): suggestions for an operator to confirm with the producer
+before `resolve --by`; nothing is linked by them. The split stage reads no identity, so lists without suggestions.
+The control API takes `GET /failures/waiting?days=`. Built with it, a fix to 4b: an output the step made lost its
+record message's `Replaces`, so a resend that passed a record stage after being converted or mapped didn't
+supersede its failure; the link is now taken from the message whatever was made. Tests: `DocumentIdentityTest`,
+`FailureCommandsTest.listsTheFailuresWaitingForTheProducerWithSuggestions`,
+`RecordStageProcessorTest.keepsTheResendsLinkAndTheDocumentsIdentity`. Differs from the plan in one way: the CSV key
+column is a stage setting, not declared in the WSTL set, as convert reads it before any set runs; the action column
+is left out, as a suggestion needs only the key.
 **Decided with the user 2026-12-13:**
 
 1. **A whole-item `Replaces`** (no sequence number) supersedes the old item's failures at a stage only once the new
@@ -2409,7 +2428,7 @@ Tests: `FailureCommandsTest.resolvesAFailureByADocumentThatPassed`, `closesAFail
 | 4a | `decline` takes a category, `producer`, `set`, `pipeline` or `other`, kept in the clear; the fail store keeps each record failure's rule ID; `failures` shows both and filters by state and category (**built 2026-12-13**, DESIGN.md (ip)) |
 | 4b | `Replaces: <item>:<seq>` at every intake, the CSV sidecar, and the queue property; split gives each record its link; each record stage supersedes the replaced failure when the resend passes it (how `RESEND`), and links a resend that fails again; the whole-item rule (1) (**built 2026-12-13**, DESIGN.md (iq)) |
 | 4c | Operator actions: `resolve --by <item>:<seq>`, under the same pass check; `close --agreed` (3); the ticket read from standard input, kept encrypted as a reason (**built 2026-12-13**, DESIGN.md (ir)) |
-| 4d | The waiting view: failures declined `producer` and not superseded after N days, IDs, codes and times only, with suggested candidates by document identity digest (2) |
+| 4d | The waiting view: failures declined `producer` and not superseded after N days, IDs, codes and times only, with suggested candidates by document identity digest (2) (**built 2026-12-13**, DESIGN.md (is)) |
 | 4e | The producer failure report: one producer and span, sealed to the producer's key, made in the control API pod; per failed document its identities and place, and every issue from the set run once in report mode (the replay engine), each by rule ID, line and column, never a value; a row's line where a CSV failure has no field place; totals; JSON and a CSV rendering |
 | 4f | A buyer-facing guide to upstream corrections, for producers and the buyer's operators: what the producer receives, exactly what to send back and how (each intake's header, marker file, sidecar and queue property, with examples), what they get in return, and the cases with no link; the runbook's sections, DEBUG-ACCESS, the sandbox's checks and the harness |
 

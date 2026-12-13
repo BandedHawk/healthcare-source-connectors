@@ -72,6 +72,7 @@ class OperationsTest
                 Map.entry("stuck", "pipeline.view QUERY"),
                 Map.entry("drain-check", "pipeline.view QUERY"),
                 Map.entry("failures", "pipeline.view QUERY"),
+                Map.entry("waiting", "pipeline.view QUERY"),
                 Map.entry("version", "pipeline.operate ACTION"),
                 Map.entry("decline", "pipeline.operate ACTION"),
                 Map.entry("reopen", "pipeline.operate ACTION"),

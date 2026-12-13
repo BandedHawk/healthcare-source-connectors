@@ -220,13 +220,44 @@ public final class StageRegistry
      *                 if it passes, that document's failure here is
      *                 superseded; if it fails, its failure is linked to
      *                 it; null if none, or a message link
+     * @param identity the keyed digest of its document's own identity
+     *                 (§15.9, 4d), for suggesting a later document of the
+     *                 same identity as the producer's resend; null if none
      */
     public record Entry(String recordId, UUID itemId, String digest,
             String version, boolean failed, OutboundMessage message,
             FailureStore.Failure failure, CorrectionStore.Outcome correction,
             long seq, Lineage lineage, Reprocessed reprocess,
-            String provenance, String replaces)
+            String provenance, String replaces, String identity)
     {
+
+        /**
+         * An entry whose document's identity isn't known.
+         *
+         * @param recordId   the record's id
+         * @param itemId     the id of its item
+         * @param digest     its output's digest
+         * @param version    the version its output was made with
+         * @param failed     whether it failed
+         * @param message    the message it is to be sent as, sealed
+         * @param failure    the failure to record, or null
+         * @param correction what a correction came to, or null
+         * @param seq        its place in its item's generation, or -1
+         * @param lineage    the lineage it was made under
+         * @param reprocess  the reprocess run that made it, or null
+         * @param provenance what makes its provenance again, or null
+         * @param replaces   the earlier document it corrects, or null
+         */
+        public Entry(String recordId, UUID itemId, String digest,
+                String version, boolean failed, OutboundMessage message,
+                FailureStore.Failure failure,
+                CorrectionStore.Outcome correction, long seq, Lineage lineage,
+                Reprocessed reprocess, String provenance, String replaces)
+        {
+            this(recordId, itemId, digest, version, failed, message, failure,
+                    correction, seq, lineage, reprocess, provenance, replaces,
+                    null);
+        }
 
         /**
          * An entry that names no earlier document.
@@ -268,7 +299,20 @@ public final class StageRegistry
                     .orElse(null);
             return new Entry(recordId, itemId, digest, version, failed,
                     message, failure, correction, seq, lineage, reprocess,
-                    provenance, kept);
+                    provenance, kept, identity);
+        }
+
+        /**
+         * The same entry, with its document's identity.
+         *
+         * @param digested the keyed digest of the identity; null if none
+         * @return the entry
+         */
+        public Entry identified(String digested)
+        {
+            return new Entry(recordId, itemId, digest, version, failed,
+                    message, failure, correction, seq, lineage, reprocess,
+                    provenance, replaces, digested);
         }
 
         /**
@@ -641,6 +685,15 @@ public final class StageRegistry
             // made its outputs, by ID. Neither holds content.
             SchemaChanges.apply(statement, "ALTER TABLE " + records
                     + " ADD COLUMN IF NOT EXISTS provenance text");
+            // Added 2026-12-13 (STAGES.md §15.9, 4d): the keyed digest of a
+            // document's own identity, never the identity, and its index
+            // for the suggestions of a waiting failure.
+            SchemaChanges.apply(statement, "ALTER TABLE " + records
+                    + " ADD COLUMN IF NOT EXISTS identity_digest text");
+            SchemaChanges.apply(statement,
+                    "CREATE INDEX IF NOT EXISTS stage_record_identity"
+                    + " ON " + records + " (stage, identity_digest)"
+                    + " WHERE identity_digest IS NOT NULL");
             SchemaChanges.apply(statement, """
                     CREATE TABLE IF NOT EXISTS %s (
                       stage    text        NOT NULL,
@@ -1062,7 +1115,8 @@ public final class StageRegistry
                        message_id = ?, message_type = ?, message_key = ?,
                        pending_message = ?, stored_at = clock_timestamp(),
                        claim_expires = NULL, seq = ?, generation = ?,
-                       line = ?, late = ?, correction = ?, provenance = ?
+                       line = ?, late = ?, correction = ?, provenance = ?,
+                       identity_digest = ?
                  WHERE stage = ? AND item_id = ? AND record_id = ?
                    AND owner = ? AND state = 'CLAIMED'""".formatted(records);
         // A record whose claim was lost changes nothing of its item's.
@@ -1136,10 +1190,11 @@ public final class StageRegistry
                                     .correction());
                         }
                         update.setString(13, entry.provenance());
-                        update.setString(14, stage);
-                        update.setObject(15, entry.itemId());
-                        update.setString(16, entry.key().recordId());
-                        update.setString(17, owner);
+                        update.setString(14, entry.identity());
+                        update.setString(15, stage);
+                        update.setObject(16, entry.itemId());
+                        update.setString(17, entry.key().recordId());
+                        update.setString(18, owner);
                         if (update.executeUpdate() != 1)
                         {
                             continue;
@@ -1349,6 +1404,100 @@ public final class StageRegistry
         {
             throw new IllegalStateException("Stage registry unavailable",
                     failure);
+        }
+    }
+
+    /**
+     * Documents that may be the producer's resend of one that failed here,
+     * when the resend named none (STAGES.md §15.9, 4d): those of another
+     * item whose document identity has the same keyed digest, stored here
+     * after the failure, each with its newest outcome. Matched by digest
+     * only, never by content; a suggestion is for an operator to confirm
+     * with the producer, and nothing is linked by it.
+     *
+     * @param itemId the failed document's item
+     * @param seq    its number
+     * @param after  when it failed; only documents stored after it are
+     *               suggested
+     * @param limit  the most suggested
+     * @return the documents, oldest first; none if the failed document has
+     *         no identity here
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public List<Suggestion> suggestions(UUID itemId, long seq, Instant after,
+            int limit)
+    {
+        String sql = """
+                WITH failed AS (
+                  SELECT identity_digest FROM %1$s
+                   WHERE stage = ? AND item_id = ? AND seq = ?
+                     AND identity_digest IS NOT NULL
+                   ORDER BY generation DESC, line DESC LIMIT 1)
+                SELECT r.item_id, r.seq,
+                       (array_agg(r.state ORDER BY r.generation DESC,
+                                  r.line DESC))[1],
+                       min(r.stored_at)
+                  FROM %1$s r JOIN failed f
+                    ON r.identity_digest = f.identity_digest
+                 WHERE r.stage = ? AND r.item_id <> ? AND r.seq IS NOT NULL
+                   AND r.state <> 'CLAIMED' AND NOT r.late
+                   AND r.superseded_at IS NULL AND r.stored_at > ?
+                 GROUP BY r.item_id, r.seq
+                 ORDER BY min(r.stored_at), r.item_id, r.seq
+                 LIMIT ?""".formatted(records);
+        List<Suggestion> found = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement select = connection.prepareStatement(sql))
+        {
+            select.setQueryTimeout(queryTimeoutSeconds);
+            select.setString(1, stage);
+            select.setObject(2, itemId);
+            select.setLong(3, seq);
+            select.setString(4, stage);
+            select.setObject(5, itemId);
+            select.setTimestamp(6, java.sql.Timestamp.from(after));
+            select.setInt(7, limit);
+            try (ResultSet rows = select.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(new Suggestion(rows.getObject(1, UUID.class),
+                            rows.getLong(2), "FAILED".equals(rows.getString(3))
+                                    ? "FAILED" : "PASSED",
+                            rows.getTimestamp(4).toInstant()));
+                }
+            }
+            return found;
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Stage registry unavailable",
+                    failure);
+        }
+    }
+
+    /**
+     * A document suggested as a failed one's resend (STAGES.md §15.9, 4d):
+     * the pipeline's own name for it and what became of it here, never
+     * anything of its content.
+     *
+     * @param itemId  its item
+     * @param seq     its number
+     * @param outcome {@code PASSED} or {@code FAILED}, its newest here
+     * @param at      when it was first stored here
+     */
+    public record Suggestion(UUID itemId, long seq, String outcome,
+            Instant at)
+    {
+
+        /**
+         * The document as a producer or operator names it.
+         *
+         * @return {@code <itemId>:<seq>}
+         */
+        public String ref()
+        {
+            return itemId + ":" + seq;
         }
     }
 

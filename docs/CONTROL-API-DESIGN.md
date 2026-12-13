@@ -164,6 +164,7 @@ travel only in request bodies.
 | | `GET /compliance` | the profile's outcome: passed, refused, waived | query | new (P5) |
 | | `GET /support-bundle` | all of the above, plus recent operations and the stage's status, as one JSON document (§15.9); no PHI | query | new (P5) |
 | | `GET /failures?state=&category=&code=&from=&to=` | failures: IDs, codes, the failing rule, states, a decline's category (STAGES.md §15.9), times; no content | query | `failures list` |
+| | `GET /failures/waiting?days=` | failures declined for the producer and not superseded after `days` (14 by default), each with up to 5 later documents of the same document-identity digest as `<item>:<seq>` and what became of each; never content or an identifier (STAGES.md §15.9, 4d) | query | `waiting` |
 | | `GET /reprocess-runs`, `GET /reprocess-runs/{id}` | reprocess runs and their progress | query | `reprocess --status` |
 | | `GET /operations`, `GET /operations/{id}` | long operations and requests awaiting approval (§8) | query | new |
 | | `GET /control-state` | paused or not, by whom, since when (§9) | query | new (P2) |
@@ -530,7 +531,8 @@ depends on neither of the others.
   | `stuck` | `stuck` | `idle` |
   | `drain` | `drain-check` | |
   | `version` | `version` (the listing only) | |
-  | `failures` | `failures` | `itemId`, `all` |
+  | `failures` | `failures` | `itemId`, `all`, `state`, `category` |
+  | `failures/waiting` | `waiting` | `days` |
   | `reprocess-runs/{runId}` | `reprocess --status` | |
   | `audit/verify` | `audit-verify` | `from`, `to`, `stale` |
   | `audit/events` | `audit-export`, as JSON lines ending `{"end": true, "rows": n}` | `from`, `to` |

@@ -301,6 +301,7 @@ deleted after a time they choose:
 | `sdh.stage.retention.after` | unset: for ever | How long after an item is complete its `stage_record` and `stage_item` rows are deleted, if none of its failures is open |
 | `sdh.stage.retention.queue-retention` | `7d` | The longest the stage's input queue keeps a message, as the broker is configured (Kafka `retention.ms`; SQS at most 14 days) |
 | `sdh.stage.retention.interval` | `1h` | How often the duties pod prunes |
+| `sdh.stage.identity-column` | unset | For CSV, the column of a row, counted from 0, holding its key: kept as a keyed digest of the document's identity, for `waiting` to suggest a later row as a failed one's resend (STAGES.md §15.9). Give the convert and transform stages the same. C-CDA, X12 and FHIR need none. Registry rows pruned by `retention.after` no longer give suggestions |
 | `sdh.stage.retention.batch` | `100` | The most items deleted in one transaction |
 
 The stage refuses to start with `after` shorter than `queue-retention`, or than its reconciler's look back

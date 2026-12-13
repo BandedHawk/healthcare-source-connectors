@@ -14,10 +14,12 @@ import com.sdh.healthcare.connector.core.failure.FailureReason;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.stage.StageRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -88,6 +90,7 @@ public final class FailureCommands
                             or declined; an item already complete is
                             reopened, here and downstream, and completes
                             again, numbered after the last."""),
+                new WaitingCommand<>(),
                 new ResolveCommand<>(false), new ResolveCommand<>(true),
                 new CorrectCommand<>(), new RetryCommand<>(),
                 new ExportCommand<>());
@@ -577,6 +580,213 @@ public final class FailureCommands
         }
     }
 
+
+    /**
+     * Lists the failures waiting for their producer's resend, each with the
+     * documents that may be it (STAGES.md §15.9, 4d).
+     *
+     * @param <C> the stage's context
+     */
+    static final class WaitingCommand<C extends FailureAdmin>
+            implements CliOperation<C, WaitingCommand.Request,
+                    WaitingCommand.Result>, Answering<WaitingCommand.Result>
+    {
+
+        /** How long a failure has waited, by default, to be listed. */
+        static final int DEFAULT_DAYS = 14;
+
+        /** The most documents suggested for one failure. */
+        static final int SUGGESTED = 5;
+
+        /**
+         * What to list.
+         *
+         * @param days how many days ago, at least, each was declined
+         */
+        record Request(int days)
+        {
+        }
+
+        /**
+         * The failures waiting, as the stage keeps them.
+         *
+         * @param stage   the stage
+         * @param days    how long each has waited, at least, in days
+         * @param waiting the failures, the longest waiting first
+         */
+        record Result(String stage, int days, List<Waiting> waiting)
+        {
+        }
+
+        /**
+         * A failure waiting, with the documents that may be its resend.
+         *
+         * @param failure     the failure
+         * @param suggestions the documents, oldest first; none if its
+         *                    document had no identity that could be read
+         */
+        record Waiting(FailureStore.Listed failure,
+                List<StageRegistry.Suggestion> suggestions)
+        {
+        }
+
+        /** Creates the command. */
+        WaitingCommand()
+        {
+        }
+
+        @Override
+        public String name()
+        {
+            return "waiting";
+        }
+
+        @Override
+        public Permission permission()
+        {
+            return Permission.PIPELINE_VIEW;
+        }
+
+        @Override
+        public Kind kind()
+        {
+            return Kind.QUERY;
+        }
+
+        @Override
+        public String usage()
+        {
+            return """
+                    waiting [--days <n>]
+                        Lists the failures declined for the producer and
+                        not superseded by a resend, declined at least
+                        --days ago (%d by default; 0 for all), the longest
+                        waiting first (the first %d), for following up with
+                        the producer. Under each are up to %d later
+                        documents of another item whose own identity (a
+                        C-CDA setId, an X12 claim's CLM01, a FHIR Bundle's
+                        identifier, a CSV row's key column) has the same
+                        keyed digest, as <item>:<seq> with what became of
+                        each here: possible resends to confirm with the
+                        producer, then resolve --by. Nothing is linked by
+                        them. Shows no content and no identifier. Reads
+                        only."""
+                    .formatted(DEFAULT_DAYS, LISTED, SUGGESTED);
+        }
+
+        @Override
+        public Set<String> options()
+        {
+            return Set.of("days");
+        }
+
+        @Override
+        public Set<String> flags()
+        {
+            return Set.of();
+        }
+
+        @Override
+        public Request bind(AdminArgs arguments, C context)
+        {
+            return new Request(arguments.option("days")
+                    .map(WaitingCommand::days).orElse(DEFAULT_DAYS));
+        }
+
+        /**
+         * Reads {@code --days}.
+         *
+         * @param text the option's text
+         * @return the days
+         * @throws AdminArgs.UsageException if it isn't a whole number from
+         *                                  0 to 3650
+         */
+        static int days(String text)
+        {
+            try
+            {
+                int days = Integer.parseInt(text.strip());
+                if (days < 0 || days > 3650)
+                {
+                    throw new NumberFormatException();
+                }
+                return days;
+            }
+            catch (NumberFormatException notDays)
+            {
+                throw new AdminArgs.UsageException(
+                        "--days must be a whole number from 0 to 3650");
+            }
+        }
+
+        @Override
+        public Result run(Request request, C context, Invocation invocation)
+                throws Exception
+        {
+            AuditRecord audit = invocation.audit();
+            audit.add(Attr.STAGE, context.stage());
+            List<Waiting> waiting = new ArrayList<>();
+            for (FailureStore.Listed failure : context.failures().waiting(
+                    Duration.ofDays(request.days()), LISTED))
+            {
+                FailureStore.Failure what = failure.stored().failure();
+                waiting.add(new Waiting(failure, context.suggestions(
+                        what.itemId(), what.seq(), failure.failedAt(),
+                        SUGGESTED)));
+            }
+            audit.add(Attr.COUNT, waiting.size());
+            return new Result(context.stage(), request.days(), waiting);
+        }
+
+        @Override
+        public void print(Result result, PrintStream out)
+        {
+            out.println(result.waiting().size() + " declined for the"
+                    + " producer at the " + result.stage() + " stage, waiting"
+                    + " at least " + result.days() + " days");
+            for (Waiting each : result.waiting())
+            {
+                out.println(ListCommand.line(each.failure()));
+                if (each.suggestions().isEmpty())
+                {
+                    out.println("  no document of the same identity since");
+                }
+                for (StageRegistry.Suggestion suggestion
+                        : each.suggestions())
+                {
+                    out.println("  may be resent as " + suggestion.ref()
+                            + " (" + suggestion.outcome() + " here, stored "
+                            + suggestion.at() + ")");
+                }
+            }
+        }
+
+        /**
+         * The failures, as the API answers them: each as {@code failures}
+         * lists it, with its suggestions.
+         *
+         * @param result the failures
+         * @return the answer
+         */
+        @Override
+        public Map<String, Object> answer(Result result)
+        {
+            return Answers.object("stage", result.stage(), "days",
+                    result.days(), "failures", Answers.list(result.waiting(),
+                            each ->
+                            {
+                                Map<String, Object> row = ListCommand
+                                        .answer(each.failure());
+                                row.put("suggestions", Answers.list(
+                                        each.suggestions(), suggestion ->
+                                        Answers.object("ref",
+                                                suggestion.ref(), "outcome",
+                                                suggestion.outcome(), "at",
+                                                suggestion.at())));
+                                return row;
+                            }));
+        }
+    }
 
     /**
      * Changes a failure's state, with a reason, then has the stage act on

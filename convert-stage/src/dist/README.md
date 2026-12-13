@@ -168,7 +168,7 @@ Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` b
 ```sh
 bin/convert-stage                          # Java 25 on the PATH, or JAVA=/path/to/java
 JAVA_OPTS=-Xmx2g bin/convert-stage         # extra JVM options
-SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, failures, decline, reopen, resolve, close, export, correct, retry, reprocess
+SDH_OPERATOR=alice bin/sdh-admin status    # operator commands: status, failures, waiting, decline, reopen, resolve, close, export, correct, retry, reprocess
 ```
 
 Run it under a service manager (for example systemd) that restarts it when it exits. The stage exits with status
@@ -486,6 +486,14 @@ content. For `--seq -1`, `--by` is an item, which must have ended here with no f
 --item-id <id> --seq <n> --agreed` closes one as agreed with a producer who resent it but can't say which document it
 was. Both count as resolving the failure, and each reads the ticket the producer's word or the agreement is kept under,
 with any notes, from standard input, kept encrypted as a reason (`failure.resolved`, `failure.closed`).
+
+`waiting [--days <n>]` lists the failures declined for the producer and not superseded since, declined at least
+`--days` ago (14 by default), the longest waiting first, for following up with the producer (STAGES.md §15.9). Under
+each are later documents of another item whose own identity (a C-CDA `setId`, an X12 claim's `CLM01`, a FHIR
+Bundle's `identifier`, a CSV row's key column named by `sdh.stage.identity-column`) has the same keyed digest, as
+`<item>:<seq>` with what became of each here: possible resends, to confirm with the producer before `resolve --by`.
+Nothing is linked by them, no identifier is kept in the clear, and none is shown. The convert and transform stages
+must be given the same `sdh.stage.identity-column`, counted from 0.
 
 The reason (at most 4 KiB) is kept encrypted with the stage's records KEK, one entry per change, and is never
 printed or logged (`failure.declined`, `failure.reopened`). They write only to the fail store. The stage's workers
