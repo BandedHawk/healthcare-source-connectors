@@ -150,7 +150,7 @@ class StageReprocessTest
     RecordStored upstream(int seq)
     {
         return new RecordStored("rec-" + item + "-" + seq, item, seq,
-                seq * 10L, 10, "csv", "application/json", "csv-row/1", 10, 1,
+                seq * 10L, 10, "csv", "application/json", "csv-row/2", 10, 1,
                 StageTestSupport.REF);
     }
 

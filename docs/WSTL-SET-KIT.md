@@ -123,7 +123,7 @@ workspace.
 
 | Command | What it does |
 |---|---|
-| `new <folder> --input <kind> --makes <name>` | a workspace from a template for that input kind (`csv-row/1`, `parquet-row/1`, and the shapes of §8), with a starting manifest and one case |
+| `new <folder> --input <kind> --makes <name>` | a workspace from a template for that input kind (`csv-row/2`, `parquet-row/1`, and the shapes of §8), with a starting manifest and one case |
 | `add-case <source file> [--name n]` | converts a synthetic source file with the pipeline's own converter (`RecordConverter`, in the image through `connector-runtime`), with the intake's options (header, separator), into the record JSON the set reads, one case per record, and saves today's output as the expected result |
 | `check` | everything, in one go, in the order below; ends PASSED or FAILED and writes `out/report.txt` |
 | `accept [case …]` | takes the current outputs as the expected ones, after someone has looked at the differences `check` listed |
@@ -206,11 +206,11 @@ signature and the reviewers' public keys, so the pipeline itself refuses a set n
 
 ## 8. Inputs a set can read
 
-A set reads what the convert stage stores: today `csv-row/1`, `parquet-row/1`, `ccda/2`, `x12/1`, `edifact/1`.
+A set reads what the convert stage stores: today `csv-row/2`, `parquet-row/1`, `ccda/2`, `x12/1`, `edifact/1`.
 Delimited, XML and FHIR are stored as split with no mapping (DESIGN.md §6.4), so a set can't read
 a proprietary XML or JSON feed. Three shapes, built in `connector-core`, close that:
 
-- **Delimited:** `csv-row/1` with the intake's separator, quote and escape, for pipe- or tab-delimited files.
+- **Delimited:** `csv-row/2` with the intake's separator, quote and escape, for pipe- or tab-delimited files.
 - **Schemaless XML:** each element, attribute and text as JSON, with each element's line and column, as `ccda/2`
   has them, but bound to no schema.
 - **JSON as it came:** a proprietary JSON record passed on as record JSON, checked as JSON only.

@@ -1147,7 +1147,7 @@ class StageWorkerTest
         {
             next.add(StageTestSupport.received(new RecordStored("rec-" + item
                     + "-" + seq, item, seq, seq * 10L, 10, "csv",
-                    "application/json", "csv-row/1", 10, 1,
+                    "application/json", "csv-row/2", 10, 1,
                     StageTestSupport.REF, null, null, null, second, false)));
         }
         next.add(StageTestSupport.received(splitEnd(3, 2, false)));

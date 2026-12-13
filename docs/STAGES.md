@@ -153,7 +153,7 @@ only to learn it was a duplicate. So, as built:
   depends on beyond the record. The registry keeps it with the digest (`stage_record.output_version`). For the
   convert stage it is the build (version and build time, from Spring Boot's `build-info`, `StageBuild`), the
   converter's mapping (`none` without a converter), and a digest of the settings that change output (the format
-  options and `max-bytes`): `0.1.0@2026-11-06T14:48:36Z/csv-row/1/3f9a0c1d22b7`. A rebuild counts as a change.
+  options and `max-bytes`): `0.1.0@2026-11-06T14:48:36Z/csv-row/2/3f9a0c1d22b7`. A rebuild counts as a change.
 - **Under the same version** the output must be the same: a duplicate, not processed again.
 - **Superseded 2026-11-08 (§14.3, built):** a record received again is a duplicate whatever its version, audited
   `record.version_differs` when they differ, and never processed again; the next three points describe the

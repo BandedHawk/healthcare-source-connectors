@@ -425,8 +425,9 @@ final class ItSupport
 
     /**
      * The stored form of a test CSV row {@code id,name,"multi\nline"}
-     * (no other quoting): a JSON array of its fields by position, the
-     * header dropped (design §6.4, csv-row/1).
+     * (no other quoting): its fields by position, the header dropped, and
+     * where each starts in the record, which has the one-line header
+     * {@code id,name,note} in front (design §6.4, csv-row/2).
      *
      * @param row the row, with or without its line end
      * @return the JSON
@@ -442,9 +443,11 @@ final class ItSupport
         {
             note = note.substring(1, note.length() - 1);
         }
-        return "[\"" + line.substring(0, firstComma) + "\",\""
+        return "{\"fields\":[\"" + line.substring(0, firstComma) + "\",\""
                 + line.substring(firstComma + 1, secondComma) + "\",\""
-                + note.replace("\n", "\\n") + "\"]";
+                + note.replace("\n", "\\n") + "\"],\"#line\":[2,2,2],"
+                + "\"#col\":[1," + (firstComma + 2) + ","
+                + (secondComma + 2) + "]}";
     }
 
     /**

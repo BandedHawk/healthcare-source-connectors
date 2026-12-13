@@ -82,33 +82,45 @@ class FlatConvertersTest
     // ---- CSV ----
 
     /**
-     * A record is an array of its fields, as written, without the header.
+     * A record is its fields, as written, without the header, and where
+     * each starts in the record: the header's line counted, a quoted field
+     * at its opening quote, columns in characters, a field after a quoted
+     * line break on its own line.
      *
      * @throws Exception if the test fails to run
      */
     @Test
-    void csvRowBecomesAnArrayOfStringsByPositionWithoutTheHeader()
+    void csvRowBecomesItsFieldsByPositionWithWhereEachStarts()
             throws Exception
     {
         CsvConverter converter = new CsvConverter();
         assertThat(convert(converter, "id,name,note,zip\r\n"
                 + "1,\"Doe, Jane\",,\"say \"\"hi\"\"\nthen leave\"\r\n",
                 CSV_HEADER))
-                .isEqualTo("[\"1\",\"Doe, Jane\",\"\","
-                        + "\"say \\\"hi\\\"\\nthen leave\"]");
+                .isEqualTo("{\"fields\":[\"1\",\"Doe, Jane\",\"\","
+                        + "\"say \\\"hi\\\"\\nthen leave\"],"
+                        + "\"#line\":[2,2,2,2],\"#col\":[1,3,15,16]}");
         // Leading zeros, spaces and a quote inside an unquoted field are
         // kept as written.
         assertThat(convert(converter, "a,b,c\n007, x ,5\"7\n", CSV_HEADER))
-                .isEqualTo("[\"007\",\" x \",\"5\\\"7\"]");
+                .isEqualTo("{\"fields\":[\"007\",\" x \",\"5\\\"7\"],"
+                        + "\"#line\":[2,2,2],\"#col\":[1,5,9]}");
         assertThat(convert(converter, "1,2,3", CSV))
-                .isEqualTo("[\"1\",\"2\",\"3\"]");
+                .isEqualTo("{\"fields\":[\"1\",\"2\",\"3\"],"
+                        + "\"#line\":[1,1,1],\"#col\":[1,3,5]}");
         assertThat(convert(converter, "a\tb\n1\t\n",
                 CSV_HEADER.withOption("csv.delimiter", "\\t")))
-                .isEqualTo("[\"1\",\"\"]");
+                .isEqualTo("{\"fields\":[\"1\",\"\"],"
+                        + "\"#line\":[2,2],\"#col\":[1,3]}");
         // A UTF-8 byte order mark at the start of the header is ignored;
-        // non-ASCII text is kept.
-        assertThat(convert(converter, "﻿name\nJosé\n", CSV_HEADER))
-                .isEqualTo("[\"José\"]");
+        // non-ASCII text is kept, and a column counts characters.
+        assertThat(convert(converter, "\ufeffname,x\nJosé,é\n", CSV_HEADER))
+                .isEqualTo("{\"fields\":[\"José\",\"é\"],"
+                        + "\"#line\":[2,2],\"#col\":[1,6]}");
+        // A field after a line break inside quotes starts on the next line.
+        assertThat(convert(converter, "\"a\nb\",c", CSV))
+                .isEqualTo("{\"fields\":[\"a\\nb\",\"c\"],"
+                        + "\"#line\":[1,2],\"#col\":[1,4]}");
     }
 
     /** Wrong field counts, bad encoding and bad quoting fail the record. */
@@ -318,8 +330,9 @@ class FlatConvertersTest
                 .repeat(JsonWriter.EXACT_SIZE_FROM / 10);
         assertThat(convert(new CsvConverter(), "a,b\n1,\"" + field + "\"\n",
                 CSV_HEADER))
-                .isEqualTo("[\"1\",\"" + "say \\\"hi\\\" é\\n"
-                        .repeat(JsonWriter.EXACT_SIZE_FROM / 10) + "\"]");
+                .startsWith("{\"fields\":[\"1\",\"" + "say \\\"hi\\\" é\\n"
+                        .repeat(JsonWriter.EXACT_SIZE_FROM / 10) + "\"],")
+                .endsWith("\"#line\":[2,2],\"#col\":[1,3]}");
     }
 
     /** The built-in converters are found; FHIR and XML have none. */

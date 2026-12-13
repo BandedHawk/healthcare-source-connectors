@@ -234,7 +234,8 @@ class ConvertProcessorTest
                     assertThat(stored.storage().table())
                             .isEqualTo("records");
                     assertThat(new String(reader.readRecord(stored, 1 << 20),
-                            UTF_8)).isEqualTo("[\"1\",\"2\"]");
+                            UTF_8)).isEqualTo("{\"fields\":[\"1\",\"2\"],"
+                                    + "\"#line\":[2,2],\"#col\":[1,3]}");
                 });
         // The failed ones are stored, and not sent on (STAGES.md §15.1).
         assertThat(sent.get(1)).isNull();

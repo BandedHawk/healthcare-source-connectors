@@ -114,7 +114,7 @@ class ContractRoundTripTest
                 LocalDate.of(2026, 10, 28), 42L, "kek-1");
         for (ConnectorMessage message : java.util.List.of(
                 new RecordStored("ID1", itemId, 0, 10, 20, "csv",
-                        "application/json", "csv-row/1", 30, 1, ref),
+                        "application/json", "csv-row/2", 30, 1, ref),
                 new RecordStored("ID2", itemId, 1, 30, 20, "fhir",
                         "application/fhir+json", null, 20, 1, ref),
                 new RecordStored("ID4", itemId, 3, 70, 20, "ccda",
@@ -398,7 +398,7 @@ class ContractRoundTripTest
                 ref, null, null, null, -1, null, null, "v", null,
                 new Lineage(3, java.util.List.of()), false);
         RecordStored corrected = new RecordStored("ID3", itemId, 2, 50, 20,
-                "csv", "application/json", "csv-row/1", 20, 1, ref, null, "v",
+                "csv", "application/json", "csv-row/2", 20, 1, ref, null, "v",
                 null, new Lineage(1, java.util.List.of(2)), false);
         ConnectorMessage.ItemSplit secondGeneration =
                 new ConnectorMessage.ItemSplit(itemId, "claims", 7, 1, 999,

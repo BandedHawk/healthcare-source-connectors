@@ -251,7 +251,7 @@ final class StageTestSupport
     static BrokerMessage record(UUID itemId, int seq)
     {
         return received(new RecordStored("rec-" + itemId + "-" + seq, itemId,
-                seq, seq * 10L, 10, "csv", "application/json", "csv-row/1",
+                seq, seq * 10L, 10, "csv", "application/json", "csv-row/2",
                 10, 1, REF));
     }
 

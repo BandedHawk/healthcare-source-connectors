@@ -188,7 +188,7 @@ later release, not worked around in the field. Turning a preview into a supporte
 | Format | In the first release | Why |
 |---|---|---|
 | C-CDA (`ccda`, `ccda/2`) | **Supported**, with the US Core 6.1 set | end to end and at load on AWS (PERFORMANCE.md, PERFORMANCE-MILESTONES.md); the set checked against US Core 6.1 |
-| CSV (`csv`, `csv-row/1`) | **Supported**, with a set the buyer or a delivery team makes with the WSTL set kit | end to end at load on AWS (below); the kit's CSV template and checks ([WSTL-SET-KIT.md](WSTL-SET-KIT.md) §12, step 3). No set ships for it: each CSV feed has its own columns |
+| CSV (`csv`, `csv-row/2`) | **Supported**, with a set the buyer or a delivery team makes with the WSTL set kit | end to end at load on AWS (below); the kit's CSV template and checks ([WSTL-SET-KIT.md](WSTL-SET-KIT.md) §12, step 3). No set ships for it: each CSV feed has its own columns |
 | X12 (`x12`, `x12/1`), EDIFACT (`edifact`, `edifact/1`), Parquet and Iceberg tables (`parquet`, `parquet-row/1`) | Preview | stored as record JSON a set could read, but not run end to end or at load, no set ships, and the kit has no template for them ([PAYER-X12-FUTURE-WORK.md](PAYER-X12-FUTURE-WORK.md) for X12) |
 | Other delimited files (`delimited`), XML other than C-CDA (`xml`), FHIR and bulk NDJSON (`fhir`) | Preview, split and stored only | stored as split, with no record JSON a set can read (WSTL-SET-KIT.md §8), so nothing maps them yet |
 | HL7 v2 | Not in the release | no splitter, converter, intake or set ([HL7V2-FUTURE-WORK.md](HL7V2-FUTURE-WORK.md)) |

@@ -467,7 +467,7 @@ public sealed interface ConnectorMessage permits
      * @param contentType     what the stored bytes are, such as
      *                        {@code application/json}
      * @param mapping         the JSON mapping the record was converted with,
-     *                        such as {@code csv-row/1} or {@code ccda/2};
+     *                        such as {@code csv-row/2} or {@code ccda/2};
      *                        null when it was stored as split (FHIR, generic
      *                        XML, delimited)
      * @param plaintextLength the stored length before compression and

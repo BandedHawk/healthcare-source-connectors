@@ -23,7 +23,7 @@ import java.util.Map;
  *                    {@value #JSON} for a converted record, otherwise the
  *                    format's own, such as {@code text/csv}
  * @param mapping     the name and version of the converter's JSON, such as
- *                    {@code "csv-row/1"} ({@link RecordConverter#mapping()});
+ *                    {@code "csv-row/2"} ({@link RecordConverter#mapping()});
  *                    {@code null} for a record stored as split
  *
  * @author Jonas Barnett

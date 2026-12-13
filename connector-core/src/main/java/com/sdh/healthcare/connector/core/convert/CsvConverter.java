@@ -6,17 +6,32 @@
  */
 package com.sdh.healthcare.connector.core.convert;
 
+import com.sdh.healthcare.connector.contract.position.LineCounter;
+import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.split.builtin.CsvSplitter;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Converts one CSV row into JSON: an array of its fields as strings, in the
- * order they appear (design §6.4). For example, the row
- * {@code 1,"Doe, Jane",,"two\nlines"} becomes
- * {@code ["1","Doe, Jane","","two\nlines"]}. The JSON is labelled
- * {@value #MAPPING}, so whatever reads it knows its shape.
+ * Converts one CSV row into JSON: its fields as strings, in the order they
+ * appear, and where each starts in the record (design §6.4). For example,
+ * the row {@code 1,"Doe, Jane",,"two\nlines"} becomes
+ * <pre>
+ * {"fields":["1","Doe, Jane","","two\nlines"],
+ *  "#line":[1,1,1,1],"#col":[1,3,14,15]}
+ * </pre>
+ * The JSON is labelled {@value #MAPPING}, so whatever reads it knows its
+ * shape. Each field's line and column, counted from 1, the column in
+ * characters, is where it starts in the record as split, its opening quote
+ * if quoted, the header row included when it is in front; the stage moves
+ * it to the item by the record's origin, as it does a C-CDA element's. A
+ * mapping names the field's place in an issue with
+ * {@code check::place(where, row.'#line'[i], row.'#col'[i])}, so a failure
+ * in a CSV field is stored at its line and column in the file. The arrays
+ * are named as the C-CDA converter's keys are, so tools that set positions
+ * aside (read coverage, {@code check::withoutLocations}) set them aside too.
+ * {@code csv-row/1}, the fields alone as an array, is no longer made.
  * <p>
  * Each record it is given is one row, as {@link CsvSplitter} cut it from
  * the file. The row is read by the rules of RFC 4180, the usual CSV
@@ -72,7 +87,13 @@ public final class CsvConverter implements RecordConverter
      * its shape. The version changes only if the shape changes in a way
      * existing readers would get wrong.
      */
-    public static final String MAPPING = "csv-row/1";
+    public static final String MAPPING = "csv-row/2";
+
+    /** The key of the fields' lines, as the C-CDA converter names it. */
+    static final String LINE_KEY = "#line";
+
+    /** The key of the fields' columns, as the C-CDA converter names it. */
+    static final String COLUMN_KEY = "#col";
 
     /**
      * Creates the converter. It has no settings of its own: the delimiter and
@@ -194,12 +215,52 @@ public final class CsvConverter implements RecordConverter
         // JSON's size), and a final copy of where the row starts, for the
         // lambda.
         int dataStart = data;
-        return JsonWriter.build(record.length + 16, writer -> 
+        // Where each field starts, as a line and column of the record.
+        Parser starts = new Parser(record, delim, dataStart);
+        starts.starts = new int[Math.max(row, 1)];
+        starts.row(null);
+        long[][] places = places(record, starts.starts, row);
+        return JsonWriter.build(record.length + 16 + 12 * row, writer ->
                 {
-                    writer.beginArray();
+                    writer.beginObject().key("fields").beginArray();
                     new Parser(record, delim, dataStart).row(writer);
-                    writer.endArray();
+                    writer.endArray().key(LINE_KEY).beginArray();
+                    for (long[] place : places)
+                    {
+                        writer.literal(Long.toString(place[0]));
+                    }
+                    writer.endArray().key(COLUMN_KEY).beginArray();
+                    for (long[] place : places)
+                    {
+                        writer.literal(Long.toString(place[1]));
+                    }
+                    writer.endArray().endObject();
         });
+    }
+
+    /**
+     * The line and column, counted from 1, of each field's first byte in
+     * the record, as {@link LineCounter} counts them, so the stage's
+     * {@code RecordOrigin} moves them as it does any other place.
+     *
+     * @param record the record's bytes
+     * @param starts each field's first byte, in order
+     * @param count  how many fields there are
+     * @return each field's line and column
+     */
+    private static long[][] places(byte[] record, int[] starts, int count)
+    {
+        long[][] places = new long[count][];
+        LineCounter counter = new LineCounter();
+        int counted = 0;
+        for (int field = 0; field < count; field++)
+        {
+            counter.add(record, counted, starts[field] - counted);
+            counted = starts[field];
+            SourcePosition at = counter.position();
+            places[field] = new long[] {at.line(), at.column()};
+        }
+        return places;
     }
 
     /**
@@ -224,6 +285,11 @@ public final class CsvConverter implements RecordConverter
         private final byte delim;
         /** The position of the next byte to read. */
         int position;
+        /**
+         * Where each field of the next row read starts, if not null: as
+         * many places as the row has fields.
+         */
+        int[] starts;
         /**
          * Where the row read last starts, to report as the position of a
          * problem with the row as a whole.
@@ -275,6 +341,10 @@ public final class CsvConverter implements RecordConverter
             int fields = 0;
             while (true)
             {
+                if (starts != null)
+                {
+                    starts[fields] = position;
+                }
                 if (position < bytes.length && bytes[position] == '"')
                 {
                     position++;

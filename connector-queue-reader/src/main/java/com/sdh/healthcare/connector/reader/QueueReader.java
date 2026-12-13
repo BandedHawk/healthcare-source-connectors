@@ -50,7 +50,7 @@ import org.slf4j.LoggerFactory;
  *
  * ConnectorMessage message = reader.decode(brokerMessageBody);
  * switch (message) {
- *     // JSON when stored.mapping() isn't null (csv-row/1, ccda/2, x12/1,
+ *     // JSON when stored.mapping() isn't null (csv-row/2, ccda/2, x12/1,
  *     // edifact/1).
  *     case RecordStored stored -> {
  *         try (InputStream input = reader.openRecord(stored)) { ... }

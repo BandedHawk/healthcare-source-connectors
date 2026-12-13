@@ -456,7 +456,7 @@ class FullStackIT
                                 rows.get((int) record.seq())));
             }
             assertThat(records).allSatisfy(record ->
-                    assertThat(record.mapping()).isEqualTo("csv-row/1"));
+                    assertThat(record.mapping()).isEqualTo("csv-row/2"));
             assertThat(ItSupport.of(messages, ItemConverted.class))
                     .as("no item completes with a failure open").isEmpty();
             List<ItemProgressed> progress =

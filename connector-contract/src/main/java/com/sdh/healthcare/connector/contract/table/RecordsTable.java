@@ -77,7 +77,7 @@ public final class RecordsTable
     public static final String CONTENT_TYPE = "content_type";
 
     /**
-     * The JSON mapping and its version, such as {@code csv-row/1}; null when
+     * The JSON mapping and its version, such as {@code csv-row/2}; null when
      * the record is stored as split.
      */
     public static final String MAPPING = "mapping";

@@ -392,7 +392,7 @@ carries the fix. How quickly the vendor releases a fix is D11's.
   code, not tested.
 - **Fixed 2026-11-29: a customer can build its own WSTL set** (DESIGN.md revisions (gn) to (gt)): the WSTL set
   kit, an image and an archive with a template, a sandboxed check (cases, determinism, coverage, offline
-  validation), signing, a handover bundle and a guide (§3.4). Only CSV (`csv-row/1`) has a template so far, and no
+  validation), signing, a handover bundle and a guide (§3.4). Only CSV (`csv-row/2`) has a template so far, and no
   delivery team has yet used the kit or its guide.
 - **Fixed 2026-11-28 and 2026-11-29** (DESIGN.md revisions (fr), (fz)): a WSTL set wasn't signed, an unpinned
   stage loaded any set, and nothing required the pin under the `hipaa` profile. The profile now requires the pin
