@@ -2329,6 +2329,55 @@ their history, with a note where they describe what an operator does now.
   `reprocess --dry-run` chooses a landed item never split and nothing for an unknown one; the app test splits such
   an item as generation 2 and its late `item.landed` cuts nothing.
 
+### 15.9 Producer resends and the producer failure report (planned 2026-12-13, step 4)
+
+What a producer is told, and how a corrected document they send resolves the failure it corrects. The pipeline
+edits no data: the producer fixes their own and sends it again (decided 2026-12-09). Planned in KNOWN-GAPS §5 and
+agreed with the user 2026-12-13, built in parts 4a to 4f.
+
+**The flow.** The producer's failure report gives, for each failed document, the pipeline's own identity of it,
+which damage can't reach (item ID and sequence number, such as `7f3c…:41`), with their own references (file name
+or message ID, offset, line) and the document's own identifiers where readable. They send the corrected document
+naming that identity in `Replaces`. Landing keeps the link on the new item; split gives each of the new item's
+documents its own link (new `9a1d…:0` replaces old `7f3c…:41`); each later stage handles each document alone, as
+it does already, and asks one thing: did this document, which replaces X, pass here, where X failed? If so, the
+stage marks X's failure `SUPERSEDED`, how `RESEND`, by the new item and sequence number. Documents of the original
+that passed aren't touched: the producer resends only the failed ones. A resend that fails again is a failure of
+its own, linked to X, and X's stays as it was. A resend that passes an earlier stage than X failed at changes
+nothing until it reaches X's stage.
+
+**How the producer names what a document replaces:**
+
+| How they send | How they say "this replaces `7f3c…:41`" |
+|---|---|
+| One document per push or file | `Replaces: 7f3c…:41` (header or marker file, as `Replaces: <item>` today) |
+| A file of several documents | a sidecar `<file>.sdh-replaces`, a line per document: its position in the file and what it replaces (`0 7f3c…:41`), or one line naming the item the whole file replaces |
+| Queue messages | the message's `Replaces` property, `<item>:<seq>` (`messageReplaces` today names a message) |
+
+**Decided with the user 2026-12-13:**
+
+1. **A whole-item `Replaces`** (no sequence number) supersedes the old item's failures at a stage only once the new
+   item has passed that whole stage with none of its own there: a whole-file resend may shift positions, so
+   matching documents by number would be a guess. Its documents that passed before arrive as exact copies and are
+   recognised by their keyed digest (§15.5a), not delivered twice.
+2. **Suggestions without decrypting.** At convert, each record's document identity (C-CDA `setId`, HL7 v2
+   `MSH-10`, X12 `CLM01`, FHIR `Bundle.identifier`, a CSV key column the set names) is kept only as a keyed digest
+   under the pipeline's digest key. A suggestion for a waiting failure is a later record with the same digest. No
+   identifier is in the clear anywhere, the view included.
+3. **"Closed by agreement"** is `SUPERSEDED`, how `AGREEMENT`: it counts as resolving the failure, and the ticket
+   reference, kept encrypted as a reason is, is its only link.
+
+**Parts:**
+
+| Part | What |
+|---|---|
+| 4a | `decline` takes a category, `producer`, `set`, `pipeline` or `other`, kept in the clear; the fail store keeps each record failure's rule ID; `failures` shows both and filters by state and category (**built 2026-12-13**, DESIGN.md (ip)) |
+| 4b | `Replaces: <item>:<seq>` at every intake, the CSV sidecar, and the queue property; split gives each record its link; each record stage supersedes the replaced failure when the resend passes it (how `RESEND`), and links a resend that fails again; the whole-item rule (1) |
+| 4c | Operator actions: `resolve --by <item>:<seq> --ticket <ref>`, under the same pass check; `close --agreed --ticket <ref>` (3) |
+| 4d | The waiting view: failures declined `producer` and not superseded after N days, IDs, codes and times only, with suggested candidates by document identity digest (2) |
+| 4e | The producer failure report: one producer and span, sealed to the producer's key, made in the control API pod; per failed document its identities and place, and every issue from the set run once in report mode (the replay engine), each by rule ID, line and column, never a value; a row's line where a CSV failure has no field place; totals; JSON and a CSV rendering |
+| 4f | A buyer-facing guide to upstream corrections, for producers and the buyer's operators: what the producer receives, exactly what to send back and how (each intake's header, marker file, sidecar and queue property, with examples), what they get in return, and the cases with no link; the runbook's sections, DEBUG-ACCESS, the sandbox's checks and the harness |
+
 ## 16. Items with no records (decided and built 2026-11-09)
 
 Raised by the user on 2026-11-09: an item may hold a single document (one `ClinicalDocument`, one CSV row), and

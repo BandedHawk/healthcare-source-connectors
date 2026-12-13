@@ -1675,7 +1675,8 @@ public final class StageRegistry
     {
         return new FailureStore.Failure(failure.itemId(), failure.seq(),
                 failure.recordId(), failure.errorCode(),
-                failure.sourceOffset(), failure.version(), lineage);
+                failure.sourceOffset(), failure.version(), lineage,
+                failure.rule());
     }
 
     /**

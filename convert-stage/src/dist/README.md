@@ -469,12 +469,14 @@ when, and whether a reason was given. It shows no content. A failure whose item 
 copy shows `resent=<n>` and when the last came, and its changes include `resent as <copy>`: the copy is processed
 in full on its own, so its outcome may differ under the stage's current version.
 
-`decline --item-id <id> --seq <n>` records that a failure won't be corrected; `reopen` takes that back. Each needs a
+`decline --item-id <id> --seq <n> --category <c>` records that a failure won't be corrected here, and whose it is to
+fix: `producer` (they resend it), `set`, `pipeline` or `other`, kept in the clear (STAGES.md §15.9); `failures --state
+DECLINED --category producer` lists those a producer is to resend. `reopen` takes a decline back. Each needs a
 reason, read from standard input, never the command line, so it stays out of shell histories and the cluster's
 audit log. Give `-i` to `kubectl exec`:
 
 ```sh
-kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args decline --item-id <id> --seq -1 --operator alice < reason.txt
+kubectl exec -i <pod> -- java @/app/jvm.options @/app/container.options @/app/admin.args decline --item-id <id> --seq -1 --category producer --operator alice < reason.txt
 ```
 
 The reason (at most 4 KiB) is kept encrypted with the stage's records KEK, one entry per change, and is never

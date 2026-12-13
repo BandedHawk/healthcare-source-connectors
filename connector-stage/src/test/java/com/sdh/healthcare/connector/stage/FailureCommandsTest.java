@@ -407,7 +407,7 @@ class FailureCommandsTest
         registry.store(List.of(StageAdminTest.entry("r1", item, false),
                 new StageRegistry.Entry("r2", item, "d-r2", "v1", true, null,
                         new FailureStore.Failure(item, 2, "r2",
-                                "TEST_FAILED", 10, "v1"))));
+                                "TEST_FAILED", 10, "v1").withRule("TEST-1"))));
         CHANGED.clear();
         input = new byte[0];
         failed = FAILED_CONTENT;
@@ -490,7 +490,8 @@ class FailureCommandsTest
         assertThat(listed.status()).as(listed.out() + listed.err()).isZero();
         assertThat(listed.out())
                 .contains("1 open at the convert stage")
-                .contains(item + " seq=2 g1 r1 FAILED TEST_FAILED offset=10");
+                .contains(item + " seq=2 g1 r1 FAILED TEST_FAILED rule=TEST-1"
+                        + " offset=10");
         assertThat(audit.attributes("admin.failures"))
                 .containsEntry("sdh.operator", "alice")
                 .containsEntry("sdh.count", 1L)
@@ -505,7 +506,7 @@ class FailureCommandsTest
     void refusesADeclineWithoutAReason()
     {
         Result declined = admin("  \n", "decline", "--item-id",
-                item.toString(), "--seq", "2");
+                item.toString(), "--seq", "2", "--category", "producer");
         assertThat(declined.status()).isEqualTo(2);
         assertThat(declined.err()).contains("standard input");
         assertThat(store().counts(item))
@@ -523,11 +524,11 @@ class FailureCommandsTest
     void declinesAndReopensAFailureWithItsReason()
     {
         Result declined = admin(REASON + "\n", "decline", "--item-id",
-                item.toString(), "--seq", "2");
+                item.toString(), "--seq", "2", "--category", "producer");
         assertThat(declined.status()).as(declined.out() + declined.err())
                 .isZero();
         assertThat(declined.out()).contains("FAILED -> DECLINED")
-                .doesNotContain(REASON);
+                .contains("for the producer").doesNotContain(REASON);
         assertThat(store().counts(item))
                 .isEqualTo(new FailureStore.Counts(0, 1, 0));
         assertThat(CHANGED).containsExactly(item);
@@ -535,6 +536,7 @@ class FailureCommandsTest
                 .containsEntry("sdh.operator", "alice")
                 .containsEntry("sdh.from_state", "FAILED")
                 .containsEntry("sdh.state", "DECLINED")
+                .containsEntry("sdh.category", "producer")
                 .doesNotContainValue(REASON);
         assertThat(audit.attributes("admin.decline"))
                 .containsEntry("sdh.result", "ok");
@@ -550,8 +552,18 @@ class FailureCommandsTest
                     .isEqualTo(REASON);
         });
 
+        Result listed = admin("", "failures", "--state", "declined",
+                "--category", "producer");
+        assertThat(listed.status()).as(listed.err()).isZero();
+        assertThat(listed.out()).contains(item + " seq=2")
+                .contains("category=producer");
+        assertThat(admin("", "failures", "--state", "declined",
+                "--category", "set").out()).doesNotContain(item.toString());
+        assertThat(admin("", "failures").out())
+                .doesNotContain(item + " seq=2");
+
         Result again = admin(REASON, "decline", "--item-id",
-                item.toString(), "--seq", "2");
+                item.toString(), "--seq", "2", "--category", "producer");
         assertThat(again.status()).isEqualTo(1);
         assertThat(CHANGED).hasSize(1);
 
@@ -566,7 +578,7 @@ class FailureCommandsTest
         Result history = admin("", "failures", "--item-id", item.toString());
         assertThat(history.status()).isZero();
         assertThat(history.out())
-                .contains(item + " seq=2 g1 r1 FAILED TEST_FAILED")
+                .contains(item + " seq=2 g1 r1 FAILED TEST_FAILED rule=TEST-1")
                 .contains("FAILED -> DECLINED by alice (reason kept,"
                         + " encrypted)")
                 .contains("DECLINED -> FAILED by alice")
@@ -574,12 +586,42 @@ class FailureCommandsTest
                 .doesNotContain("New information");
     }
 
+    /**
+     * A decline must say whose the failure is to fix, one of the
+     * categories; with none, or another word, nothing changes. A reopen
+     * takes no category, and clears it.
+     */
+    @Test
+    void declinesOnlyWithACategory()
+    {
+        Result none = admin(REASON, "decline", "--item-id",
+                item.toString(), "--seq", "2");
+        assertThat(none.status()).isEqualTo(2);
+        assertThat(none.err()).contains("--category");
+        Result other = admin(REASON, "decline", "--item-id",
+                item.toString(), "--seq", "2", "--category", "vendor");
+        assertThat(other.status()).isEqualTo(2);
+        assertThat(other.err()).contains("producer, set, pipeline, other");
+        assertThat(store().counts(item))
+                .isEqualTo(new FailureStore.Counts(1, 0, 0));
+        assertThat(admin(REASON, "decline", "--item-id", item.toString(),
+                "--seq", "2", "--category", "SET").status()).isZero();
+        assertThat(admin(REASON, "reopen", "--item-id", item.toString(),
+                "--seq", "2", "--category", "set").status()).isEqualTo(2);
+        assertThat(admin(REASON, "reopen", "--item-id", item.toString(),
+                "--seq", "2").status()).isZero();
+        assertThat(admin("", "failures", "--item-id", item.toString())
+                .out()).doesNotContain("category=");
+        assertThat(admin("", "failures", "--all", "--state", "FAILED")
+                .status()).isEqualTo(2);
+    }
+
     /** A failure that isn't there can't be declined. */
     @Test
     void refusesAFailureThatIsNotThere()
     {
         Result declined = admin(REASON, "decline", "--item-id",
-                item.toString(), "--seq", "7");
+                item.toString(), "--seq", "7", "--category", "other");
         assertThat(declined.status()).isEqualTo(1);
         assertThat(CHANGED).isEmpty();
     }

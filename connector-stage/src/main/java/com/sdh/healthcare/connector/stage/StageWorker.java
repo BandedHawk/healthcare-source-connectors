@@ -570,13 +570,14 @@ public final class StageWorker<O> implements BatchHandler,
         FailureStore.Failure failure = passed ? null
                 : new FailureStore.Failure(pending.itemId(), pending.seq(),
                         pending.recordId(), code, offset, made.version(),
-                        lineage);
+                        lineage, result.errorRule());
         StageRegistry.Entry entry = new StageRegistry.Entry(
                 revision ? pending.recordId() : pending.claimId(),
                 pending.itemId(), result.digest(), made.version(), !passed,
                 passed ? outbound(message) : null, failure,
                 new CorrectionStore.Outcome(pending, passed, recordId, code,
-                        made.version()), pending.seq(), lineage, null,
+                        made.version(), passed ? null : result.errorRule()),
+                pending.seq(), lineage, null,
                 result.provenance());
         if (registry.store(List.of(entry)).contains(entry.key())
                 && entry.message() != null)
@@ -1260,7 +1261,8 @@ public final class StageWorker<O> implements BatchHandler,
         return new FailureStore.Failure(input.itemId(), input.seq(),
                 input.recordId(),
                 code == null ? ErrorCode.STAGE_FAILED.name() : code, offset,
-                result.version(), input.lineage());
+                result.version(), input.lineage(),
+                result.output().errorRule());
     }
 
     /**

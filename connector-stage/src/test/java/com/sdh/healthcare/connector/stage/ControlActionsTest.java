@@ -215,7 +215,7 @@ class ControlActionsTest
 
         HttpResponse<String> viewer = send("POST", path, key(),
                 ControlServerTest.token("vera", "viewers"),
-                body("reason", REASON));
+                body("reason", REASON, "category", "producer"));
         assertThat(viewer.statusCode()).isEqualTo(403);
         assertThat(audit.all("control.decline"))
                 .extracting(event -> event.get("sdh.decision"))
@@ -246,13 +246,14 @@ class ControlActionsTest
         String path = "/api/v1/failures/" + item + "/2/decline";
         String operator = ControlServerTest.token("olga", "operators");
         String key = key();
-        String body = body("reason", REASON);
+        String body = body("reason", REASON, "category", "producer");
         HttpResponse<String> declined = send("POST", path, key, operator,
                 body);
         assertThat(declined.statusCode()).as(declined.body()).isEqualTo(200);
         Map<String, Object> answer = JSONObjectUtils.parse(declined.body());
         assertThat(answer).containsEntry("itemId", item.toString())
-                .containsEntry("seq", 2L);
+                .containsEntry("seq", 2L)
+                .containsEntry("category", "producer");
         assertThat(declined.body()).doesNotContain(REASON);
         assertThat(store().counts(item))
                 .isEqualTo(new FailureStore.Counts(0, 1, 0));
@@ -277,7 +278,7 @@ class ControlActionsTest
                 .isEqualTo(new FailureStore.Counts(0, 1, 0));
 
         HttpResponse<String> reused = send("POST", path, key, operator,
-                body("reason", "another reason"));
+                body("reason", "another reason", "category", "producer"));
         assertThat(reused.statusCode()).isEqualTo(409);
         assertThat(ControlServerTest.field(reused.body(), "title"))
                 .isEqualTo("idempotency-key-reused");

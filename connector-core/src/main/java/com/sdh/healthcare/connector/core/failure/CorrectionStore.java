@@ -1178,10 +1178,27 @@ public final class CorrectionStore
      * @param recordId  the record it made, if it passed; null otherwise
      * @param errorCode why it failed, if it did; null otherwise
      * @param version   the version it was processed under
+     * @param rule      the rule ID of the check that failed it; null if it
+     *                  passed or no check named one (STAGES.md §15.9, 4a)
      */
     public record Outcome(Pending pending, boolean passed, String recordId,
-            String errorCode, String version)
+            String errorCode, String version, String rule)
     {
+
+        /**
+         * An outcome whose failure no check's rule named.
+         *
+         * @param pending   the correction
+         * @param passed    whether it passed
+         * @param recordId  the record it made, if it passed; null otherwise
+         * @param errorCode why it failed, if it did; null otherwise
+         * @param version   the version it was processed under
+         */
+        public Outcome(Pending pending, boolean passed, String recordId,
+                String errorCode, String version)
+        {
+            this(pending, passed, recordId, errorCode, version, null);
+        }
 
         /**
          * The audit event's last part.
@@ -1276,7 +1293,7 @@ public final class CorrectionStore
                     List.of(new FailureStore.Failure(pending.itemId(),
                             pending.seq(), original.recordId(),
                             outcome.errorCode(), original.sourceOffset(),
-                            outcome.version(), revision)),
+                            outcome.version(), revision, outcome.rule())),
                     superseded.isEmpty() ? original.supersededBy() : null,
                     timeout);
         }

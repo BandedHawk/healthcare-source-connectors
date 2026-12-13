@@ -71,6 +71,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.cause` | why an object was made again | `reprocess`, `correction` |
 | `sdh.chain_id` | the journal chain an event is in, on its exported copy (§1) | a UUID |
 | `sdh.check` | a compliance check | a check ID ([CONFIGURATION.md](CONFIGURATION.md) §1) |
+| `sdh.category` | whose a declined failure is to fix (STAGES.md §15.9) | `producer`, `set`, `pipeline`, `other` |
 | `sdh.claims` | records or items a stage's pods hold claims on | a number |
 | `sdh.control_scope` | what a pause, key or removal applies to | a stage's deployment, `<stage>/<connector ID>` |
 | `sdh.copy_id` | an item that is an exact copy of an earlier one | a UUID |
@@ -264,8 +265,8 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 
 | Event | Sev | Fields | Meaning |
 |---|---|---|---|
-| `failure.failed` | W | `stage`, `item_id`, `seq`, `error_code`, `lineage` | a record's failure was put in the fail store |
-| `failure.declined` | I | `stage`, `item_id`, `seq`, `state`, `from_state`, `operator`, `error_code` | an operator declined to correct a failure (`decline`) |
+| `failure.failed` | W | `stage`, `item_id`, `seq`, `error_code`, `rule`, `lineage` | a record's failure was put in the fail store |
+| `failure.declined` | I | `stage`, `item_id`, `seq`, `state`, `from_state`, `operator`, `error_code`, `category` | an operator declined to correct a failure (`decline`), naming whose it is to fix |
 | `failure.reopened` | I | as above | a declined failure was opened again (`reopen`) |
 | `failure.retry_submitted` | I | as above | an operator asked for a failure to be tried again as it was (`retry`) |
 | `failure.correction_submitted` | I | as above | an operator submitted corrected content for a failure (`correct`) |

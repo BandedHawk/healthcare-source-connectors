@@ -112,6 +112,13 @@ public enum Attr
     /** How many of something, such as records or messages. */
     COUNT("sdh.count"),
 
+    /**
+     * Whose a declined failure is to fix ({@code producer}, {@code set},
+     * {@code pipeline}, {@code other}; STAGES.md §15.9): a party, never
+     * the data.
+     */
+    CATEGORY("sdh.category"),
+
     /** A size in bytes. */
     BYTES("sdh.bytes"),
 

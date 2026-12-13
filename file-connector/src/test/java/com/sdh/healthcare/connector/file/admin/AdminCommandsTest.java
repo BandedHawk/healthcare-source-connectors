@@ -444,7 +444,8 @@ class AdminCommandsTest
         assertThat(runtime.corrections().sweep()).isZero();
         sentByTheStage();
         failureCommand("Synthetic: the source sent it twice", "decline",
-                "--item-id", badId.toString(), "--seq", Long.toString(seq));
+                "--item-id", badId.toString(), "--seq", Long.toString(seq),
+                "--category", "producer");
         // Audited with the failure's new state, not the item checkpoint's.
         assertThat(lastAudit.fields().toAttributes().get(
                 AttributeKey.stringKey("sdh.state"))).isEqualTo("DECLINED");

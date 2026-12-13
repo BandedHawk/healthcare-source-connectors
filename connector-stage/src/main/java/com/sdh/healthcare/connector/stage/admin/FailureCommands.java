@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.stage.admin;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
+import com.sdh.healthcare.connector.core.failure.DeclineCategory;
 import com.sdh.healthcare.connector.core.failure.FailureReason;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
@@ -62,13 +63,18 @@ public final class FailureCommands
         return List.of(new ListCommand<>(), new ChangeCommand<>("decline",
                         "declined", EnumSet.of(FailureStore.State.FAILED),
                         FailureStore.State.DECLINED, """
-                        decline --item-id <id> --seq <n> < reason.txt
-                            Records that a failure won't be corrected (it
-                            can't be, or needn't be), with the reason read
-                            from standard input (kubectl exec -i), kept
+                        decline --item-id <id> --seq <n> --category <c>
+                                < reason.txt
+                            Records that a failure won't be corrected here
+                            (it can't be, or needn't be), whose it is to fix
+                            (--category: producer, set, pipeline or other;
+                            kept in the clear), and the reason read from
+                            standard input (kubectl exec -i), kept
                             encrypted. The failure stays in the fail store;
                             its item completes once none of its failures is
-                            open. --seq -1 is the item as a whole."""),
+                            open. --seq -1 is the item as a whole. A failure
+                            declined for the producer is in their failure
+                            report, and their resend may supersede it."""),
                 new ChangeCommand<>("reopen", "reopened",
                         EnumSet.of(FailureStore.State.DECLINED),
                         FailureStore.State.FAILED, """
@@ -100,6 +106,47 @@ public final class FailureCommands
         catch (IllegalArgumentException notUuid)
         {
             throw new AdminArgs.UsageException("--item-id must be a UUID");
+        }
+    }
+
+    /**
+     * Reads a failure's state.
+     *
+     * @param text the state as typed, in any case
+     * @return the state
+     * @throws AdminArgs.UsageException if it names none
+     */
+    public static FailureStore.State state(String text)
+    {
+        try
+        {
+            return FailureStore.State.valueOf(text.strip()
+                    .toUpperCase(java.util.Locale.ROOT));
+        }
+        catch (IllegalArgumentException unknown)
+        {
+            throw new AdminArgs.UsageException("--state must be one of "
+                    + Arrays.toString(FailureStore.State.values()));
+        }
+    }
+
+    /**
+     * Reads a decline's category.
+     *
+     * @param text the category as typed
+     * @return the category
+     * @throws AdminArgs.UsageException if it names none
+     */
+    public static DeclineCategory category(String text)
+    {
+        try
+        {
+            return DeclineCategory.of(text);
+        }
+        catch (IllegalArgumentException unknown)
+        {
+            throw new AdminArgs.UsageException("--category must be one of "
+                    + DeclineCategory.labels());
         }
     }
 
@@ -169,11 +216,16 @@ public final class FailureCommands
         /**
          * What is asked.
          *
-         * @param all    every state, not only the open
-         * @param itemId one item's failures, with their changes; null for
-         *               the stage's
+         * @param all      every state, not only the open
+         * @param itemId   one item's failures, with their changes; null
+         *                 for the stage's
+         * @param state    only failures in this state; null for the open,
+         *                 or every state with {@code all}
+         * @param category only failures declined with this category; null
+         *                 for any
          */
-        record Request(boolean all, UUID itemId)
+        record Request(boolean all, UUID itemId, FailureStore.State state,
+                DeclineCategory category)
         {
         }
 
@@ -233,12 +285,17 @@ public final class FailureCommands
         public String usage()
         {
             return """
-                    failures [--all] [--item-id <id>]
+                    failures [--all | --state <state>] [--category <c>]
+                            [--item-id <id>]
                         Lists the stage's open failures, newest first (the
-                        first %d); --all lists every state; --item-id lists
-                        one item's, with each change of state (who, when,
-                        and whether a reason was given; never the reason)
-                        and each correction.
+                        first %d), each with its error code and the rule ID
+                        of the check that failed it; --all lists every
+                        state, --state one (FAILED, REVISION_PENDING,
+                        DECLINED, SUPERSEDED); --category only those
+                        declined for a party (producer, set, pipeline,
+                        other); --item-id lists one item's, with each change
+                        of state (who, when, and whether a reason was
+                        given; never the reason) and each correction.
                         Shows no content. Reads only."""
                     .formatted(LISTED);
         }
@@ -246,7 +303,7 @@ public final class FailureCommands
         @Override
         public Set<String> options()
         {
-            return Set.of("item-id");
+            return Set.of("item-id", "state", "category");
         }
 
         @Override
@@ -258,9 +315,17 @@ public final class FailureCommands
         @Override
         public Request bind(AdminArgs arguments, C context)
         {
+            FailureStore.State state = arguments.option("state")
+                    .map(FailureCommands::state).orElse(null);
+            if (state != null && arguments.flag("all"))
+            {
+                throw new AdminArgs.UsageException(
+                        "Give --all or --state, not both");
+            }
             return new Request(arguments.flag("all"), arguments
                     .option("item-id").map(FailureCommands::itemId)
-                    .orElse(null));
+                    .orElse(null), state, arguments.option("category")
+                            .map(FailureCommands::category).orElse(null));
         }
 
         @Override
@@ -273,8 +338,12 @@ public final class FailureCommands
             UUID itemId = request.itemId();
             if (itemId == null)
             {
-                List<FailureStore.Listed> listed = failures.list(
-                        !request.all(), LISTED);
+                Set<FailureStore.State> states = request.state() != null
+                        ? EnumSet.of(request.state()) : request.all()
+                                ? EnumSet.allOf(FailureStore.State.class)
+                                : null;
+                List<FailureStore.Listed> listed = failures.list(states,
+                        request.category(), LISTED);
                 audit.add(Attr.COUNT, listed.size());
                 return new Result(context.stage(), null, null,
                         failures.open(), listed);
@@ -441,7 +510,8 @@ public final class FailureCommands
                     failure.failedAt(), "changedAt", failure.changedAt(),
                     "changedBy", failure.changedBy(), "version",
                     what.version(), "resent", failure.resentCount(),
-                    "resentAt", failure.resentAt());
+                    "resentAt", failure.resentAt(), "rule", what.rule(),
+                    "category", failure.category());
         }
 
         /**
@@ -477,7 +547,8 @@ public final class FailureCommands
          *
          * @param failure the failure
          * @return item, record number, lineage (STAGES.md §15.8.8), state,
-         *         error code, place, version, when it failed, who changed
+         *         error code, the failing rule and a decline's category
+         *         (§15.9), place, version, when it failed, who changed
          *         it last, and how often an exact copy of the item came in
          *         while it was open (§15.5a)
          */
@@ -487,6 +558,9 @@ public final class FailureCommands
             return what.itemId() + " seq=" + what.seq() + " "
                     + what.lineage() + " "
                     + failure.stored().state() + " " + what.errorCode()
+                    + (what.rule() == null ? "" : " rule=" + what.rule())
+                    + (failure.category() == null ? ""
+                            : " category=" + failure.category())
                     + " offset=" + what.sourceOffset() + " failed="
                     + failure.failedAt()
                     + (failure.changedBy() == null ? ""
@@ -515,11 +589,14 @@ public final class FailureCommands
         /**
          * What is asked.
          *
-         * @param itemId the failure's item
-         * @param seq    its record number; -1 for the item as a whole
-         * @param reason why, kept encrypted
+         * @param itemId   the failure's item
+         * @param seq      its record number; -1 for the item as a whole
+         * @param category whose it is to fix, for a decline; null
+         *                 otherwise
+         * @param reason   why, kept encrypted
          */
-        record Request(UUID itemId, long seq, Given<String> reason)
+        record Request(UUID itemId, long seq, DeclineCategory category,
+                Given<String> reason)
         {
         }
 
@@ -529,12 +606,15 @@ public final class FailureCommands
          * @param stage  the stage
          * @param itemId the failure's item
          * @param seq    its record number
-         * @param before its state before
-         * @param next   what the stage does next, as the context says;
-         *               its failure, if it failed, after the change made
+         * @param before   its state before
+         * @param category whose it is to fix, for a decline; null
+         *                 otherwise
+         * @param next     what the stage does next, as the context says;
+         *                 its failure, if it failed, after the change made
          */
         record Result(String stage, UUID itemId, long seq,
-                FailureStore.State before, Partial<String> next)
+                FailureStore.State before, DeclineCategory category,
+                Partial<String> next)
         {
         }
 
@@ -600,7 +680,19 @@ public final class FailureCommands
         @Override
         public Set<String> options()
         {
-            return Set.of("item-id", "seq");
+            return declines() ? Set.of("item-id", "seq", "category")
+                    : Set.of("item-id", "seq");
+        }
+
+        /**
+         * Whether the change is a decline, which names whose the failure
+         * is to fix (STAGES.md §15.9, 4a).
+         *
+         * @return true if it is
+         */
+        private boolean declines()
+        {
+            return to == FailureStore.State.DECLINED;
         }
 
         @Override
@@ -613,7 +705,9 @@ public final class FailureCommands
         public Request bind(AdminArgs arguments, C context)
         {
             return new Request(itemId(arguments.required("item-id")),
-                    seq(arguments.required("seq")),
+                    seq(arguments.required("seq")), declines()
+                            ? category(arguments.required("category"))
+                            : null,
                     () -> reason(arguments.input(context::reasonInput)));
         }
 
@@ -627,6 +721,10 @@ public final class FailureCommands
             audit.add(Attr.STAGE, context.stage());
             audit.add(Attr.ITEM_ID, itemId);
             audit.add(Attr.SEQ, seq);
+            if (request.category() != null)
+            {
+                audit.add(Attr.CATEGORY, request.category().label());
+            }
             String text = request.reason().get();
             FailureStore failures = context.failuresToChange();
             KeyProvider keys = context.reasonKeys();
@@ -636,7 +734,8 @@ public final class FailureCommands
             {
                 changed = failures.change(itemId, seq, from, to, action,
                         audit.operator(), event -> FailureReason.seal(keys,
-                                kek, itemId, seq, event, text));
+                                kek, itemId, seq, event, text),
+                        request.category(), null);
             }
             catch (FailureStore.RefusedException refused)
             {
@@ -645,7 +744,7 @@ public final class FailureCommands
             audit.add(Attr.FROM_STATE, changed.before().state().name());
             audit.add(Attr.STATE, to.name());
             return new Result(context.stage(), itemId, seq,
-                    changed.before().state(),
+                    changed.before().state(), request.category(),
                     Partial.of(() -> context.changed(itemId, audit)));
         }
 
@@ -654,7 +753,9 @@ public final class FailureCommands
         {
             return Answers.object("stage", result.stage(), "itemId",
                     result.itemId(), "seq", result.seq(), "before",
-                    result.before(), "state", to, "next",
+                    result.before(), "state", to, "category",
+                    result.category() == null ? null
+                            : result.category().label(), "next",
                     Answers.part(result.next(), next -> next));
         }
 
@@ -664,6 +765,8 @@ public final class FailureCommands
             out.println(action + " failure " + result.seq() + " of "
                     + result.itemId() + " at the " + result.stage()
                     + " stage: " + result.before() + " -> " + to
+                    + (result.category() == null ? ""
+                            : ", for the " + result.category().label())
                     + ", the reason kept encrypted");
             String next = result.next().get();
             if (next != null)

@@ -110,10 +110,12 @@ public final class FailureStore
      * @param lineage      where the failed object stands in its line
      *                     (STAGES.md §15.8.2): with the item and sequence
      *                     number, what the failure is known by
+     * @param rule         the rule ID of the check that failed it
+     *                     (DESIGN.md (im)); null if none named one
      */
     public record Failure(UUID itemId, long seq, String recordId,
             String errorCode, long sourceOffset, String version,
-            Lineage lineage)
+            Lineage lineage, String rule)
     {
 
         /**
@@ -122,6 +124,37 @@ public final class FailureStore
         public Failure
         {
             lineage = Lineage.orFirst(lineage);
+        }
+
+        /**
+         * A failure no check's rule named.
+         *
+         * @param itemId       the item
+         * @param seq          the record's number in the item
+         * @param recordId     the failed record's id, or null
+         * @param errorCode    why it failed
+         * @param sourceOffset where in the item it starts, in bytes
+         * @param version      the stage's version that failed it, or null
+         * @param lineage      where the failed object stands in its line
+         */
+        public Failure(UUID itemId, long seq, String recordId,
+                String errorCode, long sourceOffset, String version,
+                Lineage lineage)
+        {
+            this(itemId, seq, recordId, errorCode, sourceOffset, version,
+                    lineage, null);
+        }
+
+        /**
+         * The failure with the rule ID of the check that failed it.
+         *
+         * @param named the rule ID; null if none
+         * @return the failure
+         */
+        public Failure withRule(String named)
+        {
+            return new Failure(itemId, seq, recordId, errorCode,
+                    sourceOffset, version, lineage, named);
         }
 
         /**
@@ -365,6 +398,12 @@ public final class FailureStore
                         + " resent_count integer NOT NULL DEFAULT 0",
                 "ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS"
                         + " resent_at timestamptz",
+                // Added 2026-12-13 (STAGES.md §15.9, 4a): the rule ID of the
+                // check that failed it, and whose a declined one is to fix.
+                "ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS"
+                        + " error_rule text",
+                "ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS"
+                        + " reason_category text",
                 """
                 DO $$
                 BEGIN
@@ -409,7 +448,10 @@ public final class FailureStore
                 // Added 2026-11-10 (STAGES.md §15.5a): the copy an event
                 // that notes one names; null for a change of state.
                 "ALTER TABLE " + events + " ADD COLUMN IF NOT EXISTS"
-                        + " resent_by uuid");
+                        + " resent_by uuid",
+                // Added 2026-12-13 (§15.9, 4a): a decline's category.
+                "ALTER TABLE " + events + " ADD COLUMN IF NOT EXISTS"
+                        + " reason_category text");
     }
 
     /**
@@ -536,6 +578,35 @@ public final class FailureStore
             State to, String action, String operator, ReasonSealer reason,
             InTransaction also)
     {
+        return change(itemId, seq, from, to, action, operator, reason, null,
+                also);
+    }
+
+    /**
+     * Changes a failure's state as {@link #change(UUID, long,
+     * java.util.Set, State, String, String, ReasonSealer, InTransaction)}
+     * does, keeping whose it is to fix: a decline's category (STAGES.md
+     * §15.9, 4a), on the failure and its event, and audited.
+     *
+     * @param itemId   the failure's item
+     * @param seq      its record number
+     * @param from     the states it may be changed from
+     * @param to       the state it moves to
+     * @param action   the audit event's last part
+     * @param operator who made the change
+     * @param reason   encrypts the reason; null for none
+     * @param category whose it is to fix; null for a change that isn't a
+     *                 decline, which clears it
+     * @param also     done in the same transaction; null for nothing
+     * @return the failure as it was, and the event's number
+     * @throws RefusedException      if it isn't there, or not in a state
+     *                               it may be changed from
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public Changed change(UUID itemId, long seq, java.util.Set<State> from,
+            State to, String action, String operator, ReasonSealer reason,
+            DeclineCategory category, InTransaction also)
+    {
         Changed changed;
         try (Connection connection = dataSource.getConnection())
         {
@@ -544,7 +615,7 @@ public final class FailureStore
             {
                 changed = changeIn(connection, table, events, stage, itemId,
                         seq, from, to, action, operator, reason, null,
-                        queryTimeoutSeconds);
+                        category, queryTimeoutSeconds);
                 if (also != null)
                 {
                     also.run(connection, changed);
@@ -562,7 +633,8 @@ public final class FailureStore
             throw new IllegalStateException("Fail store unavailable",
                     failure);
         }
-        auditChange(stage, itemId, seq, to, action, operator, changed);
+        auditChange(stage, itemId, seq, to, action, operator, changed,
+                category);
         return changed;
     }
 
@@ -581,8 +653,34 @@ public final class FailureStore
     public static void auditChange(String stage, UUID itemId, long seq,
             State to, String action, String operator, Changed changed)
     {
+        auditChange(stage, itemId, seq, to, action, operator, changed,
+                null);
+    }
+
+    /**
+     * Audits a change of state as {@link #auditChange(String, UUID, long,
+     * State, String, String, Changed)} does, with a decline's category.
+     *
+     * @param stage    the stage
+     * @param itemId   the failure's item
+     * @param seq      its record number
+     * @param to       the state it moved to
+     * @param action   the audit event's last part
+     * @param operator who made the change
+     * @param changed  the failure as it was
+     * @param category whose it is to fix; null if not a decline
+     */
+    public static void auditChange(String stage, UUID itemId, long seq,
+            State to, String action, String operator, Changed changed,
+            DeclineCategory category)
+    {
+        Fields fields = Fields.of(Attr.STAGE, stage);
+        if (category != null)
+        {
+            fields = fields.with(Attr.CATEGORY, category.label());
+        }
         Telemetry.get().audit("failure." + action,
-                Fields.of(Attr.STAGE, stage).with(Attr.ITEM_ID, itemId)
+                fields.with(Attr.ITEM_ID, itemId)
                         .with(Attr.SEQ, seq)
                         .with(Attr.STATE, to.name())
                         .with(Attr.FROM_STATE, changed.before().state()
@@ -622,6 +720,43 @@ public final class FailureStore
             String operator, ReasonSealer reason, Resolution resolution,
             int timeout) throws SQLException
     {
+        return changeIn(connection, table, events, stage, itemId, seq, from,
+                to, action, operator, reason, resolution, null, timeout);
+    }
+
+    /**
+     * Changes a failure's state within a caller's transaction as {@link
+     * #changeIn(Connection, String, String, String, UUID, long,
+     * java.util.Set, State, String, String, ReasonSealer, Resolution, int)}
+     * does, keeping a decline's category on the failure and its event.
+     *
+     * @param connection   the transaction's connection
+     * @param table        the failures' table, with its schema
+     * @param events       the events' table, with its schema
+     * @param stage        the stage
+     * @param itemId       the failure's item
+     * @param seq          its record number
+     * @param from         the states it may be changed from
+     * @param to           the state it moves to
+     * @param action       what the change is, for a refusal
+     * @param operator     who made the change
+     * @param reason       encrypts the reason; null for none
+     * @param resolution   how it was resolved, for a resolved state; null
+     *                     otherwise
+     * @param category     whose it is to fix; null for a change that isn't
+     *                     a decline, which clears it
+     * @param timeout      how long a statement may run, in seconds
+     * @return the failure as it was, and the event's number
+     * @throws RefusedException if it isn't there, or not in a state it may
+     *                          be changed from
+     * @throws SQLException     if a statement fails
+     */
+    public static Changed changeIn(Connection connection, String table,
+            String events, String stage, UUID itemId, long seq,
+            java.util.Set<State> from, State to, String action,
+            String operator, ReasonSealer reason, Resolution resolution,
+            DeclineCategory category, int timeout) throws SQLException
+    {
         // The current failure at the number: not superseded, of the newest
         // generation and line (STAGES.md §15.8.3).
         String lock = """
@@ -630,7 +765,7 @@ public final class FailureStore
                        (SELECT count(*) FROM %2$s e
                          WHERE e.stage = f.stage AND e.item_id = f.item_id
                            AND e.seq = f.seq),
-                       generation, line
+                       generation, line, error_rule
                   FROM %1$s f
                  WHERE stage = ? AND item_id = ? AND seq = ?
                    AND state <> 'SUPERSEDED'
@@ -645,15 +780,16 @@ public final class FailureStore
                        resolved_by = COALESCE(?, resolved_by),
                        resolved_at = CASE WHEN ? THEN clock_timestamp()
                                           ELSE resolved_at END,
-                       resolved_version = COALESCE(?, resolved_version)
+                       resolved_version = COALESCE(?, resolved_version),
+                       reason_category = ?
                  WHERE stage = ? AND item_id = ? AND seq = ?
                    AND generation = ? AND line = ?""".formatted(table);
         String insert = """
                 INSERT INTO %s (stage, item_id, seq, event, at, operator,
                        from_state, to_state, reason_enc, reason_key,
-                       reason_kek, generation, line)
+                       reason_kek, generation, line, reason_category)
                 VALUES (?, ?, ?, ?, clock_timestamp(), ?, ?, ?, ?, ?, ?, ?,
-                        ?)""".formatted(events);
+                        ?, ?)""".formatted(events);
         Stored before;
         int event;
         try (PreparedStatement select = connection.prepareStatement(lock))
@@ -673,7 +809,7 @@ public final class FailureStore
                 before = new Stored(new Failure(itemId, seq,
                         rows.getString(1), rows.getString(2),
                         rows.getLong(3), rows.getString(4),
-                        lineage(rows, 7)),
+                        lineage(rows, 7), rows.getString(9)),
                         State.valueOf(rows.getString(5)));
                 event = rows.getInt(6) + 1;
             }
@@ -697,11 +833,12 @@ public final class FailureStore
             set.setBoolean(7, resolution != null);
             set.setString(8, resolution == null ? null
                     : resolution.version());
-            set.setString(9, stage);
-            set.setObject(10, itemId);
-            set.setLong(11, seq);
-            set.setInt(12, before.failure().lineage().generation());
-            set.setArray(13, line(connection, before.failure().lineage()));
+            set.setString(9, category == null ? null : category.label());
+            set.setString(10, stage);
+            set.setObject(11, itemId);
+            set.setLong(12, seq);
+            set.setInt(13, before.failure().lineage().generation());
+            set.setArray(14, line(connection, before.failure().lineage()));
             set.executeUpdate();
         }
         try (PreparedStatement add = connection.prepareStatement(insert))
@@ -719,6 +856,7 @@ public final class FailureStore
             add.setString(10, sealed == null ? null : sealed.keyRef());
             add.setInt(11, before.failure().lineage().generation());
             add.setArray(12, line(connection, before.failure().lineage()));
+            add.setString(13, category == null ? null : category.label());
             add.executeUpdate();
         }
         return new Changed(before, event);
@@ -823,7 +961,8 @@ public final class FailureStore
         String sql = """
                 SELECT item_id, seq, record_id, error_code, source_offset,
                        failed_version, state, failed_at, changed_at,
-                       changed_by, generation, line, resent_count, resent_at
+                       changed_by, generation, line, resent_count, resent_at,
+                       error_rule, reason_category
                   FROM %s
                  WHERE stage = ? AND state IN %s
                    AND failed_at >= ? AND failed_at < ?%s
@@ -872,22 +1011,57 @@ public final class FailureStore
      */
     public List<Listed> list(boolean openOnly, int limit)
     {
+        return list(openOnly ? null : java.util.EnumSet.allOf(State.class),
+                null, limit);
+    }
+
+    /**
+     * The stage's failures in some states, and of a decline category,
+     * newest first (STAGES.md §15.9, 4a).
+     *
+     * @param states   the states listed; null for the open ones
+     * @param category only failures declined with this category; null for
+     *                 any
+     * @param limit    the most listed
+     * @return the failures, with when each failed
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public List<Listed> list(java.util.Set<State> states,
+            DeclineCategory category, int limit)
+    {
+        if (states != null && states.isEmpty())
+        {
+            return List.of();
+        }
+        StringBuilder in = new StringBuilder();
+        for (State state : states == null ? java.util.EnumSet.of(
+                State.FAILED, State.REVISION_PENDING) : states)
+        {
+            in.append(in.isEmpty() ? "'" : ", '").append(state.name())
+                    .append('\'');
+        }
         String sql = """
                 SELECT item_id, seq, record_id, error_code, source_offset,
                        failed_version, state, failed_at, changed_at,
-                       changed_by, generation, line, resent_count, resent_at
+                       changed_by, generation, line, resent_count, resent_at,
+                       error_rule, reason_category
                   FROM %s
-                 WHERE stage = ?%s
+                 WHERE stage = ? AND state IN (%s)%s
                  ORDER BY failed_at DESC, item_id, seq
-                 LIMIT ?""".formatted(table, openOnly
-                        ? " AND state IN " + State.OPEN_SQL : "");
+                 LIMIT ?""".formatted(table, in, category == null ? ""
+                        : " AND reason_category = ?");
         List<Listed> found = new ArrayList<>();
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement select = connection.prepareStatement(sql))
         {
             select.setQueryTimeout(queryTimeoutSeconds);
-            select.setString(1, stage);
-            select.setInt(2, limit);
+            int parameter = 1;
+            select.setString(parameter++, stage);
+            if (category != null)
+            {
+                select.setString(parameter++, category.label());
+            }
+            select.setInt(parameter, limit);
             try (ResultSet rows = select.executeQuery())
             {
                 while (rows.next())
@@ -917,7 +1091,8 @@ public final class FailureStore
         String sql = """
                 SELECT item_id, seq, record_id, error_code, source_offset,
                        failed_version, state, failed_at, changed_at,
-                       changed_by, generation, line, resent_count, resent_at
+                       changed_by, generation, line, resent_count, resent_at,
+                       error_rule, reason_category
                   FROM %s
                  WHERE stage = ? AND item_id = ?
                  ORDER BY seq, generation, line""".formatted(table);
@@ -956,12 +1131,13 @@ public final class FailureStore
         return new Listed(new Stored(new Failure(
                 rows.getObject(1, UUID.class), rows.getLong(2),
                 rows.getString(3), rows.getString(4), rows.getLong(5),
-                rows.getString(6), lineage(rows, 11)),
+                rows.getString(6), lineage(rows, 11), rows.getString(15)),
                 State.valueOf(rows.getString(7))),
                 rows.getTimestamp(8).toInstant(),
                 rows.getTimestamp(9).toInstant(), rows.getString(10),
                 rows.getInt(13), rows.getTimestamp(14) == null ? null
-                        : rows.getTimestamp(14).toInstant());
+                        : rows.getTimestamp(14).toInstant(),
+                rows.getString(16));
     }
 
     /**
@@ -974,9 +1150,13 @@ public final class FailureStore
      * @param resentCount how many exact copies of the item came in while
      *                    it was open (STAGES.md §15.5a)
      * @param resentAt    when the last did; null if none has
+     * @param category    whose a declined one is to fix, as its label;
+     *                    null if it isn't declined, or was declined before
+     *                    categories were kept (STAGES.md §15.9, 4a)
      */
     public record Listed(Stored stored, Instant failedAt, Instant changedAt,
-            String changedBy, int resentCount, Instant resentAt)
+            String changedBy, int resentCount, Instant resentAt,
+            String category)
     {
     }
 
@@ -1255,9 +1435,9 @@ public final class FailureStore
                 INSERT INTO %s (stage, item_id, seq, record_id, error_code,
                        source_offset, failed_version, failed_at, state,
                        changed_at, generation, line, superseded_how,
-                       superseded_by)
+                       superseded_by, error_rule)
                 VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp(), ?,
-                        clock_timestamp(), ?, ?, ?, ?)
+                        clock_timestamp(), ?, ?, ?, ?, ?)
                 ON CONFLICT (stage, item_id, seq, generation, line)
                 DO NOTHING""".formatted(table);
         boolean late = supersededBy != null;
@@ -1280,6 +1460,7 @@ public final class FailureStore
                 insert.setArray(10, line(connection, failure.lineage()));
                 insert.setString(11, late ? Superseded.ARRIVAL.name() : null);
                 insert.setString(12, supersededBy);
+                insert.setString(13, failure.rule());
                 if (insert.executeUpdate() == 1)
                 {
                     added.add(failure);
@@ -1310,6 +1491,10 @@ public final class FailureStore
             if (failure.version() != null)
             {
                 fields = fields.with(Attr.VERSION, failure.version());
+            }
+            if (failure.rule() != null)
+            {
+                fields = fields.with(Attr.RULE, failure.rule());
             }
             if (!failure.lineage().first())
             {

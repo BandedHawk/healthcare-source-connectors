@@ -23,12 +23,31 @@ package com.sdh.healthcare.connector.stage;
  * @param provenance what the stage needs to make this output's provenance
  *               again, kept on its registry row (TRANSFORM-PROVENANCE.md
  *               §3.2); null if it keeps none
+ * @param errorRule the rule ID of the check that failed it, for the fail
+ *               store (STAGES.md §15.9, 4a); null if it passed or no check
+ *               named one
  * @author Jonas Barnett
  * @since 0.1.0
  */
 public record StageOutput<O>(String digest, boolean failed, O value,
-        String errorCode, String provenance)
+        String errorCode, String provenance, String errorRule)
 {
+
+    /**
+     * An output whose failure no check's rule named.
+     *
+     * @param digest     the output's digest
+     * @param failed     whether the record failed
+     * @param value      what is stored
+     * @param errorCode  why it failed; null if it passed
+     * @param provenance what the stage needs to make its provenance again;
+     *                   null if it keeps none
+     */
+    public StageOutput(String digest, boolean failed, O value,
+            String errorCode, String provenance)
+    {
+        this(digest, failed, value, errorCode, provenance, null);
+    }
 
     /**
      * An output that keeps no provenance.

@@ -110,7 +110,8 @@ public final class FailuresScenario implements Scenario
         long splitSeq = Steps.number(splitFailure, "seq");
         harness.stage(Target.SPLIT).action(OPERATOR, "POST", "/failures/"
                 + cut + "/" + splitSeq + "/decline",
-                Steps.body("harness decline: resent corrected")).expect(200);
+                Steps.body("harness decline: resent corrected", "category",
+                        "producer")).expect(200);
         HarnessFailure.check("DECLINED".equals(state(harness, Target.SPLIT,
                 cut, splitSeq)), "Not declined");
         String resent = Steps.push(harness, Samples.batch(first, second),

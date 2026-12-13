@@ -163,7 +163,7 @@ travel only in request bodies.
 | | `GET /settings` | effective settings, secrets removed | query | new (P5) |
 | | `GET /compliance` | the profile's outcome: passed, refused, waived | query | new (P5) |
 | | `GET /support-bundle` | all of the above, plus recent operations and the stage's status, as one JSON document (§15.9); no PHI | query | new (P5) |
-| | `GET /failures?state=&code=&from=&to=` | failures: IDs, codes, states, times; no content | query | `failures list` |
+| | `GET /failures?state=&category=&code=&from=&to=` | failures: IDs, codes, the failing rule, states, a decline's category (STAGES.md §15.9), times; no content | query | `failures list` |
 | | `GET /reprocess-runs`, `GET /reprocess-runs/{id}` | reprocess runs and their progress | query | `reprocess --status` |
 | | `GET /operations`, `GET /operations/{id}` | long operations and requests awaiting approval (§8) | query | new |
 | | `GET /control-state` | paused or not, by whom, since when (§9) | query | new (P2) |
@@ -174,7 +174,7 @@ travel only in request bodies.
 | | `POST /reprocess-runs` | start a reprocess run (`dryRun` allowed) | long | `reprocess` |
 | | `DELETE /reprocess-runs/{id}` | cancel it | action | `reprocess --cancel` |
 | | `POST /failures/{itemId}/{seq}/retry` | retry a failure | action | `failures retry` |
-| | `POST /failures/{itemId}/{seq}/decline` | decline it, with a reason | action | `failures decline` |
+| | `POST /failures/{itemId}/{seq}/decline` | decline it, with a reason and whose it is to fix (`category`: `producer`, `set`, `pipeline`, `other`) | action | `failures decline` |
 | | `POST /failures/{itemId}/{seq}/release` | release it | action | `failures release` |
 | | `POST /items/{itemId}/resubmit` | land the item again, as a new item linked to it (landing node) | long | `resubmit` |
 | | `POST /version/accept` | accept the running version | action | `version --accept` |

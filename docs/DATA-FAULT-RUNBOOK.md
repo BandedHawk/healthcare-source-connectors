@@ -269,7 +269,7 @@ configuration, not data.
 
 | Cause | Remedy | Rule |
 |---|---|---|
-| The producer sent a broken item | Decline the failure with a reason (`POST /failures/{itemId}/{seq}/decline`); the producer resends a corrected item with `Replaces: <itemId>`, a new item linked to the first, both kept | § 164.526(c)(1): appended and linked, never replaced |
+| The producer sent a broken item | Decline the failure with a reason and the category `producer` (`POST /failures/{itemId}/{seq}/decline`, `"category": "producer"`); the producer resends a corrected item with `Replaces: <itemId>`, a new item linked to the first, both kept | § 164.526(c)(1): appended and linked, never replaced |
 | One piece is broken, the rest passed | Export the piece, correct it, submit the correction: an item holding that piece alone, linked to the failed piece (STAGES.md §15.4) | as above |
 | A limit too low (`LIMIT_*`) | Raise it under change control, then `POST /failures/{itemId}/{seq}/retry` | § 164.312(c)(1): a retry is a new revision |
 | The splitter's fault | A fixed release, deployed as §10.10 deploys a set; then `reprocess` from the landed items | as above |
