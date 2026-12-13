@@ -11,12 +11,14 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInSt
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
 import com.sdh.healthcare.connector.stage.admin.ReplayAdmin;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.SortedSet;
 
@@ -89,9 +91,14 @@ public interface RecordTransform
          *                        code (U, L, M, N, R or V), kept in plain on
          *                        its row for readers to filter by (HIPAA.md
          *                        §11.1 P9); null if it isn't labelled
+         * @param issues          the warnings the step raised on the record,
+         *                        their places in the record, kept on its row
+         *                        with no message ({@link RecordIssue});
+         *                        empty if none
          */
         record Made(byte[] bytes, Representation representation,
-                String confidentiality) implements Result
+                String confidentiality, List<RecordIssue> issues)
+                implements Result
         {
 
             /**
@@ -108,6 +115,22 @@ public interface RecordTransform
                     throw new IllegalArgumentException(
                             "not a v3 confidentiality code");
                 }
+                issues = issues == null ? List.of() : List.copyOf(issues);
+            }
+
+            /**
+             * An output with no issues.
+             *
+             * @param bytes           what to store
+             * @param representation  what the bytes are, and the mapping
+             *                        that made them
+             * @param confidentiality its confidentiality code; null if it
+             *                        isn't labelled
+             */
+            public Made(byte[] bytes, Representation representation,
+                    String confidentiality)
+            {
+                this(bytes, representation, confidentiality, List.of());
             }
 
             /**
@@ -119,7 +142,7 @@ public interface RecordTransform
              */
             public Made(byte[] bytes, Representation representation)
             {
-                this(bytes, representation, null);
+                this(bytes, representation, null, List.of());
             }
         }
 
@@ -134,9 +157,13 @@ public interface RecordTransform
          *                 -1 if given as a line and column, or not known
          * @param at       where in the record it failed, as a line and
          *                 column; null if given in bytes, or not known
+         * @param issues   the issues the step raised on the record before it
+         *                 failed, the error that failed it among them, their
+         *                 places in the record, kept on its row with no
+         *                 message; empty if none
          */
-        record Failed(ErrorCode code, long position, SourcePosition at)
-                implements Result
+        record Failed(ErrorCode code, long position, SourcePosition at,
+                List<RecordIssue> issues) implements Result
         {
 
             /**
@@ -154,6 +181,21 @@ public interface RecordTransform
                             "Where a record failed is in bytes or a line"
                                     + " and column, not both");
                 }
+                issues = issues == null ? List.of() : List.copyOf(issues);
+            }
+
+            /**
+             * Failed with no issues.
+             *
+             * @param code     why
+             * @param position where in the record it failed, in bytes; -1
+             *                 if given as a line and column, or not known
+             * @param at       where, as a line and column; null if given in
+             *                 bytes, or not known
+             */
+            public Failed(ErrorCode code, long position, SourcePosition at)
+            {
+                this(code, position, at, List.of());
             }
 
             /**
@@ -179,6 +221,22 @@ public interface RecordTransform
             public static Failed at(ErrorCode code, SourcePosition inRecord)
             {
                 return new Failed(code, -1, inRecord);
+            }
+
+            /**
+             * Failed at a line and column of the record, with the issues
+             * the step raised.
+             *
+             * @param code     why
+             * @param inRecord where in the record it failed; null if not
+             *                 known
+             * @param issues   the issues, the error among them
+             * @return the result
+             */
+            public static Failed at(ErrorCode code, SourcePosition inRecord,
+                    List<RecordIssue> issues)
+            {
+                return new Failed(code, -1, inRecord, issues);
             }
         }
     }

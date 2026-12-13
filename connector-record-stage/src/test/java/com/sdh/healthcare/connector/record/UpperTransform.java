@@ -13,8 +13,10 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordSpli
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
+import java.util.List;
 import java.util.Locale;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -160,8 +162,24 @@ final class UpperTransform implements RecordTransform
         }
         if (text.contains("check"))
         {
+            // A warning before the error, as a mapping raises them.
             return Result.Failed.at(ErrorCode.TRANSFORM_CHECK_FAILED,
-                    new SourcePosition(2, 3));
+                    new SourcePosition(2, 3), List.of(
+                            new RecordIssue(RecordIssue.Severity.WARNING,
+                                    "DATE-1", new SourcePosition(1, 2)),
+                            new RecordIssue(RecordIssue.Severity.ERROR,
+                                    "PATIENT-5", new SourcePosition(2, 3))));
+        }
+        if (text.contains("warn"))
+        {
+            // Made with warnings, one with no place and no rule.
+            return new Result.Made(text.toUpperCase(Locale.ROOT)
+                    .getBytes(UTF_8), new Representation(
+                            Representation.JSON, MAPPING), null, List.of(
+                            new RecordIssue(RecordIssue.Severity.WARNING,
+                                    "DATE-1", new SourcePosition(1, 4)),
+                            new RecordIssue(RecordIssue.Severity.WARNING,
+                                    null, null)));
         }
         if (text.contains("nowhere"))
         {

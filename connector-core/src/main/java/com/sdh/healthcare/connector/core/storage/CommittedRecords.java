@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.contract.crypto.WrappedKey;
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.position.RecordOrigin;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -117,6 +118,11 @@ public final class CommittedRecords
      *                        (TRANSFORM-PROVENANCE.md §2.5); null for a row
      *                        from before it was carried, or an item landing
      *                        has no digest for
+     * @param issues          the issues the stage's step raised on it,
+     *                        severity, rule ID and place each
+     *                        ({@link RecordIssue}); empty if none, or the
+     *                        table has no such column yet
+     * @param issueCount      how many it raised, kept or not
      */
     public record Row(String recordId, long seq, long sourceOffset,
             long sourceLength, String format, String contentType,
@@ -124,15 +130,59 @@ public final class CommittedRecords
             int chunkCount, LocalDate ingestedDate, String kekRef,
             RecordOrigin origin, SourcePosition errorAt, String stageVersion,
             String correctionOf, Lineage lineage, String cause, String runId,
-            String confidentiality, Instant landedAt, String itemSha256)
+            String confidentiality, Instant landedAt, String itemSha256,
+            List<RecordIssue> issues, int issueCount)
     {
 
         /**
-         * Reads no lineage as the first.
+         * Reads no lineage as the first, and no issues as none.
          */
         public Row
         {
             lineage = Lineage.orFirst(lineage);
+            issues = issues == null ? List.of() : List.copyOf(issues);
+        }
+
+        /**
+         * A row that keeps no issues.
+         *
+         * @param recordId        as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param mapping         as in the record, above
+         * @param errorCode       as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param ingestedDate    as in the record, above
+         * @param kekRef          as in the record, above
+         * @param origin          as in the record, above
+         * @param errorAt         as in the record, above
+         * @param stageVersion    as in the record, above
+         * @param correctionOf    as in the record, above
+         * @param lineage         as in the record, above
+         * @param cause           as in the record, above
+         * @param runId           as in the record, above
+         * @param confidentiality as in the record, above
+         * @param landedAt        as in the record, above
+         * @param itemSha256      as in the record, above
+         */
+        public Row(String recordId, long seq, long sourceOffset,
+                long sourceLength, String format, String contentType,
+                String mapping, String errorCode, long plaintextLength,
+                int chunkCount, LocalDate ingestedDate, String kekRef,
+                RecordOrigin origin, SourcePosition errorAt,
+                String stageVersion, String correctionOf, Lineage lineage,
+                String cause, String runId, String confidentiality,
+                Instant landedAt, String itemSha256)
+        {
+            this(recordId, seq, sourceOffset, sourceLength, format,
+                    contentType, mapping, errorCode, plaintextLength,
+                    chunkCount, ingestedDate, kekRef, origin, errorAt,
+                    stageVersion, correctionOf, lineage, cause, runId,
+                    confidentiality, landedAt, itemSha256, List.of(), 0);
         }
 
         /**
@@ -300,7 +350,8 @@ public final class CommittedRecords
     {
         List<String> columns = new ArrayList<>(Arrays.asList(ROW_COLUMNS));
         for (String optional : List.of(CORRECTION_OF, GENERATION, LINE,
-                CAUSE, RUN_ID, CONFIDENTIALITY, LANDED_AT, ITEM_SHA256))
+                CAUSE, RUN_ID, CONFIDENTIALITY, LANDED_AT, ITEM_SHA256,
+                ISSUES, ISSUE_COUNT))
         {
             if (table.schema().findField(optional) != null)
             {
@@ -958,7 +1009,12 @@ public final class CommittedRecords
                         : ((OffsetDateTime) row.getField(LANDED_AT))
                                 .toInstant(),
                 row.struct().field(ITEM_SHA256) == null ? null
-                        : (String) row.getField(ITEM_SHA256));
+                        : (String) row.getField(ITEM_SHA256),
+                row.struct().field(ISSUES) == null ? List.of()
+                        : RecordIssue.decode((String) row.getField(ISSUES)),
+                row.struct().field(ISSUE_COUNT) == null
+                        || row.getField(ISSUE_COUNT) == null ? 0
+                        : (Integer) row.getField(ISSUE_COUNT));
     }
 
     /**

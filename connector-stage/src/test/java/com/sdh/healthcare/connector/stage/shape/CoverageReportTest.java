@@ -7,7 +7,9 @@
 package com.sdh.healthcare.connector.stage.shape;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
@@ -79,6 +81,36 @@ class CoverageReportTest
         assertThat(new String(sum.toJson(), StandardCharsets.UTF_8))
                 .contains("\"output\":[{", ".onsetDateTime")
                 .doesNotContain("Synthetica");
+    }
+
+    /**
+     * Issues are counted by rule ID and severity, one with no rule as
+     * {@code none}, and summed as entries; a rule that isn't a rule ID is
+     * refused, so no value can be counted in its place.
+     */
+    @Test
+    void countsTheIssuesByRule()
+    {
+        TierZeroSum sum = new TierZeroSum("coverage", 2);
+        for (int each = 0; each < 2; each++)
+        {
+            CoverageReport report = new CoverageReport("1.0");
+            report.record(0, "mapped");
+            report.issue(RecordIssue.Severity.WARNING, "DATE-1");
+            report.issue(RecordIssue.Severity.WARNING, "DATE-1");
+            report.issue(RecordIssue.Severity.ERROR, null);
+            assertThat(new String(report.toJson(), StandardCharsets.UTF_8))
+                    .contains("\"issues\":[{\"rule\":\"none\",\"severity\":"
+                            + "\"error\",\"count\":1},{\"rule\":\"DATE-1\","
+                            + "\"severity\":\"warning\",\"count\":2}]");
+            sum.add(report);
+        }
+        assertThat(new String(sum.toJson(), StandardCharsets.UTF_8))
+                .contains("DATE-1");
+        assertThatThrownBy(() -> new CoverageReport("1.0").issue(
+                RecordIssue.Severity.WARNING, "Jane Doe"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageNotContaining("Jane");
     }
 
     /**

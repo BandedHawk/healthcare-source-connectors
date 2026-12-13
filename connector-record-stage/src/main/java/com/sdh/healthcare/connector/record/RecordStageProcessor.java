@@ -18,6 +18,7 @@ import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.LineCounter;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.ConversionBudget;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
@@ -151,13 +152,54 @@ public final class RecordStageProcessor
      *                       the same ID whatever was added (DESIGN.md §7.3;
      *                       TRANSFORM-PROVENANCE.md §3.6); null to make it
      *                       from the stored bytes
+     * @param issues         the issues the step raised on it, their places
+     *                       in the item, kept on its row with no message
+     *                       ({@link RecordIssue}); empty if none
      */
     public record Prepared(RecordInStorage input, byte[] bytes,
             Representation representation, ErrorCode error,
             long errorPosition, SourcePosition errorAt, String correctionOf,
             ConnectorMessage.Cause cause, String confidentiality,
-            String recordId)
+            String recordId, List<RecordIssue> issues)
     {
+
+        /**
+         * Checks the issues: none is null.
+         */
+        public Prepared
+        {
+            issues = issues == null ? List.of() : List.copyOf(issues);
+        }
+
+        /**
+         * A record with no issues.
+         *
+         * @param input           the message it came in
+         * @param bytes           what to store; null to store it as it came
+         * @param representation  what the stored bytes are
+         * @param error           why it isn't transformed; null if it is
+         * @param errorPosition   where in the record it failed; -1 without
+         *                        an error
+         * @param errorAt         where in the item it failed; null if
+         *                        unknown
+         * @param correctionOf    the failed row a correction corrects; null
+         *                        otherwise
+         * @param cause           why it was made again; null otherwise
+         * @param confidentiality the output's confidentiality code; null if
+         *                        it isn't labelled
+         * @param recordId        its record ID; null to make it from the
+         *                        stored bytes
+         */
+        public Prepared(RecordInStorage input, byte[] bytes,
+                Representation representation, ErrorCode error,
+                long errorPosition, SourcePosition errorAt,
+                String correctionOf, ConnectorMessage.Cause cause,
+                String confidentiality, String recordId)
+        {
+            this(input, bytes, representation, error, errorPosition,
+                    errorAt, correctionOf, cause, confidentiality, recordId,
+                    List.of());
+        }
 
         /**
          * A record whose ID is made from the bytes stored.
@@ -220,7 +262,7 @@ public final class RecordStageProcessor
         {
             return new Prepared(input, bytes, representation, error,
                     errorPosition, errorAt, of, cause, confidentiality,
-                    recordId);
+                    recordId, issues);
         }
 
         /**
@@ -233,7 +275,7 @@ public final class RecordStageProcessor
         {
             return new Prepared(input, bytes, representation, error,
                     errorPosition, errorAt, correctionOf, why,
-                    confidentiality, recordId);
+                    confidentiality, recordId, issues);
         }
     }
 
@@ -806,13 +848,15 @@ public final class RecordStageProcessor
                         digest, cause, correctionOf);
                 yield new StageOutput<>(digest, false, new Prepared(input,
                         finished.bytes(), made.representation(), null, -1,
-                        null, null, null, made.confidentiality(), recordId),
+                        null, null, null, made.confidentiality(), recordId,
+                        inItem(input, made.issues())),
                         null, finished.provenance());
             }
             case RecordTransform.Result.Failed failed -> output(
                     new Prepared(input, raw, transform.asIs(input),
                             failed.code(), Math.max(0, failed.position()),
-                            failedAt(input, raw, failed), null, null),
+                            failedAt(input, raw, failed), null, null, null,
+                            null, inItem(input, failed.issues())),
                     digest(raw, failed.code(), null));
         };
     }
@@ -980,9 +1024,10 @@ public final class RecordStageProcessor
         for (int index = 0; index < written.size(); index++)
         {
             WrittenRecord record = written.get(index);
+            Prepared prepared = outputs.get(index).value();
+            Telemetry.get().recordIssues(stage(), prepared.issues());
             if (record.error() == null)
             {
-                Prepared prepared = outputs.get(index).value();
                 sent.add(message(record, writer.locate(ref, file, record),
                         prepared.input(),
                         version(prepared.input()), prepared.correctionOf()));
@@ -997,7 +1042,8 @@ public final class RecordStageProcessor
                                 .with(Attr.ITEM_ID, record.itemId())
                                 .with(Attr.SEQ, record.seq())
                                 .with(Attr.FORMAT, record.format())
-                                .with(Attr.ERROR_CODE, record.error()));
+                                .with(Attr.ERROR_CODE, record.error())
+                                .with(Attr.RULE, errorRule(prepared)));
             }
         }
         return sent;
@@ -1101,6 +1147,7 @@ public final class RecordStageProcessor
         // be in a batch.
         writer.correction(itemId, seq, prepared.correctionOf());
         writer.confidentiality(itemId, seq, prepared.confidentiality());
+        writer.issues(itemId, seq, prepared.issues());
         writer.recordId(itemId, seq, prepared.recordId());
         if (prepared.cause() != null)
         {
@@ -1432,6 +1479,52 @@ public final class RecordStageProcessor
         }
         return failed.position() < 0 ? null
                 : lineAndColumn(input, raw, failed.position());
+    }
+
+    /**
+     * The rule ID of the error that failed a record, for its audit event:
+     * the last error among its issues.
+     *
+     * @param prepared the record
+     * @return the rule ID; null if none was given
+     */
+    private static String errorRule(Prepared prepared)
+    {
+        String rule = null;
+        for (RecordIssue issue : prepared.issues())
+        {
+            if (issue.severity() == RecordIssue.Severity.ERROR)
+            {
+                rule = issue.rule();
+            }
+        }
+        return rule;
+    }
+
+    /**
+     * A record's issues with their places moved from the record to the
+     * item, by the record's origin; a record with no origin keeps its
+     * issues with no place, as its error has none.
+     *
+     * @param input  the record's message
+     * @param issues the issues, placed in the record
+     * @return the issues, placed in the item
+     */
+    private static List<RecordIssue> inItem(RecordInStorage input,
+            List<RecordIssue> issues)
+    {
+        if (issues.isEmpty())
+        {
+            return issues;
+        }
+        List<RecordIssue> moved = new ArrayList<>(issues.size());
+        for (RecordIssue issue : issues)
+        {
+            SourcePosition at = issue.at() == null || input.origin() == null
+                    ? null : input.origin().toFile(issue.at());
+            moved.add(new RecordIssue(issue.severity(), issue.rule(), at));
+        }
+        return moved;
     }
 
     /**

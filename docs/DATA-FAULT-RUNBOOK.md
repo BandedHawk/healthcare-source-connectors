@@ -743,6 +743,7 @@ The fix: the set warns at the element (DESIGN.md (ig)); the sender fixes the dat
 | 0 | Read, but an output path's count short of the resources that should carry it | A value lost inside the set: a form it can't read, a branch not taken | The set: a warning at the element (and the form handled, if the standard allows it) |
 | 0 | An input→output pair to the wrong output path | The wrong mapping | The set |
 | 0 | A resource count off, or an identifier repeated | Keying or branching: a resource made twice, or two merged | The set |
+| 0 | A record's warnings by rule ID and place (its row's `issues`), and coverage's counts by rule; across records, `sdh.records.issues` by rule | Data the set left out, defaulted or substituted, with the rule saying why (its summary in the set's `rules.json`) | The sender, told the rule and place, if the data breaks the standard; the set, if the rule fires on data the standard allows. A copy for the fix must raise the same rules as often (§15) |
 | 0 | Summed over a span: a form or path only some sources send | One sender's habit, or a template version | The sender, or the set for the variant |
 | 0x | Tier 0 in its export form | Whatever tier 0 shows, for the vendor's support | As for tier 0; the vendor fixes a standards set |
 | 1 | The record with codes, code systems and units shown | Which entry; a code that picks a resource type, a ConceptMap entry or a unit conversion | A code system or code the set doesn't map: the set's table or ConceptMap. A local code: the sender's table, or a kit set's table |

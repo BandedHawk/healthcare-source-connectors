@@ -2871,8 +2871,11 @@ Five new codes in `ErrorCode` (`connector-core`): `TRANSFORM_UNSUPPORTED`, `TRAN
   line and column directly; the library maps it to the item's the same way, so a transform failure's
   `error_line` and `error_column` are a place in the landed file, as a convert failure's are.
 - **What the stage stores:** that the record failed to map (`TRANSFORM_CHECK_FAILED`, at its place), and the record
-  as it came, as the convert stage does. Nothing else: the stage runs fail-fast only, never in report mode, and
-  doesn't keep, log, audit or measure an issue's text.
+  as it came, as the convert stage does. The stage runs fail-fast only, never in report mode, and doesn't keep,
+  log, audit or measure an issue's text. Since 2026-12-13 (DESIGN.md (in)) every row also keeps the issues the
+  set raised on it, a mapped record's warnings and a failed one's with its error, each only its severity, rule ID
+  and place in the item (`issues`, `issue_count`); a failure's audit event names its rule (`sdh.rule`), and
+  `sdh.records.issues` counts them by rule.
 - **No values in an issue, in either mode (decided 2026-11-10 with the user):** a set's issue text (its `where` and
   message) names fields, rules and places only, never a value from the document, so what quickrun or any runner
   prints is never PHI. The US Core set doesn't meet this yet: some messages quote a date (`effectiveTime`,

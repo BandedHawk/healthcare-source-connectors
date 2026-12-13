@@ -216,6 +216,23 @@ public final class RecordsTable
      */
     public static final String ITEM_SHA256 = "item_sha256";
 
+    /**
+     * The issues the stage's step raised on the record, each its severity,
+     * the rule ID of the check and its line and column in the item, never
+     * the step's message, which could quote the record ({@link RecordIssue}
+     * gives the form): the warnings of a record that was made, and those of
+     * a failed one with the error that failed it. Null if there were none.
+     * At most {@value RecordIssue#MAX_KEPT}; {@link #ISSUE_COUNT} counts
+     * them all. Positions and rule IDs only, not PHI.
+     */
+    public static final String ISSUES = "issues";
+
+    /**
+     * How many issues the step raised on the record, kept or not; null if
+     * none.
+     */
+    public static final String ISSUE_COUNT = "issue_count";
+
     /** The table's columns, with their Iceberg field ids. */
     public static final Schema SCHEMA = new Schema(
             required(1, RECORD_ID, Types.StringType.get()),
@@ -273,7 +290,12 @@ public final class RecordsTable
             optional(34, LANDED_AT, Types.TimestampType.withZone(),
                     "when the record's item landed"),
             optional(35, ITEM_SHA256, Types.StringType.get(),
-                    "the SHA-256 of the record's whole item, in hex"));
+                    "the SHA-256 of the record's whole item, in hex"),
+            optional(36, ISSUES, Types.StringType.get(),
+                    "the step's issues: severity, rule ID, line and column"
+                            + " each, no message"),
+            optional(37, ISSUE_COUNT, Types.IntegerType.get(),
+                    "how many issues the step raised, kept or not"));
 
     /** The partitioning: by the day each row was written. */
     public static final PartitionSpec SPEC =

@@ -25,6 +25,7 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.RecordOrigin;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
@@ -685,6 +686,50 @@ class RecordStageProcessorTest
                                 new SourcePosition(11, 3)),
                         tuple(1L, "TRANSFORM_FAILED", null),
                         tuple(2L, "TRANSFORM_CHECK_FAILED", null));
+    }
+
+    /**
+     * The issues the transform raised on a record are kept on its row,
+     * severity, rule ID and place each, moved to the item by the record's
+     * origin: a made record's warnings, and a failed one's with the error
+     * that failed it. A record with no origin keeps them with no place, and
+     * one with none keeps none.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void keepsTheIssuesOnTheRowAtTheirPlacesInTheItem() throws Exception
+    {
+        RecordOrigin origin = new RecordOrigin(SourcePosition.START,
+                new SourcePosition(10, 5));
+        List<RecordStored> converted = converted("{\"warn\":1}",
+                "{\"check\":2}", "{\"warn\":3}", "{\"a\":4}");
+        List<RecordStored> messages = new ArrayList<>();
+        for (int seq = 0; seq < converted.size(); seq++)
+        {
+            messages.add(withOrigin(converted.get(seq),
+                    seq == 2 ? null : origin));
+        }
+        run(transform(), messages);
+        gold.refresh();
+
+        RecordIssue.Severity w = RecordIssue.Severity.WARNING;
+        assertThat(CommittedRecords.all(gold, item))
+                .extracting(CommittedRecords.Row::seq,
+                        CommittedRecords.Row::issues,
+                        CommittedRecords.Row::issueCount)
+                .containsExactly(
+                        tuple(0L, List.of(new RecordIssue(w, "DATE-1",
+                                new SourcePosition(10, 8)),
+                                new RecordIssue(w, null, null)), 2),
+                        tuple(1L, List.of(new RecordIssue(w, "DATE-1",
+                                new SourcePosition(10, 6)),
+                                new RecordIssue(RecordIssue.Severity.ERROR,
+                                        "PATIENT-5",
+                                        new SourcePosition(11, 3))), 2),
+                        tuple(2L, List.of(new RecordIssue(w, "DATE-1", null),
+                                new RecordIssue(w, null, null)), 2),
+                        tuple(3L, List.of(), 0));
     }
 
     /**

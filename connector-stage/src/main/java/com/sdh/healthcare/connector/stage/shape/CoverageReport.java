@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage.shape;
 
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -39,6 +40,9 @@ import java.util.regex.Pattern;
  * <li><b>duplicates:</b> identifiers that occur more than once on
  * resources of one type, by type and identifier system, counted, never
  * shown;</li>
+ * <li><b>issues:</b> the issues the mapping raised, by rule ID and
+ * severity, counted; a rule ID names a check in the set's catalogue,
+ * never a value;</li>
  * <li><b>records:</b> each record mapped, with its outcome.</li>
  * </ul>
  * Paths name keys as {@link ShapeKeys} shows them, and an object with a
@@ -112,6 +116,9 @@ public final class CoverageReport
 
     /** Each resource type: how many. */
     private final Map<String, Long> resources = new TreeMap<>();
+
+    /** The issues raised, by severity, a tab, and rule ID: how many. */
+    private final Map<String, Long> issues = new TreeMap<>();
 
     /**
      * Each identifier, by its resource type, its system as shown and a
@@ -264,6 +271,24 @@ public final class CoverageReport
     }
 
     /**
+     * Counts an issue the mapping raised.
+     *
+     * @param severity its severity
+     * @param rule     the rule ID of the check that raised it; null if it
+     *                 named none, counted as {@code none}
+     * @throws IllegalArgumentException if the rule isn't a rule ID
+     */
+    public void issue(RecordIssue.Severity severity, String rule)
+    {
+        if (rule != null && !RecordIssue.isRule(rule))
+        {
+            throw new IllegalArgumentException("Not a rule ID");
+        }
+        issues.merge(severity.label() + "\t" + (rule == null ? "none"
+                : rule), 1L, Long::sum);
+    }
+
+    /**
      * Counts an identifier on a resource of the output.
      *
      * @param type   the resource's type
@@ -358,6 +383,10 @@ public final class CoverageReport
         {
             facts.fact("duplicate", each.getKey(), each.getValue(), 0);
         }
+        for (Map.Entry<String, Long> each : issues.entrySet())
+        {
+            facts.fact("issue", each.getKey(), each.getValue(), 0);
+        }
     }
 
     /**
@@ -447,6 +476,19 @@ public final class CoverageReport
                     .append(",\"system\":")
                     .append(ShapeReport.quote(parts[1]))
                     .append(",\"repeated\":").append(each.getValue())
+                    .append('}');
+            separator = ",";
+        }
+        json.append("],\"issues\":[");
+        separator = "";
+        for (Map.Entry<String, Long> each : issues.entrySet())
+        {
+            String[] parts = each.getKey().split("\t", 2);
+            json.append(separator).append("{\"rule\":")
+                    .append(ShapeReport.quote(parts[1]))
+                    .append(",\"severity\":")
+                    .append(ShapeReport.quote(parts[0]))
+                    .append(",\"count\":").append(each.getValue())
                     .append('}');
             separator = ",";
         }

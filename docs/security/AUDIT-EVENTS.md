@@ -123,6 +123,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.result` | the outcome of an operation | `ok`, `failed`, `refused`, `replayed`, `not-found`, or a stage's item result |
 | `sdh.retention` | how long a stage keeps its rows | an ISO-8601 duration, or `forever` |
 | `sdh.rows` | rows changed | a number |
+| `sdh.rule` | the rule ID of the check that failed a record, as its set's rule catalogue (`rules.json`) names it | capitals, digits and hyphens, such as `PATIENT-5`, checked |
 | `sdh.run_id` | a reprocess run | a UUID |
 | `sdh.same_output` | whether a reprocess's output matched what it superseded, by digest | `true`, `false` |
 | `sdh.sealing_key` | a principal's sealing key, by fingerprint | SHA-256, hex |
@@ -149,7 +150,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.waiver_reason` | why a compliance check was waived, as configured | text about the deployment |
 
 `Attr` has keys that only metrics, traces and logs use, never audit events: `sdh.archive`,
-`sdh.causes`, `sdh.phase`, `sdh.sql_state`, `sdh.thrown_at`, `sdh.thrown_from`.
+`sdh.causes`, `sdh.phase`, `sdh.severity`, `sdh.sql_state`, `sdh.thrown_at`, `sdh.thrown_from`.
 
 ## 3. Reading this catalogue
 
@@ -194,7 +195,7 @@ The landing node and the split stage's duties run under a lease, so only one ins
 | `batch.committed` | I | split | `item_id`, `seq`, `offset`, `count` | a batch of an item's records was committed to `split_records` |
 | `batch.settled` | I | split | `item_id`, `seq`, `result` | after a restart or failover, the batch an earlier holder left pending was settled: `committed` if it reached the table, `dropped` if it didn't, to be written again |
 | `publish.republish` | I | split | `item_id`, `seq`, `count` | records committed before a restart were sent on again |
-| `record.failed` | W | split, convert, transform | `stage`, `item_id`, `seq`, `offset`, `position`, `error_code`, `format` | a record couldn't be processed. It is kept as it was, put in the fail store, and not sent on (STAGES.md §15.1) |
+| `record.failed` | W | split, convert, transform | `stage`, `item_id`, `seq`, `offset`, `position`, `error_code`, `format`, `rule` (the transform stage, when the check that failed it names one) | a record couldn't be processed. It is kept as it was, put in the fail store, and not sent on (STAGES.md §15.1) |
 | `item.split` | I | split | `item_id`, `count` | an item was split into `count` records |
 | `item.failing` | W | split | `stage`, `item_id`, `offset`, `error_code`, `reason` | an item failed as a whole and is being ended as failed |
 | `item.failed` | E | split | `stage`, `item_id`, `offset`, `seq`, `error_code` | an item ended failed: its records up to the failure are kept, the rest weren't cut. **Review:** each needs a decision (STAGES.md §15) |

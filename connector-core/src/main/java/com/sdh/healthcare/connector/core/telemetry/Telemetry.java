@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.core.telemetry;
 
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.logs.LogRecordBuilder;
@@ -167,6 +168,9 @@ public final class Telemetry
      */
     private final LongCounter recordsFailed;
 
+    /** The issues raised on records stored, by stage, rule and severity. */
+    private final LongCounter recordIssues;
+
     /** How long commits take, in seconds, by table. */
     private final DoubleHistogram commitDuration;
 
@@ -284,6 +288,11 @@ public final class Telemetry
         recordsFailed = meter.counterBuilder("sdh.records.failed")
                 .setDescription("Records stored in their original form after"
                         + " failing conversion, by error code")
+                .build();
+        recordIssues = meter.counterBuilder("sdh.records.issues")
+                .setUnit("{issue}")
+                .setDescription("Issues raised on records stored, by stage,"
+                        + " rule ID and severity")
                 .build();
         commitDuration = meter.histogramBuilder("sdh.commit.duration")
                 .setUnit("s")
@@ -633,6 +642,26 @@ public final class Telemetry
     {
         recordsFailed.add(1, Fields.of(Attr.ERROR_CODE, code)
                 .with(Attr.FORMAT, format).toAttributes());
+    }
+
+    /**
+     * Counts the issues raised on a record stored, by its stage, each
+     * issue's rule ID and its severity (an issue with no rule ID counts as
+     * {@code none}).
+     *
+     * @param stage  the stage that stored it
+     * @param issues its issues, as its row keeps them
+     */
+    public void recordIssues(String stage, List<RecordIssue> issues)
+    {
+        for (RecordIssue issue : issues)
+        {
+            recordIssues.add(1, Fields.of(Attr.STAGE, stage)
+                    .with(Attr.RULE, issue.rule() == null ? "none"
+                            : issue.rule())
+                    .with(Attr.SEVERITY, issue.severity().label())
+                    .toAttributes());
+        }
     }
 
     /**

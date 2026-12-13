@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.position.RecordOrigin;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.contract.crypto.RecordCrypto;
 import com.sdh.healthcare.connector.contract.crypto.WrappedKey;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
@@ -227,6 +228,15 @@ public final class RecordBatchWriter implements AutoCloseable
      */
     private final boolean keepsItemSha256;
 
+    /** Each record's issues, as its rows keep them, and how many. */
+    private final Map<Placed, Object[]> issues = new HashMap<>();
+
+    /**
+     * Whether the table has {@code issues}: a table its stage hasn't
+     * upgraded yet doesn't, and its rows go without.
+     */
+    private final boolean keepsIssues;
+
     /**
      * A record's versions.
      *
@@ -274,6 +284,8 @@ public final class RecordBatchWriter implements AutoCloseable
         this.keepsLandedAt = table.schema().findField(LANDED_AT) != null;
         this.keepsItemSha256 =
                 table.schema().findField(ITEM_SHA256) != null;
+        this.keepsIssues = table.schema().findField(ISSUES) != null
+                && table.schema().findField(ISSUE_COUNT) != null;
 
         String location = table.locationProvider().newDataLocation(
                 table.spec(), partition,
@@ -413,6 +425,28 @@ public final class RecordBatchWriter implements AutoCloseable
                     "not a v3 confidentiality code");
         }
         confidentialities.put(new Placed(itemId, seq), code);
+    }
+
+    /**
+     * Gives the issues a step raised on a record, kept on its rows
+     * ({@code issues}, {@code issue_count}): severity, rule ID and place
+     * each, never a message.
+     *
+     * @param itemId the record's item
+     * @param seq    its number in the item
+     * @param raised its issues, in order; null or empty for none, which
+     *               clears what an earlier record of its place in the batch
+     *               was given
+     */
+    public void issues(UUID itemId, long seq, List<RecordIssue> raised)
+    {
+        if (raised == null || raised.isEmpty())
+        {
+            issues.remove(new Placed(itemId, seq));
+            return;
+        }
+        issues.put(new Placed(itemId, seq), new Object[] {
+                RecordIssue.encode(raised), raised.size() });
     }
 
     /**
@@ -916,6 +950,13 @@ public final class RecordBatchWriter implements AutoCloseable
         if (keepsItemSha256)
         {
             row.setField(ITEM_SHA256, itemSha256s.get(record.itemId()));
+        }
+        if (keepsIssues)
+        {
+            Object[] raised = issues.get(
+                    new Placed(record.itemId(), record.seq()));
+            row.setField(ISSUES, raised == null ? null : raised[0]);
+            row.setField(ISSUE_COUNT, raised == null ? null : raised[1]);
         }
         if (chunkIndex == 0)
         {

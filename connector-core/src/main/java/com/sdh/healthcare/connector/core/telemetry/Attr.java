@@ -56,6 +56,16 @@ public enum Attr
     /** An {@link ErrorCode}. */
     ERROR_CODE("sdh.error_code"),
 
+    /**
+     * The rule ID of the check that raised an issue on a record, such as
+     * {@code DATE-1}: capitals, digits and hyphens only, checked, naming
+     * the check in its set's rule catalogue, never a value.
+     */
+    RULE("sdh.rule"),
+
+    /** An issue's severity: {@code error} or {@code warning}. */
+    SEVERITY("sdh.severity"),
+
     /** The outcome of an operation, such as {@code ok} or {@code failed}. */
     RESULT("sdh.result"),
 

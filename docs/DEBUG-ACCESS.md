@@ -137,6 +137,13 @@ Every value is masked; what is kept is what a stage's code reacts to.
   value read and lost shows as one fewer there (three allergies, two onsets: §13.17).
 - **Counts:** resources by type, duplicates by identifier system, and the resubmission and reprocess links that
   explain a second copy (a resubmission is linked to the first, never a replacement).
+- **Issues:** each record's row keeps the issues its stage's step raised (the transform stage's warnings, and a
+  failure's with the error that failed it), each its severity, the rule ID of the check and its line and column
+  in the item, never the check's message (`issues`, `issue_count`, DESIGN.md (in)); the rule's summary in the
+  set's `rules.json` says what it means. Read coverage counts them by rule, and a copy must raise the same rules
+  as often to match (`set-coverage --against`). Summed across records with no item, the stage's
+  `sdh.records.issues` counter (by rule and severity) is telemetry, not tier 0: a rule ID names a check, never a
+  value.
 
 **Why tier 0 can be PHI.** About one item, linked to it, it is health information about a person anyone who can
 follow the item ID can identify ("14 medications, a pregnancy observation, an implant"). The masks say things too:

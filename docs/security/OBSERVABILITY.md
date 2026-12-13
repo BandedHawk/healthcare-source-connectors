@@ -223,6 +223,7 @@ The stages' own metrics. The names are as they leave the pod; §4 gives Promethe
 | `sdh.items.in_progress`, `sdh.item.progress_ratio` | gauge | split | files being split, and how far |
 | `sdh.items.completed`, `sdh.items.failed` | counter | split | files done; failed by error code and stage |
 | `sdh.records.stored`, `sdh.records.published`, `sdh.records.failed` | counter | split; `stored` also convert and transform | records committed, sent on, and kept in their original form after failing |
+| `sdh.records.issues` | counter | record stages | issues raised on records stored, by stage, rule ID (`sdh.rule`, `none` when a check names none) and severity (`sdh.severity`): which checks warn most, from no record |
 | `sdh.stage.failures`, `sdh.stage.failures_open`, `sdh.stage.failures_oldest_age` | counter, gauges | all | failures recorded; open now; the oldest open one's age |
 | `sdh.stage.version_differs`, `sdh.stage.superseded_on_arrival`, `sdh.stage.reprocessed` | counter | record stages | records seen again under another version, stored after a newer one, or reprocessed |
 | `sdh.commit.duration`, `sdh.publish.duration`, `sdh.stage.phase_duration` | histogram (s) | all | time per commit, per send, and per phase of an item |
