@@ -26,6 +26,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -39,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import javax.net.ssl.SSLContext;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.jdbc.JdbcCatalog;
@@ -76,6 +81,9 @@ public final class TestcontainersTarget implements Target
 
     /** The bucket the stages write. */
     static final String SILVER = "sdh-silver";
+
+    /** The audit archive's bucket. */
+    static final String AUDIT = "sdh-audit";
 
     /** The producer the intake lists. */
     static final String PRODUCER = "CN=harness-producer,O=Example";
@@ -199,6 +207,7 @@ public final class TestcontainersTarget implements Target
         {
             s3.createBucket(request -> request.bucket(BRONZE));
             s3.createBucket(request -> request.bucket(SILVER));
+            auditBucket(s3);
             versioned = versioning(s3);
         }
         for (String kek : List.of(transitKek("landed-items"),
@@ -424,6 +433,35 @@ public final class TestcontainersTarget implements Target
     }
 
     /**
+     * Makes the audit archive's bucket, with Object Lock if the store has
+     * it, and says which.
+     *
+     * @param s3 the store
+     */
+    private static void auditBucket(S3Client s3)
+    {
+        try
+        {
+            s3.createBucket(request -> request.bucket(AUDIT)
+                    .objectLockEnabledForBucket(true));
+            String lock = s3.getObjectLockConfiguration(request ->
+                    request.bucket(AUDIT)).objectLockConfiguration()
+                    .toString();
+            Harness.say("Audit archive bucket with Object Lock: " + lock);
+        }
+        catch (RuntimeException noLock)
+        {
+            Harness.say("The store has no Object Lock ("
+                    + noLock.getMessage() + "); audit archive unlocked");
+            if (!s3.listBuckets().buckets().stream()
+                    .anyMatch(bucket -> bucket.name().equals(AUDIT)))
+            {
+                s3.createBucket(request -> request.bucket(AUDIT));
+            }
+        }
+    }
+
+    /**
      * The settings every stage has: its ID, the database, Vault, the
      * collector, maintenance every 20 seconds, and the profile.
      *
@@ -457,6 +495,20 @@ public final class TestcontainersTarget implements Target
         each.put("sdh.crypto.vault.token", vaultToken);
         each.put("sdh.telemetry.otlp.endpoint", services.otlpEndpoint());
         each.put("sdh.telemetry.pipeline", PIPELINE);
+        // The audit archive, on the same store, copied every 10 seconds
+        // (DESIGN.md (jc)).
+        String archive = "sdh.telemetry.journal.archive.";
+        each.put(archive + "location", "s3://" + AUDIT + "/" + PIPELINE);
+        each.put(archive + "interval", "10s");
+        services.catalog("p", AUDIT, stage).forEach((key, value) ->
+        {
+            String name = key.substring(2, key.length() - 1);
+            if (name.equals("io-impl") || name.startsWith("s3.")
+                    || name.startsWith("client."))
+            {
+                each.put(archive + "properties[" + name + "]", value);
+            }
+        });
         // Maintenance carries out re-keys, purges and retention.
         each.put("sdh.maintenance.interval", "20s");
         each.put("logging.level.root", "WARN");
@@ -758,6 +810,86 @@ public final class TestcontainersTarget implements Target
         JdbcCatalog catalog = new JdbcCatalog();
         catalog.initialize("sdh", properties);
         return catalog;
+    }
+
+    @Override
+    public boolean tampersAudit()
+    {
+        return true;
+    }
+
+    @Override
+    public AutoCloseable hideAuditChain(String stage) throws Exception
+    {
+        String schema = Services.SCHEMAS.get(stage);
+        Connection connection = DriverManager.getConnection(
+                services.jdbcUrl(), "harness", services.postgresPassword);
+        try
+        {
+            UUID chain = null;
+            try (Statement statement = connection.createStatement();
+                    ResultSet rows = statement.executeQuery("""
+                            SELECT c.chain_id FROM %1$s.sdh_audit_chain c
+                              JOIN %1$s.sdh_audit_archived a
+                                ON a.chain_id = c.chain_id
+                             WHERE (c.closed_at IS NOT NULL
+                                OR c.updated_at < now() - interval '2 min')
+                               AND a.archived_seq >= c.last_seq
+                             ORDER BY c.updated_at LIMIT 1"""
+                            .formatted(schema)))
+            {
+                if (rows.next())
+                {
+                    chain = rows.getObject(1, UUID.class);
+                }
+            }
+            if (chain == null)
+            {
+                connection.close();
+                return null;
+            }
+            List<String> tables = List.of("sdh_audit_seal",
+                    "sdh_audit_event", "sdh_audit_archived",
+                    "sdh_audit_chain");
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement())
+            {
+                for (String table : tables)
+                {
+                    statement.execute("CREATE TABLE public.hidden_%1$s AS"
+                            .formatted(table) + " SELECT * FROM %s.%s"
+                                    .formatted(schema, table)
+                            + " WHERE chain_id = '" + chain + "'");
+                    statement.execute("DELETE FROM %s.%s WHERE chain_id"
+                            .formatted(schema, table) + " = '" + chain
+                            + "'");
+                }
+            }
+            connection.commit();
+            Harness.say("Deleted audit chain " + chain + " at " + stage);
+            return () ->
+            {
+                try (connection; Statement statement =
+                        connection.createStatement())
+                {
+                    for (String table : tables.reversed())
+                    {
+                        statement.execute("INSERT INTO %s.%s SELECT * FROM"
+                                .formatted(schema, table)
+                                + " public.hidden_" + table);
+                        statement.execute("DROP TABLE public.hidden_"
+                                + table);
+                    }
+                    connection.commit();
+                }
+                Harness.say("Put audit chain back at " + stage);
+            };
+        }
+        catch (Exception | Error failed)
+        {
+            connection.close();
+            throw failed;
+        }
     }
 
     @Override

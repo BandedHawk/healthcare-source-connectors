@@ -39,7 +39,8 @@ public final class Scenarios
                 new BreakGlassScenario(), new DebugScenario(),
                 new PauseScenario(),
                 new KeysScenario(), new OutagesScenario(),
-                new FailoverScenario(), new RestoreScenario(),
+                new FailoverScenario(), new AuditArchiveScenario(),
+                new RestoreScenario(),
                 new RetentionRunScenario(), new RetentionScenario());
     }
 

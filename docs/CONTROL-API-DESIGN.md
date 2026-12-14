@@ -198,9 +198,10 @@ travel only in request bodies.
 | `phi.debug` | `POST /items/{itemId}/replay` | the stage's set run again on an item's records (`caseId`, `seq` for one record) in the control API's pod, with a full trace: the stage's fail-fast outcome, report mode's issues, the rules that fired, each value read or not, and the output, one sealed part a record and the index last; only under an active tier 2 grant naming the caller in an open case naming the stage and covering the item, and, with an unsigned set (`set`, a `.tar.gz` base64, at most 8 MiB), a fix check's (`403 no-active-grant`); `422 set-not-loaded`, `409 replay-refused` while another replay runs; each record's read recorded under the grant (DEBUG-ACCESS.md §8.2, DA7); transform only | sealed | `replay` (control API only) |
 | `phi.export` | `POST /failures/export` | failures' content, sealed | sealed | `failures export` |
 | | `POST /patients/lookup` | the patient lookup (body: identifiers or item IDs), sealed | sealed | `patients` |
+| | `POST /audit/find` | the audit events naming some items or records (body: their IDs as `identifiers`, `from`, `to`, `archive`), sealed: an audit report for an individual | sealed | `audit-find` |
 | | `POST /items/{itemId}/restore` | a landed item, sealed | sealed | `restore` |
 | `phi.break-glass` | `POST /items/{itemId}/restore/plaintext` | a plaintext restore, with ticket and reason; **four eyes** | long | `restore --plaintext` |
-| `audit.read` | `GET /audit/verify?from=&to=` | check the journal's chains | query | `audit-verify` |
+| `audit.read` | `GET /audit/verify?from=&to=&archive=` | check the journal's chains, and with `archive` against the audit archive | query | `audit-verify` |
 | | `GET /audit/events?from=&to=` | the journal's events, as JSON lines | query | `audit-export` |
 | `audit.admin` | `POST /audit/prune` | delete chains last written before a time; **four eyes** | long | `audit-prune` |
 | `keys.admin` | `GET /keys` | the KEKs in use, with how much data each wraps | query | new (P3) |
@@ -640,6 +641,7 @@ depends on neither of the others.
   |---|---|---|
   | `failures/{itemId}/{seq}/export` | `export` | |
   | `patients/lookup` | `patients` | `itemIds`, or `from` and `to`; `identifiers` (up to 1000, each up to 512 characters) |
+  | `audit/find` | `audit-find` | `from`, `to`, `archive`; `identifiers`: item and record IDs (up to 1000) |
   | `items/{itemId}/restore` | `restore` (split stage) | `fromOffset`, `unprocessed` |
 
   §5's `POST /failures/export` is per failure here, as the CLI's `export` is. A plaintext restore isn't served:

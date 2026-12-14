@@ -313,17 +313,18 @@ s3_config() {
   local identities=() p
   identities+=("$(s3_identity sandbox-admin "$(secret s3-sandbox-admin)" Admin Read Write List Tagging)")
   # The harness pipeline's too, always, so that starting and ending it doesn't restart SeaweedFS.
-  local b s
+  local b s a
   for p in $(all_pipelines); do
-    b="$(pipeline_bucket "$p" bronze)"; s="$(pipeline_bucket "$p" silver)"
+    b="$(pipeline_bucket "$p" bronze)"; s="$(pipeline_bucket "$p" silver)"; a="$(pipeline_bucket "$p" audit)"
+    # Each stage also writes its audit archive to the pipeline's audit bucket (DESIGN.md (jc)).
     identities+=("$(s3_identity "landing-$p" "$(secret "s3-landing-$p")" \
-      "Read:$b" "Write:$b" "List:$b" "Tagging:$b")")
+      "Read:$b" "Write:$b" "List:$b" "Tagging:$b" "Read:$a" "Write:$a" "List:$a")")
     identities+=("$(s3_identity "splitter-$p" "$(secret "s3-splitter-$p")" "Read:$b" "List:$b" \
-      "Read:$s" "Write:$s" "List:$s" "Tagging:$s")")
+      "Read:$s" "Write:$s" "List:$s" "Tagging:$s" "Read:$a" "Write:$a" "List:$a")")
     identities+=("$(s3_identity "convert-$p" "$(secret "s3-convert-$p")" \
-      "Read:$s" "Write:$s" "List:$s" "Tagging:$s")")
+      "Read:$s" "Write:$s" "List:$s" "Tagging:$s" "Read:$a" "Write:$a" "List:$a")")
     identities+=("$(s3_identity "fhir-$p" "$(secret "s3-fhir-$p")" "Read:$s" "List:$s" \
-      Read:sdh-gold Write:sdh-gold List:sdh-gold Tagging:sdh-gold)")
+      Read:sdh-gold Write:sdh-gold List:sdh-gold Tagging:sdh-gold "Read:$a" "Write:$a" "List:$a")")
   done
   local IFS=,
   echo "{\"identities\":[${identities[*]}]}"
@@ -542,8 +543,8 @@ print(data["keys"][str(data["latest_version"])]["public_key"].strip())'
 
 setup_buckets() {
   local bucket
-  for bucket in sdh-bronze sdh-silver sdh-gold "$(pipeline_bucket "$HARNESS" bronze)" \
-      "$(pipeline_bucket "$HARNESS" silver)"; do
+  for bucket in sdh-bronze sdh-silver sdh-gold sdh-audit "$(pipeline_bucket "$HARNESS" bronze)" \
+      "$(pipeline_bucket "$HARNESS" silver)" "$(pipeline_bucket "$HARNESS" audit)"; do
     make_bucket "$bucket"
   done
 }
@@ -917,9 +918,10 @@ deploy_pipeline() {
   trap "rm -rf '$work'" RETURN
   say "Pipeline $p (namespace $n)"
   export PIPELINE="$p" K8S_NS="$n" ICEBERG_PREFIX="$(prefix "$p")" PRODUCER_SUBJECT KAFKA_BROKERS \
-    SPLIT_FORMAT="ccda" SDH_DATABASE BRONZE_BUCKET SILVER_BUCKET
+    SPLIT_FORMAT="ccda" SDH_DATABASE BRONZE_BUCKET SILVER_BUCKET AUDIT_BUCKET
   SDH_DATABASE="$(pipeline_database "$p")"
   BRONZE_BUCKET="$(pipeline_bucket "$p" bronze)"; SILVER_BUCKET="$(pipeline_bucket "$p" silver)"
+  AUDIT_BUCKET="$(pipeline_bucket "$p" audit)"
   envsubst '$PIPELINE $K8S_NS' < "$DEPLOY/pipeline/namespace.yaml" | kc apply -f - >/dev/null
   [[ "$p" != "$HARNESS" ]] || reference_policies "$p"
 
@@ -947,6 +949,7 @@ deploy_pipeline() {
   CONSUMER_SHA256="$(fingerprint "$STATE/keys/$p-consumer-public.pem")"
   local vars='$PIPELINE $ICEBERG_PREFIX $PRODUCER_SUBJECT $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256'
   vars+=' $CONSUMER_SHA256 $PRODUCER_SHA256 $KAFKA_BROKERS $SPLIT_FORMAT $SDH_DATABASE $BRONZE_BUCKET $SILVER_BUCKET'
+  vars+=' $AUDIT_BUCKET'
   local stage
   for stage in landing splitter convert; do
     envsubst "$vars" < "$DEPLOY/pipeline/$stage-application.yml" > "$work/$stage-application.yml"
@@ -1880,6 +1883,7 @@ harness_store() {
   harness_sql "$db" "GRANT ALL ON SCHEMA public TO sdh_catalog;" >/dev/null
   make_bucket "$(pipeline_bucket "$HARNESS" bronze)"
   make_bucket "$(pipeline_bucket "$HARNESS" silver)"
+  make_bucket "$(pipeline_bucket "$HARNESS" audit)"
 }
 
 harness_up() {
@@ -1936,7 +1940,8 @@ harness_clean() {
   infra exec statefulset/seaweedfs -- sh -c "printf '%s\n' 'fs.rm -r /buckets/sdh-bronze/warehouse/${x}_landing' \
     'fs.rm -r /buckets/sdh-silver/warehouse/$x' \
     's3.bucket.delete -name $(pipeline_bucket "$HARNESS" bronze)' \
-    's3.bucket.delete -name $(pipeline_bucket "$HARNESS" silver)' | weed shell -master=localhost:9333" \
+    's3.bucket.delete -name $(pipeline_bucket "$HARNESS" silver)' \
+    's3.bucket.delete -name $(pipeline_bucket "$HARNESS" audit)' | weed shell -master=localhost:9333" \
     >/dev/null 2>&1 || true
 }
 

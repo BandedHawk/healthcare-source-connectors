@@ -346,6 +346,33 @@ public interface Target extends AutoCloseable
     }
 
     /**
+     * Whether the target can delete an audit chain from a stage's
+     * database, as someone with the database's rights could, for the
+     * audit scenario to show the archive finds it.
+     *
+     * @return false unless it can
+     */
+    default boolean tampersAudit()
+    {
+        return false;
+    }
+
+    /**
+     * Takes one audit chain of a stage that is no longer written (closed,
+     * or its pod gone for two minutes), already wholly archived, out of
+     * its database, and puts it back when closed.
+     *
+     * @param stage the stage
+     * @return puts the chain back; null if there is no such chain
+     * @throws Exception if the database can't be changed
+     */
+    default AutoCloseable hideAuditChain(String stage) throws Exception
+    {
+        throw new UnsupportedOperationException(name() + " doesn't change"
+                + " the audit journal");
+    }
+
+    /**
      * Whether the target can destroy the pipeline's KEKs, as the key
      * custodians do at the end of a contract (RETENTION.md §4), for the
      * erasure scenario's rehearsal of a cryptographic erase. Only where

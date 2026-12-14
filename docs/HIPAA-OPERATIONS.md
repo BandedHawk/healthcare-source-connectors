@@ -864,9 +864,12 @@ the time T restored to; every step below is audited under it.
    `POST /api/v1/restore/release`. Each stage's maintenance removes, at its next run, the files nothing references.
 10. **Record the result** in the ticket: T, the counts each report gave, and how long each step took.
 
-**The audit journal goes back to T with the database:** every event between T and the restore is then in the
-exported audit events only (§2.7), so the export must be on before you need it. Keep that export for the review of
-the incident, and run `audit-verify` on each stage after the restore: its chains check out as at T.
+**The audit journal goes back to T with the database:** every event between T and the restore is then in the audit
+archive (§3.4) and in the exported audit events (§2.7), no longer in the journal. Keep both for the review of the
+incident, and run `audit-verify` on each stage after the restore: its chains check out as at T. `audit-verify
+--archive` will report each chain written after T as `CHAIN_DELETED`, and chains open at T as `ARCHIVE_AHEAD`: the
+restore took them out, as expected. Record their IDs in the ticket with T, so that a later review can tell them
+from a real deletion; the archive keeps their entries for the rest of its retention.
 
 The same through the CLI, in a pod of the stage's control API: `restore-check`, `restore-repair --ticket <ref>`
 and `restore-release --ticket <ref>`; under the hipaa profile the CLI refuses the last two unless `cli-four-eyes` is

@@ -731,6 +731,10 @@ paths:
           description: How long a chain may stay open before it is
             reported, such as `2h`.
           schema: {type: string}
+        - name: archive
+          in: query
+          description: Also check the journal against the audit archive.
+          schema: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
@@ -1355,6 +1359,40 @@ paths:
                         type: string
                         maxLength: 512
                         description: "system|value, or a value for any system"
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
+  /audit/find:
+    post:
+      operationId: auditFind
+      summary: The audit events about some items or records, sealed
+      description: >-
+        Every stage. `identifiers` are item IDs (UUIDs) and record IDs,
+        such as `/patients/lookup` found for one patient; gives every audit
+        event naming one of them from `from` to `to`, and with `archive`
+        (at most 31 days) those only the audit archive keeps: an audit
+        report for an individual. Each part is a page of JSON lines as
+        `/audit/events` gives them. Permission `phi.export`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  required: [from, to, identifiers]
+                  properties:
+                    from: {type: string, description: A date or instant.}
+                    to: {type: string, description: A date or instant.}
+                    archive: {type: boolean}
+                    identifiers:
+                      type: array
+                      maxItems: 1000
+                      items:
+                        type: string
+                        maxLength: 512
+                        description: An item ID or a record ID.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
