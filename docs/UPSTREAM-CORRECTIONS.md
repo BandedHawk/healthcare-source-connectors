@@ -273,8 +273,8 @@ the producer confirms, and always with a ticket:
    `pipeline.operate`). Add `--csv` if the producer wants a spreadsheet. At most 31 days and 1,000 documents per
    report; `truncated: true` in the answer means make another for a shorter span.
 3. **Send it** to the producer by the agreed route, with the WSTL set's rule catalogue if they don't have it.
-   Record it in the ticket (the report's audit event `admin.producer_report` holds the span, the producer's key's
-   SHA-256 and the count).
+   Record it in the ticket (the report's audit event, `admin.producer_report` from the command line or
+   `control.producer_report` through the control API, holds the span, the producer's key's SHA-256 and the count).
 4. **Follow up:** `waiting --days 14` lists failures declined for the producer and not yet superseded, with
    suggested resends. Chase the producer, or resolve or close as in §6.
 5. **Tell the buyer's downstream owners** of corrections they must act on (§1).
@@ -294,6 +294,6 @@ stage's control API or `sdh-admin` in a pod of the stage.
 - **Tried by the control harness on Testcontainers, 2026-12-13** (the `failures` scenario passes: a whole item and a
   single document resent by push, each superseding its declined failure, the waiting list, the report opened with
   the producer's key); that run found and fixed two faults that had kept a resend from superseding anything (STAGES.md
-  §15.9). The sandbox's `debug-access-check` has a check of the transform stage's report in report mode, **not yet
-  run**; marker files, CSV, table appends and queue properties are covered by unit tests only; **not yet run on AWS
+  §15.9). The sandbox's `debug-access-check` makes the transform stage's report and opens it with the producer's key
+  (passed 2026-12-13: 28 issues, each with a rule and a line); marker files, CSV, table appends and queue properties are covered by unit tests only; **not yet run on AWS
   or with a real producer.**

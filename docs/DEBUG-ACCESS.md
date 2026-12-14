@@ -1168,12 +1168,19 @@ in the state directory, unencrypted, standing for a key only the producer holds)
 it started from for the producer, makes the report through the gateway, opens it with the producer's key and checks
 it is signed, lists the failure with every issue from the set in report mode, each with a rule and a line, the
 failing rule and its place; that the answer in the clear names no document; that a viewer is refused; then reopens
-the failure as it was, and finds `admin.producer_report` in the audit. **The harness** (`failures` scenario): a whole
-item resent now supersedes the split stage's declined failure (it was left declined before part 4b); and a document
-failing at the convert stage, declined for the producer, is listed as waiting, then listed in the producer's report
-where the target pins a producer's key (Testcontainers; not yet the sandbox's or AWS's harness pipelines), and its
+the failure as it was, and finds `control.producer_report` in the audit (`admin.producer_report` from the command
+line). **The harness** (`failures` scenario): a whole item resent now supersedes the split stage's declined failure
+(it was left declined before part 4b); and a document failing at the convert stage, declined for the producer, is
+listed as waiting, then listed in the producer's report where the target pins a producer's key (Testcontainers; not
+yet the sandbox's or AWS's harness pipelines), and its
 corrected copy pushed alone with `Replaces: <item>:<seq>` supersedes it and takes it off the waiting list. The guide
 for buyers and producers is UPSTREAM-CORRECTIONS.md (D23). **The harness's `failures` scenario passes on
 Testcontainers (2026-12-13)**, after fixing the two faults its first runs found: the split stage's fast path never
 superseded by a clean resend, and the stage messages dropped a pushed or marked document's link (STAGES.md §15.9).
-The sandbox check is **not yet run**: step 6 of the week's plan, with the full harness.
+**Tried on the sandbox (2026-12-13):** `debug-access-check` passed all its checks, and the sandbox harness all its
+scenarios, after fixes the runs found: the replay marked no call of the rule-ID checks (`check::ruleWarning`,
+`check::ruleError`) as raising an issue, so a failed record kept its first 1,000 calls only (`ReplayTrace`); the
+check's own fix, report span and audit name were out of date (a report through the control API is audited
+`control.producer_report`); and two second control API pods didn't fit beside the sandbox's others (DESIGN.md (iw)).
+The report: one document, 28 issues from report mode, each with a rule and a line, failing at `CARETEAM-2`, line
+2777, column 37, opened with the producer's key. AWS is still owed.

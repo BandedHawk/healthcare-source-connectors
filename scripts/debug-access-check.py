@@ -446,11 +446,14 @@ def changed_set(archive, path, change):
     return out.getvalue()
 
 
-# The fix: a care team member with no role (myra-jones-v7's one error) becomes a warning, not an error.
-CARE_TEAM_ERROR = ('common::Required(fn, common::PerformerFunctionCode(performer), common::Where("Care team member'
+# The fix: a care team member with no role (myra-jones-v7's one error) becomes a warning, not an error, under the
+# same rule ID (CARETEAM-2, whose catalogue entry allows both).
+CARE_TEAM_ERROR = ('common::Required("CARETEAM-2", fn, common::PerformerFunctionCode(performer),'
+                   ' common::Where("Care team member'
                    ' act", act, "performer/functionCode"), "US Core CareTeam.participant.role 1..1",'
                    ' "data-absent-reason used", common::AbsentPrimitive("UNK"))')
-CARE_TEAM_WARNING = ('check::warning(common::Where("Care team member act", act, "performer/functionCode"),'
+CARE_TEAM_WARNING = ('check::ruleWarning("CARETEAM-2", common::Where("Care team member act", act,'
+                     ' "performer/functionCode"),'
                      ' "missing (US Core CareTeam.participant.role 1..1); data-absent-reason used",'
                      ' common::AbsentPrimitive("UNK"))')
 
@@ -563,7 +566,8 @@ def more_replays_section(api, convert, private, fingerprint, dana, sam, viewer, 
     issues = [c for c in kept if c.get("issue")]
     late = [c for c in issues if c.get("n", 0) > 1000]
     report(calls.get("total", 0) > len(kept) and late and all(c["n"] - 99 in numbers for c in late)
-           and all(c.get("function", "").endswith(("::warning", "::error")) for c in issues),
+           and all(c.get("function", "").endswith(("::warning", "::error", "::ruleWarning", "::ruleError"))
+                   for c in issues),
            f"the failed record's calls: {len(kept)} kept of {calls.get('total')}, {len(issues)} raising an issue,"
            f" {len(late)} past the first 1,000, each with the 99 calls before it")
     mapped_seq = next((t.get("seq") for t in traces if t.get("stage", {}).get("outcome") == "mapped"), None)
@@ -817,7 +821,8 @@ def producer_report_section(api, producer, operator, viewer, item, seq, span):
     """The producer's failure report at the transform stage (STAGES.md §15.9, 4e): the failure declined for the
     producer, then listed in the report with every issue the set raises in report mode, sealed to the producer's
     key; refused without pipeline.operate; the failure reopened after, as it was."""
-    query = f"/failures/report?from={span['from'][:10]}&to={span['to'][:10]}"
+    # Instants, not dates: a date is its start in UTC, so a span ending on today's date would leave today out.
+    query = f"/failures/report?from={span['from']}&to={span['to']}"
     status, answer = api.json("POST", f"/failures/{item}/{seq}/decline", operator,
                               {"reason": REASON, "category": "producer"})
     report(status == 200, f"{item}/{seq} declined for the producer ({status})")
@@ -1166,7 +1171,9 @@ def main():
         full = "sdh.audit." + name
         report(names.get(full, 0) > 0, f"{full}: {names.get(full, 0)}")
     if args.producer_key:
-        full = "sdh.audit.admin.producer_report"
+        # Through the control API, as every operation there is: control.<operation> (admin.producer_report from the
+        # command line).
+        full = "sdh.audit.control.producer_report"
         report(names.get(full, 0) > 0, f"{full}: {names.get(full, 0)}")
     if args.multi_item and args.set_signer and args.transformer_jar:
         candidates = [e for e in events if (e.get("event") or e.get("name")) == "sdh.audit.control.coverage"

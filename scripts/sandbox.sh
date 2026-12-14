@@ -1280,15 +1280,22 @@ control_modes_check() {
           -e "s/sdh-control-split/$mtls/g" \
           -e "/name: tls, mountPath: \/run\/control,/a\\$mount" \
           -e "/secretName: $mtls-tls,/a\\$volume" \
+          -e 's/resources: { limits: { memory: [0-9]*[MG]i } }/resources: { limits: { memory: 768Mi } }/' \
     > "$work/mtls.yaml"
+  # 768 MiB, as gateway-up's second control API: the README's 1,536 (room for a restore repair, which this check
+  # never runs) doesn't fit beside the harness pipeline's pods on the split side's worker (docs/SANDBOX.md "Memory").
   grep -q "name: clients, secret" "$work/mtls.yaml" || { echo "The clients' CA wasn't mounted" >&2; exit 1; }
+  grep -q "limits: { memory: 768Mi }" "$work/mtls.yaml" \
+    || { echo "The split stage README's control Deployment isn't as control-modes-check expects" >&2; exit 1; }
   # A new CA each run: a Deployment from an earlier run is deleted, not restarted, since the sandbox has no room for
   # a second of its pods beside the first while it rolls.
   kc -n "$n" delete "deploy/$mtls" --ignore-not-found --wait=true --timeout=120s >/dev/null
   kc -n "$n" wait --for=delete pod -l "app=$mtls" --timeout=120s >/dev/null 2>&1 || true
   kc -n "$n" apply -f "$work/mtls.yaml" >/dev/null
   if ! kc -n "$n" rollout status "deploy/$mtls" --timeout=300s >/dev/null; then
-    kc -n "$n" get pods -o wide; kc -n "$n" logs "deploy/$mtls" --tail=60; exit 1
+    # Why it isn't running: a pod left Pending has no logs, only the scheduler's events.
+    kc -n "$n" get pods -o wide; kc -n "$n" describe pod -l "app=$mtls" | sed -n '/^Events:/,$p'
+    kc -n "$n" logs "deploy/$mtls" --tail=60; kc describe nodes | grep -A8 "^Allocated resources:"; exit 1
   fi
   # A forward is a kubectl under minikube's wrapper, which killing the wrapper leaves running, on its port: ended by
   # its command line, before and after.
@@ -1632,16 +1639,30 @@ debug_access_check() {
     --producer-key "$STATE/keys/$GATEWAY_PIPELINE-producer.pem" || status=$?
   # Tier 0x with a sign-off set: the transform stage's control API restarted with it, tried, and unset again.
   say "Setting a privacy official's sign-off ($sign_off) at the transform stage's control API"
-  kc -n sdh-fhir set env "deploy/$control" "SDH_CONTROL_DEBUG_EXPORTSIGNOFF=$sign_off" >/dev/null
-  kc -n sdh-fhir rollout status "deploy/$control" --timeout=300s >/dev/null || status=1
+  control_env "$control" "SDH_CONTROL_DEBUG_EXPORTSIGNOFF=$sign_off" || status=1
   python3 -I "$ROOT/scripts/debug-access-check.py" --url "https://localhost:$port" \
     --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --set "$STATE/wstl-us-core.tar.gz" --export-sign-off "$sign_off" --failed "$failed" || status=$?
-  kc -n sdh-fhir set env "deploy/$control" SDH_CONTROL_DEBUG_EXPORTSIGNOFF- >/dev/null
-  kc -n sdh-fhir rollout status "deploy/$control" --timeout=300s >/dev/null || status=1
+  control_env "$control" SDH_CONTROL_DEBUG_EXPORTSIGNOFF- || status=1
   kill "$forward" 2>/dev/null || true
   return "$status"
+}
+
+# control_env <Deployment> <kubectl set env argument>: sets or unsets a setting of the transform stage's control API
+# in sdh-fhir, stopping its pod first: a rolling restart would need room for a second 1,536 MiB pod beside the first,
+# which the sandbox hasn't once the debug checks' control APIs are up (docs/SANDBOX.md "Memory"). Prints the
+# scheduler's events if the new pod doesn't start.
+control_env() {
+  local control="$1" setting="$2"
+  kc -n sdh-fhir scale "deploy/$control" --replicas=0 >/dev/null
+  kc -n sdh-fhir wait --for=delete pod -l "app=$control" --timeout=120s >/dev/null 2>&1 || true
+  kc -n sdh-fhir set env "deploy/$control" "$setting" >/dev/null
+  kc -n sdh-fhir scale "deploy/$control" --replicas=1 >/dev/null
+  if ! kc -n sdh-fhir rollout status "deploy/$control" --timeout=300s >/dev/null; then
+    kc -n sdh-fhir describe pod -l "app=$control" | sed -n '/^Events:/,$p'
+    return 1
+  fi
 }
 
 # gateway_check: tries the control API through the gateway (scripts/control-gateway-check.py), from a
