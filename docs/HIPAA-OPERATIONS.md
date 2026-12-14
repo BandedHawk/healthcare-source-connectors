@@ -666,7 +666,8 @@ the time T restored to; every step below is audited under it.
    GET  /api/v1/restore/check
    ```
 
-   It changes nothing, and refuses `400` while a lease of the stage is live. It answers, for each table the stage
+   It changes nothing, and refuses `400` while a lease the pipeline holds is live, the landing node's included (the
+   AWS drill of 2026-12-14): stop the landing node too, with the stages' workers. It answers, for each table the stage
    writes, the files its metadata needs and whether they are there, the files nothing references, and, for the
    landing node, the newer metadata its tables will be brought forward to; then the control changes made since T
    that the database lacks, each KEK and whether it can be used, and `whole`. Names, counts and times only: no
@@ -717,7 +718,11 @@ the time T restored to; every step below is audited under it.
    once it landed more than `sdh.landing.reconcile.grace` (10 minutes) ago, at runs `sdh.landing.reconcile.interval`
    (15 minutes) apart, so an item landed just before T may wait 25 minutes; the convert and transform stages first
    wait `sdh.reconcile.backlog-quiet` (15 minutes) for their queues, then use their own grace and interval
-   (DEPLOYMENT.md, "Keeping items from being stranded").
+   (DEPLOYMENT.md, "Keeping items from being stranded"). **At size this is the slow step:** each stage's
+   reconciler takes the items it finds without their messages one at a time, in its duties pod, so a restore point
+   in the middle of a large load leaves thousands to redo serially (the AWS drill of 2026-12-14: about 8 s an item at
+   split, so a T with 20,000 items in flight would take about two days). Choose a T before or after a load where you
+   can, and see KNOWN-GAPS.md §5.
 9. **Release the kept files** once the pipeline has caught up, with four eyes and the ticket:
    `POST /api/v1/restore/release`. Each stage's maintenance removes, at its next run, the files nothing references.
 10. **Record the result** in the ticket: T, the counts each report gave, and how long each step took.
@@ -732,13 +737,16 @@ waived.
 
 **What it gives:** no item that landed is lost, whatever T is, and work since T is done again exactly once. How
 long it takes is the database's restore, then each stage's check (a walk of every table's files), then the
-pipeline's catching up; it has not yet been measured at size.
+pipeline's catching up. Measured on AWS on 2026-12-14 with 35,000 items loaded and T in the middle of the load: the
+database's restore 3 min 47 s; the checks about a minute for all four stages; the repairs, each in a one-off pod, landing
+52 s, convert 46 s, transform 28 s, split 10 min 12 s (38,000 files); the redo of the work since T, serial, about 8 s
+an item (step 8).
 
 ### Other losses
 
 | Loss | What to do |
 |---|---|
-| Objects deleted from the store, the database whole | Steps 1 and 4 to 9 above, without restoring the database: the repair brings back each deleted file the catalog needs from its versions. An overwritten object is restored to its last good version with the store's tools. |
+| Objects deleted from the store, the database whole | Steps 1 and 4 to 9 above, without restoring the database, the landing node stopped with the workers so the check can run (the AWS drill of 2026-12-14: six data files deleted by hand from three tables, each named by the check and brought back by the repair): the repair brings back each deleted file the catalog needs from its versions. An overwritten object is restored to its last good version with the store's tools. |
 | A region | The database from its cross-region copy, the store's replica and multi-region keys, then the steps above in the other region. The replica must be reached under the bucket names the catalog holds, since it names each file by its full path: on AWS, through a Multi-Region Access Point (§7.3, "A region on AWS"). Plan this before you need it; it is untried, and the `store-versioning` check doesn't yet follow the access point. Items landed within the replication's lag whose intake was in the lost region may be lost. |
 | Kafka | Make the topics again and start the stages: the reconcilers rebuild what was in flight. |
 | A KEK destroyed | Nothing under it can be read again. Keys are never deleted while a backup needs them (§8). |

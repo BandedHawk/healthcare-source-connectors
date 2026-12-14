@@ -382,7 +382,8 @@ changes it lists are reviewed.
   archived segment, then the data directory moved aside (kept as `$PGDATA.before-<time>`), the base unpacked in
   its place, and recovery set to the time. Postgres replays to it and is promoted; a base backup is taken on the
   new timeline. The stages stay stopped: each stage's check and repair come next (HIPAA-OPERATIONS.md §7), then
-  `poc.sh db-resume`. The restore covers the whole server (every pipeline's database), so it refuses while the
+  `poc.sh db-resume`, which brings landing up first and lifts each stage's pause as it applies the stage (since
+  2026-12-14, DESIGN.md (ix)). The restore covers the whole server (every pipeline's database), so it refuses while the
   harness pipeline is up. Delete the kept data directory by hand once the restore is checked.
 - **Window.** Backups expire after 7 days like the versions, so the oldest point a restore reaches is the oldest
   base backup still kept: with no session for a week, none is left until the next `up` takes one.

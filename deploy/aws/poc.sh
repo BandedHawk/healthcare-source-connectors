@@ -492,7 +492,10 @@ cmd_db_resume() {
   need_tools; state_dir
   cluster_exists || die "db-resume needs a session: poc.sh up"
   aws eks update-kubeconfig --name "$CLUSTER" --alias "$CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/null
-  "$K8S/pipeline/apply.sh"
+  # apply.sh lifts each stage's pause as it applies the stage, after landing is up: lifted before it, apply.sh
+  # waited on a stage held at 0; lifted all at once, the stages' first pods took landing's room on the base nodes
+  # (both found by the AWS session of 2026-12-14). resume_stages then clears what remains.
+  SDH_POC_RESUME=1 "$K8S/pipeline/apply.sh"
   resume_stages
   say "the stages are running again"
 }

@@ -396,16 +396,27 @@ deploy_pipeline() {
 
   # In the sandbox's order: landing makes the landing tables, the split stage split_records, the convert stage
   # records, each of which the next stage only reads.
+  # poc.sh db-resume: db-restore paused each stage's scaling at 0; lift it only once that stage is applied, so
+  # landing's two pods are placed on the base nodes before any stage pod can take their room there (the AWS
+  # session of 2026-12-14: lifted all at once, the first split and convert pods filled both base nodes and
+  # landing's standby never started).
+  unpause() {  # <namespace> <scaledobject>
+    [[ "${SDH_POC_RESUME:-0}" == "1" ]] || return 0
+    kc -n "$1" annotate scaledobject "$2" autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
+  }
   kc apply -k "$work/landing" >/dev/null
   wait_for 420 landing_active "$n" || failed "$n" deploy/landing
   say "  landing: one pod holds the lease, one waits"
   kc apply -k "$work/splitter" >/dev/null
+  unpause "$n" splitter
   { kc -n "$n" rollout status deploy/splitter --timeout=420s >/dev/null \
       && wait_for 300 logged "$n" deploy/splitter "Started FileConnectorApplication"; } || failed "$n" deploy/splitter
   kc apply -k "$work/convert" >/dev/null
+  unpause "$n" convert
   { kc -n "$n" rollout status deploy/convert --timeout=420s >/dev/null \
       && wait_for 300 logged "$n" deploy/convert "Started ConvertStageApplication"; } || failed "$n" deploy/convert
   kc apply -k "$work/transform" >/dev/null
+  unpause sdh-fhir "$t"
   { kc -n sdh-fhir rollout status "deploy/$t" --timeout=420s >/dev/null \
       && wait_for 300 logged sdh-fhir "deploy/$t" "Started TransformStageApplication"; } || failed sdh-fhir "deploy/$t"
   # The set's ConfigMap from before sets had their own (named $t-wstl, edited in place): nothing refers to it now.

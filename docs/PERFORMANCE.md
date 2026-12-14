@@ -2142,3 +2142,33 @@ way (12:46 to 14:17 UTC), and the restore drill's check and repairs on the same 
   symbols, threads) and two thirds outside its accounting: the libraries' own allocations and glibc's arenas.
   Part 2's `MALLOC_ARENA_MAX=2` (642 → 600 MiB) points the same way. Read at exit after two idle minutes, so the
   heap had shrunk; the resident figure is the peak's.
+
+## 15. The current set on the PoC (AWS, 2026-12-14)
+
+Three loads on the PoC in the AWS session of DESIGN.md (ix), owed since the US Core set gained its rule IDs,
+warnings and field positions (KNOWN-GAPS.md §5). Images of the working tree at (iw); the stack reset before each
+run (`poc.sh reset`); the comparison maxima of run 49 as temporary edits (splitter 6, convert 12, transform 18 pods,
+34 nodes), the burst groups Graviton3 only (m7gd.large, m7g.large Spot); `load-test.sh` with the load staged first
+(`SDH_LOAD_STAGE_ONLY=1`), distinct copies of the C-CDA samples, a third of them failing transform's checks on
+purpose (`TRANSFORM_CHECK_FAILED`, expected), gold's check off.
+
+| Run | Rate fed | Documents | Documents a second, first landed to last in gold | landed → gold p99 | $ a million documents, before tax | Pods at most (split / convert / transform) | Nodes at most (burst) |
+|---|---|---|---|---|---|---|---|
+| S1 | 35/s | 24,500 | 33.1 | 111 s | 15 | 4 / 12 / 10 | 20 (16) |
+| S2 | 100/s | 35,000 | 37.0 | 653 s | 11 | | |
+| S3 | 100/s | 35,000 | 53.7 | 374 s | 8 | 3 / 12 / 14 | 19 (15) |
+
+- **Every run exactly once:** every object landed once, every item ended at every stage, nothing left behind, no pod
+  restarted.
+- **S2 was held by Spot capacity,** not the pipeline: the autoscaler's scale-ups of m7gd.large failed
+  (`ScaleUpFailed`, `OutOfResource`), 13 burst nodes came, and the first tenth of the load ran at 596 items a minute.
+  S3, run again after the drill at the user's request, reached about 80 a second mid-run (4,978 items a minute at
+  most), one burst group's scale-up still failing once. On a mix that can't rely on Spot, the reference's on-demand
+  sizing applies (§14).
+- **Transform about 0.21–0.22 CPU-seconds a record** with the current set, as before its changes: the rule IDs,
+  warnings kept on each row and field positions cost nothing measurable.
+- **Memory at most** (of each pod's limit, none above 90%): transform 1,431 MiB, splitter 1,440, landing 879.
+  Postgres at most 60 connections.
+- **Against the baselines** of runs P and Q (2026-11-24, above: 32.5 and 62.6 documents a second, p99 124 s and
+  332 s, $24 and $12 a million): S1 is faster and cheaper at 35/s; S3 at 100/s is slower, with a higher p99, but cheaper, its pace set by the
+  burst nodes it got.
