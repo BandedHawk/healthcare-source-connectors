@@ -121,7 +121,12 @@ RECOVER_MIN="${SDH_LOAD_RECOVER_MIN:-40}"
 # BACKLOG, the others held at one pod. Each count is held until its pods have all been ready for BACKLOG_WARM
 # seconds and then BACKLOG_STEP more, its window; the next count follows, and the last stays until the backlog
 # is clear. Each window's rate is records ended at transform a second, with transform's CPU over the same window.
+# SDH_LOAD_BACKLOG_HOLD_MIN keeps transform held that many minutes more once split and convert are clear (0), so
+# that convert's maintenance compacts and expires the snapshots of what transform hasn't read: a stage after that
+# is down past the snapshots' hour (DESIGN.md (hk)). The convert stage's held replaced files are counted at release.
 BACKLOG="${SDH_LOAD_BACKLOG:-}"
+BACKLOG_HOLD_MIN="${SDH_LOAD_BACKLOG_HOLD_MIN:-0}"
+[[ "$BACKLOG_HOLD_MIN" =~ ^[0-9]+$ ]] || { echo "SDH_LOAD_BACKLOG_HOLD_MIN: minutes, as 75" >&2; exit 2; }
 BACKLOG_STEP="${SDH_LOAD_BACKLOG_STEP:-120}"
 BACKLOG_WARM="${SDH_LOAD_BACKLOG_WARM:-30}"
 [[ -z "$BACKLOG" || "$BACKLOG" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || { echo "SDH_LOAD_BACKLOG: pod counts, as 1,2,4,6" >&2; exit 2; }
@@ -779,7 +784,14 @@ while :; do
         && [[ "$(group_lag "splitter-$P")" == 0 && "$(group_lag "convert-$P")" == 0 ]]; then
       backlog_quiet=$((backlog_quiet + 1))
     else backlog_quiet=0; fi
-    if ((backlog_quiet >= 2)); then
+    if ((backlog_quiet == 2)) && [[ -z "${backlog_clear_at:-}" ]]; then
+      backlog_clear_at=$now
+      ((BACKLOG_HOLD_MIN == 0)) || say "  backlog: split and convert clear; transform held $BACKLOG_HOLD_MIN minutes more"
+    fi
+    if ((backlog_quiet >= 2)) && ((now >= backlog_clear_at + BACKLOG_HOLD_MIN * 60)); then
+      ((BACKLOG_HOLD_MIN == 0)) || say "  backlog: convert's held replaced files: $(db "SELECT count(*) FROM
+        convert_${P//-/_}.replaced_file" 2>/dev/null || echo unknown), holding $(db "SELECT count(*) FROM
+        convert_${P//-/_}.replaced_record" 2>/dev/null || echo unknown) records"
       backlog_msgs="$(group_lag "transform-$P")" backlog_at=$now backlog_records=$remaining
       hold "$N" splitter 1; hold "$N" convert 1
       hold sdh-fhir "transform-$P" "${steps[0]}"
