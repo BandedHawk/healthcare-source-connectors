@@ -1,5 +1,5 @@
 # The one-off pod that poc.sh db-restore runs with Postgres stopped (HIPAA.md §11.4, L4): on the Postgres volume,
-# fetch takes the base backup ${RESTORE_BASE} and every archived WAL segment from the backup bucket (as the
+# fetch takes the base backup ${RESTORE_BASE} and the archived WAL it replays from the backup bucket (as the
 # wal-shipper's role), then prepare moves the data directory aside (kept, as $PGDATA.before-${RESTORE_NOW}),
 # unpacks the base backup in its place and sets recovery to ${RESTORE_TARGET}, promoted at the end. Postgres
 # replays the WAL when poc.sh starts it again. Filled in by poc.sh (envsubst); $PGDATA is the image's own.
@@ -27,7 +27,30 @@ spec:
           r=${PG_HOME}/restore
           rm -rf "$r"; mkdir -p "$r/base" "$r/wal"
           aws s3 cp --recursive --only-show-errors "s3://${BACKUP_BUCKET}/base/${RESTORE_BASE}/" "$r/base/"
-          aws s3 sync --only-show-errors "s3://${BACKUP_BUCKET}/wal/" "$r/wal/"
+          # Only the WAL this restore replays: the timeline histories, and each segment of the base backup's
+          # timeline or a later one from the backup's start on, archived no later than 15 minutes after the
+          # target (archive_timeout closes a segment each minute). The bucket keeps every timeline's WAL, more
+          # than the volume holds beside the data (found by the restore drill of 2026-12-14).
+          range="$(tr -d ' \n' < "$r/base/backup_manifest" | grep -o '"WAL-Ranges":\[{[^]]*' | head -n 1)"
+          tl="$(sed -n 's/.*"Timeline":\([0-9]*\).*/\1/p' <<< "$range")"
+          lsn="$(sed -n 's/.*"Start-LSN":"\([0-9A-Fa-f]*\/[0-9A-Fa-f]*\)".*/\1/p' <<< "$range")"
+          [[ -n "$tl" && -n "$lsn" ]] || { echo "the base backup's manifest has no WAL range" >&2; exit 1; }
+          first="$(printf '%08X%08X' $((16#${lsn%/*})) $(( 16#${lsn#*/} >> 24 )))"
+          until="$(date -u -d "${RESTORE_TARGET} 15 minutes" +%Y-%m-%dT%H:%M:%S)"
+          aws s3api list-objects-v2 --bucket "${BACKUP_BUCKET}" --prefix wal/ \
+            --query 'Contents[].[Key,Size,LastModified]' --output text \
+            | awk -v tl="$tl" -v first="$first" -v until="$until" '
+                { name = substr($1, 5) }
+                name ~ /\.history$/ { print $1, $2; next }
+                length(name) == 24 && name ~ /^[0-9A-F]+$/ && strtonum("0x" substr(name, 1, 8)) >= tl \
+                  && substr(name, 9) >= first && substr($3, 1, 19) <= until { print $1, $2 }' > "$r/wanted"
+          need=$(awk '{ s += $2 } END { print s + 0 }' "$r/wanted")
+          free=$(( $(df -B1 --output=avail "$r" | tail -n 1) ))
+          echo "WAL wanted: $(wc -l < "$r/wanted") files, $need bytes; free $free bytes"
+          (( need + 1073741824 < free )) || { echo "not room for the WAL on the volume" >&2; exit 1; }
+          while read -r key size; do
+            aws s3 cp --only-show-errors "s3://${BACKUP_BUCKET}/$key" "$r/wal/${key#wal/}"
+          done < "$r/wanted"
       env:
         - { name: HOME, value: /tmp }
         - { name: AWS_REGION, value: "${AWS_REGION}" }

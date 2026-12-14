@@ -404,20 +404,35 @@ deploy_pipeline() {
     [[ "${SDH_POC_RESUME:-0}" == "1" ]] || return 0
     kc -n "$1" annotate scaledobject "$2" autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
   }
+  # rolled <namespace> <deploy/x>: the Deployment's pods are up. On a resume KEDA scales a stage straight to its
+  # backlog, which may want more nodes than the cluster may have (the drill of 2026-12-14: one transform pod left
+  # Pending at the node limit failed the resume), so there one pod up is enough.
+  rolled() {
+    if [[ "${SDH_POC_RESUME:-0}" == "1" ]]; then
+      wait_for 420 available "$1" "$2"
+    else
+      kc -n "$1" rollout status "$2" --timeout=420s >/dev/null
+    fi
+  }
+  available() {  # <namespace> <deploy/x>
+    local a
+    a="$(kc -n "$1" get "$2" -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)"
+    (( ${a:-0} >= 1 ))
+  }
   kc apply -k "$work/landing" >/dev/null
   wait_for 420 landing_active "$n" || failed "$n" deploy/landing
   say "  landing: one pod holds the lease, one waits"
   kc apply -k "$work/splitter" >/dev/null
   unpause "$n" splitter
-  { kc -n "$n" rollout status deploy/splitter --timeout=420s >/dev/null \
+  { rolled "$n" deploy/splitter \
       && wait_for 300 logged "$n" deploy/splitter "Started FileConnectorApplication"; } || failed "$n" deploy/splitter
   kc apply -k "$work/convert" >/dev/null
   unpause "$n" convert
-  { kc -n "$n" rollout status deploy/convert --timeout=420s >/dev/null \
+  { rolled "$n" deploy/convert \
       && wait_for 300 logged "$n" deploy/convert "Started ConvertStageApplication"; } || failed "$n" deploy/convert
   kc apply -k "$work/transform" >/dev/null
   unpause sdh-fhir "$t"
-  { kc -n sdh-fhir rollout status "deploy/$t" --timeout=420s >/dev/null \
+  { rolled sdh-fhir "deploy/$t" \
       && wait_for 300 logged sdh-fhir "deploy/$t" "Started TransformStageApplication"; } || failed sdh-fhir "deploy/$t"
   # The set's ConfigMap from before sets had their own (named $t-wstl, edited in place): nothing refers to it now.
   kc -n sdh-fhir delete configmap "$t-wstl" --ignore-not-found >/dev/null

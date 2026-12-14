@@ -721,7 +721,9 @@ the time T restored to; every step below is audited under it.
    (15 minutes) apart, so an item landed just before T may wait 25 minutes; the convert and transform stages first
    wait `sdh.reconcile.backlog-quiet` (15 minutes) for their queues, then use their own grace and interval
    (DEPLOYMENT.md, "Keeping items from being stranded"). Each stage's reconciler sends what it finds to the stage's
-   own input, so its whole pool redoes it (since 2026-12-14, DESIGN.md (iy)); a stage without its own input
+   own input, so its whole pool redoes it (since 2026-12-14, DESIGN.md (iy)). At size, split's redo is quick (35,000
+   items in under 20 minutes on AWS); the convert and transform stages' redo is still slow, as their reconcilers read
+   each missing record on the duties pod before sending it, about 20 items a minute (KNOWN-GAPS.md §5). A stage without its own input
    (`sdh.stage.reprocess` unset) redoes it one item at a time on its duties pod, which at size is slow: on AWS, about
    8 s an item at split, so a T with 20,000 items in flight would take about two days. Give every stage its own
    input before relying on a restore at size.
@@ -742,7 +744,9 @@ long it takes is the database's restore, then each stage's check (a walk of ever
 pipeline's catching up. Measured on AWS on 2026-12-14 with 35,000 items loaded and T in the middle of the load: the
 database's restore 3 min 47 s; the checks about a minute for all four stages; the repairs, each in a one-off pod, landing
 52 s, convert 46 s, transform 28 s, split 10 min 12 s (38,000 files); the redo of the work since T, then serial, about 8
-s an item (step 8; since DESIGN.md (iy) the stages' pools share it, not yet measured at size).
+s an item (step 8; since DESIGN.md (iy) the stages' pools share it). Measured again the same day (DESIGN.md (ja)): the
+restore 2 min 21 s, checks and repairs 13 minutes, split's redo of 35,000 items under 20 minutes; convert's and
+transform's redo about 20 items a minute, not yet fit for a restore at size.
 
 ### Other losses
 
