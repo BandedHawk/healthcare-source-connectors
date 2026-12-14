@@ -6,6 +6,8 @@
  */
 package com.sdh.healthcare.connector.runtime.telemetry;
 
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
+import com.sdh.healthcare.connector.core.audit.AuditArchiver;
 import com.sdh.healthcare.connector.core.audit.AuditSeal;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.JdbcAuditJournal;
@@ -15,10 +17,13 @@ import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.zaxxer.hikari.HikariDataSource;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Opens a process's durable audit journal (HIPAA.md §3.1, audit controls)
@@ -48,6 +53,14 @@ public final class AuditJournals
      * waiting longer only holds up the stop, and what is left is logged.
      */
     private static final Duration CLOSE_WAIT = Duration.ofSeconds(10);
+
+    /**
+     * What checks an archive as it is opened: the compliance profile's
+     * check that its store keeps what is written (revision (jc)).
+     */
+    private static volatile Consumer<AuditArchive> archiveOpened = archive ->
+    {
+    };
 
     /** Not instantiated: this class only has static methods. */
     private AuditJournals()
@@ -89,6 +102,38 @@ public final class AuditJournals
             CommonSettings.Telemetry telemetry, AuditTables tables,
             String source, KeyMaterial keys)
     {
+        return start(lease, telemetry, tables, source, keys, true);
+    }
+
+    /**
+     * Sets what checks an archive as it is opened.
+     *
+     * @param check given each archive opened; throws to refuse it
+     */
+    public static void whenArchiveOpened(Consumer<AuditArchive> check)
+    {
+        archiveOpened = Objects.requireNonNull(check, "check");
+    }
+
+    /**
+     * Starts a journal and installs it, copying its new entries to the
+     * archive if one is set and the process is asked to (revision (jc)).
+     * A short-lived process, such as an operator command, writes its chain
+     * but leaves the copying to the stage's pods.
+     *
+     * @param lease     the lease database's settings
+     * @param telemetry the telemetry settings, with the journal's
+     * @param tables    the journal's tables
+     * @param source    what the chain is of
+     * @param keys      the stage's keys; null to leave the chain unsealed
+     * @param archiving whether this process copies to the archive
+     * @return the journal, to close last at shutdown
+     * @throws IllegalStateException if it can't be started
+     */
+    public static Opened start(CommonSettings.Lease lease,
+            CommonSettings.Telemetry telemetry, AuditTables tables,
+            String source, KeyMaterial keys, boolean archiving)
+    {
         CommonSettings.Journal settings = telemetry.journal();
         if (!settings.enabled())
         {
@@ -108,6 +153,11 @@ public final class AuditJournals
                             FLUSH_WAIT, CLOSE_WAIT, settings.linger()),
                     Clock.systemUTC()).start();
             Telemetry.journal(journal);
+            Closeable copying = archiving && settings.archive().enabled()
+                    ? archiver(lease, tables, settings.archive())
+                    : () ->
+                    {
+                    };
             return new Opened()
             {
                 @Override
@@ -121,6 +171,7 @@ public final class AuditJournals
                 {
                     journal.close();
                     Telemetry.journal(AuditJournal.NONE);
+                    copying.close();
                     pool.close();
                 }
             };
@@ -130,6 +181,60 @@ public final class AuditJournals
             pool.close();
             throw failure;
         }
+    }
+
+    /** Something to close that throws nothing. */
+    private interface Closeable extends AutoCloseable
+    {
+
+        @Override
+        void close();
+    }
+
+    /**
+     * Opens the archive, checks its store, and starts copying to it, over
+     * a pool of its own of one connection.
+     *
+     * @param lease    the lease database's settings
+     * @param tables   the journal's tables
+     * @param settings the archive's settings
+     * @return what stops the copying, a last pass made
+     */
+    private static Closeable archiver(CommonSettings.Lease lease,
+            AuditTables tables, CommonSettings.Archive settings)
+    {
+        AuditArchive archive = AuditArchive.open(settings.location(),
+                settings.properties(), tables.archiveScope());
+        HikariDataSource pool;
+        try
+        {
+            archiveOpened.accept(archive);
+            pool = LeaseDatabase.dataSource(lease.jdbc(), "sdh-audit-archive",
+                    1);
+        }
+        catch (RuntimeException failure)
+        {
+            archive.close();
+            throw failure;
+        }
+        AuditArchiver archiver = new AuditArchiver(pool, tables, archive,
+                settings.segmentEntries(), Clock.systemUTC())
+                .start(settings.interval());
+        return () ->
+        {
+            archiver.close();
+            try
+            {
+                // The chain just closed, copied now, not by the next pod.
+                archiver.pass();
+            }
+            catch (SQLException | RuntimeException failed)
+            {
+                // the stage's other pods copy it on their next pass
+            }
+            pool.close();
+            archive.close();
+        };
     }
 
     /**

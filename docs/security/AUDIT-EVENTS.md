@@ -451,6 +451,8 @@ can't journal its own failure. HIPAA-OPERATIONS.md §3.1 asks the analyst to wat
 | `audit.journal_started` | INFO | a chain was opened (`chain_id`) |
 | `audit.journal_waiting` | WARN | events are waiting to be written: the database is slow or down. While the journal can't be written, operator commands other than those that only read, and read no PHI, are refused |
 | `audit.journal_write_failed` | WARN | a write failed and will be tried again |
+| `audit.archive_failed` | WARN | copying the journal to its archive failed, each minute while it does: the store is unreachable or refusing writes, and new entries rest on the journal alone until it is fixed (HIPAA-OPERATIONS.md §3.4) |
+| `audit.archive_gap` | WARN | the archiver found a gap in a chain it was copying: `audit-verify` reports it as a change |
 | `audit.journal_seal_failed` | WARN | a seal couldn't be made; the chain's tail is unsealed until the next |
 | `audit.journal_closed` | INFO or WARN | a chain was closed at stop (`entries`); WARN when an event arrived after closing |
 | `audit.journal_close_failed` | WARN | a chain couldn't be closed: `audit-verify` will show it `UNCLOSED` |

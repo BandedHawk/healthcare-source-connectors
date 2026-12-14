@@ -56,6 +56,10 @@ public final class ComplianceRules
     /** Whether the durable audit journal is on; {@code true} if unset. */
     static final String JOURNAL_ENABLED = "sdh.telemetry.journal.enabled";
 
+    /** Where the audit journal is archived (revision (jc)). */
+    static final String ARCHIVE_LOCATION =
+            "sdh.telemetry.journal.archive.location";
+
     /** Whether the process serves a stage's control API. */
     static final String CONTROL_MODE = "sdh.control.mode";
 
@@ -137,8 +141,8 @@ public final class ComplianceRules
     public static List<String> namedSettings()
     {
         List<String> names = new ArrayList<>(List.of(PROFILE, OTLP_ENDPOINT,
-                JOURNAL_ENABLED, KAFKA_COMPONENT_PROTOCOL, RABBIT_SSL,
-                CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME,
+                JOURNAL_ENABLED, ARCHIVE_LOCATION, KAFKA_COMPONENT_PROTOCOL,
+                RABBIT_SSL, CONTROL_MODE, CONTROL_TLS, CONTROL_TOKEN_LIFETIME,
                 CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR,
                 CONTROL_CRL, CONTROL_OCSP, MAINTENANCE_ENABLED,
                 RETENTION_MAXIMUM, WSTL, WSTL_DIGEST, WSTL_SIGNERS,
@@ -439,6 +443,11 @@ public final class ComplianceRules
         {
             findings.add(new Finding(ComplianceCheck.AUDIT_JOURNAL,
                     JOURNAL_ENABLED));
+        }
+        else if (settings.getOrDefault(ARCHIVE_LOCATION, "").isBlank())
+        {
+            findings.add(new Finding(ComplianceCheck.AUDIT_ARCHIVE,
+                    ARCHIVE_LOCATION));
         }
         if (Boolean.parseBoolean(
                 settings.getOrDefault(CONTROL_MODE, "false").trim()))

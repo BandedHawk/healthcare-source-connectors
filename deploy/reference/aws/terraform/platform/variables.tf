@@ -263,6 +263,15 @@ variable "object_lock_mode" {
   }
 }
 
+variable "audit_archive_retention_days" {
+  description = <<-EOT
+    How long the audit bucket's Object Lock keeps each copy of the audit journal (buckets.tf; HIPAA-OPERATIONS.md
+    §3.4): counsel's period for audit records. 2192 is six years.
+  EOT
+  type        = number
+  default     = 2192
+}
+
 # --- Cognito -------------------------------------------------------------------------------------------------
 
 variable "cognito_domain_prefix" {

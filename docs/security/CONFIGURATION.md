@@ -27,6 +27,8 @@ unless the security official has written down why, and what stands in for the ch
 | `keys-local` | keys in a local keystore or PEM file | `sdh.crypto.wrap-provider` and `sign-provider`: `aws-kms`, `gcp-kms`, `azure-keyvault` or `vault-transit` | .312(a)(2)(iv) |
 | `audit-export` | no audit export | `sdh.telemetry.otlp.endpoint` set to the operator's collector | .312(b) |
 | `audit-journal` | the durable audit journal off | `sdh.telemetry.journal.enabled: true` (the default) | .312(b), .414(b) |
+| `audit-archive` | no archive of the audit journal outside the database | `sdh.telemetry.journal.archive.location` set, in a store that locks what is written (DEPLOYMENT.md, "The audit archive") | .312(b), .312(c)(1), .316(b)(2) |
+| `audit-archive-lock` | the archive's store doesn't lock what is written, or can't say | S3: Object Lock with a default retention, and `s3:GetBucketObjectLockConfiguration` for the stage's role; GCS: a locked retention policy and `storage.buckets.get`; Azure: waive it, naming the container's locked immutability policy | .312(c)(1), .316(b)(2) |
 | `storage-no-auth` | object storage without authentication | the platform's workload identity, or keys from a secret | .312(d) |
 | `store-versioning` | a table whose bucket doesn't keep versions, or whose versioning can't be read | versioning on, and `s3:GetBucketVersioning` (or the store's equivalent) for the stage's role (DEPLOYMENT.md, "Object store versions") | .308(a)(7)(ii)(A) |
 | `jvm-dumps` | a JVM that may write memory to disk or let a tool read it | the image's options: `-XX:-HeapDumpOnOutOfMemoryError`, `-XX:-CreateCoredumpOnCrash`, `-XX:ErrorFile=/dev/null`, `-XX:+DisableAttachMechanism` | .310(d), .312(a)(1) |

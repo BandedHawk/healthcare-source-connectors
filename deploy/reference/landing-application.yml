@@ -18,6 +18,12 @@ sdh:
     # Inside the cluster: the export holds no PHI, so the profile allows plain HTTP to a collector beside the
     # node. From the collector on, TLS (HIPAA-OPERATIONS.md §2.7).
     otlp: { endpoint: "http://otel-collector.sdh-infra.svc:4318" }
+    # Every audit event is also copied to the audit bucket, Object Lock on (DESIGN.md §12.3, revision (jc);
+    # HIPAA-OPERATIONS.md §3.4).
+    journal:
+      archive:
+        location: "s3://${AUDIT_BUCKET}/${PIPELINE}"
+        properties: { io-impl: org.apache.iceberg.aws.s3.S3FileIO, client.region: "${AWS_REGION}" }
   landing:
     intake: ${PIPELINE}
     source:

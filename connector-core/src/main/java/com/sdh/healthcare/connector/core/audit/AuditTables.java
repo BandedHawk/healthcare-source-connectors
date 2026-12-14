@@ -94,6 +94,28 @@ public record AuditTables(String schema)
     }
 
     /**
+     * The table of how far each chain is archived (DESIGN.md §12.3,
+     * revision (jc)): apart from the chains', so archiving never holds up
+     * the journal's writes.
+     *
+     * @return its qualified name
+     */
+    public String archived()
+    {
+        return qualified("sdh_audit_archived");
+    }
+
+    /**
+     * The scope of the journal's archive: its schema.
+     *
+     * @return the schema; {@code public} if it has none
+     */
+    public String archiveScope()
+    {
+        return schema == null ? "public" : schema;
+    }
+
+    /**
      * Creates the tables if they aren't there.
      *
      * @param dataSource connections to the database
@@ -141,6 +163,12 @@ public record AuditTables(String schema)
                       seal      text        NOT NULL,
                       PRIMARY KEY (chain_id, seq)
                     )""".formatted(seals()));
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                      chain_id     uuid        NOT NULL PRIMARY KEY,
+                      archived_seq bigint      NOT NULL,
+                      archived_at  timestamptz NOT NULL
+                    )""".formatted(archived()));
             SchemaChanges.apply(statement,
                     "CREATE INDEX IF NOT EXISTS sdh_audit_event_at"
                     + " ON " + events() + " (at)");

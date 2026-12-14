@@ -52,7 +52,9 @@ public final class LandingAdmin
                                 properties.crypto(),
                                 AuditTables.besideLeaseTable(
                                         properties.lease().jdbc().table()),
-                                "landing/" + properties.connectorId())),
+                                "landing/" + properties.connectorId())
+                                .withArchive(properties.telemetry().journal()
+                                        .archive())),
                 commands());
     }
 

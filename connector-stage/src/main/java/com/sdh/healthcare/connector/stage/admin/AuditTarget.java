@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage.admin;
 
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.AuditTrail;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
@@ -59,6 +60,13 @@ public final class AuditTarget implements AutoCloseable
     /** The lease database, writing, once opened: for pruning. */
     private final AdminDatabase writing;
 
+    /** The journal's archive's settings (revision (jc)). */
+    private CommonSettings.Archive archiveSettings =
+            CommonSettings.Archive.NONE;
+
+    /** The archive, once opened; null until then. */
+    private AuditArchive archive;
+
     /**
      * Describes a stage's journal.
      *
@@ -97,6 +105,39 @@ public final class AuditTarget implements AutoCloseable
         this.ownKek = ownKek == null || ownKek.isBlank() ? null : ownKek;
         this.reading = new AdminDatabase(lease);
         this.writing = new AdminDatabase(lease, true);
+    }
+
+    /**
+     * Names the journal's archive, which {@code audit-verify --archive}
+     * checks against and {@code audit-prune} requires (revision (jc)).
+     *
+     * @param settings the archive's settings; null for none
+     * @return this
+     */
+    public AuditTarget withArchive(CommonSettings.Archive settings)
+    {
+        this.archiveSettings = settings == null ? CommonSettings.Archive.NONE
+                : settings;
+        return this;
+    }
+
+    /**
+     * The journal's archive, opened on first use.
+     *
+     * @return it; empty if none is set
+     */
+    public synchronized Optional<AuditArchive> archive()
+    {
+        if (!archiveSettings.enabled())
+        {
+            return Optional.empty();
+        }
+        if (archive == null)
+        {
+            archive = AuditArchive.open(archiveSettings.location(),
+                    archiveSettings.properties(), tables.archiveScope());
+        }
+        return Optional.of(archive);
     }
 
     /**
@@ -272,5 +313,13 @@ public final class AuditTarget implements AutoCloseable
     {
         reading.close();
         writing.close();
+        synchronized (this)
+        {
+            if (archive != null)
+            {
+                archive.close();
+                archive = null;
+            }
+        }
     }
 }

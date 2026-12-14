@@ -56,3 +56,10 @@ variable "versions_kept_days" {
   type    = number
   default = 7
 }
+
+# How long the audit bucket's Object Lock (GOVERNANCE) keeps each copy of the audit journal (main.tf): a day on the
+# PoC, whose data is disposable. The reference install sets counsel's period, in COMPLIANCE mode.
+variable "audit_lock_days" {
+  type    = number
+  default = 1
+}

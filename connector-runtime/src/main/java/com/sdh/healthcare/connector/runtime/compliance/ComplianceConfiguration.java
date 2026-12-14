@@ -6,7 +6,9 @@
  */
 package com.sdh.healthcare.connector.runtime.compliance;
 
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
@@ -288,6 +290,8 @@ public class ComplianceConfiguration
             last = outcome;
             SettingsLedger.remember(settings);
             IngestTables.whenOpened(storeGuard(outcome.profile(), settings));
+            AuditJournals.whenArchiveOpened(archiveGuard(outcome.profile(),
+                    settings));
             if (!outcome.passed())
             {
                 Telemetry telemetry = Telemetry.get();
@@ -340,6 +344,29 @@ public class ComplianceConfiguration
                     ComplianceRules.waivers(settings)
                             .get(ComplianceCheck.STORE_VERSIONING),
                     StoreVersioning::of);
+        }
+
+        /**
+         * What checks the audit archive's store as it is opened: nothing
+         * with the profile off.
+         *
+         * @param profile  the profile in force
+         * @param settings the settings, for the check's waiver
+         * @return the check
+         */
+        static Consumer<AuditArchive> archiveGuard(ComplianceProfile profile,
+                Map<String, String> settings)
+        {
+            if (profile == ComplianceProfile.NONE)
+            {
+                return archive ->
+                {
+                };
+            }
+            return new ArchiveLockGuard(profile,
+                    ComplianceRules.waivers(settings)
+                            .get(ComplianceCheck.AUDIT_ARCHIVE_LOCK),
+                    ArchiveLock::of);
         }
 
         /**

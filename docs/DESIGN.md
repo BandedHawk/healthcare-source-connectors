@@ -275,6 +275,31 @@ Revision 2026-12-13 (ip), part 4a of the producer failure report (STAGES.md §15
 
 Revision 2026-12-13 (iq), part 4b of the producer failure report (STAGES.md §15.9), after the user's "Committed. Start 4b.": a producer names the earlier document a resent document corrects by the pipeline's own name for it, `<itemId>:<seq>`, at every intake (§5.3.8: the push `Replaces` header, the marker file, now also a line per document, the table property, the queue `sdh_replaces` property). Landing keeps the documents' links in `record_replaces`; split gives each record its link and every stage carries it. A stage supersedes the earlier document's failure, by `RESEND`, when the resend passes it, and links a resend that fails (`resend_of`); a whole item resent supersedes the earlier item's failures at a stage once it completes there with none of its own. `RESEND` and `AGREEMENT` count as resolving. Built and unit-tested; not yet run on the sandbox or AWS.
 
+Revision 2026-12-14 (jc), after the user's "Yes" to archiving the audit journal in WORM storage, store chosen by
+the buyer: **the audit archive** (§12.3; HIPAA-OPERATIONS.md §3.4). The journal in Postgres stays the first,
+transactional record; every entry is now also copied, with its hash and seal, to an object store the buyer chooses
+from those the stages support (S3 and S3-compatible such as SeaweedFS, GCS, ADLS), through the same Iceberg file IO
+(`AuditArchive`), and locked by the store. Writing straight to the store instead was rejected: a PUT an event is too
+slow for the stages' rate, can't commit with the work it records, and verification and the refusal of operator
+commands without a journal rest on the database. **The archiver** (`AuditArchiver`) runs in every stage and control
+process (not operator commands): each minute it claims chains with uncopied entries by a row of their own in
+`sdh_audit_archived` (`FOR UPDATE SKIP LOCKED`, so the journal's writer is never held), writes each new run as one
+object (at most 20,000 entries, `<day>/<chain>/<from>-<to>.jsonl.gz`), and notes it only once written; a failure
+writes the run again, longer, which reading prefers. Failures are logged (`audit.archive_failed`), not audited, so the
+archive never archives itself. **Verify** gains `--archive` (`AuditTrail.verify(..., archive)`): each copied entry
+must match the journal's (`ARCHIVE_MISMATCH`), the copies must reach what the journal notes as copied
+(`ARCHIVE_MISSING`) and not past its end (`ARCHIVE_AHEAD`), a chain in the archive and not in the journal, unless a
+prune removed it, is `CHAIN_DELETED`, and uncopied entries older than `--stale` are a warning (`UNARCHIVED_TAIL`).
+Chains and their copies are streamed, never held whole. **Prune** refuses chains not wholly copied and notes itself
+in the archive (`prunes/`) first. **The hipaa profile** refuses a stage without an archive (`audit-archive`), and, as
+the archive opens, one whose store doesn't say it locks what is written (`audit-archive-lock`, `ArchiveLock`: S3
+Object Lock with a default retention, a locked GCS retention policy; Azure can't be asked, so it is waived with a
+reason). The reference Terraform gains an `audit` bucket, Object Lock COMPLIANCE for `audit_archive_retention_days`
+(six years), the stages' roles write and read it, never delete; the PoC's persistent layer gains one in GOVERNANCE
+mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and verifies, an entry rewritten after
+copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
+`ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
+
 Revision 2026-12-14 (jb), after the user's "Build the reconciler change": the convert and transform stages' redo
 after a restore read by the pool, not the duties pod. Drill A3 again (ja) found split's redo through its pool done in
 under 20 minutes, but convert's and transform's about 20 items a minute: their reconcilers read every missing record's
@@ -2485,6 +2510,11 @@ Boot's Micrometer support registers the JVM's meters in every application (memor
 - **Never dropped:** appends go to a queue of `capacity` events (50,000), written in batches of `batch-size` (500) by the daemon thread `sdh-audit-journal`. A failed write is retried with backoff from 1 s to 30 s (`audit.journal_write_failed`); a full queue makes the emitter wait (`audit.journal_waiting` every 30 s). At close the writer has 10 s to finish (1 s if its last write had failed already), and makes no retry once closing has begun: a write that fails then, or a writer still busy at 10 s, logs `audit.journal_not_closed` with the count unwritten, and the chain stays open (with the database out of reach, waiting only holds up the stop). Events emitted before a journal is installed (up to 1,000) are written first.
 - **Verify** (`AuditTrail.verify`): each chain is read from its start, streamed. Changes: `GAP` (seqs missing), `BROKEN` (an entry's hash doesn't follow), `HEAD_MISSING` (the head names entries that aren't there), `HEAD_MISMATCH`, `SEAL_INVALID` (not the stage key's signature), `SEAL_MISMATCH` (a seal over a different hash), `SEAL_ORPHAN` (a seal past the last entry), all read from one snapshot (revision (fm)). Warnings: `UNSEALED_TAIL`, `UNCLOSED` (not written for `--stale` minutes and never closed). Deleting a whole chain leaves no trace in the journal; the SIEM's copy, keyed by `sdh.chain_id`, shows it.
 - **Settings** (`sdh.telemetry.journal`): `enabled` (true), `capacity`, `batch-size`, `seal-interval`, `linger` (0: a batch waits up to that long for more events, up to `batch-size`, before it is written; closing doesn't wait. Added 2026-11-23: without it a busy stage writes about two events a transaction, adding 30% to Postgres' CPU an item, and 100 ms takes that away; PERFORMANCE.md §13). The journal uses the lease database's settings, with one more connection a process.
+- **The archive** (revision (jc)): every entry copied, with its hash and seal, to an object store outside the
+  database that locks it (`AuditArchive`, `AuditArchiver`, `sdh_audit_archived`); `audit-verify --archive` checks the
+  journal against it, and `audit-prune` waits for it. Settings `sdh.telemetry.journal.archive`: `location`,
+  `properties` (the store's file IO, as a catalog's), `interval` (60s), `segment-entries` (20000). The buyer's part:
+  HIPAA-OPERATIONS.md §3.4.
 
 ## 13. Performance
 

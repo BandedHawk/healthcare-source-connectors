@@ -65,6 +65,8 @@ class ComplianceRulesTest
         settings.put("sdh.crypto.sign-provider", "aws-kms");
         settings.put("sdh.crypto.vault.address", "https://vault:8200");
         settings.put("sdh.telemetry.otlp.endpoint", "http://collector:4318");
+        settings.put("sdh.telemetry.journal.archive.location",
+                "s3://audit/sdh");
         settings.put("sdh.maintenance.retention-bounds.maximum", "2190d");
         return settings;
     }
@@ -402,6 +404,25 @@ class ComplianceRulesTest
         settings.put("sdh.telemetry.journal.enabled", "false");
 
         assertThat(refused(passing())).isEmpty();
+        assertThat(refused(settings)).containsExactly(
+                new Finding(ComplianceCheck.AUDIT_JOURNAL,
+                        "sdh.telemetry.journal.enabled"));
+    }
+
+    /**
+     * The journal must be archived outside the database (revision (jc));
+     * with the journal off, that alone is reported.
+     */
+    @Test
+    void theAuditJournalMustBeArchived()
+    {
+        Map<String, String> settings = passing();
+        settings.remove("sdh.telemetry.journal.archive.location");
+
+        assertThat(refused(settings)).containsExactly(
+                new Finding(ComplianceCheck.AUDIT_ARCHIVE,
+                        "sdh.telemetry.journal.archive.location"));
+        settings.put("sdh.telemetry.journal.enabled", "false");
         assertThat(refused(settings)).containsExactly(
                 new Finding(ComplianceCheck.AUDIT_JOURNAL,
                         "sdh.telemetry.journal.enabled"));

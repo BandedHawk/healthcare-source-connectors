@@ -63,6 +63,7 @@ class ComplianceConfigurationTest
                 "sdh.compliance.waive.transport-plaintext=test only",
                 "sdh.compliance.waive.keys-local=test only",
                 "sdh.compliance.waive.audit-export=test only",
+                "sdh.compliance.waive.audit-archive=test only",
                 "sdh.compliance.waive.retention=test only",
                 "sdh.compliance.waive.memory-swap=test only",
                 // The test JVM isn't started with the image's options.

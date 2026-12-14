@@ -473,20 +473,79 @@ public final class CommonSettings
      * @param linger       how long a batch waits for more events before it
      *                     is written (docs/PERFORMANCE.md §13); 0 writes
      *                     what is waiting at once
+     * @param archive      the copy outside the database (DESIGN.md §12.3,
+     *                     revision (jc)); off if none
      */
     public record Journal(@DefaultValue("true") boolean enabled,
             @DefaultValue("50000") int capacity,
             @DefaultValue("500") int batchSize,
             @DefaultValue("60s") Duration sealInterval,
-            @DefaultValue("0s") Duration linger)
+            @DefaultValue("0s") Duration linger,
+            Archive archive)
     {
 
         /**
          * The defaults: on, 50,000 events, batches of 500, each minute, no
-         * linger.
+         * linger, no archive.
          */
         public static final Journal DEFAULT = new Journal(true, 50_000, 500,
-                Duration.ofSeconds(60), Duration.ZERO);
+                Duration.ofSeconds(60), Duration.ZERO, Archive.NONE);
+
+        /**
+         * Puts in the archive's defaults if it isn't set.
+         */
+        public Journal
+        {
+            archive = archive == null ? Archive.NONE : archive;
+        }
+    }
+
+    /**
+     * The audit journal's archive (DESIGN.md §12.3, revision (jc)): an
+     * object store the buyer chooses from those the stages support, where
+     * every journal entry is copied and kept unchangeable by the store's
+     * own lock. The HIPAA profile requires one.
+     *
+     * @param location       where, such as {@code s3://audit-bucket/sdh};
+     *                       null or blank for none
+     * @param interval       how often new entries are copied
+     * @param segmentEntries the most entries in one object
+     * @param properties     the store's file IO settings, as a catalog's
+     *                       ({@code io-impl}, {@code client.region},
+     *                       {@code s3.endpoint}, ...); the location's
+     *                       scheme chooses the IO if {@code io-impl} isn't
+     *                       set
+     */
+    public record Archive(String location,
+            @DefaultValue("60s") Duration interval,
+            @DefaultValue("20000") int segmentEntries,
+            Map<String, String> properties)
+    {
+
+        /** No archive. */
+        public static final Archive NONE = new Archive(null,
+                Duration.ofSeconds(60), 20_000, Map.of());
+
+        /**
+         * Copies the properties.
+         */
+        public Archive
+        {
+            interval = interval == null ? Duration.ofSeconds(60) : interval;
+            segmentEntries = segmentEntries < 1 ? 20_000 : segmentEntries;
+            properties = properties == null ? Map.of()
+                    : Map.copyOf(properties);
+        }
+
+        /**
+         * Whether one is set.
+         *
+         * @return whether it has a location
+         */
+        public boolean enabled()
+        {
+            return location != null && !location.isBlank();
+        }
     }
 
     /**

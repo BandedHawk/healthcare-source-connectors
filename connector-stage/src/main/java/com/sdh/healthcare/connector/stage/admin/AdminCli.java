@@ -459,7 +459,7 @@ public final class AdminCli<P, C extends AutoCloseable>
         try
         {
             return AuditJournals.start(target.lease(), telemetry,
-                    target.tables(), target.source() + "/admin", null);
+                    target.tables(), target.source() + "/admin", null, false);
         }
         catch (RuntimeException failure)
         {

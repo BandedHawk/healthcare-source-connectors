@@ -108,20 +108,37 @@ resource "aws_kms_alias" "infra" {
 # and archived WAL (k8s/infra/state.yaml, the archiver sidecar), for a restore to a point in time (HIPAA.md §11.4,
 # L4), under the infra key.
 #
+# audit: the audit journal's archive (DESIGN.md §12.3, revision (jc)), under the infra key, with Object Lock in
+# GOVERNANCE mode for audit_lock_days (1): the PoC's data is disposable, so its copies expire with the other
+# buckets' versions; the reference install locks them in COMPLIANCE mode for counsel's period.
+#
 # bronze, silver and gold keep object versions (DESIGN.md §18.8): a restore of the database to an earlier point
 # references files the stages' maintenance has deleted since, and its repair brings them back from their versions.
 # Noncurrent versions are kept for versions_kept_days (7: the PoC's window); the pipeline's own restore window is
 # the database's, from the backup bucket, which keeps as long.
 
 locals {
-  layers    = { intake = false, bronze = true, silver = true, gold = true, tools = false, backup = true } # SSE-KMS?
-  versioned = toset(["bronze", "silver", "gold"])
+  layers = { intake = false, bronze = true, silver = true, gold = true, tools = false, backup = true,
+  audit = true } # SSE-KMS?
+  versioned = toset(["bronze", "silver", "gold", "audit"])
 }
 
 resource "aws_s3_bucket" "layer" {
-  for_each = local.layers
-  bucket   = "sdh-poc-${each.key}-${var.account_id}"
+  for_each            = local.layers
+  bucket              = "sdh-poc-${each.key}-${var.account_id}"
+  object_lock_enabled = each.key == "audit"
   lifecycle { prevent_destroy = true }
+}
+
+resource "aws_s3_bucket_object_lock_configuration" "audit" {
+  bucket     = aws_s3_bucket.layer["audit"].id
+  depends_on = [aws_s3_bucket_versioning.layer]
+  rule {
+    default_retention {
+      mode = "GOVERNANCE"
+      days = var.audit_lock_days
+    }
+  }
 }
 
 resource "aws_s3_bucket_public_access_block" "layer" {
@@ -181,7 +198,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "layer" {
     }
   }
   dynamic "rule" {
-    for_each = each.key == "backup" ? [1] : []
+    for_each = contains(["backup", "audit"], each.key) ? [1] : []
     content {
       id     = "backups"
       status = "Enabled"

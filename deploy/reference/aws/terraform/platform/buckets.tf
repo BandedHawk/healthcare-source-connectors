@@ -8,6 +8,9 @@
 #   backups  copies made outside RDS's own backups: a pg_dump before an upgrade or a contract's end, the stages'
 #            audit exports (HIPAA-OPERATIONS.md §7, "Protecting the backups"). RDS keeps the database's
 #            point-in-time backups itself (rds.tf).
+#   audit    the audit journal's archive (DESIGN.md §12.3, revision (jc); HIPAA-OPERATIONS.md §3.4): every stage
+#            copies its journal's entries here as they are written. Object Lock with its own retention,
+#            audit_archive_retention_days (counsel's period), so no one can change or delete a copy before it ends.
 #
 # Every bucket: versioned, SSE-KMS under the platform key with a bucket key, public access blocked, ACLs off,
 # plaintext and TLS below 1.2 refused, and versioning, lifecycle and Object Lock changeable by the platform
@@ -16,14 +19,16 @@
 # versions expire after the same window, the database's point-in-time window, which a restore's repair needs.
 
 locals {
-  buckets = toset(["intake", "bronze", "silver", "gold", "backups"])
-  locked  = toset(["bronze", "backups"])
+  buckets = toset(["intake", "bronze", "silver", "gold", "backups", "audit"])
+  # The audit archive keeps its copies for counsel's period, not the database's recovery window.
+  retention = { bronze = var.recovery_window_days, backups = var.recovery_window_days,
+  audit = var.audit_archive_retention_days }
 }
 
 resource "aws_s3_bucket" "this" {
   for_each            = local.buckets
   bucket              = "${var.bucket_prefix}-sdh-${var.pipeline}-${each.key}"
-  object_lock_enabled = contains(local.locked, each.key)
+  object_lock_enabled = contains(keys(local.retention), each.key)
   lifecycle { prevent_destroy = true }
 }
 
@@ -61,13 +66,13 @@ resource "aws_s3_bucket_versioning" "this" {
 }
 
 resource "aws_s3_bucket_object_lock_configuration" "this" {
-  for_each   = local.locked
+  for_each   = local.retention
   bucket     = aws_s3_bucket.this[each.key].id
   depends_on = [aws_s3_bucket_versioning.this]
   rule {
     default_retention {
       mode = var.object_lock_mode
-      days = var.recovery_window_days
+      days = each.value
     }
   }
 }

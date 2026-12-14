@@ -12,6 +12,7 @@ output "values_env" {
     BRONZE_BUCKET=${aws_s3_bucket.this["bronze"].id}
     SILVER_BUCKET=${aws_s3_bucket.this["silver"].id}
     GOLD_BUCKET=${aws_s3_bucket.this["gold"].id}
+    AUDIT_BUCKET=${aws_s3_bucket.this["audit"].id}
     IDP_ISSUER_URI=https://${aws_cognito_user_pool.control.endpoint}
     IDP_AUDIENCE=${aws_cognito_user_pool_client.operators.id}
     ENDPOINT_CIDR=${local.endpoint_cidr}

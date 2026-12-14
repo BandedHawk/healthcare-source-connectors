@@ -57,7 +57,9 @@ public final class SplitAdmin
                                 new AuditTables(properties.stage()
                                         .registrySchema()),
                                 ItemProcessor.STAGE + "/"
-                                        + properties.connectorId())),
+                                        + properties.connectorId())
+                                .withArchive(properties.telemetry().journal()
+                                        .archive())),
                 commands());
     }
 

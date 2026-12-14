@@ -16,8 +16,13 @@ sdh:
     pipeline: ${PIPELINE}                 # sent as service.namespace (OBSERVABILITY.md §2.2)
     otlp: { endpoint: "http://otel-collector.sdh-infra.svc:4318" }
     metric-interval: 15s
-    # Waits up to this long to write a fuller batch of audit events (docs/PERFORMANCE.md §13); apply.sh fills it.
-    journal: { linger: ${JOURNAL_LINGER} }
+    # Waits up to this long to write a fuller batch of audit events (docs/PERFORMANCE.md §13; apply.sh fills it),
+    # and copies every entry to the audit bucket, locked (DESIGN.md §12.3, revision (jc)).
+    journal:
+      linger: ${JOURNAL_LINGER}
+      archive:
+        location: "s3://${AUDIT_BUCKET}/${PIPELINE}"
+        properties: { io-impl: org.apache.iceberg.aws.s3.S3FileIO, client.region: "${AWS_REGION}" }
   results: { enabled: false }
   transform:
     wstl: /etc/sdh/wstl/set.tar.gz

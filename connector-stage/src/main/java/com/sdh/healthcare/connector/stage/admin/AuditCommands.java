@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage.admin;
 
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.audit.AuditTrail;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import java.io.PrintStream;
@@ -103,8 +104,10 @@ final class AuditCommands
          * @param to    its end; null for now
          * @param stale how long unwritten before an open chain is a
          *              warning
+         * @param archive whether to check the chains against the archive
          */
-        record Request(Instant from, Instant to, Duration stale)
+        record Request(Instant from, Instant to, Duration stale,
+                boolean archive)
         {
         }
 
@@ -135,7 +138,7 @@ final class AuditCommands
         {
             return """
                     audit-verify [--from <date|instant>] [--to <...>]
-                                 [--stale <minutes>]
+                                 [--stale <minutes>] [--archive]
                         Checks the audit journal's chains written in the
                         span (all by default), each from its start: every
                         entry's hash and number, each chain's head, and
@@ -145,7 +148,14 @@ final class AuditCommands
                         the journal was changed (exit status 1); entries
                         after the last seal, or a chain whose process
                         stopped without closing it (not written for
-                        --stale minutes, 10), are warnings. Reads only.""";
+                        --stale minutes, 10), are warnings. With
+                        --archive, each chain is also checked against its
+                        copy in the audit archive: a copied entry that
+                        differs, one noted as copied but missing, entries
+                        or whole chains the archive holds that the journal
+                        doesn't, unless pruned, mean a change; entries not
+                        copied for --stale minutes are a warning. Reads
+                        only.""";
         }
 
         @Override
@@ -157,7 +167,7 @@ final class AuditCommands
         @Override
         public Set<String> flags()
         {
-            return Set.of();
+            return Set.of("archive");
         }
 
         @Override
@@ -201,7 +211,7 @@ final class AuditCommands
             return new Request(time(arguments, "from").orElse(null),
                     time(arguments, "to").orElse(null),
                     arguments.option("stale").map(Verify::minutes)
-                            .orElse(STALE));
+                            .orElse(STALE), arguments.flag("archive"));
         }
 
         @Override
@@ -209,9 +219,18 @@ final class AuditCommands
                 Invocation invocation) throws Exception
         {
             List<AuditTrail.SealKey> keys = context.sealKeys();
+            AuditArchive archive = null;
+            if (request.archive())
+            {
+                archive = context.archive().orElseThrow(() ->
+                        new AdminArgs.UsageException("--archive needs the"
+                                + " stage's audit archive set"
+                                + " (sdh.telemetry.journal.archive"
+                                + ".location)"));
+            }
             AuditTrail.Verification found = context.trail().verify(
                     request.from(), request.to(), keys, Instant.now(),
-                    request.stale());
+                    request.stale(), archive);
             long tampered = found.chains().stream()
                     .filter(AuditTrail.ChainReport::tampered).count();
             invocation.audit().add(Attr.COUNT, found.entries());
@@ -444,8 +463,10 @@ final class AuditCommands
                         Deletes the audit journal's chains last written
                         before the time, whole, with their entries and
                         seals: for the retention the operator has chosen
-                        for audit logs. Export them first if they must be
-                        kept elsewhere. What is left still verifies.""";
+                        for audit logs. With an audit archive set, refused
+                        while any of them isn't wholly copied there, and
+                        noted there first; the archive keeps them for its
+                        own retention. What is left still verifies.""";
         }
 
         @Override
@@ -501,7 +522,8 @@ final class AuditCommands
                         + " " + STALE.toMinutes() + " minutes ago, so no"
                         + " chain still being written is pruned");
             }
-            AuditTrail.Pruned pruned = context.trailToChange().prune(before);
+            AuditTrail.Pruned pruned = context.trailToChange().prune(before,
+                    context.archive().orElse(null), Instant.now());
             invocation.audit().add(Attr.COUNT, pruned.entries());
             return new Result(before, pruned);
         }

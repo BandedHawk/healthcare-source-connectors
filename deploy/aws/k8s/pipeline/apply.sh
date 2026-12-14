@@ -69,6 +69,7 @@ done
 export KAFKA_BROKERS="kafka-0.kafka.sdh-infra.svc:9094"   # SASL_SSL, the only listener on the network
 export INTAKE_BUCKET="sdh-poc-intake-$ACCOUNT" BRONZE_BUCKET="sdh-poc-bronze-$ACCOUNT"
 export SILVER_BUCKET="sdh-poc-silver-$ACCOUNT" GOLD_BUCKET="sdh-poc-gold-$ACCOUNT"
+export AUDIT_BUCKET="sdh-poc-audit-$ACCOUNT"   # the audit journal's archive, Object Lock on (DESIGN.md (jc))
 
 say() { printf '>> %s\n' "$*"; }
 die() { printf 'apply.sh: %s\n' "$*" >&2; exit 1; }
@@ -279,7 +280,7 @@ deploy_pipeline() {
   CONSUMER_SHA256="$(fingerprint "$k-consumer-public.pem")"
 
   local vars='$PIPELINE $ICEBERG_PREFIX $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256 $CONSUMER_SHA256'
-  vars+=' $KAFKA_BROKERS $AWS_REGION $INTAKE_BUCKET $BRONZE_BUCKET $SILVER_BUCKET $GOLD_BUCKET'
+  vars+=' $KAFKA_BROKERS $AWS_REGION $INTAKE_BUCKET $BRONZE_BUCKET $SILVER_BUCKET $GOLD_BUCKET $AUDIT_BUCKET'
   vars+=' $JOSE_PROVIDER $JOURNAL_LINGER $SPLIT_RECONCILE_GRACE $SPLIT_RECONCILE_INTERVAL'
   vars+=' $SPLIT_FORMAT $SPLIT_OPTIONS $CONVERT_OPTIONS $SPLIT_POOL_SIZE $SPLIT_REGISTRY_BATCH'
   local stage

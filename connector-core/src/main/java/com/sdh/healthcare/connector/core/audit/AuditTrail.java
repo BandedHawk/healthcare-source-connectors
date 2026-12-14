@@ -15,6 +15,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -39,6 +40,12 @@ public final class AuditTrail
 
     /** How many rows are fetched at a time when streaming. */
     private static final int FETCH_SIZE = 1000;
+
+    /**
+     * How many days back the archive is searched for deleted chains when
+     * the span has no start.
+     */
+    private static final int DELETED_LOOKBACK_DAYS = 31;
 
     /** How many chains are deleted in one transaction when pruning. */
     private static final int PRUNE_BATCH = 100;
@@ -107,7 +114,38 @@ public final class AuditTrail
          * its process stopped abruptly, and events it hadn't yet written
          * are lost.
          */
-        UNCLOSED(false);
+        UNCLOSED(false),
+
+        /**
+         * An entry the archive holds differs from the journal's: one of
+         * them was changed after it was copied (revision (jc)).
+         */
+        ARCHIVE_MISMATCH(true),
+
+        /**
+         * The journal notes entries as copied that the archive doesn't
+         * hold: deleted from the archive, or the note was changed.
+         */
+        ARCHIVE_MISSING(true),
+
+        /**
+         * The archive holds entries past the journal's last: deleted from
+         * the journal, its head rewritten to match.
+         */
+        ARCHIVE_AHEAD(true),
+
+        /**
+         * A chain the archive holds that the journal doesn't, and that no
+         * prune removed: deleted from the journal whole.
+         */
+        CHAIN_DELETED(true),
+
+        /**
+         * Entries not yet copied to the archive, though written longer ago
+         * than the span allowed: the archiver is behind or failing
+         * ({@code audit.archive_failed} in the stage logs).
+         */
+        UNARCHIVED_TAIL(false);
 
         /** Whether the chain was changed after it was written. */
         private final boolean tampering;
@@ -273,6 +311,31 @@ public final class AuditTrail
             List<SealKey> keys, Instant now, Duration staleAfter)
             throws SQLException
     {
+        return verify(from, to, keys, now, staleAfter, null);
+    }
+
+    /**
+     * Checks the chains with events in a span of time, as
+     * {@link #verify(Instant, Instant, List, Instant, Duration)} does, and,
+     * with an archive, each against its copy there (revision (jc)): every
+     * entry copied must match, every entry noted as copied must be there,
+     * and every chain the archive holds for the span must be in the
+     * journal, unless a prune removed it.
+     *
+     * @param from       the start of the span; null for the beginning
+     * @param to         its end, exclusive; null for now
+     * @param keys       the stage keys that sealed the chains
+     * @param now        the time now
+     * @param staleAfter how long an unclosed chain may go unwritten, and an
+     *                   entry uncopied, before it is a warning
+     * @param archive    the journal's archive; null to leave it unchecked
+     * @return what was found
+     * @throws SQLException if the journal can't be read
+     */
+    public Verification verify(Instant from, Instant to,
+            List<SealKey> keys, Instant now, Duration staleAfter,
+            AuditArchive archive) throws SQLException
+    {
         Map<String, SealKey> byKid = new HashMap<>();
         keys.forEach(each -> byKid.put(each.kid(), each));
         List<ChainReport> reports = new ArrayList<>();
@@ -282,10 +345,18 @@ public final class AuditTrail
             try
             {
                 snapshot(connection);
+                Map<UUID, Long> archived = archive == null ? Map.of()
+                        : archived(connection);
                 for (ChainRow chain : chains(connection, from, to))
                 {
                     reports.add(verify(connection, chain, byKid, now,
-                            staleAfter));
+                            staleAfter, archive,
+                            archived.getOrDefault(chain.chainId(), 0L)));
+                }
+                if (archive != null)
+                {
+                    reports.addAll(deleted(connection, archive, from, to,
+                            now));
                 }
             }
             finally
@@ -362,6 +433,79 @@ public final class AuditTrail
      */
     public Pruned prune(Instant before) throws SQLException
     {
+        return prune(before, null, Instant.now());
+    }
+
+    /**
+     * Prunes, as {@link #prune(Instant)} does, with an archive: refused
+     * while any chain it would remove isn't wholly copied there, and noted
+     * in the archive first, so its chains aren't taken for deleted ones
+     * (revision (jc)).
+     *
+     * @param before  the time; chains written since are kept
+     * @param archive the journal's archive; null for none
+     * @param now     the time now, noted with the prune
+     * @return what was removed
+     * @throws SQLException          if the journal can't be written
+     * @throws IllegalStateException if a chain isn't wholly archived
+     */
+    public Pruned prune(Instant before, AuditArchive archive, Instant now)
+            throws SQLException
+    {
+        if (archive != null)
+        {
+            long behind = unarchived(before);
+            if (behind > 0)
+            {
+                throw new IllegalStateException(behind + " chains last"
+                        + " written before " + before + " aren't wholly in"
+                        + " the audit archive yet; nothing was pruned. Wait"
+                        + " for the archiver, or see audit.archive_failed in"
+                        + " the stage logs");
+            }
+            archive.writePrune(before, now);
+        }
+        return deleteBefore(before);
+    }
+
+    /**
+     * How many chains last written before a time aren't wholly archived.
+     *
+     * @param before the time
+     * @return how many
+     * @throws SQLException if the journal can't be read
+     */
+    private long unarchived(Instant before) throws SQLException
+    {
+        String query = """
+                SELECT count(*) FROM %s c LEFT JOIN %s a
+                    ON a.chain_id = c.chain_id
+                 WHERE c.updated_at < ?
+                   AND c.last_seq > COALESCE(a.archived_seq, 0)"""
+                .formatted(tables.chains(), tables.archived());
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement =
+                        connection.prepareStatement(query))
+        {
+            statement.setQueryTimeout(timeout);
+            statement.setObject(1, time(before));
+            try (ResultSet rows = statement.executeQuery())
+            {
+                rows.next();
+                return rows.getLong(1);
+            }
+        }
+    }
+
+    /**
+     * Deletes the chains last written before a time.
+     *
+     * @param before the time
+     * @return what was removed
+     * @throws SQLException if the journal can't be written
+     */
+    private Pruned deleteBefore(Instant before) throws SQLException
+    {
         String find = """
                 SELECT chain_id FROM %s WHERE updated_at < ?
                  ORDER BY updated_at LIMIT %d""".formatted(tables.chains(),
@@ -397,6 +541,7 @@ public final class AuditTrail
                     {
                         entries += delete(connection, tables.events(), chain);
                         delete(connection, tables.seals(), chain);
+                        delete(connection, tables.archived(), chain);
                         delete(connection, tables.chains(), chain);
                     }
                     connection.commit();
@@ -506,9 +651,18 @@ public final class AuditTrail
      * @throws SQLException if it can't be read
      */
     private ChainReport verify(Connection connection, ChainRow chain,
-            Map<String, SealKey> keys, Instant now, Duration staleAfter)
-            throws SQLException
+            Map<String, SealKey> keys, Instant now, Duration staleAfter,
+            AuditArchive archive, long archivedSeq) throws SQLException
     {
+        AuditArchive.Reader copy = archive == null ? null
+                : archive.read(chain.chainId(),
+                        AuditArchive.dayOf(chain.startedAt()),
+                        AuditArchive.dayOf(chain.updatedAt()))
+                        .orElse(null);
+        AuditArchive.Archived copied = null;
+        long mismatched = 0;
+        long firstMismatch = 0;
+        Instant uncopiedSince = null;
         Map<Long, String> seals = seals(connection, chain.chainId());
         long sealCount = seals.size();
         List<Problem> problems = new ArrayList<>();
@@ -543,6 +697,29 @@ public final class AuditTrail
                     if (!entry.follows(previous))
                     {
                         problems.add(new Problem(Kind.BROKEN, seq, 1));
+                    }
+                    if (copy != null)
+                    {
+                        while ((copied == null
+                                || copied.entry().seq() < seq)
+                                && copy.hasNext())
+                        {
+                            copied = copy.next();
+                        }
+                        if (copied != null && copied.entry().seq() == seq
+                                && !MessageDigest.isEqual(
+                                        copied.entry().hash(), entry.hash()))
+                        {
+                            if (mismatched++ == 0)
+                            {
+                                firstMismatch = seq;
+                            }
+                        }
+                    }
+                    if (archive != null && seq > archivedSeq
+                            && uncopiedSince == null)
+                    {
+                        uncopiedSince = entry.at();
                     }
                     String seal = seals.remove(seq);
                     if (seal != null && !keys.isEmpty())
@@ -593,9 +770,178 @@ public final class AuditTrail
         {
             problems.add(new Problem(Kind.UNCLOSED, lastSeq + 1, 0));
         }
+        if (archive != null)
+        {
+            archiveProblems(problems, copy, copied, mismatched,
+                    firstMismatch, archivedSeq, lastSeq, uncopiedSince, now,
+                    staleAfter);
+        }
         return new ChainReport(chain.chainId(), chain.source(), chain.pod(),
                 chain.startedAt(), chain.closedAt(), entries, sealCount,
                 sealedUpTo, List.copyOf(problems));
+    }
+
+    /**
+     * What checking a chain against its archive found.
+     *
+     * @param problems      where to add them
+     * @param copy          the archive's reader, part read; null if the
+     *                      archive holds none of the chain
+     * @param copied        the last entry it gave; null if none
+     * @param mismatched    how many copied entries differed
+     * @param firstMismatch the first that did
+     * @param archivedSeq   how far the journal notes the chain copied
+     * @param lastSeq       the journal's last entry
+     * @param uncopiedSince the first uncopied entry's time; null if none
+     * @param now           the time now
+     * @param staleAfter    how long an entry may go uncopied
+     */
+    private static void archiveProblems(List<Problem> problems,
+            AuditArchive.Reader copy, AuditArchive.Archived copied,
+            long mismatched, long firstMismatch, long archivedSeq,
+            long lastSeq, Instant uncopiedSince, Instant now,
+            Duration staleAfter)
+    {
+        if (mismatched > 0)
+        {
+            problems.add(new Problem(Kind.ARCHIVE_MISMATCH, firstMismatch,
+                    mismatched));
+        }
+        long copiedTo = copied == null ? 0 : copied.entry().seq();
+        long ahead = 0;
+        if (copy != null)
+        {
+            while (copy.hasNext())
+            {
+                copiedTo = copy.next().entry().seq();
+            }
+            copy.close();
+        }
+        if (copiedTo > lastSeq)
+        {
+            ahead = copiedTo - lastSeq;
+            problems.add(new Problem(Kind.ARCHIVE_AHEAD, lastSeq + 1, ahead));
+        }
+        if (copiedTo < archivedSeq)
+        {
+            problems.add(new Problem(Kind.ARCHIVE_MISSING, copiedTo + 1,
+                    archivedSeq - copiedTo));
+        }
+        if (uncopiedSince != null
+                && uncopiedSince.plus(staleAfter).isBefore(now))
+        {
+            problems.add(new Problem(Kind.UNARCHIVED_TAIL, archivedSeq + 1,
+                    lastSeq - archivedSeq));
+        }
+    }
+
+    /**
+     * How far each chain is noted as copied.
+     *
+     * @param connection the connection, in the snapshot
+     * @return the last entry copied, by chain
+     * @throws SQLException if they can't be read
+     */
+    private Map<UUID, Long> archived(Connection connection)
+            throws SQLException
+    {
+        Map<UUID, Long> found = new HashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT chain_id, archived_seq FROM " + tables.archived()))
+        {
+            statement.setQueryTimeout(timeout);
+            statement.setFetchSize(FETCH_SIZE);
+            try (ResultSet rows = statement.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.put(rows.getObject(1, UUID.class), rows.getLong(2));
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The chains the archive holds for a span that the journal doesn't,
+     * and no prune removed: each reported {@link Kind#CHAIN_DELETED}, with
+     * what the archive says of it.
+     *
+     * @param connection the connection, in the snapshot
+     * @param archive    the archive
+     * @param from       the span's start; null for the beginning
+     * @param to         its end; null for now
+     * @param now        the time now
+     * @return a report for each
+     * @throws SQLException if the journal can't be read
+     */
+    private List<ChainReport> deleted(Connection connection,
+            AuditArchive archive, Instant from, Instant to, Instant now)
+            throws SQLException
+    {
+        Instant end = to == null ? now : to;
+        Instant start = from == null ? end.minus(Duration.ofDays(
+                DELETED_LOOKBACK_DAYS)) : from;
+        Instant pruned = archive.prunedBefore().orElse(Instant.EPOCH);
+        List<ChainReport> found = new ArrayList<>();
+        for (UUID chainId : archive.chains(AuditArchive.dayOf(start),
+                AuditArchive.dayOf(end)))
+        {
+            if (exists(connection, chainId))
+            {
+                continue;
+            }
+            LocalDate first = AuditArchive.dayOf(start);
+            try (AuditArchive.Reader copy = archive.read(chainId, first,
+                    AuditArchive.dayOf(end)).orElse(null))
+            {
+                if (copy == null)
+                {
+                    continue;
+                }
+                long entries = 0;
+                Instant last = null;
+                while (copy.hasNext())
+                {
+                    AuditArchive.Archived each = copy.next();
+                    entries++;
+                    last = each.entry().at();
+                }
+                if (last == null || last.isBefore(pruned))
+                {
+                    continue;
+                }
+                AuditArchive.Chain chain = copy.chain();
+                found.add(new ChainReport(chainId, chain.source(),
+                        chain.pod(), chain.startedAt(), chain.closedAt(),
+                        entries, 0, -1, List.of(new Problem(
+                                Kind.CHAIN_DELETED, 1, copy.lastSeq()))));
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Whether the journal has a chain's row.
+     *
+     * @param connection the connection
+     * @param chainId    the chain
+     * @return whether it does
+     * @throws SQLException if it can't be read
+     */
+    private boolean exists(Connection connection, UUID chainId)
+            throws SQLException
+    {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT 1 FROM " + tables.chains() + " WHERE chain_id = ?"))
+        {
+            statement.setQueryTimeout(timeout);
+            statement.setObject(1, chainId);
+            try (ResultSet rows = statement.executeQuery())
+            {
+                return rows.next();
+            }
+        }
     }
 
     /**

@@ -73,6 +73,24 @@ public enum ComplianceCheck
     AUDIT_JOURNAL("audit-journal", "no durable audit journal"),
 
     /**
+     * No archive of the audit journal outside the database: whoever can
+     * write the database could delete whole chains unseen, and pruning
+     * would keep no copy (design §12.3, revision (jc); 45 CFR 164.312(b),
+     * 164.312(c)(1), 164.316(b)(2)).
+     */
+    AUDIT_ARCHIVE("audit-archive", "no audit archive outside the database"),
+
+    /**
+     * An audit archive in a store that doesn't keep what is written
+     * unchangeable (S3 Object Lock with a default retention, a locked GCS
+     * retention policy), or that can't say (Azure, or no right to ask).
+     * Found when the archive is opened, by asking the store.
+     */
+    AUDIT_ARCHIVE_LOCK("audit-archive-lock",
+            "an audit archive whose store doesn't lock what is written,"
+            + " or can't say"),
+
+    /**
      * Object storage reached without authentication.
      */
     STORAGE_NO_AUTH("storage-no-auth",

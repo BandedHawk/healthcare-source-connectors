@@ -185,7 +185,9 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         settings.crypto(),
                         new AuditTables(settings.stage().registrySchema()),
                         messages.stage() + "/" + settings.connectorId(),
-                        StageTables.sinkKek(settings))),
+                        StageTables.sinkKek(settings))
+                        .withArchive(settings.telemetry().journal()
+                                .archive())),
                 commands());
     }
 

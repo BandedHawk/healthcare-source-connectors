@@ -229,6 +229,20 @@ resource "aws_iam_policy" "stage" {
         Resource = [for b in each.value.rw_buckets : "${local.bucket_arn[b]}/*"]
       }],
       [{
+        # The audit journal's archive (DESIGN.md §12.3, revision (jc)): new copies written and read back by
+        # audit-verify --archive; GetBucketObjectLockConfiguration is the hipaa profile's audit-archive-lock check.
+        # No DeleteObject.
+        Sid      = "AuditArchiveBucket"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketObjectLockConfiguration"]
+        Resource = local.bucket_arn["audit"]
+        }, {
+        Sid      = "AuditArchiveObjects"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "${local.bucket_arn["audit"]}/*"
+      }],
+      [{
         Sid      = "Keks"
         Effect   = "Allow"
         Action   = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]

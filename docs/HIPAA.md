@@ -51,6 +51,9 @@ features built (DESIGN.md revision (eg)); and a customer mapping added (§10), w
   - a durable, tamper-evident audit journal in each stage's Postgres schema, hash-chained per process and sealed
     with the stage's signing key, with `audit-verify`, `audit-export` and `audit-prune` on every stage, and a
     compliance check that refuses to start without it;
+  - its archive outside the database (2026-12-14, DESIGN.md (jc)): every entry copied within a minute to an object
+    store the buyer chooses and locks (S3 Object Lock, GCS Bucket Lock, an Azure immutability policy), checked by
+    `audit-verify --archive`, required by the profile (HIPAA-OPERATIONS.md §3.4);
   - an audit of every record `connector-queue-reader` opens, with the reader's name and purpose of use;
   - `patients`, a patient lookup on the record stages, sealed to the operator's key and audited;
   - `restore` sealed to the operator's key by default; plaintext only with `--plaintext --ticket`, audited.

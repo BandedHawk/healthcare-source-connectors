@@ -83,6 +83,20 @@ resource "aws_iam_role_policy" "stage" {
         Resource = [for b in each.value.rw : "${aws_s3_bucket.this[b].arn}/*"]
       }],
       [{
+        # The audit journal's archive (DESIGN.md §12.3, revision (jc)): each stage writes new copies and reads them
+        # for audit-verify --archive; GetBucketObjectLockConfiguration is the hipaa profile's check that the bucket
+        # locks them (audit-archive-lock). No DeleteObject: no stage removes a copy, and the lock forbids it anyway.
+        Sid      = "AuditArchiveBucket"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketObjectLockConfiguration"]
+        Resource = aws_s3_bucket.this["audit"].arn
+        }, {
+        Sid      = "AuditArchiveObjects"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "${aws_s3_bucket.this["audit"].arn}/*"
+      }],
+      [{
         # S3 encrypts the objects under the platform key on the stage's behalf, and only S3 may.
         Sid       = "BucketEncryption"
         Effect    = "Allow"

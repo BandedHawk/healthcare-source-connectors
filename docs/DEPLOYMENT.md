@@ -390,6 +390,17 @@ fetches only the record's pages. Not yet measured at size.
 - **Erasure doesn't wait for the hold:** a purge, a re-key and retention delete the held files they concern in
   the same run (RETENTION.md §2.7).
 
+## The audit archive: a locked store outside the database
+
+Every stage copies its audit journal to an object store you choose and lock (DESIGN.md §12.3, revision (jc)), set
+under `sdh.telemetry.journal.archive` (`location`, such as `s3://<bucket>/<pipeline>`, and `properties`, the
+store's file IO settings as for a catalog). Any store the stages support for their tables will do: S3 or an
+S3-compatible store (SeaweedFS), GCS, or Azure Data Lake Storage. The hipaa profile refuses to start without one
+(`audit-archive`), and asks the store whether it locks what is written (`audit-archive-lock`): S3 Object Lock with
+a default retention, or a locked GCS retention policy; Azure can't be asked, so check its container's locked
+immutability policy yourself and waive the check with that reason. Which rights each store needs, how long to
+lock, and what the archive means for operating, moving and retiring the pipeline are in HIPAA-OPERATIONS.md §3.4.
+
 ## Object store versions: needed for a restore
 
 Turn on versioning for every bucket of a pipeline, and keep noncurrent versions at least as long as the database's

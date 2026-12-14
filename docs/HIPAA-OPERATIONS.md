@@ -57,7 +57,7 @@ journal turned off, storage without authentication, or a JVM that may dump memor
 
 ### 2.2 The audit journal and export
 
-Each stage writes every audit event to two places:
+Each stage writes every audit event to three places:
 
 1. **The durable journal** (DESIGN §12.3), in the stage's own Postgres schema: tables `sdh_audit_chain`,
    `sdh_audit_event` and `sdh_audit_seal`. Each process writes a hash chain of its own; the pods seal its head with
@@ -67,8 +67,13 @@ Each stage writes every audit event to two places:
    (500), `seal-interval` (1m), `linger` (0s: how long a batch waits for more events before it is written;
    PERFORMANCE.md §13 measured 100ms taking the journal's extra Postgres CPU away, at up to 100 ms more before an
    event is durable).
-2. **The OTLP export** to the operator's collector, for the SIEM (DESIGN §12.1), and from there to a separate
+2. **The audit archive** (DESIGN §12.3, revision (jc); §3.4): every entry of the journal, with its hash and seal,
+   copied each minute to an object store the buyer chooses and locks, so no one who can write the database can
+   change or delete an entry unseen. The profile refuses to start a stage without one (check `audit-archive`), or
+   in a store that doesn't say it locks what is written (check `audit-archive-lock`).
+3. **The OTLP export** to the operator's collector, for the SIEM (DESIGN §12.1), and from there to a separate
    store (§2.7). It is best effort; the journal is the record of truth, and `audit-export` fills any gap (§3.2).
+   It is what the analyst reviews daily and alerts on (§3.1); the archive is what proves the record whole.
 
 The events hold no PHI: IDs, codes, counts and positions only (HIPAA.md §4.1). The journal needs no PHI key to read.
 
@@ -165,7 +170,10 @@ a risk in the risk analysis until it is removed.
 
 The journal (§2.2) is durable, but it sits in the same Postgres as the pipeline's own state. NIST SP 800-66r2
 asks where audit information resides (HIPAA.md §3.1), and a whole deleted chain shows only against a copy
-held elsewhere (§3.2). The product's part ends at the OTLP export: the profile refuses to start a stage with no
+held elsewhere (§3.2). Since revision (jc) the product keeps that copy itself, in the locked audit archive (§3.4).
+A SIEM is still recommended, and this section is how to wire one: the archive proves the record whole after the
+fact, but it raises no alert, correlates nothing with the platform's own logs, and isn't where an analyst
+searches. The product's part of the SIEM path ends at the OTLP export: the profile refuses to start a stage with no
 `sdh.telemetry.otlp.endpoint` (check `audit-export`). From there on, the **operator's collector** carries the
 events to a store the pipeline's own staff can't change. Any OTLP/HTTP receiver will do. The examples below use
 the OpenTelemetry Collector (the contrib build, or a provider's distribution of it such as ADOT on AWS).
@@ -382,40 +390,54 @@ Each review is recorded (who, when, what was found): § 164.316(b)(1)(ii).
 On each stage's admin:
 
 ```
-audit-verify --from <last week's date>
+audit-verify --from <last week's date> --archive
 ```
 
 It checks each chain written in the span from its start: every entry's hash and number, each chain's head, and
-every seal against the stage's signing key.
+every seal against the stage's signing key. With `--archive` it also checks each chain against its copy in the
+audit archive (§3.4), and looks there for chains the journal no longer has.
 
 - **Exit 0, "no changes found":** record the result.
 - **`CHANGED`** (`GAP`, `BROKEN`, `HEAD_MISSING`, `HEAD_MISMATCH`, `SEAL_INVALID`, `SEAL_MISMATCH`, `SEAL_ORPHAN`;
   exit 1): someone with write access to Postgres changed or deleted audit entries. Treat it as a security incident
   (§6).
+- **`CHANGED` against the archive** (exit 1, also an incident):
+  - `ARCHIVE_MISMATCH`: an entry differs from its copy. The copy, locked, is the one to trust.
+  - `ARCHIVE_AHEAD`: the archive holds entries past the journal's last: the journal's end was deleted.
+  - `CHAIN_DELETED`: a whole chain is in the archive and not in the journal, and no prune removed it. Its
+    source and pod are shown, from the archive.
+  - `ARCHIVE_MISSING`: the journal notes entries as copied that the archive doesn't hold: copies removed from the
+    store (only possible if its lock was off or bypassed), or the journal's note changed.
 - **Warnings:** `UNSEALED_TAIL` (entries after the last seal: a pod killed between seals, or an admin run) and
   `UNCLOSED` (a process that stopped without closing its chain, such as a node lost). Expected after a crash; check
-  each against the platform's record of pod terminations.
+  each against the platform's record of pod terminations. `UNARCHIVED_TAIL`: entries older than `--stale`
+  minutes (10) not yet copied: the archive's store is unreachable or refusing writes. Look for
+  `audit.archive_failed` in the stages' logs and fix it the same day; until then those entries rest on the journal
+  alone.
 
-What it can't show: a whole chain deleted. Compare the chains `audit-verify` lists with a copy kept outside the
-database: the archived `audit-export` lines (§3.3), which name each event's `chain` and `seq`, or the SIEM's own
-copy of the OTLP export, each of whose events carries `sdh.chain_id` and `sdh.audit_seq`
-([security/AUDIT-EVENTS.md](security/AUDIT-EVENTS.md) §1). A chain the SIEM has that `audit-verify` doesn't list
-was deleted; a gap in a chain's `sdh.audit_seq` at the SIEM is an event the export lost, which the journal holds. Admin runs' chains are not sealed (the admin has no stage signing key), so they rest on the
-hash chain and the copy outside.
+Without `--archive` it can't show a whole chain deleted; with it, the archive shows that. The SIEM's copy can be
+compared the same way, as a second check or where the archive's lock was waived: each of its events carries
+`sdh.chain_id` and `sdh.audit_seq` ([security/AUDIT-EVENTS.md](security/AUDIT-EVENTS.md) §1). A chain the SIEM
+has that `audit-verify` doesn't list was deleted; a gap in a chain's `sdh.audit_seq` at the SIEM is an event the
+export lost, which the journal and the archive hold. Admin runs' chains are not sealed (the admin has no stage signing key), so they rest on the
+hash chain and the archive's copy, written by the stage's pods, not by the admin.
 
 ### 3.3 Export and retention
 
 `audit-export --from <date> --to <date>` prints the journal's events as JSON lines, with each entry's hash, for the
-SIEM or an archive. HIPAA sets no period for audit logs (HIPAA.md §3.1); counsel sets one. To keep the journal at
-that period:
+SIEM or a one-off copy. HIPAA sets no period for audit logs (HIPAA.md §3.1); counsel sets one, and it is the audit
+archive's lock period (§3.4). The journal in Postgres need only hold what operators verify and search often, such
+as the last 90 days:
 
 ```
-audit-export --to 2026-01-01 > audit-2025.jsonl     # archive first
+audit-verify --from 2025-10-01 --to 2026-01-01 --archive   # whole, and wholly copied
 audit-prune --before 2026-01-01
 ```
 
 `audit-prune` removes whole chains last written before the time, so what is left still verifies. It refuses a time
-less than 10 minutes ago.
+less than 10 minutes ago, and, with an archive set, any chain it would remove that isn't wholly copied yet; it
+notes the prune in the archive first, so `audit-verify --archive` doesn't take its chains for deleted ones. The
+archive keeps them for its own period.
 
 Pruning needs a second person. Through the control API, an audit admin asks (`POST /audit/prune`, with `before`
 and a `reason`), and the answer is an operation awaiting approval. Another audit admin approves it
@@ -424,6 +446,101 @@ their own request. A request not approved within 24 hours expires. Under the `hi
 `audit-prune`, because it can't prove two people. If the control API can't be reached and a prune can't wait, the
 security official may waive `cli-four-eyes` for that run (`--sdh.compliance.waive.cli-four-eyes="<reason>"`).
 The waiver is audited.
+
+### 3.4 The audit archive: what it guarantees, and the buyer's part
+
+Since revision (jc) every stage copies its audit journal to an **audit archive**: an object store the buyer
+chooses from those the pipeline supports for its tables, in a bucket or container the store keeps locked. It is
+the record an auditor can rely on when the database's own copy can't be: no one who runs the pipeline or its
+database can change or remove an entry once it is copied, and anything they change or remove in the journal
+shows against it (§3.2).
+
+**What it guarantees.**
+
+- Every entry of every chain, with its hash and the stage's seal, is copied within about a minute of being written
+  (`sdh.telemetry.journal.archive.interval`, 60 s), by the stage's running pods, sharing the work. Operator
+  commands' chains are copied by the pods too.
+- The copies are never overwritten or deleted by the pipeline. It writes new objects only, and its roles in the
+  reference install have no delete right on the bucket. The store's lock is what makes that hold against
+  everyone else, including the platform administrator.
+- Nothing in it is PHI: IDs, codes, counts, positions and times, as in the journal (HIPAA.md §4.1).
+- It can be read without the pipeline: gzipped JSON lines, one object for each run of a chain
+  (`<location>/<schema>/<day>/<chain>/<from>-<to>.jsonl.gz`), a header line then one line an entry with its
+  hash and seal. The hashes and seals check with the published algorithm (DESIGN §12.3) and the stage's public
+  signing key.
+
+**What it doesn't guarantee.** An entry is in the archive about a minute after it is written, so the last minute
+before an attacker deletes rows rests on the journal alone (and on the SIEM, if its export got there first). If
+the store refuses writes, entries wait in the journal, and `UNARCHIVED_TAIL` and `audit.archive_failed` say so:
+they are not lost, but not yet protected. And the lock is only as strong as the store's: in a mode that an
+administrator can bypass (S3 GOVERNANCE), or a policy left unlocked, the copies are as safe as that
+administrator.
+
+#### Setting it up
+
+Settings, under `sdh.telemetry.journal.archive` on every stage of a pipeline (all may share one location; each
+stage writes under its own schema): `location` (such as `s3://<bucket>/<pipeline>`), `properties` (the store's
+file IO settings, as for the stage's catalog: `io-impl`, region, endpoint, credentials), `interval` (60s) and
+`segment-entries` (20000).
+
+| Store | Lock | The stage's rights | The profile's check |
+|---|---|---|---|
+| **AWS S3** | Object Lock on the bucket with a default retention, **COMPLIANCE** mode, counsel's period (the reference Terraform's `audit` bucket, `audit_archive_retention_days`, six years) | `s3:ListBucket`, `s3:GetBucketLocation`, `s3:GetBucketObjectLockConfiguration` on the bucket; `s3:GetObject`, `s3:PutObject` on its objects; no `s3:DeleteObject` | asks the bucket; passes with a default retention in either mode |
+| **S3-compatible** (SeaweedFS) | the store's Object Lock, if it offers one with a default retention | as on S3 | asks the bucket as on S3. A store that can't answer is refused: lock it another way and waive `audit-archive-lock`, naming how |
+| **Google Cloud Storage** | a retention policy on the bucket, **locked** (Bucket Lock) | `storage.objects.create`, `storage.objects.get`, `storage.objects.list`, `storage.buckets.get` | asks the bucket; passes only if its policy is locked |
+| **Azure Data Lake Storage** | a time-based retention immutability policy on the container, **locked** | Storage Blob Data Contributor on the container, without delete (a custom role) | can't ask: waive `audit-archive-lock`, naming the container's locked policy, after checking it yourself |
+
+Put the archive in a different account, project or subscription from the pipeline where you can, administered by
+the security official's staff, so that the pipeline's administrators hold no right over it at all.
+
+#### Operating it
+
+- **Daily:** alert on `audit.archive_failed` in the stages' logs (it repeats each minute while the store is
+  refusing writes).
+- **Weekly:** `audit-verify --archive` (§3.2). Record the result.
+- **Retention:** the lock's period is counsel's period for audit records. It can be lengthened, never shortened,
+  in COMPLIANCE mode or once a policy is locked. Expire copies after it with the store's lifecycle rules.
+- **Pruning** the journal in Postgres (§3.3) needs the archive to be current; it is what keeps the database
+  small.
+- **Keep every public signing key** a stage has used, current and retired (KEYS.md §5), for as long as the
+  archive's period. Without them, the copies' seals can't be checked.
+
+#### Moving it to another store
+
+Moving a pipeline to another cloud or store (§7.3), or the archive alone:
+
+1. Make and lock the new location first, and give the stages' roles their rights there.
+2. Run `audit-verify --archive` against the old location, and record it.
+3. Change `sdh.telemetry.journal.archive.location` on every stage at once, and roll them. The archiver starts the
+   new location from each chain's next uncopied entry; what was copied before stays in the old location only.
+4. **Keep the old location locked to the end of its period.** It is part of the record. Note in the register
+   which spans each location holds. Copying the old objects to the new store is allowed (they are self-checking),
+   but the old copies stay until their period ends.
+5. From then on, `audit-verify --archive` checks against the new location: spans before the move are checked
+   against the old one, by running it with the old location set (a one-off admin run).
+
+#### Retiring the pipeline
+
+At the end of a contract (§8), the audit archive outlives the pipeline:
+
+- It isn't erased with the stage, and its bucket isn't deleted with the others: the lock forbids it until the
+  period ends, and the record must last that long.
+- Before the KEKs and signing keys are destroyed (§8 step 4), export every stage's public signing keys, current
+  and retired, and keep them with the archive. The private keys can go; the public halves are what check the
+  seals.
+- Agree in the contract who holds the archive afterwards (usually the covered entity), and hand over read access
+  and the location register. Run `audit-verify --archive` one last time and keep the result with the erasure
+  certificates.
+
+#### The SIEM, after this change
+
+Wire a SIEM consumer anyway (§2.7): the archive is the evidence, the SIEM is the watch. What changes:
+
+- The SIEM is no longer the only copy outside the database, so a gap at the SIEM (a lost OTLP batch) is no longer
+  an audit gap: the journal and the archive hold the event.
+- A SIEM is still where `compliance.*`, `admin.*`, `stage.message_rejected` and the other review events of §3.1
+  raise alerts the same day, and where they are read next to the Kubernetes and cloud audit logs.
+- The SIEM's retention can be shorter than counsel's period if the archive keeps it, where counsel agrees.
 
 ## 4. Requests from individuals (Privacy Rule)
 
@@ -1040,10 +1157,12 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
      only once no table holds a row of the item, audited as `data.purged`.
   4. Kept: the item's failures (codes and states, without operators' reasons), the landing ledger (sizes and keyed
      digests, without the item's SHA-256), the registry's IDs and the audit journal. Copies already delivered (a FHIR server, a reader's store) are the receiver's to purge.
-- **Audit journal:** §3.3.
+- **Audit journal:** §3.3; its archive, §3.4.
 - **End of contract, or a pipeline retired:**
   1. Export what the covered entity must get back, through its readers.
-  2. `audit-export` everything, and give the archive to the covered entity's security official.
+  2. Run `audit-verify --archive` on every stage, and keep the result. The audit archive stays, locked, to the end
+     of its period, and is handed to whoever the contract names (§3.4, "Retiring the pipeline"); `audit-export`
+     everything too if the covered entity wants a copy of its own.
   3. Pause every stage (§7.1), and drain those that drain. Then, at each stage, a data admin asks `POST /erase`
      with the ticket and a reason, and a second approves it. It is refused until the stage is paused and settled.
      The stage's tables are dropped with their files, its database rows with wrapped keys are deleted, and its
@@ -1053,7 +1172,9 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
      It leaves the stage's control log (`_control/` beside its tables: operation IDs, item IDs, tickets,
      principals and times, no PHI), so that a restore of the database to before the erasure erases again (§7);
      step 5 deletes it with the buckets.
-  4. The key custodians schedule deletion of the KEKs and signing keys each certificate names, its `retiredKeks`
+  4. First export every stage's public signing keys, current and retired, and keep them with the audit archive
+     (§3.4). Then the key custodians schedule deletion of the KEKs and signing keys each certificate names, its
+     `retiredKeks`
      too, and any other KEK the key register lists for the pipeline (two people), only once the covered entity has
      confirmed it can read the export of step 1 (§7.3).
      Everything the pipeline stored, backups included, becomes unreadable: a cryptographic erase.
@@ -1061,7 +1182,8 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
      consumer owner the gold readers' key pair, which open what is left on the broker's topics
      ([security/KEYS.md](security/KEYS.md) §7).
   5. The platform administrator deletes the buckets, the Postgres schemas and the topics, and records the
-     provider's media destruction terms (NIST SP 800-88).
+     provider's media destruction terms (NIST SP 800-88). Not the audit archive's bucket: its lock keeps it to the
+     end of its period, and the lifecycle rule removes its copies then.
 - **Operator key pairs** are revoked when a person leaves: the security official removes the fingerprint from the
   register, and sealed files on that person's workstation are destroyed.
 
