@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.harness.aws;
 
+import static java.nio.charset.StandardCharsets.US_ASCII;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -13,8 +14,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sdh.healthcare.connector.harness.Target.Dependency;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.spec.ECGenParameterSpec;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Tests {@link AwsTarget}'s cuts of AWS's services: the namespace's policy
@@ -122,4 +130,51 @@ class AwsTargetTest
         assertThatThrownBy(() -> AwsTarget.ranges(List.of()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    /**
+     * The producer's key pair {@code harness-up} writes, an unencrypted
+     * PKCS#8 private key and its public key, as openssl writes them, is
+     * read whole; with either file missing there is none.
+     *
+     * @param dir a directory for the files
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void readsTheProducersKeyPairOrNoneIfMissing(@TempDir Path dir)
+            throws Exception
+    {
+        KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
+        ec.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair made = ec.generateKeyPair();
+        Path secret = dir.resolve("results-producer.pem");
+        Path open = dir.resolve("results-producer-public.pem");
+        Files.writeString(secret, pem("PRIVATE KEY",
+                made.getPrivate().getEncoded()), US_ASCII);
+
+        assertThat(AwsTarget.keyPair(secret, open)).isNull();
+
+        Files.writeString(open, pem("PUBLIC KEY",
+                made.getPublic().getEncoded()), US_ASCII);
+        KeyPair read = AwsTarget.keyPair(secret, open);
+        assertThat(read.getPrivate().getEncoded())
+                .isEqualTo(made.getPrivate().getEncoded());
+        assertThat(read.getPublic().getEncoded())
+                .isEqualTo(made.getPublic().getEncoded());
+    }
+
+    /**
+     * A key as a PEM file holds it.
+     *
+     * @param label its label
+     * @param der   its bytes
+     * @return the PEM text
+     */
+    private static String pem(String label, byte[] der)
+    {
+        return "-----BEGIN " + label + "-----\n"
+                + Base64.getMimeEncoder(64, "\n".getBytes(US_ASCII))
+                        .encodeToString(der)
+                + "\n-----END " + label + "-----\n";
+    }
 }
+

@@ -160,6 +160,13 @@ deploy_harness() {
   INBOX_SHA256="$(fingerprint "$k-inbox-public.pem")"
   CONVERT_INBOX_SHA256="$(fingerprint "$k-convert-inbox-public.pem")"
   RECIPIENT_SHA256="$(fingerprint "$k-fhir-recipient-public.pem")"
+  # The producer's key for the failures scenario (STAGES.md §15.9, 4e): the convert stage pins its public half as
+  # sdh.results.recipient, results left off, and seals the producer's failure report to it; the harness keeps the
+  # private half, unencrypted (a test key of a disposable pipeline), in $H, to open the report as the producer would.
+  if [[ ! -s "$H/results-producer.pem" ]]; then
+    (umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null       | openssl pkcs8 -topk8 -nocrypt -out "$H/results-producer.pem")
+  fi
+  openssl pkey -in "$H/results-producer.pem" -pubout -out "$H/results-producer-public.pem"
 
   reference_landing > "$work/landing-application.yml"
   reference_settings splitter-application.yml > "$work/splitter-application.yml"
@@ -195,8 +202,12 @@ deploy_harness() {
   apply_secret "$n" convert-keys --from-file=inbox.pem="$k-convert-inbox.pem" \
     --from-file=inbox-public.pem="$k-convert-inbox-public.pem" \
     --from-file=recipient.pem="$k-fhir-recipient-public.pem" --from-file=split-signer.pem="$split_signer" \
+    --from-file=producer.pem="$H/results-producer-public.pem" \
     --from-file=kafka-ca.crt="$infra_ca" --from-file=postgres-ca.crt="$infra_ca"
   apply_secret "$n" convert-env --from-literal=SDH_LEASE_JDBC_PASSWORD="$(secret "db-convert-$P")" \
+    --from-literal=SDH_RESULTS_RECIPIENT_KID="producer-$P" \
+    --from-literal=SDH_RESULTS_RECIPIENT_PEM=/run/secrets/producer.pem \
+    --from-literal=SDH_RESULTS_RECIPIENT_SHA256="$(fingerprint "$H/results-producer-public.pem")" \
     --from-literal=SDH_KAFKA_JAAS="$(kafka_jaas "convert-$P")" \
     --from-literal=SDH_CRYPTO_KEYS_INBOX_PASSPHRASE="$(secret "convert-inbox-passphrase-$P")" \
     --from-literal=SDH_MAINTENANCE_INTERVAL=20s --from-literal=SDH_RECONCILE_GRACE=30s \

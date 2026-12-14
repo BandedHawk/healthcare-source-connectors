@@ -29,12 +29,16 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
+import java.security.KeyPair;
 import java.security.KeyStore;
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -43,6 +47,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import javax.net.ssl.KeyManagerFactory;
@@ -171,6 +176,12 @@ public final class AwsTarget implements Target
     private final DatabaseBackups backups;
 
     /**
+     * The producer's key, whose public half the convert stage pins for its
+     * failure report; null if {@code harness-up} made none.
+     */
+    private final KeyPair resultsProducer;
+
+    /**
      * Reaches the harness pipeline, which {@code poc.sh harness-up} has
      * deployed.
      *
@@ -198,6 +209,8 @@ public final class AwsTarget implements Target
                 pki.resolve("producer.key"));
         s3Ranges = ranges(Files.readAllLines(files.resolve("s3-cidrs"),
                 UTF_8));
+        resultsProducer = keyPair(files.resolve("results-producer.pem"),
+                files.resolve("results-producer-public.pem"));
         for (String role : WORKERS.values())
         {
             secrets.add(secret("db-" + role + "-" + PIPELINE));
@@ -317,6 +330,61 @@ public final class AwsTarget implements Target
         context.init(keys == null ? null : keys.getKeyManagers(),
                 trust.getTrustManagers(), null);
         return context;
+    }
+
+    /**
+     * An EC key pair from its two PEM files: an unencrypted PKCS#8 private
+     * key and its public key.
+     *
+     * @param secret its private key
+     * @param open   its public key
+     * @return the pair; null if either file is missing
+     * @throws IOException if a file can't be read or holds no EC key
+     */
+    static KeyPair keyPair(Path secret, Path open) throws IOException
+    {
+        if (!Files.isRegularFile(secret) || !Files.isRegularFile(open))
+        {
+            return null;
+        }
+        try
+        {
+            KeyFactory ec = KeyFactory.getInstance("EC");
+            PrivateKey privateKey = ec.generatePrivate(
+                    new PKCS8EncodedKeySpec(der(secret)));
+            PublicKey publicKey = ec.generatePublic(
+                    new X509EncodedKeySpec(der(open)));
+            return new KeyPair(publicKey, privateKey);
+        }
+        catch (GeneralSecurityException failure)
+        {
+            throw new IOException("No EC key pair in "
+                    + secret.getFileName(), failure);
+        }
+    }
+
+    /**
+     * A PEM file's content, decoded.
+     *
+     * @param pem the file
+     * @return its DER bytes
+     * @throws IOException if it can't be read
+     */
+    private static byte[] der(Path pem) throws IOException
+    {
+        return Base64.getMimeDecoder().decode(Files.readString(pem, UTF_8)
+                .replaceAll("-----[A-Z ]+-----", ""));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @return the key {@code harness-up} made; empty if it made none
+     */
+    @Override
+    public Optional<KeyPair> producerKey()
+    {
+        return Optional.ofNullable(resultsProducer);
     }
 
     @Override

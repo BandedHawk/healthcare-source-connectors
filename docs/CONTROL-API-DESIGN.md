@@ -1158,6 +1158,14 @@ depends on neither of the others.
 - **Running it:** `scripts/harness.sh aws [scenario,…]` with the stack up (`poc.sh up`): `harness-up`,
   `HarnessIT` under `-Pit` on this machine (`-Dsdh.harness.target=aws`), `harness-down` on exit. It leaves the
   stack up; `poc.sh down` is the operator's.
+- **The producer's failure report, and what the pods used** (DESIGN.md revision (iz), 2026-12-14): `apply.sh`
+  makes a producer's key in `$STATE/harness` (`results-producer.pem`, a test key, unencrypted) and the convert
+  stage pins its public half as `sdh.results.recipient` (results left off), so `AwsTarget.producerKey()` gives the
+  failures scenario a key to open the producer's failure report with, as the Testcontainers level does; before, the
+  scenario left the report untried on AWS. And `harness.sh aws` samples the harness pipeline's pods from the
+  kubelets every 30 s with the load test's `resources.py` (the PoC has no metrics server), and writes its report,
+  each pod's memory at most against its limit, control APIs included, to
+  `control-harness/target/harness/aws-<time>/resources.txt`. Neither yet run on AWS.
 - **First run** (2026-11-22, images built from the H2 commit plus this step, on two t4g.large base nodes and the
   duties node): all ten scenarios pass in 15 minutes (support 7 s, access 2 s, load 28 s, failures 61 s,
   break-glass 12 s, pause 132 s, keys 66 s, outages 203 s, failover 105 s, erasure 280 s), and `harness-down`

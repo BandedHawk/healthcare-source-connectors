@@ -671,7 +671,9 @@ the time T restored to; every step below is audited under it.
    writes, the files its metadata needs and whether they are there, the files nothing references, and, for the
    landing node, the newer metadata its tables will be brought forward to; then the control changes made since T
    that the database lacks, each KEK and whether it can be used, and `whole`. Names, counts and times only: no
-   record or value. Before repairing:
+   record or value. While files are missing it also says the KEKs the tables record can't be read: the repair
+   clears that. Expect Iceberg's `Unclosed input stream` warning, with a stack, in the CLI's output when a
+   table's metadata file is gone: it is harmless. Before repairing:
    - a table `unloadable`: its current metadata file is gone, as after an erasure made since T (§8). Its location
      is the catalog's row for the table (`metadata_location` in `iceberg_tables`, under the stage's catalog name);
      restore that object to its last version with the store's tools, and check again. The repair brings back the
