@@ -277,3 +277,25 @@ tests:
             exp_annotations:
               summary: "A stage's heap is nearly full after collection"
               description: "pod-a (claims/transform-stage) keeps 90% of its heap live: raise its memory before it fails.\n"
+
+  # The audit archive falls behind on one stage, not on another.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_audit_archive_lag_seconds{service_namespace="claims",job="claims/convert-stage",instance="pod-a"}'
+        values: '0x10 660+60x20'
+      - series: 'sdh_audit_archive_lag_seconds{service_namespace="claims",job="claims/transform-stage",instance="pod-b"}'
+        values: '30x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: SdhAuditArchiveBehind
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: SdhAuditArchiveBehind
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "The audit archive is behind the journal"
+              description: "claims/convert-stage of claims: the oldest audit entry not yet archived is 18m 0s old. Look for audit.archive_failed in its logs.\n"

@@ -220,6 +220,12 @@ public final class AuditJournals
         AuditArchiver archiver = new AuditArchiver(pool, tables, archive,
                 settings.segmentEntries(), Clock.systemUTC())
                 .start(settings.interval());
+        // NIST SP 800-53 AU-5: a failing archive is alerted on
+        // (deploy/reference/prometheus-rules.yaml, SdhAuditArchiveBehind).
+        Telemetry.get().gauge("sdh.audit.archive_lag", "s",
+                "How far the audit archive is behind the journal: the age"
+                + " of the oldest entry not yet copied",
+                archiver::lagSeconds);
         return () ->
         {
             archiver.close();

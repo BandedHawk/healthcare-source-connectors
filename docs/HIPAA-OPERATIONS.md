@@ -495,8 +495,10 @@ the security official's staff, so that the pipeline's administrators hold no rig
 
 #### Operating it
 
-- **Daily:** alert on `audit.archive_failed` in the stages' logs (it repeats each minute while the store is
-  refusing writes).
+- **Alerting** (NIST SP 800-53 AU-5): the gauge `sdh.audit.archive_lag` says how far the archive is behind, and the
+  reference rule `SdhAuditArchiveBehind` pages when it passes ten minutes for five
+  (`deploy/reference/prometheus-rules.yaml`). Name who it pages. `audit.archive_failed` in the stages' logs says
+  why (it repeats each minute while the store is refusing writes).
 - **Weekly:** `audit-verify --archive` (§3.2). Record the result.
 - **Retention:** the lock's period is counsel's period for audit records. It can be lengthened, never shortened,
   in COMPLIANCE mode or once a policy is locked. Expire copies after it with the store's lifecycle rules.
@@ -588,8 +590,22 @@ With the item and record IDs, the privacy official's team reads the records from
 - **access:** provides them, or the FHIR repository's copy of them;
 - **amendment:** amends in the FHIR repository, linking the amendment; nothing in the pipeline is overwritten
   (HIPAA.md §4.2);
-- **accounting:** searches the SIEM for `reader.record_read` events on those record IDs with a purpose other than
-  `TREAT`, `HPAYMT` or `HOPERAT`, and for gold reads in the provider's data events.
+- **accounting, and an audit report for the individual:** passes the item and record IDs the lookup found to
+  `audit-find`, on each stage that holds them, over the span asked for:
+
+  ```
+  ( cat privacy-reader-public.pem; cut -f1,3 found.tsv | tr '\t' '\n' ) \
+    | kubectl exec -i <admin-pod> -- java ... audit-find --operator <name> --from 2026-01-01 --to 2026-12-31
+  ```
+
+  It finds every journal event naming those items or records, and with `--archive` (31 days a run) those the
+  journal has pruned but the audit archive keeps (§3.4). The result is sealed to the key, as the lookup's is: JSON
+  lines as `audit-export` gives them, each with its hash, so they can be checked against `audit-verify`. From
+  them, list the `reader.record_read` events with a purpose other than `TREAT`, `HPAYMT` or `HOPERAT` (the
+  disclosures to account for), and add gold reads from the provider's data events. Events name the item and record,
+  never the patient: the report ties them to the patient through the lookup, so the two are kept together under
+  the request. This is the per-patient report ONC's 45 CFR 170.315(d)(3) and ASTM E2147 describe; the pipeline is
+  not certified health IT, and a buyer who needs certification reviews the report's fields with counsel.
 
 ### 4.2 Minimum necessary
 

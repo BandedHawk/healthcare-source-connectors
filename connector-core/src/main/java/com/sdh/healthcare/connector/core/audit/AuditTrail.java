@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -397,6 +398,71 @@ public final class AuditTrail
                 statement.setObject(1, time(from == null ? Instant.EPOCH
                         : from));
                 statement.setObject(2, time(to == null ? Instant.now() : to));
+                try (ResultSet rows = statement.executeQuery())
+                {
+                    while (rows.next())
+                    {
+                        action.accept(new Exported(
+                                rows.getObject(1, UUID.class),
+                                rows.getLong(2), instant(rows, 3),
+                                rows.getString(4), rows.getString(5),
+                                AuditEntry.attributesFromJson(
+                                        rows.getString(6)),
+                                rows.getBytes(7)));
+                        count++;
+                    }
+                }
+            }
+            finally
+            {
+                connection.rollback();
+                connection.setAutoCommit(true);
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Streams the events of a span that name any of some items or records
+     * ({@code sdh.item_id}, {@code sdh.record_id}): what the journal holds
+     * about a patient's records, once the patient lookup has found them
+     * (an audit report for an individual, as ONC's 45 CFR 170.315(d)(3)
+     * and ASTM E2147 describe one). Oldest first.
+     *
+     * @param from    the span's start
+     * @param to      its end, exclusive
+     * @param items   the item IDs looked for
+     * @param records the record IDs looked for
+     * @param action  given each event found
+     * @return how many were found
+     * @throws SQLException if the journal can't be read
+     */
+    public long find(Instant from, Instant to, Set<String> items,
+            Set<String> records, Consumer<Exported> action)
+            throws SQLException
+    {
+        String query = """
+                SELECT chain_id, seq, at, name, severity, attributes, hash
+                  FROM %s
+                 WHERE at >= ? AND at < ?
+                   AND ((attributes::jsonb ->> 'sdh.item_id') = ANY (?)
+                     OR (attributes::jsonb ->> 'sdh.record_id') = ANY (?))
+                 ORDER BY at, chain_id, seq""".formatted(tables.events());
+        long count = 0;
+        try (Connection connection = dataSource.getConnection())
+        {
+            connection.setAutoCommit(false);
+            try (PreparedStatement statement =
+                    connection.prepareStatement(query))
+            {
+                statement.setQueryTimeout(timeout);
+                statement.setFetchSize(FETCH_SIZE);
+                statement.setObject(1, time(from));
+                statement.setObject(2, time(to));
+                statement.setArray(3, connection.createArrayOf("text",
+                        items.toArray()));
+                statement.setArray(4, connection.createArrayOf("text",
+                        records.toArray()));
                 try (ResultSet rows = statement.executeQuery())
                 {
                     while (rows.next())

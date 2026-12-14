@@ -6,21 +6,32 @@
  */
 package com.sdh.healthcare.connector.stage.admin;
 
+import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.audit.AuditTrail;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Every stage's commands on its durable audit journal (HIPAA.md §3.1,
@@ -39,6 +50,15 @@ final class AuditCommands
      * How long an unclosed chain may go unwritten before {@code
      * audit-verify} counts its process as stopped abruptly, by default.
      */
+    /** An item ID's form: a UUID. */
+    private static final Pattern UUID_FORM = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
+            + "-[0-9a-fA-F]{12}");
+
+    /** A record ID's form: base32 of an HMAC (DESIGN.md §7.3). */
+    private static final Pattern RECORD_FORM =
+            Pattern.compile("[A-Za-z2-7]{16,128}=*");
+
     static final Duration STALE = Duration.ofMinutes(10);
 
     /** Not instantiated. */
@@ -53,7 +73,7 @@ final class AuditCommands
      */
     static List<AdminCommand<AuditTarget>> all()
     {
-        return List.of(new Verify(), new Export(), new Prune());
+        return List.of(new Verify(), new Export(), new Find(), new Prune());
     }
 
     /**
@@ -417,6 +437,366 @@ final class AuditCommands
         @Override
         public void print(Long result, PrintStream out)
         {
+        }
+    }
+
+    /**
+     * {@code audit-find}: the audit events about some records, such as one
+     * patient's once {@code patients} has found them: an audit report for
+     * an individual, as ONC's 45 CFR 170.315(d)(3) and ASTM E2147 describe
+     * one, kept apart from the journal's events, which name no patient.
+     * The operator's public key and the item and record IDs come on
+     * standard input; what is found is sealed to the key, since which
+     * events concern one person is itself about that person.
+     */
+    static final class Find implements CliOperation<AuditTarget,
+            Find.Request, Find.Result>
+    {
+
+        /** The longest span searched in the archive. */
+        static final Duration MAX_ARCHIVE_SPAN = Duration.ofDays(31);
+
+        /** How many bytes of found lines go in one sealed part, at most. */
+        static final int PART_BYTES = 4 << 20;
+
+        /** The longest standard input read: a key and IDs. */
+        static final int MAX_INPUT = 4 << 20;
+
+        /** The end of a PEM public key, after which the IDs follow. */
+        private static final String PEM_END = "-----END PUBLIC KEY-----";
+
+        /**
+         * What is asked.
+         *
+         * @param from    the span's start
+         * @param to      its end
+         * @param archive whether the archive is searched too
+         * @param wanted  the key and the IDs, read when run
+         */
+        record Request(Instant from, Instant to, boolean archive,
+                Given<Wanted> wanted)
+        {
+        }
+
+        /**
+         * The key the result is sealed to, and the IDs looked for.
+         *
+         * @param publicKey the key, PEM
+         * @param items     item IDs
+         * @param records   record IDs
+         */
+        record Wanted(byte[] publicKey, Set<String> items,
+                Set<String> records)
+        {
+        }
+
+        /**
+         * What was found: counts only.
+         *
+         * @param journal events found in the journal
+         * @param archive events found only in the archive
+         * @param parts   parts sealed
+         */
+        record Result(long journal, long archive, int parts)
+        {
+        }
+
+        /** Creates the command. */
+        Find()
+        {
+        }
+
+        @Override
+        public String name()
+        {
+            return "audit-find";
+        }
+
+        @Override
+        public String usage()
+        {
+            return """
+                    audit-find --from <date|instant> --to <...> [--archive]
+                            < key-and-ids
+                        Finds the audit events about some records, such
+                        as a patient's once patients has found them (an
+                        audit report for an individual). Standard input
+                        is the operator's public key (PEM), then one ID a
+                        line: an item's (a UUID) or a record's. Searches
+                        the journal over the span, and with --archive the
+                        audit archive too (at most 31 days), for events
+                        the journal no longer holds. The result is sealed
+                        (JWE) to the key, on lines starting "sdh-export: ",
+                        each a part of JSON lines as audit-export gives
+                        them. Shows only counts.""";
+        }
+
+        @Override
+        public Set<String> options()
+        {
+            return Set.of("from", "to");
+        }
+
+        @Override
+        public Set<String> flags()
+        {
+            return Set.of("archive");
+        }
+
+        @Override
+        public Permission permission()
+        {
+            return Permission.PHI_EXPORT;
+        }
+
+        @Override
+        public Kind kind()
+        {
+            return Kind.SEALED;
+        }
+
+        @Override
+        public Request bind(AdminArgs arguments, AuditTarget context)
+        {
+            Instant from = time(arguments, "from").orElseThrow(() ->
+                    new AdminArgs.UsageException("--from is required"));
+            Instant to = time(arguments, "to").orElseThrow(() ->
+                    new AdminArgs.UsageException("--to is required"));
+            boolean archive = arguments.flag("archive");
+            if (!to.isAfter(from))
+            {
+                throw new AdminArgs.UsageException(
+                        "--to must be after --from");
+            }
+            if (archive && Duration.between(from, to)
+                    .compareTo(MAX_ARCHIVE_SPAN) > 0)
+            {
+                throw new AdminArgs.UsageException("With --archive, a span"
+                        + " is at most 31 days");
+            }
+            return new Request(from, to, archive,
+                    () -> wanted(arguments.input(() -> System.in)));
+        }
+
+        /**
+         * Reads the key and the IDs from standard input.
+         *
+         * @param in standard input, or what is given in its place
+         * @return them
+         * @throws IOException if it can't be read
+         * @throws AdminArgs.UsageException if no key or no ID is given
+         */
+        static Wanted wanted(InputStream in) throws IOException
+        {
+            byte[] input = FailureCommands.input(in, MAX_INPUT,
+                    "key and IDs");
+            String text = new String(input, StandardCharsets.US_ASCII);
+            Arrays.fill(input, (byte) 0);
+            int end = text.indexOf(PEM_END);
+            if (end < 0)
+            {
+                throw new AdminArgs.UsageException("Give a PEM public key"
+                        + " on standard input, then the IDs");
+            }
+            end += PEM_END.length();
+            Set<String> items = new TreeSet<>();
+            Set<String> records = new TreeSet<>();
+            for (String line : text.substring(end).split("\\R"))
+            {
+                String id = line.strip();
+                if (id.isEmpty() || id.startsWith("#"))
+                {
+                    continue;
+                }
+                if (UUID_FORM.matcher(id).matches())
+                {
+                    items.add(id.toLowerCase(Locale.ROOT));
+                }
+                else if (RECORD_FORM.matcher(id).matches())
+                {
+                    records.add(id);
+                }
+                else
+                {
+                    throw new AdminArgs.UsageException("Each line after"
+                            + " the key is an item ID or a record ID");
+                }
+            }
+            if (items.isEmpty() && records.isEmpty())
+            {
+                throw new AdminArgs.UsageException("Give at least one item"
+                        + " or record ID after the key");
+            }
+            return new Wanted(text.substring(0, end)
+                    .getBytes(StandardCharsets.US_ASCII), items, records);
+        }
+
+        @Override
+        public Result run(Request request, AuditTarget context,
+                Invocation invocation) throws Exception
+        {
+            Wanted wanted = request.wanted().get();
+            ExportSealer sealer = new ExportSealer(wanted.publicKey());
+            AuditRecord audit = invocation.audit();
+            audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());
+            AuditArchive archive = null;
+            if (request.archive())
+            {
+                archive = context.archive().orElseThrow(() ->
+                        new AdminArgs.UsageException("No audit archive is"
+                                + " set (sdh.telemetry.journal.archive)"));
+            }
+            Parts parts = new Parts(sealer, invocation.sink());
+            Set<String> seen = new HashSet<>();
+            long inJournal = context.trail().find(request.from(),
+                    request.to(), wanted.items(), wanted.records(),
+                    event ->
+                    {
+                        seen.add(event.chainId() + ":" + event.seq());
+                        parts.add(line(event.chainId(), event.seq(),
+                                event.at(), event.name(), event.severity(),
+                                event.attributes(), event.hash()));
+                    });
+            long inArchive = 0;
+            if (archive != null)
+            {
+                inArchive = archive.scan(request.from(), request.to(),
+                        entry -> matches(entry.attributes(), wanted)
+                                && !seen.contains(entry.chainId() + ":"
+                                        + entry.seq()),
+                        (chain, entry) -> parts.add(line(entry.chainId(),
+                                entry.seq(), entry.at(), entry.name(),
+                                entry.severity(), entry.attributes(),
+                                entry.hash())));
+            }
+            parts.finish();
+            audit.add(Attr.COUNT, inJournal + inArchive);
+            return new Result(inJournal, inArchive, parts.count);
+        }
+
+        @Override
+        public void print(Result result, PrintStream out)
+        {
+            out.println("events found " + (result.journal()
+                    + result.archive()) + " (journal " + result.journal()
+                    + ", archive only " + result.archive() + "), in "
+                    + result.parts() + " sealed parts");
+        }
+
+        /**
+         * Whether an entry names one of the IDs.
+         *
+         * @param attributes its attributes
+         * @param wanted     the IDs
+         * @return whether it does
+         */
+        private static boolean matches(Map<String, String> attributes,
+                Wanted wanted)
+        {
+            String item = attributes.get(Attr.ITEM_ID.key());
+            String record = attributes.get(Attr.RECORD_ID.key());
+            return item != null && wanted.items().contains(item)
+                    || record != null && wanted.records().contains(record);
+        }
+
+        /**
+         * One event, as audit-export prints it.
+         *
+         * @param chain      its chain
+         * @param seq        its place in it
+         * @param at         when
+         * @param name       the event
+         * @param severity   its severity
+         * @param attributes its attributes
+         * @param hash       the entry's hash
+         * @return the line's fields
+         */
+        private static Map<String, Object> line(UUID chain, long seq,
+                Instant at, String name, String severity,
+                Map<String, String> attributes, byte[] hash)
+        {
+            Map<String, Object> line = new LinkedHashMap<>();
+            line.put("chain", chain.toString());
+            line.put("seq", seq);
+            line.put("at", at.toString());
+            line.put("event", name);
+            line.put("severity", severity);
+            line.put("attributes", attributes);
+            line.put("hash", HexFormat.of().formatHex(hash));
+            return line;
+        }
+
+        /** Seals what is found in parts, as patients does. */
+        private static final class Parts
+        {
+
+            /** Seals the parts. */
+            private final ExportSealer sealer;
+
+            /** Where sealed parts go. */
+            private final Invocation.Sink out;
+
+            /** The part being filled. */
+            private final ByteArrayOutputStream part =
+                    new ByteArrayOutputStream();
+
+            /** Parts sealed. */
+            private int count;
+
+            /**
+             * Creates the parts.
+             *
+             * @param sealer seals them
+             * @param out    where they go
+             */
+            Parts(ExportSealer sealer, Invocation.Sink out)
+            {
+                this.sealer = sealer;
+                this.out = out;
+            }
+
+            /**
+             * Adds a line, sealing the part once it is full.
+             *
+             * @param line the line's fields
+             */
+            void add(Map<String, Object> line)
+            {
+                byte[] bytes = (JSONObjectUtils.toJSONString(line) + "\n")
+                        .getBytes(StandardCharsets.UTF_8);
+                part.writeBytes(bytes);
+                if (part.size() >= PART_BYTES)
+                {
+                    seal(false);
+                }
+            }
+
+            /** Seals what is left as the last part. */
+            void finish()
+            {
+                seal(true);
+            }
+
+            /**
+             * Seals the current part and gives it.
+             *
+             * @param last whether it is the last
+             */
+            private void seal(boolean last)
+            {
+                byte[] lines = part.toByteArray();
+                part.reset();
+                count++;
+                try
+                {
+                    out.sealed(sealer.seal(lines, Map.of("sdh_part", count,
+                            "sdh_last", last)));
+                }
+                finally
+                {
+                    Arrays.fill(lines, (byte) 0);
+                }
+            }
         }
     }
 

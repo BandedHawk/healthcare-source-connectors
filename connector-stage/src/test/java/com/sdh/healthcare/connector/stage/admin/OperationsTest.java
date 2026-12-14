@@ -12,8 +12,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
 import com.sdh.healthcare.connector.stage.RegistryReport;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -87,6 +89,7 @@ class OperationsTest
                 Map.entry("patients-index", "data.admin LONG"),
                 Map.entry("audit-verify", "audit.read QUERY"),
                 Map.entry("audit-export", "audit.read QUERY"),
+                Map.entry("audit-find", "phi.export SEALED"),
                 Map.entry("audit-prune", "audit.admin LONG")));
         AuditCommands.Prune prune = new AuditCommands.Prune();
         assertThat(prune.approval(new AuditCommands.Prune.Request(null)))
@@ -216,5 +219,36 @@ class OperationsTest
         {
             throw new IllegalStateException("no database");
         }
+    }
+
+    /**
+     * audit-find reads a key, then item and record IDs, and refuses
+     * anything else, or no IDs.
+     *
+     * @throws Exception if the input can't be read
+     */
+    @Test
+    void auditFindReadsAKeyThenItemAndRecordIds() throws Exception
+    {
+        String key = "-----BEGIN PUBLIC KEY-----\nAAAA\n"
+                + "-----END PUBLIC KEY-----\n";
+        AuditCommands.Find.Wanted wanted = AuditCommands.Find.wanted(
+                new ByteArrayInputStream((key
+                        + "01930000-0000-7000-8000-00000000000A\n"
+                        + "# a comment\nJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP\n")
+                        .getBytes(StandardCharsets.US_ASCII)));
+        assertThat(wanted.items())
+                .containsExactly("01930000-0000-7000-8000-00000000000a");
+        assertThat(wanted.records())
+                .containsExactly("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP");
+
+        assertThatThrownBy(() -> AuditCommands.Find.wanted(
+                new ByteArrayInputStream((key + "Jane Doe\n")
+                        .getBytes(StandardCharsets.US_ASCII))))
+                .isInstanceOf(AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> AuditCommands.Find.wanted(
+                new ByteArrayInputStream(key
+                        .getBytes(StandardCharsets.US_ASCII))))
+                .isInstanceOf(AdminArgs.UsageException.class);
     }
 }

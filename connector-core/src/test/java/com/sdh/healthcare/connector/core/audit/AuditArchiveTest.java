@@ -27,7 +27,10 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -79,6 +82,14 @@ class AuditArchiveTest
      *
      * @throws Exception if the key can't be made
      */
+    /** An item every tenth event names. */
+    private static final String ITEM_A =
+            "01930000-0000-7000-8000-00000000000a";
+
+    /** An item the other events name. */
+    private static final String ITEM_B =
+            "01930000-0000-7000-8000-00000000000b";
+
     @BeforeEach
     void setUp() throws Exception
     {
@@ -210,6 +221,57 @@ class AuditArchiveTest
     }
 
     /**
+     * The events naming an item are found in the journal, and in the
+     * archive once the journal no longer holds them.
+     *
+     * @throws Exception if the journal can't be read
+     */
+    @Test
+    void findsTheEventsAboutAnItemInTheJournalAndTheArchive()
+            throws Exception
+    {
+        journal(250);
+        Instant from = Instant.now().minus(Duration.ofHours(1));
+        Instant to = Instant.now().plus(Duration.ofHours(1));
+        List<Long> found = new ArrayList<>();
+        assertThat(trail().find(from, to, Set.of(ITEM_A), Set.of(),
+                event -> found.add(event.seq()))).isEqualTo(25);
+        assertThat(found).first().isEqualTo(1L);
+        assertThat(trail().find(from, to, Set.of(), Set.of("ABCDEFGHIJKLMNOP"),
+                event -> { })).isZero();
+
+        archiver().pass();
+        archiver().pass();
+        archiver().pass();
+        List<Long> archived = new ArrayList<>();
+        assertThat(archive.scan(from, to,
+                entry -> ITEM_A.equals(entry.attributes().get("sdh.item_id")),
+                (chain, entry) -> archived.add(entry.seq()))).isEqualTo(25);
+        assertThat(archived).isEqualTo(found);
+    }
+
+    /**
+     * The lag gauge shows the oldest uncopied entry's age, and nothing once
+     * all is copied.
+     *
+     * @throws Exception if the journal can't be read
+     */
+    @Test
+    void measuresHowFarTheArchiveIsBehind() throws Exception
+    {
+        journal(250);
+        Instant later = Instant.now().plus(Duration.ofMinutes(30));
+        AuditArchiver archiver = new AuditArchiver(dataSource, tables,
+                archive, 100, Clock.fixed(later, ZoneOffset.UTC));
+
+        archiver.pass();
+        assertThat(archiver.lagSeconds()).isBetween(1700L, 1900L);
+        archiver.pass();
+        archiver.pass();
+        assertThat(archiver.lagSeconds()).isZero();
+    }
+
+    /**
      * A prune waits until what it removes is copied, and is noted, so its
      * chains aren't taken for deleted ones.
      *
@@ -290,6 +352,8 @@ class AuditArchiveTest
             {
                 TreeMap<String, String> attributes = new TreeMap<>();
                 attributes.put("sdh.seq", Integer.toString(number));
+                attributes.put("sdh.item_id", number % 10 == 0 ? ITEM_A
+                        : ITEM_B);
                 journal.append(new AuditJournal.Event(Instant.now(),
                         "sdh.audit.test", "INFO", attributes));
             }

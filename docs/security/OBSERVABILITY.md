@@ -225,6 +225,7 @@ The stages' own metrics. The names are as they leave the pod; §4 gives Promethe
 | `sdh.records.stored`, `sdh.records.published`, `sdh.records.failed` | counter | split; `stored` also convert and transform | records committed, sent on, and kept in their original form after failing |
 | `sdh.records.issues` | counter | record stages | issues raised on records stored, by stage, rule ID (`sdh.rule`, `none` when a check names none) and severity (`sdh.severity`): which checks warn most, from no record |
 | `sdh.stage.failures`, `sdh.stage.failures_open`, `sdh.stage.failures_oldest_age` | counter, gauges | all | failures recorded; open now; the oldest open one's age |
+| `sdh.audit.archive_lag` | gauge | every stage and control process with an audit archive | how far the audit archive is behind the journal: the oldest uncopied entry's age, or the time since the last pass that succeeded (DESIGN.md (jc)) |
 | `sdh.stage.version_differs`, `sdh.stage.superseded_on_arrival`, `sdh.stage.reprocessed` | counter | record stages | records seen again under another version, stored after a newer one, or reprocessed |
 | `sdh.commit.duration`, `sdh.publish.duration`, `sdh.stage.phase_duration` | histogram (s) | all | time per commit, per send, and per phase of an item |
 | `sdh.push.requests`, `sdh.push.wait_duration` | counter, histogram | landing (HTTP push) | pushes by result, and their wait |
@@ -241,6 +242,7 @@ Tune the thresholds to your feeds after a few weeks; these are starting points.
 | Landing stalled | `sdh.intake.last_poll_age` > 5 × the poll interval | the landing node has stopped |
 | Backlog growing | `sdh.landing.oldest_waiting_age` above your latency target (minutes); for the stages after landing, their input topics' consumer lag, from the broker's own metrics | the pipeline is falling behind |
 | Failures open | `sdh.stage.failures_open` > 0 for an hour, or `sdh.stage.failures_oldest_age` > 1 day | records waiting for someone to correct them (HIPAA-OPERATIONS.md, failures) |
+| Audit archive behind (`SdhAuditArchiveBehind`, page) | `sdh.audit.archive_lag` > 10 minutes for 5 | the archive's store is unreachable or refusing writes; new audit entries rest on the journal alone (NIST SP 800-53 AU-5; HIPAA-OPERATIONS.md §3.4) |
 | Failures rising | rate of `sdh.stage.failures` or `sdh.items.failed` above its usual | a source or mapping problem |
 | No progress | rate of `sdh.records.stored` = 0 for 15 min on a stage while the one before it stores | a stage is stuck |
 | CPU throttled | rate of `sdh.process.cpu_wait` / rate of `sdh.process.cpu_time` > 0.25 | raise the CPU limit |
@@ -306,7 +308,8 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
   Deployments. It now comes from the settings, `sdh.telemetry.pipeline` (§2.2), which the reference, sandbox and
   PoC settings fill in with the pipeline's other names; admin commands' audit events carry it too.
 - **No dashboards or alert rules were shipped** until 2026-11-29; `deploy/reference/` now holds both (§6.3, DESIGN.md
-  (gf)). `promtool check rules` (Prometheus 3.5.0) passes all nine rules; neither has been loaded into a running
+  (gf)). `promtool check rules` (Prometheus 3.5.0) passes all nine rules (the tenth, `SdhAuditArchiveBehind`, added
+  2026-12-14 with its test case, hasn't been run through `promtool` yet); neither has been loaded into a running
   Prometheus or Grafana, and no alert has been seen to fire on the sandbox.
 - **Traces stop at the split stage, and don't join across stages:** the convert and transform stages create no
   spans, and a record's path from landing to gold is followed by `sdh.item_id`, not one trace.

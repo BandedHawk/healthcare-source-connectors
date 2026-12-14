@@ -33,6 +33,8 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -581,6 +583,48 @@ public final class AuditArchive implements AutoCloseable
                 lines = null;
             }
         }
+    }
+
+    /**
+     * Streams the archived entries of a span whose attributes match, chain
+     * by chain: what the archive holds about some items or records once
+     * the journal has been pruned of them. Reads every segment starting on
+     * the span's days, so a span is kept short.
+     *
+     * @param from    the span's start
+     * @param to      its end, exclusive
+     * @param matches which entries to give
+     * @param action  given each chain's header and each entry that matches
+     * @return how many were given
+     */
+    public long scan(Instant from, Instant to,
+            Predicate<AuditEntry> matches,
+            BiConsumer<Chain, AuditEntry> action)
+    {
+        LocalDate first = dayOf(from);
+        LocalDate last = dayOf(to);
+        long count = 0;
+        for (UUID chainId : chains(first, last))
+        {
+            try (Reader reader = read(chainId, first, last).orElse(null))
+            {
+                if (reader == null)
+                {
+                    continue;
+                }
+                while (reader.hasNext())
+                {
+                    AuditEntry entry = reader.next().entry();
+                    if (!entry.at().isBefore(from) && entry.at().isBefore(to)
+                            && matches.test(entry))
+                    {
+                        action.accept(reader.chain(), entry);
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
     }
 
     /**

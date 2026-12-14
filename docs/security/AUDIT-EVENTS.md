@@ -388,6 +388,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `patients` | all | | `stage`, `item_id`, `count`, `outcome` (`list`, `find`, `find-indexed`), `recipient_key`. **Review:** each run must match a request on the privacy official's log |
 | `patients-index` | transform | | `stage`, `count` (records read; each read is a `reader.record_read`). **Review:** each run must match a change ticket |
 | `audit-verify`, `audit-export` | all | | `outcome` (`intact` or changed), `count` |
+| `audit-find` | all | | `count`, `recipient_key`. **Review:** each run must match a request on the privacy official's log |
 | `audit-prune` | all | yes | `count` |
 | `restore` | split | with `--plaintext`: yes | `item_id`, `table`, `offset`, `bytes`, `outcome` (`plaintext`, `sealed`), `recipient_key`, `ticket`. **Review:** every `plaintext` must have its ticket (HIPAA-OPERATIONS.md §5) |
 | `release` | split | | `item_id`, `action`, `correction` |

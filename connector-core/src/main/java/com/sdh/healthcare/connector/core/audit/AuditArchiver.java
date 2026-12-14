@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,6 +75,16 @@ public final class AuditArchiver implements AutoCloseable
 
     /** The thread that copies; null until started. */
     private ScheduledExecutorService runner;
+
+    /**
+     * The oldest uncopied entry's time as of the last pass, in epoch
+     * milliseconds; 0 if none, -1 before the first pass or after a failed
+     * one.
+     */
+    private final AtomicLong oldestUncopied = new AtomicLong(-1);
+
+    /** When the last pass that succeeded ended, in epoch milliseconds. */
+    private final AtomicLong lastPass = new AtomicLong(-1);
 
     /**
      * An archiver.
@@ -152,7 +163,29 @@ public final class AuditArchiver implements AutoCloseable
                 entries += copied;
             }
         }
+        Instant oldest = oldestUncopied();
+        oldestUncopied.set(oldest == null ? 0 : oldest.toEpochMilli());
+        lastPass.set(clock.millis());
         return new Pass(chains, entries);
+    }
+
+    /**
+     * How far the archive is behind the journal (NIST SP 800-53 AU-5:
+     * a failure of audit storage is alerted on): the age of the oldest
+     * entry not yet copied, as of the last pass, or, if passes are
+     * failing, the time since the last one that succeeded, whichever is
+     * longer. For the gauge {@code sdh.audit.archive_lag}.
+     *
+     * @return the lag in seconds; 0 when everything is copied
+     */
+    public long lagSeconds()
+    {
+        long now = clock.millis();
+        long oldest = oldestUncopied.get();
+        long last = lastPass.get();
+        long behind = oldest > 0 ? now - oldest : 0;
+        long stale = last > 0 ? now - last : 0;
+        return Math.max(0, Math.max(behind, stale)) / 1000;
     }
 
     @Override
@@ -275,6 +308,34 @@ public final class AuditArchiver implements AutoCloseable
             finally
             {
                 connection.setAutoCommit(true);
+            }
+        }
+    }
+
+    /**
+     * When the oldest entry not yet copied was written.
+     *
+     * @return its time; null if every entry is copied
+     * @throws SQLException if the journal can't be read
+     */
+    private Instant oldestUncopied() throws SQLException
+    {
+        String query = """
+                SELECT min(e.at) FROM %s c LEFT JOIN %s a
+                    ON a.chain_id = c.chain_id
+                  JOIN %s e ON e.chain_id = c.chain_id
+                   AND e.seq = COALESCE(a.archived_seq, 0) + 1
+                 WHERE c.last_seq > COALESCE(a.archived_seq, 0)"""
+                .formatted(tables.chains(), tables.archived(),
+                        tables.events());
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement =
+                        connection.prepareStatement(query))
+        {
+            statement.setQueryTimeout(TIMEOUT);
+            try (ResultSet rows = statement.executeQuery())
+            {
+                return rows.next() ? instant(rows, 1) : null;
             }
         }
     }
