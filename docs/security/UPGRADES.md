@@ -292,6 +292,35 @@ stage's control API reads and writes. Nothing stops: the stages' workers don't u
 Going back: unset `sdh.control.shared-schema` and restart the control pods; the keys and cases made since stay in
 `control_<p>`.
 
+### 3.9 Taking the release that archives the audit journal
+
+From this release, every stage and control API copies its audit journal to a locked object store
+(HIPAA-OPERATIONS.md §3.4; DESIGN.md (jc)), and under the `hipaa` profile **a stage refuses to start** without
+one (`audit-archive`), or with one whose store doesn't say it locks what is written (`audit-archive-lock`). So,
+before the upgrade, not after:
+
+1. **Agree the archive's retention with counsel** (six years from creation, by default) and where it lives: a
+   bucket or container in a separate account or subscription is recommended (HIPAA-OPERATIONS.md §3.4).
+2. **Make the store** with Object Lock (S3, or an S3-compatible store that has it, SeaweedFS among them), a locked
+   retention policy (GCS), or a locked time-based immutability policy (Azure, whose check is waived with that
+   reason: §3.4). On AWS the reference's `platform/` makes it (`audit` bucket, `audit_archive_retention_days`).
+3. **Give the stages' and the control APIs' identities** write and read on it, never delete: on AWS the
+   reference's stage policies (`AuditArchiveBucket`, `AuditArchiveObjects`); elsewhere the store's equivalent.
+4. **Add the settings** to each stage's: `sdh.telemetry.journal.archive.location` and the store's settings under
+   `sdh.telemetry.journal.archive.properties`, as for a catalog (`deploy/reference/*-application.yml`). The
+   settings are in the version's digest: the change is held by the drain check like the new build, with which it
+   goes.
+5. **Upgrade as §3,** then check: each stage's log has no `audit.archive_failed`, and within a few minutes
+   `audit-verify --archive` reports `changed: 0` on every stage. Entries written before the upgrade are copied too,
+   chain by chain, within the first minutes; a large journal takes longer, `sdh.audit.archive_lag` falling as it
+   goes.
+6. **Route the new alert,** `SdhAuditArchiveBehind` (`deploy/reference/prometheus-rules.yaml`), to the people who
+   answer it.
+
+Going back to the release before (§4) leaves the archive as it is: the older release doesn't write to it, so
+`audit-verify --archive` after a later upgrade reports `UNARCHIVED_TAIL` for the gap until the new release copies
+it. Under the `hipaa` profile, the release before starts without the archive, since it has no such check.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

@@ -29,6 +29,7 @@ Out of the box nothing is removed at all: every retention is unset, and so kept 
 | Held results (`sdh_control_results`) | a sealed lookup, or a break-glass plaintext encrypted under the stage's KEK | at fetch, or at expiry (an hour at most) | backups and WAL, until they expire |
 | The control log (`<namespace>/_control/` in the store) | each purge, erasure, rotation, re-key and retention change, and each KEK the stage started with: IDs, tickets, principals, times, KEK references; no PHI | the bucket's deletion (§6) | noncurrent object versions |
 | The audit journal | IDs, codes, counts, principals, reasons | `audit-prune` (§2.6) | the exported events, in the customer's audit store |
+| The audit archive (HIPAA-OPERATIONS.md §3.4) | the journal's entries, as written | nothing in the product: the store's lock keeps each copy for counsel's period, then the buyer's lifecycle rule removes it | none: it is itself the outlasting copy; an erased item's IDs and digests stay in it, never its content |
 | The broker's topics | sealed messages naming what was stored | the topics' own retention (Kafka 7 days by default) | nothing, once the topic's retention ends |
 | The KMS | the KEKs and signing keys | the key custodians (§4) | the KMS's own waiting period |
 

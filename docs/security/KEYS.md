@@ -216,7 +216,9 @@ stage must be paused and its messages drained first (step 3's other way).
    identity (§4.1), and its public half is exported. For an inbox key pair, the platform administrator makes it as
    the first was (an encrypted PKCS#8 EC P-256 key), and records the public half's SHA-256. Give it a new `kid`.
 2. **Record what the old key signed.** For a signing key: run `audit-verify` and `audit-export` on the stage, and
-   keep the old public key with the archive, as the stage's erasure certificates need it too. Add it, with its
+   keep the old public key with the archive, as the stage's erasure certificates need it too, and as the audit
+   archive's seals do for its whole retention (HIPAA-OPERATIONS.md §3.4): keep every public signing key a stage
+   has had for as long as the audit archive keeps entries it sealed, the KMS key itself long gone. Add it, with its
    `kid` and SHA-256, to the stage's `sdh.crypto.keys.signing.retired` list in step 4, so `audit-verify` goes on
    checking the older chains' seals: it picks each seal's key by its `kid`, and a seal whose `kid` names no key
    it holds is a changed seal.

@@ -96,6 +96,7 @@ pipeline:
 | Secrets | 7 broker logins (one more for each gold reader) | $3 |
 | WAF | The push intake's web ACL, 5 rules | $10 |
 | CloudWatch Logs | Flow, DNS, firewall, cluster, database and broker logs at idle (365 days), the audit group (§6) | $10 to $30, estimated; grows with traffic |
+| Audit archive writes | Each stage and control pod writes a new object a minute while its journal grows (HIPAA-OPERATIONS.md §3.4): about 15 pods at idle, 21,600 PUTs a day | About $3; more pods under load, at most one PUT a pod a minute. Estimated |
 | Cognito | The operators' user pool | Nothing for a few operators |
 | **Total** | | **About $1,300 a month, $15,500 a year** |
 
@@ -142,6 +143,7 @@ cluster, database and broker would share most of the standing cost, but the refe
 | Postgres | The stages' registries, the landing ledger, the Iceberg catalog, the audit journal | about 14.7 KB (4.5 of it the audit journal) | For ever by default (§4.3) | $0.23 (Multi-AZ) |
 | Kafka | The four topics' messages, signed and sealed, one copy | about 21.9 KB, times 3 copies | 30 days | $0.10 |
 | CloudWatch Logs | The audit events (13 a document) | about 4.5 KB, estimated from the journal | 6 years (`audit_log_retention_days`) | $0.03 |
+| S3 `audit` | The same events in the audit archive, gzipped JSON lines with each entry's hash | about 1.5 KB, estimated (not measured) | Counsel's period, six years by default, locked | $0.023 |
 
 Sources: DESIGN.md §5.3.2a (run 54) for S3; DEPLOYMENT.md, "Sizing Postgres and Kafka for an initial load" (runs 62
 and 63) for Postgres and Kafka.
@@ -155,6 +157,7 @@ and 63) for Postgres and Kafka.
 | Silver, S3 Standard | 36 | $0.83 |
 | Postgres, all of it | 14.7 | $3.38 |
 | Audit events in CloudWatch | 4.5 | $0.14 |
+| The audit archive, S3 Standard (Glacier Instant Retrieval allowed under the lock) | 1.5, estimated | $0.03 |
 
 A document kept in Postgres costs about four times what it costs in all of S3's layers together.
 
@@ -327,6 +330,7 @@ beside 87 KB (§4.3; their expiry is the lifecycle rule's). Cost Explorer for th
 **Measured again 2026-12-04** (part 3, the same documents on a platform installed afresh, PERFORMANCE.md §14.1; its cost read 2026-12-06: **$25.97 before tax for about 10.75 hours, $2.42 an hour**, against part 2's $2.22; INSTALL-AWS.md §0.4. Cost Explorer's S3 and KMS request counts for each day agree with the per-document rates, its day totals 3–28% higher for the day's other work: INSTALL-AWS.md §7 step 7): 4.2 documents a second; S3 requests about $34 a million (§6.1); silver's noncurrent versions 10.65 GB for the 33,000 (about 320 KB a document, part 2's 441), nearly all Iceberg metadata files, which (hk)'s hour of snapshots bounds only on a load longer than an hour. The reference platform's rate is set by its settings, not its size: split took one batch at a time a pod (KNOWN-GAPS.md §5), so the standing platform's cost a document at an initial load's pace is still to measure once that is set.
 
 **Still to measure:**
+- The audit archive's size a document and its requests under load (KNOWN-GAPS.md §5, the combined AWS session).
 - Postgres and S3 per record for formats other than C-CDA ([DEPLOYMENT.md](DEPLOYMENT.md), "Formats: what has
   been tested").
 - RDS backup storage beyond the free allowance.

@@ -138,11 +138,31 @@ setting that breaks HIPAA's technical safeguards, and lists each check and setti
 - a broker without TLS;
 - keys held locally rather than in a KMS;
 - no audit export (`sdh.telemetry.otlp.endpoint`);
+- no audit archive (`sdh.telemetry.journal.archive.location`), or one whose store doesn't say it locks what
+  is written (on Azure, waive `audit-archive-lock` with the container's locked policy as the reason);
 - a JVM that may dump memory. The JVM options in `config/jvm.options` and the image meet this check.
 
 To accept one, set `sdh.compliance.waive.<check>` to the reason. That is your documented decision for an
 addressable safeguard, and it is audited at every start. Set the profile to `none` only for a deployment that holds
 no PHI.
+
+**Audit archive.** The stage copies its audit journal each minute to a locked object store you choose, outside the
+database (HIPAA-OPERATIONS.md §3.4): S3 or an S3-compatible store such as SeaweedFS, GCS or Azure Data Lake
+Storage, with Object Lock or a locked retention policy for counsel's period. Name it as a catalog's store is
+named:
+
+```yaml
+sdh:
+  telemetry:
+    journal:
+      archive:
+        location: "s3://<audit bucket>/<pipeline>"
+        properties: { io-impl: org.apache.iceberg.aws.s3.S3FileIO, client.region: <region> }
+```
+
+Its identity may write and read there, never delete. The `audit-verify --archive` command checks the journal
+against it, `audit-find` gives the events about some items or records, and the gauge `sdh.audit.archive_lag`
+says how far behind it is (alert `SdhAuditArchiveBehind`).
 
 Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` becomes `SDH_LEASE_JDBC_URL`) or as an argument (`--sdh.lease.jdbc.url=…`).
 

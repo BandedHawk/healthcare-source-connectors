@@ -29,7 +29,8 @@ profile refuses at startup what this document says can't happen.
      ▼
  gold readers (connector-queue-reader, each read audited)
 
- Beside every stage: Postgres (its registry, leases, audit journal, control tables), the KMS, the collector.
+ Beside every stage: Postgres (its registry, leases, audit journal, control tables), the KMS, the collector,
+ and the audit archive's store (the journal copied each minute, locked).
  The landing node also sends item.received to the producer (sealed), if results are on.
 ```
 
@@ -63,8 +64,10 @@ a reader or operator does with it once decrypted**. Everywhere the product store
 
 **What is never written anywhere:** no plaintext PHI is written to local disk or a temporary file; no heap dump,
 core dump or `hs_err` file is made; no log line, metric, trace or audit event holds a document's content, an
-exception's message, an object key or a file name (DESIGN.md §7.5). The audit journal and export hold IDs, codes,
-counts and positions (HIPAA-OPERATIONS.md §2.2), and the reasons operators give for their actions (§3).
+exception's message, an object key or a file name (DESIGN.md §7.5). The audit journal, its archive and the export
+hold IDs, codes, counts and positions (HIPAA-OPERATIONS.md §2.2), and the reasons operators give for their actions
+(§3), never PHI. Which events concern one patient is itself about that patient: `audit-find`'s answer is sealed
+like a lookup's, and the archive, though it names no patient, is kept under the same controls as the journal.
 
 ## 3. What is in plain, and what can be learned from it
 
@@ -115,6 +118,8 @@ What retention, a purge or an erasure doesn't reach at once, for the disposal pr
   too.
 - **Backups** of the database and buckets, until their own retention ends.
 - **Broker topics,** until their retention ends: messages are sealed, and name what was stored.
+- **The audit archive,** locked for counsel's period: the item and record IDs and digests its events name stay
+  after an erasure, as in the journal; no content (HIPAA-OPERATIONS.md §3.4).
 - **Sealed results on operators' machines,** under the operators' procedures.
 - **The landing ledger,** kept for ever by default so a file left on a read-only source isn't landed again: keyed
   hashes, sizes, times and `item_sha256`, no content (DESIGN.md §5.3.2).

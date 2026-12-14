@@ -73,7 +73,9 @@
     as slow as split's (the same lookups), so until the performance work it is run after a small load.
   - **`poc.sh reset`** puts the pipeline back to nothing: the database `sdh`, each pipeline's topics and every
     consumer group, the bronze, silver and gold buckets and the intake prefixes are deleted, then the pipeline is
-    deployed again. The keys, the state directory and the tools bucket are kept.
+    deployed again. The keys, the state directory and the tools bucket are kept, and so is the audit archive's
+    bucket, which its lock (GOVERNANCE, a day) keeps from being emptied: a reset database beside it reads its older
+    chains as deleted until the PoC gives each database its own prefix there (KNOWN-GAPS.md §5).
 - **Run on AWS, 2026-11-13** (`poc.sh reset`, then `load-test.sh 5 2`: 160 objects, 26 MB; report
   `load/load-20261113T030404Z`):
   - **Landing failover:** the holder was deleted at 30% landed; the standby took the lease **2 s** later (was 84 s).
@@ -241,7 +243,7 @@ catches it within days. Lowered from $250 on 2026-11-12; raised from $60 on 2026
 | Postgres | `postgres:18.4` StatefulSet on a kept 10 GiB gp3 volume, snapshotted at each `down` | RDS: restarts itself after 7 days stopped, and is a second start/stop. Aurora Serverless v2: dearer while running. |
 | Kafka | 1 KRaft broker (`apache/kafka:4.2.2`) on a kept 10 GiB volume, RF 1 | MSK: ≥ $100/month, or about $540/month serverless |
 | Iceberg catalog | JDBC on that Postgres (tested) | Glue: not supported by the code. S3 Tables, Polaris: untested, or one more pod |
-| Object store | S3: `sdh-poc-{intake,bronze,silver,gold}-493469777520`. Intake uses SSE-S3, so the deployer can upload samples; the others SSE-KMS with a bucket key. TLS only, unfinished uploads removed after a day. Bronze, silver and gold keep versions, noncurrent ones for 7 days (§8.1) | — |
+| Object store | S3: `sdh-poc-{intake,bronze,silver,gold}-493469777520`, and `sdh-poc-audit-493469777520` for the audit archive (Object Lock, GOVERNANCE, one day; applied 2026-12-14). Intake uses SSE-S3, so the deployer can upload samples; the others SSE-KMS with a bucket key. TLS only, unfinished uploads removed after a day. Bronze, silver and gold keep versions, noncurrent ones for 7 days (§8.1) | — |
 | Keys | AWS KMS (`wrap-provider: aws-kms`), the sandbox's Vault keys one for one; rotation off (it adds $1/month per key) | `local`: free, but wouldn't exercise KMS |
 | Intake | S3 bucket intake (§5.3.17, claimed by a conditional write) | EFS, Transfer Family SFTP: cost |
 | Networking | Default VPC, public subnets, inbound closed; the API endpoint open only to the operator's address, private access for the nodes; S3 gateway endpoint (free) | NAT gateway ($32/month and up) |

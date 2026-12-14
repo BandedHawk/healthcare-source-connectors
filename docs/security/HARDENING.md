@@ -292,7 +292,11 @@ encryption is a second layer.
   (HIPAA-OPERATIONS.md §7).
 - **Object Lock** in compliance mode for the backup buckets, and for the data buckets where the records policy
   allows it. A lock is also a limit on erasure: an erased item stays in a locked version until its retention
-  ends, so set the lock no longer than the records policy keeps data. Not tried with the product (§6).
+  ends, so set the lock no longer than the records policy keeps data. Not tried with the product on the data
+  buckets (§6).
+- **The audit archive's bucket** (HIPAA-OPERATIONS.md §3.4): Object Lock in compliance mode for counsel's
+  period, required by the hipaa profile (`audit-archive-lock`); the stages' identities `PutObject`, `GetObject`
+  and `ListBucket` only; its own key where the KMS allows; ideally in another account.
 - **Refuse plaintext** (a bucket policy denying `aws:SecureTransport` false) and public access (Block Public
   Access on, at the account level).
 - **Logging:** CloudTrail data events on the buckets (or server access logs), to the SIEM.
@@ -335,7 +339,9 @@ waiting period, and every use in CloudTrail, to the SIEM.
   are encrypted with the infrastructure key.
 - **No node has been checked against a CIS benchmark,** and no hardened node image (Bottlerocket) tried. The PoC's
   nodes run Amazon Linux 2023.
-- **Neither an external secret store nor Object Lock has been tried** with the product.
+- **No external secret store has been tried** with the product, nor Object Lock on the data buckets. The audit
+  archive's lock is checked at each start (2026-12-14, DESIGN.md (jc)): S3 Object Lock and a locked GCS policy by
+  API; a SeaweedFS bucket made with Object Lock accepted, its refusal of early deletes untried.
 - **A stage checks swap only** (§3, `memory-swap`): hibernation and memory snapshots of the VM are the platform's
   to turn off, and nothing in the node can see them. An encrypted swap area can't be told from a plain one from
   inside the container, so it is waived, not recognised.

@@ -121,6 +121,7 @@ customer's firewall team.
 | The client CA's OCSP responder | the control pods in `mtls` mode with `ocsp`; the landing node of an mTLS push intake with `ocsp` | 80, as the certificates name it | HTTP: OCSP (RFC 6960) | the URL in each client certificate's authority information access; `sdh.control.auth.mtls.ocsp`, `sdh.landing.http.mtls.ocsp` |
 | The identity provider | the control pods in `jwt` mode; the landing node of an OAuth2 push intake | 443 | HTTPS: the issuer's discovery document and key set | `sdh.control.auth.jwt.issuer-uri` or `jwk-set-uri`; `sdh.landing.http.oauth2.issuer` or `jwk-set-uri` |
 | The audit store | the collector only | 443 | HTTPS, through the store's private endpoint | the collector's exporter (HIPAA-OPERATIONS.md §2.7) |
+| The audit archive's store | every stage and its control pods | 443 | HTTPS; a bucket policy refusing plaintext. On AWS, the same S3 endpoint as the data buckets; another account's bucket through it too | `sdh.telemetry.journal.archive.location` and `.properties` (HIPAA-OPERATIONS.md §3.4) |
 
 The landing node also reaches its producer's source, by its intake (DESIGN.md §5.3.1):
 

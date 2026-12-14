@@ -10,6 +10,7 @@ A starting point for a deployment that holds PHI (HIPAA.md §8.1 item 13). Each 
 | Keys | AWS KMS for every KEK and signing key | file-connector `AwsKmsIT` |
 | Object store | S3 through the pod's role, with a bucket policy refusing plaintext requests (AWS-POC.md §4). Versioning on for every bucket: each stage asks, and refuses to start without it, so its role needs `s3:GetBucketVersioning` (DEPLOYMENT.md, "Object store versions") | file-connector `PipelineIsolationIT` (a bucket set per pipeline); `StoreVersioningTest` |
 | Audit export | OTLP to the operator's collector inside the cluster; onward with TLS | HIPAA-OPERATIONS.md §2.7 |
+| Audit archive | each stage copies its journal to `${AUDIT_BUCKET}` (S3, Object Lock, counsel's period) through its own role, which may write and read but not delete (`values.env` `AUDIT_BUCKET`; the hipaa profile's `audit-archive` and `audit-archive-lock`) | control-harness `audit` scenario (Testcontainers, sandbox); `AuditArchiveTest`, `ArchiveLockGuardTest` |
 
 `ReferenceConfigurationTest` (connector-runtime) runs each file through the profile as the node does at startup,
 with its image's JVM options, and expects nothing refused or waived. It doesn't start the stages. The AWS PoC's

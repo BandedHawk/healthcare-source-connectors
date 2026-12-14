@@ -260,6 +260,11 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.debug.review` | `30d` | how long a debug case may go between its security official's reviews (DEBUG-ACCESS.md §6); at most 30 days, set shorter to match the buyer's service levels. A case past it gives no grant until reviewed. A debug case and a grant in one wait for approval as long as `approval.ttl` |
 | `sdh.control.shared-schema` | none | the schema in the pipeline's database where every stage's control API keeps the principals' sealing keys and the debug cases, so a key registered or a case opened at one stage is known at each (DEBUG-ACCESS.md §13.8): `control_<pipeline>`, which `deploy/reference/postgres.sql` makes, with its tables, for every stage's role. Unset, each stage keeps its own beside its audit journal, a case can't span stages, and the control API logs a warning as it starts |
 
+The control API's pods read the stage's own settings first, so they also copy their audit journal to the stage's
+audit archive (`sdh.telemetry.journal.archive.*`, HIPAA-OPERATIONS.md §3.4): the identity they run under needs the
+same write and read on it as the stage's. `audit-verify --archive` (`GET /audit/verify?archive=true`) and
+`audit-find` (`POST /audit/find`, sealed, `phi.export`) read it.
+
 ## 5. Mapping the permissions
 
 `sdh.control.permissions` maps each permission to the roles (the values of the roles claim, or of an mTLS subject's

@@ -108,6 +108,9 @@ firing in a test; no secret is found in the manifests or ConfigMaps (a secrets s
    public address, a database per pipeline (`deploy/reference/postgres.sql`), ACLs per stage
    (`deploy/reference/kafka-acls.sh`), bucket policies refusing plaintext and public access, and versioning or
    object lock on bronze at least (DEPLOYMENT.md, "Object store versions").
+   **The audit archive's store:** a bucket or container with Object Lock (or a locked retention policy) for
+   counsel's period, six years by default, in a separate account where possible; the stages' identities may write
+   and read it, never delete (HIPAA-OPERATIONS.md §3.4). A stage under the hipaa profile won't start without it.
 4. **Sizing:** Postgres and Kafka for the initial load, not the steady state (DEPLOYMENT.md, "Sizing Postgres and
    Kafka for an initial load" and "Postgres under load").
 
@@ -158,7 +161,8 @@ checklist passes; the saved settings match the repository.
 3. **Drift:** an alert when the deployed manifests or a stage's settings differ from the baseline of phase 5 (a
    GitOps controller's drift report, or a scheduled comparison of `GET /api/v1/settings` with the saved copy); and
    on any `compliance.waived`, `compliance.off` or `compliance.refused` event.
-4. **The weekly journal check:** `audit-verify` scheduled, and its result reviewed (HIPAA-OPERATIONS.md §3.2).
+4. **The weekly journal check:** `audit-verify --archive` scheduled, and its result reviewed
+   (HIPAA-OPERATIONS.md §3.2); `SdhAuditArchiveBehind` routed to named people (NIST SP 800-53 AU-5).
 
 **Gate 6:** D16 §7 and HIPAA-OPERATIONS.md §2.7's "Checking it works" pass, the outage test included; a change to a
 setting outside the repository raises the drift alert.

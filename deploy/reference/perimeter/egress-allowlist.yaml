@@ -37,6 +37,11 @@ destinations:
     port: 443
     protocol: HTTPS; the bucket policy refuses plaintext
     via: endpoint              # the S3 gateway endpoint
+  - name: the audit archive's store
+    from: every stage and its control pods
+    port: 443
+    protocol: HTTPS
+    via: endpoint              # on AWS the S3 gateway endpoint, as the object store (another account's bucket too)
   - name: workload identity
     from: every pod with a cloud identity
     port: 80 (EKS Pod Identity agent, 169.254.170.23, on the node); 443 (STS)

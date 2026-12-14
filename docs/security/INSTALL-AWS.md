@@ -459,6 +459,7 @@ aws eks describe-cluster --name sdh-claims --query 'cluster.encryptionConfig'
 | `silver` | the split and convert stages' tables | splitter, convert | convert, transform | on | — | 35 days |
 | `gold` | the transform stage's FHIR resources | transform | gold readers, through their own roles | on | — | 35 days |
 | `backups` | copies made outside RDS: a `pg_dump` before an upgrade or a contract's end, the audit exports | the platform administrator | the restore drill | on | `object_lock_mode`, 35 days | 35 days |
+| `audit` | the audit journal's archive: every stage's and control API's entries, copied each minute (HIPAA-OPERATIONS.md §3.4) | every stage, writing new objects only | the auditors (`audit-verify --archive`, `audit-find`), a SIEM if it reads it | on | `object_lock_mode`, `audit_archive_retention_days` (2192, six years: counsel's period) | the lock's period |
 
 Every bucket: SSE-KMS under `alias/sdh-claims-platform` with a bucket key; Block Public Access; ACLs off
 (`BucketOwnerEnforced`); a policy refusing requests without TLS or below TLS 1.2, and letting only the platform
@@ -471,11 +472,22 @@ versions (DEPLOYMENT.md, "Object store versions").
 locked bucket can't be emptied until its versions' retention ends. It is also a limit on erasure: an erased item
 stays in a locked version for up to 35 days (RETENTION.md). Production uses `COMPLIANCE`; a test account that must
 be emptied at the end uses `GOVERNANCE`, which a role with `s3:BypassGovernanceRetention` can override. Object Lock
-hasn't been tried with the product (HARDENING.md §6).
+on bronze and backups hasn't been tried with the product (HARDENING.md §6); the audit archive's has
+(DESIGN.md (jc)).
+
+**The audit bucket is different from the others:** its lock is counsel's retention, six years by default, not the
+recovery window, and the stages' roles may write and read it but never delete or overwrite, and nor may anyone
+until the period ends. Before applying, settle `audit_archive_retention_days` with counsel and record it in the
+change record. **A test account must not use `COMPLIANCE` with six years**: it couldn't be emptied or closed for
+six years. Give the test `GOVERNANCE` and `audit_archive_retention_days = 1`. Where the security official prefers
+the archive in an account of its own (HIPAA-OPERATIONS.md §3.4, recommended), make the bucket there with the same
+settings, grant the stages' roles `s3:PutObject`, `s3:GetObject` and `s3:ListBucket` on it by bucket policy, and
+give its location as `AUDIT_BUCKET`.
 
 ```sh
 # run 2026-12-01: all versioned, aws:kms with a bucket key; bronze and backups locked 35 days; plain HTTP refused
-for b in intake bronze silver gold backups; do
+# not yet run with audit: expected versioned, aws:kms, locked for audit_archive_retention_days
+for b in intake bronze silver gold backups audit; do
   n="<org>-sdh-claims-$b"
   aws s3api get-bucket-versioning --bucket "$n" --query Status --output text
   aws s3api get-bucket-encryption --bucket "$n" --query 'ServerSideEncryptionConfiguration.Rules[0]'
@@ -1129,6 +1141,10 @@ the WSTL set are the change record's. The set comes as the bundle its reviewers 
 the signature at every start. The rest stays as the reference has it, except, each recorded with why:
 
 - **the control APIs' JWT settings** for Cognito (§4.2), in `k8s/control-application.yml`;
+- **`AUDIT_BUCKET`**, from `values_env` (§3.1's `audit` bucket, or the separate account's): each stage's settings
+  name it as `sdh.telemetry.journal.archive.location`, `s3://${AUDIT_BUCKET}/${PIPELINE}`. Under the hipaa profile
+  a stage refuses to start without it (`audit-archive`), or if the bucket has no Object Lock with a default
+  retention (`audit-archive-lock`);
 - **`network-policies.yaml`'s `to-platform`** keeps its ports: the collector in `sdh-infra` is the only platform
   service in the cluster here, and §5.3 adds what RDS, MSK and S3 need.
 
@@ -1235,7 +1251,9 @@ sent again (`admin-create-user --message-action RESEND`, which voids the first).
 
 As D17 §6 and OBSERVABILITY.md: the collector of §3.4 with its three pipelines, the audit events to a store the
 pipeline's staff can't change, `prometheus-rules.yaml`'s alerts (or their equivalent in the SIEM), and the weekly
-`audit-verify`. On AWS, the control plane's, RDS's, MSK's, the firewall's and the VPC's logs are already in
+`audit-verify --archive` (HIPAA-OPERATIONS.md §3.2). The audit archive (§3.1's `audit` bucket) is the locked copy
+of the journal the stages make themselves; the SIEM stays the daily watch. Route `SdhAuditArchiveBehind` (a page:
+the archive more than 10 minutes behind) to the people the security official names, and record who. On AWS, the control plane's, RDS's, MSK's, the firewall's and the VPC's logs are already in
 CloudWatch (§1.5); the SIEM takes those too. An export to a collector over `https://` with a private CA is untried
 (KNOWN-GAPS.md §6).
 
@@ -1564,6 +1582,19 @@ D17 §7's steps, on AWS:
    was ready 13 seconds later; the 33 reached every stage once (33,741 at each, the 15 more open at transform those
    that fail mapping's baseline), and the alert cleared within about 2 minutes.
 
+9. **The audit archive** (DESIGN.md (jc); HIPAA-OPERATIONS.md §3.4), on step 6's load. Not yet run on this
+   guide's platform; run on the PoC is owed (KNOWN-GAPS.md §5).
+   - Each stage's log shows no `audit.archive_failed`, and `sdh_audit_archive_lag_seconds` stays under a minute and
+     a half for each stage during the load (with the port-forward of step 8).
+   - `GET /api/v1/audit/verify?archive=true` on each stage, by an operator with `audit.read`: `changed: 0`, and no
+     `ARCHIVE_MISSING`, `ARCHIVE_AHEAD` or `UNARCHIVED_TAIL` once the load has been quiet for two minutes.
+   - The lock: as the convert stage's role (a debug pod with its service account), `aws s3api delete-object` of
+     one archived object's version, and a `put-object` over its key with `--object-lock-mode`, both refused;
+     `aws s3api get-object-retention` shows the retention until the period's end.
+   - `POST /api/v1/audit/find` on the convert stage for one of step 1's items, sealed to the operator's key:
+     the item's events, each with the hash `GET /api/v1/audit/events` gives for it. Journal the count and the time
+     the call took over the load's span.
+
 **At the end of the test account's session** (part 2): `terraform destroy` is refused by `prevent_destroy` and the
 deletion protections, as meant. Tearing it down, as done 2026-12-02 (about 1 h 15 min, most of it emptying buckets):
 
@@ -1576,9 +1607,12 @@ deletion protections, as meant. Tearing it down, as done 2026-12-02 (about 1 h 1
    false with no final snapshot and its automated backups deleted, EKS, the firewall's delete and subnet-change
    protections, Cognito `INACTIVE`), ECR `force_delete`, and the Kafka secrets' recovery window 0. Its plan should be
    only those attributes changed in place (24 here); apply it.
-3. **The five buckets emptied** of every version and delete marker, 1,000 at a time. Pass
-   `--bypass-governance-retention` (with `s3:BypassGovernanceRetention`) only to the Object Lock buckets, bronze and
-   backups: S3 refuses the header on a bucket without Object Lock. At this test's size (33,708 items, three drills)
+3. **The buckets emptied** of every version and delete marker, 1,000 at a time. Pass
+   `--bypass-governance-retention` (with `s3:BypassGovernanceRetention`) only to the Object Lock buckets, bronze,
+   backups and audit: S3 refuses the header on a bucket without Object Lock. **The audit bucket of a production
+   pipeline is never emptied at teardown:** its copies stay locked to the end of their period, and the contract says
+   who holds the bucket, and the stages' public signing keys to check it, after the pipeline is gone
+   (HIPAA-OPERATIONS.md §3.4, "Retiring the pipeline"). At this test's size (33,708 items, three drills)
    that was 252,440 deletions, about 30 minutes.
 4. **`terraform destroy` for `platform/`** as the platform administrator (188 resources, about 15 minutes), **then
    `keys/`** as the custodians: the aliases go first (the key policy gives the custodians `kms:DeleteAlias`), then

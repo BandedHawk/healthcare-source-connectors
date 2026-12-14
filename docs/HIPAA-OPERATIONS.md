@@ -722,6 +722,7 @@ check after it.
 | Every table's data, manifests and metadata: bronze above all, since once an item has landed it is the only copy | The object store | **Versioning on** for every bucket, with noncurrent versions kept at least as long as the database's window; object lock against deletion; replication to another region for a region's loss | At least the database's window |
 | KEKs, signing and ID keys | The KMS, or Vault's storage | Never deleted while any backup needs them; multi-region keys for a region's loss; Vault: snapshots off the cluster (below, "Self-hosted stores") | As long as any backup encrypted under them |
 | The stage's settings and secrets, and the deployment's manifests | Your configuration management | Yours | |
+| The audit archive: every stage's journal, copied each minute | The archive's store (§3.4), outside the database | The stages write it; **it is itself the journal's backup**, locked. Replicate it to another region (S3 Cross-Region Replication with Object Lock on the replica, GCS dual-region, Azure GRS) for a region's loss | Counsel's period, six years by default, by the store's lock |
 | Exported audit events | Your audit store (§2.7) | Yours | Six years |
 
 Not backed up: Kafka's messages, which the stages rebuild from the tables. Iceberg snapshots are not a backup: they
@@ -734,6 +735,13 @@ versions already made. Plan the noncurrent-version lifecycle rule before you tur
 them, every version deleted or overwritten is stored, and paid for, at the bucket's usual price. A pipeline's
 maintenance deletes files every day (compaction, snapshot expiry), so noncurrent versions grow with the load,
 not only with what was landed.
+
+**The audit journal now has two copies with different jobs.** The database's backups restore the journal with
+the rest of the database, to a point in time; the audit archive keeps every entry written, locked, whatever the
+database later loses. A restore of the database to T takes the journal back to T, and the archive still holds
+what was written after it (below, "The audit journal goes back to T", says how to record that). Losing the database whole loses no audit
+entry older than about a minute: `audit-export` can't read them then, but the archive can, with the
+stages' public signing keys (§3.4, "Reading it without the pipeline").
 
 ### Protecting the backups
 
@@ -765,6 +773,9 @@ To close or narrow them:
 - **Alerts** on `PutBucketVersioning`, `PutBucketLifecycleConfiguration`, `DeleteObjectVersion`,
   `PutBucketPolicy` and `PutObjectLockConfiguration` (CloudTrail management and data events, to the SIEM), and on a
   backup that didn't arrive (§7.2).
+- **The audit archive** follows the same rules, more strictly: compliance-mode lock for counsel's period, no
+  delete for anyone, its own key, in another account where it can be. Alert on the same calls against its bucket,
+  and on `SdhAuditArchiveBehind`.
 - **A restore test** proves the backups (below); record in the risk analysis which of these are in place.
 
 ### Restoring the database to an earlier point
@@ -890,6 +901,7 @@ transform's redo about 20 items a minute, not yet fit for a restore at size.
 |---|---|
 | Objects deleted from the store, the database whole | Steps 1 and 4 to 9 above, without restoring the database, the landing node stopped with the workers so the check can run (the AWS drill of 2026-12-14: six data files deleted by hand from three tables, each named by the check and brought back by the repair): the repair brings back each deleted file the catalog needs from its versions. An overwritten object is restored to its last good version with the store's tools. |
 | A region | The database from its cross-region copy, the store's replica and multi-region keys, then the steps above in the other region. The replica must be reached under the bucket names the catalog holds, since it names each file by its full path: on AWS, through a Multi-Region Access Point (§7.3, "A region on AWS"). Plan this before you need it; it is untried, and the `store-versioning` check doesn't yet follow the access point. Items landed within the replication's lag whose intake was in the lost region may be lost. |
+| The audit archive's store, for a while | Nothing is lost: each stage keeps journaling into the database and copies what it missed once the store answers again; `SdhAuditArchiveBehind` pages after 10 minutes. Don't prune (`audit-prune` refuses what isn't copied), and run `audit-verify --archive` once it has caught up. |
 | Kafka | Make the topics again and start the stages: the reconcilers rebuild what was in flight. |
 | A KEK destroyed | Nothing under it can be read again. Keys are never deleted while a backup needs them (§8). |
 
@@ -911,7 +923,10 @@ Choose your own tools; the ones named are examples.
   (`store-versioning`, step 3 above), and the repair (step 5) brings files back from versions through the S3
   API, as on S3.
 - **Object Lock can only be turned on when the bucket is made** (it turns versioning on with it). Decide before
-  the first write; an existing bucket's data must be copied to a new one to get it.
+  the first write; an existing bucket's data must be copied to a new one to get it. The audit archive's bucket
+  must have it (§3.4): SeaweedFS accepts a bucket made with Object Lock through its S3 gateway (tried 2026-12-14,
+  DESIGN.md (jc)); whether it refuses deletes before the retention ends, as S3 does, is untried, so test that
+  before relying on it, and keep the archive's copy at another site under a lock you have tested.
 - **Plan the expiry of noncurrent versions** as above: SeaweedFS stores every version a compaction or snapshot
   expiry deletes until a lifecycle rule or your own job removes it. Check what your SeaweedFS version's lifecycle
   rules support before relying on them.
