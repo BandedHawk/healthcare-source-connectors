@@ -15,6 +15,7 @@ import com.sdh.healthcare.connector.contract.jose.MessageOpener;
 import com.sdh.healthcare.connector.contract.jose.MessageRejectedException;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordRecovered;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordReprocess;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
 import com.sdh.healthcare.connector.contract.message.Lineage;
@@ -327,6 +328,47 @@ class StageReprocessTest
         assertThat(sentRecords()).hasSize(before);
         assertThat(audit.names()).filteredOn("stage.message_rejected"::equals)
                 .hasSize(2);
+    }
+
+    /**
+     * Records the reconciler rebuilt are sent to the stage itself, each a
+     * {@code record.recovered}, and taken by any pod as the records inside:
+     * stored and sent on, the item completed by its total.
+     *
+     * @throws Exception if the worker fails
+     */
+    @Test
+    void sendsRecoveredRecordsToItselfAndTakesThemAsTheRecords()
+            throws Exception
+    {
+        assertThat(worker.sendsRecovered()).isTrue();
+        worker.sendRecovered(List.of(upstream(0), upstream(1)));
+
+        assertThat(self.sent).extracting(OutboundMessage::messageId)
+                .allMatch(id -> id.startsWith("rc-"));
+        List<BrokerMessage> batch = new ArrayList<>(fromSelf());
+        batch.add(StageTestSupport.total(item, 2));
+        worker.handle(batch);
+
+        assertThat(sentRecords()).hasSize(2);
+        assertThat(audit.names()).doesNotContain("stage.message_rejected");
+    }
+
+    /**
+     * A {@code record.recovered} is taken only when the stage signed it:
+     * one the stage before signed is refused.
+     *
+     * @throws Exception if the worker fails
+     */
+    @Test
+    void takesARecoveredRecordOnlyFromTheStageItself() throws Exception
+    {
+        worker.handle(List.of(StageTestSupport.received(
+                new RecordRecovered(upstream(0)))));
+
+        assertThat(sentRecords()).isEmpty();
+        assertThat(audit.names()).filteredOn("stage.message_rejected"::equals)
+                .hasSize(1);
     }
 
     /**

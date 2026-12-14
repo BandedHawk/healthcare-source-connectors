@@ -628,7 +628,8 @@ public final class RecordStageProcessor
      *
      * @param rebuiltMessages the rebuilt messages
      */
-    void rebuilding(List<ConnectorMessage> rebuiltMessages)
+    @Override
+    public void rebuilding(List<ConnectorMessage> rebuiltMessages)
     {
         for (ConnectorMessage message : rebuiltMessages)
         {
@@ -641,7 +642,8 @@ public final class RecordStageProcessor
      *
      * @param rebuiltMessages the rebuilt messages
      */
-    void rebuilt(List<ConnectorMessage> rebuiltMessages)
+    @Override
+    public void rebuilt(List<ConnectorMessage> rebuiltMessages)
     {
         for (ConnectorMessage message : rebuiltMessages)
         {

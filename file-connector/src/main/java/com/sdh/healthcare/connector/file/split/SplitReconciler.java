@@ -74,6 +74,13 @@ import org.slf4j.LoggerFactory;
  * a pod is still splitting slowly keeps its lease, and is left to it; one
  * finished or taken on since the run listed it is left too, each being
  * looked up again just before.
+ * <p>
+ * Where the stage has its own input ({@link #sharingWith}), the items found
+ * aren't split here: each is sent there, an {@code item.recovered}, for any
+ * of the stage's pods to take (STAGES.md §5.3.12), so that after a restore
+ * to a point in the middle of a load the whole pool redoes them, not this
+ * pod alone. An item still sent when the next run looks is found again and
+ * sent again; its pods take the repeat as a repeat.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -113,6 +120,12 @@ public final class SplitReconciler
     private Instant previousCutoff;
 
     /**
+     * Sends the items found to the stage's own input; null to split them
+     * here.
+     */
+    private SplitReprocess sender;
+
+    /**
      * Creates a reconciler.
      *
      * @param checkpoints tells which items have been started
@@ -132,6 +145,20 @@ public final class SplitReconciler
         this.intake = intake;
         this.grace = grace;
         this.clock = clock;
+    }
+
+    /**
+     * Sends the items found to the stage's own input, for any of its pods
+     * to take, rather than splitting them here.
+     *
+     * @param sendTo the stage's own input, with its keys; null to split
+     *               them here
+     * @return this reconciler
+     */
+    public SplitReconciler sharingWith(SplitReprocess sendTo)
+    {
+        this.sender = sendTo;
+        return this;
     }
 
     /**
@@ -212,10 +239,14 @@ public final class SplitReconciler
             throws IOException
     {
         List<Record> rows = new ArrayList<>();
-        try (CloseableIterable<Record> read = IcebergGenerics.read(table)
-                .where(filter(from, cutoff))
-                .select(ITEM_ID, ITEM_DIGEST, LANDED_AT)
-                .build())
+        // Every column when sending: each item's message is rebuilt from it.
+        IcebergGenerics.ScanBuilder scan = IcebergGenerics.read(table)
+                .where(filter(from, cutoff));
+        if (sender == null)
+        {
+            scan = scan.select(ITEM_ID, ITEM_DIGEST, LANDED_AT);
+        }
+        try (CloseableIterable<Record> read = scan.build())
         {
             for (Record row : read)
             {
@@ -273,6 +304,10 @@ public final class SplitReconciler
      */
     public Recovery recover(List<Record> missing) throws Exception
     {
+        if (sender != null)
+        {
+            return send(missing);
+        }
         int split = 0;
         int meanwhile = 0;
         for (Record row : missing)
@@ -298,6 +333,50 @@ public final class SplitReconciler
             }
         }
         return new Recovery(split, meanwhile);
+    }
+
+    /**
+     * Sends the items found missing to the stage's own input, each audited
+     * as recovered; one with a checkpoint since it was listed is left.
+     *
+     * @param missing their summary rows, every column read
+     * @return how many were sent, and how many had been taken meanwhile
+     * @throws Exception if the table or a send fails
+     */
+    private Recovery send(List<Record> missing) throws Exception
+    {
+        Set<UUID> known = checkpoints.known(missing.stream()
+                .map(row -> (UUID) row.getField(ITEM_ID)).toList());
+        List<Record> sending = missing.stream()
+                .filter(row -> !known.contains((UUID) row.getField(ITEM_ID)))
+                .toList();
+        sendAll(sending, REASON);
+        return new Recovery(sending.size(), missing.size() - sending.size());
+    }
+
+    /**
+     * Sends items to the stage's own input, at the table's snapshot now,
+     * and audits each, {@code split.recovered} with the reason.
+     *
+     * @param rows   their summary rows, every column read
+     * @param reason why each was recovered
+     * @throws Exception if the table or a send fails
+     */
+    private void sendAll(List<Record> rows, String reason) throws Exception
+    {
+        Table table = table();
+        if (rows.isEmpty() || table == null)
+        {
+            return;
+        }
+        sender.sendRecovered(rows, table.currentSnapshot().snapshotId());
+        for (Record row : rows)
+        {
+            Telemetry.get().auditWarn("split.recovered",
+                    Fields.of(Attr.ITEM_ID, (UUID) row.getField(ITEM_ID))
+                            .with(Attr.INTAKE, intake)
+                            .with(Attr.REASON, reason));
+        }
     }
 
     /**
@@ -352,20 +431,26 @@ public final class SplitReconciler
             return new Recovery(0, 0);
         }
         Map<UUID, String> digests = new HashMap<>();
-        try (CloseableIterable<Record> read = IcebergGenerics.read(table)
+        Map<UUID, Record> summaries = new HashMap<>();
+        IcebergGenerics.ScanBuilder scan = IcebergGenerics.read(table)
                 .where(Expressions.and(
                         Expressions.equal(CHUNK_INDEX, SUMMARY_ROW),
                         Expressions.equal(INTAKE, intake),
-                        Expressions.in(ITEM_ID, stalled.toArray())))
-                .select(ITEM_ID, ITEM_DIGEST)
-                .build())
+                        Expressions.in(ITEM_ID, stalled.toArray())));
+        if (sender == null)
+        {
+            scan = scan.select(ITEM_ID, ITEM_DIGEST);
+        }
+        try (CloseableIterable<Record> read = scan.build())
         {
             for (Record row : read)
             {
                 digests.put((UUID) row.getField(ITEM_ID),
                         (String) row.getField(ITEM_DIGEST));
+                summaries.put((UUID) row.getField(ITEM_ID), row.copy());
             }
         }
+        List<Record> sending = new ArrayList<>();
         int resumed = 0;
         int meanwhile = 0;
         for (UUID itemId : stalled)
@@ -382,6 +467,12 @@ public final class SplitReconciler
             {
                 // Finished, or taken on, since it was listed.
                 meanwhile++;
+                continue;
+            }
+            if (sender != null)
+            {
+                // Its pod resumes it from its checkpoint, under its lease.
+                sending.add(summaries.get(itemId));
                 continue;
             }
             try
@@ -401,7 +492,8 @@ public final class SplitReconciler
                             .with(Attr.REASON, STALLED));
             resumed++;
         }
-        return new Recovery(resumed, meanwhile);
+        sendAll(sending, STALLED);
+        return new Recovery(resumed + sending.size(), meanwhile);
     }
 
     /**

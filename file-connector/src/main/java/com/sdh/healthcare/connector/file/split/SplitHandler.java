@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.contract.jose.MessageRejectedException;
 import com.sdh.healthcare.connector.contract.jose.MessageRejectedException.Reason;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemLanded;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemRecovered;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemReprocess;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseHeldException;
@@ -45,8 +46,10 @@ import org.slf4j.LoggerFactory;
  * node, for the stage's intake, and point at the landing table it reads.
  * Where the stage reprocesses, it takes {@code item.reprocess} too, signed
  * by the stage itself, and splits the item's next generation (STAGES.md
- * §15.8.4); an {@code item.landed} it signed, or an {@code item.reprocess}
- * another did, is refused ({@code wrong_signer}).
+ * §15.8.4), and {@code item.recovered}, an item its reconciler found and
+ * sent there for any of its pods, taken as the {@code item.landed} inside
+ * (§5.3.12); an {@code item.landed} it signed, or an {@code item.reprocess}
+ * or {@code item.recovered} another did, is refused ({@code wrong_signer}).
  * One that fails a check is refused, audited and acknowledged: delivering
  * it again won't change it. One of a contract major version this stage
  * can't read is held instead, and tried again, so that no item is
@@ -344,6 +347,16 @@ public final class SplitHandler implements BatchHandler
             }
             return split(() -> splitter.reprocess(again, reprocess));
         }
+        if (message instanceof ItemRecovered found)
+        {
+            // Sent by the stage's own reconciler, for any of its pods to
+            // take, and taken as the item's item.landed (STAGES.md §5.3.12).
+            if (!self)
+            {
+                return wrongSigner(message);
+            }
+            return splitLanded(found.landed());
+        }
         if (!(message instanceof ItemLanded landed))
         {
             return reject("NOT_ITEM_LANDED");
@@ -352,6 +365,19 @@ public final class SplitHandler implements BatchHandler
         {
             return wrongSigner(message);
         }
+        return splitLanded(landed);
+    }
+
+    /**
+     * Splits an item as its {@code item.landed} asks, once it is checked to
+     * be of the stage's intake and landing table.
+     *
+     * @param landed the item's message
+     * @return what became of it
+     * @throws InterruptedException if interrupted while waiting
+     */
+    private Outcome splitLanded(ItemLanded landed) throws InterruptedException
+    {
         if (!intake.equals(landed.intake()))
         {
             return reject("OTHER_INTAKE");

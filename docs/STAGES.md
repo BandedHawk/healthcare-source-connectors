@@ -258,7 +258,8 @@ pod of the stage at a time.
   re-splits that batch; its records have the same IDs, so the registry drops them as duplicates.
 - **The inbox table goes:** the broker is the work queue, and the registry replaces its repeat check.
   Reconciling (§5.3.12) stays: the stage finds landed items with no `stage_item` row after the grace, and sends
-  their `item.landed` to its own input again.
+  their `item.landed` to its own input again (as built from 2026-12-14, revision (iy): an `item.recovered` holding
+  it, signed by the stage; before, the duties pod split them itself).
 - **No conversion:** records are stored as cut, and a piece the splitter can't parse is stored with its error
   (§5.3.16), counted in `failedRecordCount`.
 
@@ -331,7 +332,8 @@ Per record: read the split record, convert it (§6.4), store it in `records`, se
 `record.failed`, stored in its original form, as now). The limits on conversion and the restarts without progress
 (§9.2) become per record: a record that has crashed a worker twice (its claim taken over twice) is stored
 unconverted, `CONVERT_SKIPPED`. Reconciling: records split more than the grace ago with no row in the convert
-registry are sent to its own input again. It sends `item.converted`, then `item.result` to the producer when the
+registry are sent to its own input again (as built from 2026-12-14, revision (iy): each a `record.recovered`,
+signed by the stage; before, the duties pod's worker took them). It sends `item.converted`, then `item.result` to the producer when the
 intake has results on.
 
 **How it is built (step 4c, decided 2026-11-06):**

@@ -740,8 +740,9 @@ public final class StageWorker<O> implements BatchHandler,
 
     /**
      * Whether a message was signed by the one it may come from: a
-     * {@code record.reprocess} by the stage itself, if it reprocesses, and
-     * any other type by another key the opener trusts, the stage before's.
+     * {@code record.reprocess} or {@code record.recovered} by the stage
+     * itself, if it has its own input, and any other type by another key
+     * the opener trusts, the stage before's.
      *
      * @param signed the message and its signer
      * @return true if so
@@ -750,8 +751,54 @@ public final class StageWorker<O> implements BatchHandler,
     {
         boolean self = reprocessing != null
                 && reprocessing.selfKid().equals(signed.signerKid());
-        return self == signed.message()
-                instanceof ConnectorMessage.RecordReprocess;
+        return self == (signed.message()
+                instanceof ConnectorMessage.RecordReprocess
+                || signed.message()
+                        instanceof ConnectorMessage.RecordRecovered);
+    }
+
+    /**
+     * Whether records the reconciler finds are sent to the stage's own
+     * input, for any pod to take, rather than processed by this one: only
+     * when the stage has its own input and keys (STAGES.md §9).
+     *
+     * @return true if so
+     */
+    public boolean sendsRecovered()
+    {
+        return reprocessing != null;
+    }
+
+    /**
+     * Sends records the reconciler rebuilt to the stage's own input, each a
+     * {@code record.recovered} sealed to the stage itself and signed by it,
+     * so the stage's pods share them as they share its queue (STAGES.md
+     * §9). Only when {@link #sendsRecovered}.
+     *
+     * @param messages the rebuilt record messages
+     * @throws InterruptedException if interrupted
+     * @throws ExecutionException   if a send fails
+     * @throws TimeoutException     if a send takes too long
+     */
+    public void sendRecovered(List<ConnectorMessage> messages)
+            throws InterruptedException, ExecutionException,
+            TimeoutException
+    {
+        if (reprocessing == null)
+        {
+            throw new IllegalStateException(
+                    "The stage has no input of its own to send to");
+        }
+        List<OutboundMessage> sends = new ArrayList<>(messages.size());
+        for (ConnectorMessage message : messages)
+        {
+            ConnectorMessage recovered = new ConnectorMessage
+                    .RecordRecovered((ConnectorMessage.RecordInStorage)
+                            message);
+            sends.add(OutboundMessage.of(recovered,
+                    reprocessing.sealer().seal(recovered)));
+        }
+        send(reprocessing.publisher(), sends);
     }
 
     /**
@@ -874,6 +921,7 @@ public final class StageWorker<O> implements BatchHandler,
         Set<StageRegistry.Key> held = Set.of();
         boolean done = false;
         boolean stopped = false;
+        List<ConnectorMessage> recovered = new ArrayList<>();
         try
         {
             Map<StageRegistry.Key, Pending> records =
@@ -889,6 +937,14 @@ public final class StageWorker<O> implements BatchHandler,
                     // record of that line (STAGES.md §15.8.4).
                     runId = again.runId();
                     message = again.record();
+                }
+                else if (message
+                        instanceof ConnectorMessage.RecordRecovered found)
+                {
+                    // Taken as the record, rebuilt: its queue message is
+                    // unknown (STAGES.md §9).
+                    message = found.record();
+                    recovered.add(message);
                 }
                 switch (processor.classify(message))
                 {
@@ -924,6 +980,7 @@ public final class StageWorker<O> implements BatchHandler,
                                                     unwanted.reason()));
                 }
             }
+            processor.rebuilding(recovered);
             held = Set.copyOf(records.keySet());
             hold(held);
             List<Pending> waiting = new ArrayList<>(records.values());
@@ -958,6 +1015,7 @@ public final class StageWorker<O> implements BatchHandler,
         }
         finally
         {
+            processor.rebuilt(recovered);
             letGo(held, !done, stopped);
         }
     }

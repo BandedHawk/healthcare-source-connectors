@@ -149,6 +149,38 @@ public final class SplitReprocess
     }
 
     /**
+     * Sends items the reconciler found to the stage's own input, each an
+     * {@code item.recovered} holding its {@code item.landed} rebuilt from
+     * its summary row, sealed to the stage itself and signed by it, so that
+     * the stage's pods share them as they share its queue (STAGES.md
+     * §5.3.12).
+     *
+     * @param summaries  the items' summary rows in {@code landed_items},
+     *                   every column read
+     * @param snapshotId the table's snapshot they were read at
+     * @throws Exception if a send fails or takes too long; the reconciler
+     *                   finds them again at its next run
+     */
+    public void sendRecovered(List<Record> summaries, long snapshotId)
+            throws Exception
+    {
+        List<CompletableFuture<Void>> sends = new ArrayList<>();
+        for (Record summary : summaries)
+        {
+            ConnectorMessage message = new ConnectorMessage.ItemRecovered(
+                    LandedItems.landedItem(summary, snapshotId)
+                            .message(catalogName, namespace));
+            sends.add(publisher.publish(OutboundMessage.of(message,
+                    sealer.seal(message))));
+        }
+        if (!sends.isEmpty())
+        {
+            CompletableFuture.allOf(sends.toArray(CompletableFuture[]::new))
+                    .get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
      * Queues and sends a batch of objects: first those queued but never
      * sent (a pod stopped between the two), under the same generations and
      * message IDs, then a batch not yet queued, each checked against the

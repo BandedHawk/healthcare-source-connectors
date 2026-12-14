@@ -19,6 +19,7 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
 import com.sdh.healthcare.connector.broker.receive.BatchHandler.Outcome;
 import com.sdh.healthcare.connector.broker.receive.BrokerMessage;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemLanded;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemRecovered;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemProgressed;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemSplit;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordSplit;
@@ -513,6 +514,59 @@ class FileConnectorApplicationTest
                 .isEqualTo(Outcome.DONE);
         assertThat(of(drain(), ItemSplit.class)).extracting(ItemSplit::itemId)
                 .containsExactly(lostFirst.itemId());
+        assertThat(FATAL).isEmpty();
+    }
+
+    /**
+     * Where the stage has its own input, the reconciler splits nothing
+     * itself: it sends each item it finds there, an {@code item.recovered},
+     * and any of the stage's pods splits it from that, as from its
+     * {@code item.landed}. One signed by another than the stage is refused,
+     * and splits nothing.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void sendsTheItemsItFindsToItsOwnInput() throws Exception
+    {
+        TestLanding landing = new TestLanding(catalogProperties(),
+                runtime.keys().wrap(), KEYS, INTAKE);
+        LandedItem lostFirst = landing.land(csv(2, "sent1"), "sent-1.csv");
+        LandedItem lostSecond = landing.land(csv(3, "sent2"), "sent-2.csv");
+        drain();
+        SplitReconciler reconciler = reconciler(
+                Instant.now().plus(Duration.ofMinutes(11)),
+                Duration.ofMinutes(10)).sharingWith(runtime.reprocess());
+
+        assertThat(reconciler.reconcile()).isEqualTo(2);
+        assertThat(drain()).as("nothing split here").isEmpty();
+        ConsumerTemplate consumer = camel.createConsumerTemplate();
+        SplitHandler handler = handler();
+        String sent;
+        int taken = 0;
+        while ((sent = consumer.receiveBody(REPROCESS_QUEUE, 500,
+                String.class)) != null)
+        {
+            assertThat(handle(handler, sent.getBytes(UTF_8)))
+                    .isEqualTo(Outcome.DONE);
+            taken++;
+        }
+        assertThat(taken).isEqualTo(2);
+        List<ConnectorMessage> messages = drain();
+        assertThat(of(messages, ItemSplit.class)).extracting(ItemSplit::itemId)
+                .containsExactlyInAnyOrder(lostFirst.itemId(),
+                        lostSecond.itemId());
+        assertThat(of(messages, RecordSplit.class)).hasSize(5);
+
+        LandedItem forged = landing.land(csv(1, "forged"), "forged.csv");
+        assertThat(handle(handler, landing.seal(new ItemRecovered(
+                forged.message("sdh", LandingTables.DEFAULT_NAMESPACE)))))
+                .isEqualTo(Outcome.DONE);
+        assertThat(drain()).as("refused, wrong signer").isEmpty();
+        // Split as landing announces it, leaving nothing for other tests.
+        assertThat(handle(handler, landing.announcement(forged)))
+                .isEqualTo(Outcome.DONE);
+        drain();
         assertThat(FATAL).isEmpty();
     }
 

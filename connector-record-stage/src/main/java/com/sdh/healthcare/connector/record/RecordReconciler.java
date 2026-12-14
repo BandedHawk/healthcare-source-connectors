@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
@@ -39,8 +41,12 @@ import org.slf4j.LoggerFactory;
  * records in the source committed between the lookback and the grace ago
  * (or since the registry's watermark, if that is earlier: below) that
  * aren't complete here; any of their records the registry doesn't know
- * has its input message rebuilt from its row and handed to the worker, as
- * if received. A record rebuilt this way doesn't know its queue message,
+ * has its input message rebuilt from its row and, where the stage has its
+ * own input, sent there as a {@code record.recovered}, for any of its pods
+ * to take, so that after a restore the whole pool redoes them, not this
+ * pod alone; otherwise handed to this pod's worker, as if received.
+ * Expired claims, few and found again a minute later, are always taken
+ * here. A record rebuilt this way doesn't know its queue message,
  * so if it fails, the producer's result names no message for it; the
  * processor audits it, {@code stage.placement_unknown}.
  * <p>
@@ -508,7 +514,7 @@ public final class RecordReconciler
         Map<UUID, List<CommittedRecords.Row>> rows =
                 CommittedRecords.withCorrections(source.table(),
                         shortOf.keySet());
-        Recovery recovery = new Recovery("stage.records_recovered");
+        Recovery recovery = new Recovery("stage.records_recovered", true);
         for (Map.Entry<UUID, Set<String>> item : shortOf.entrySet())
         {
             UUID itemId = item.getKey();
@@ -532,6 +538,12 @@ public final class RecordReconciler
         /** The audit event for each item recovered. */
         private final String event;
 
+        /**
+         * Whether its records may go to the stage's own input, for any pod
+         * to take, rather than be processed here.
+         */
+        private final boolean mayShare;
+
         /** The records gathered and not yet handed in. */
         private final List<ConnectorMessage> gathered = new ArrayList<>();
 
@@ -544,11 +556,14 @@ public final class RecordReconciler
         /**
          * Starts a recovery.
          *
-         * @param event the audit event for each item recovered
+         * @param event    the audit event for each item recovered
+         * @param mayShare whether its records may go to the stage's own
+         *                 input
          */
-        Recovery(String event)
+        Recovery(String event, boolean mayShare)
         {
             this.event = event;
+            this.mayShare = mayShare;
         }
 
         /**
@@ -600,7 +615,7 @@ public final class RecordReconciler
             {
                 return;
             }
-            handIn(List.copyOf(gathered));
+            handIn(List.copyOf(gathered), mayShare);
             for (Map.Entry<UUID, Integer> item : items.entrySet())
             {
                 Telemetry.get().auditWarn(event,
@@ -615,20 +630,28 @@ public final class RecordReconciler
     }
 
     /**
-     * Hands rebuilt messages to the worker, a batch at a time, as if
-     * received.
+     * Hands rebuilt messages on, a batch at a time: to the stage's own
+     * input, for any pod to take, where the stage has one and they may go
+     * there; otherwise to this pod's worker, as if received.
      *
-     * @param lost the messages
+     * @param lost     the messages
+     * @param mayShare whether they may go to the stage's own input
      * @throws InterruptedException  if interrupted
-     * @throws IllegalStateException if the worker held a batch back
+     * @throws IllegalStateException if the worker held a batch back, or a
+     *                               send failed
      */
-    private void handIn(List<ConnectorMessage> lost)
+    private void handIn(List<ConnectorMessage> lost, boolean mayShare)
             throws InterruptedException
     {
         for (int start = 0; start < lost.size(); start += BATCH)
         {
             List<ConnectorMessage> batch = lost.subList(start,
                     Math.min(lost.size(), start + BATCH));
+            if (mayShare && worker.sendsRecovered())
+            {
+                send(batch);
+                continue;
+            }
             BatchHandler.Outcome outcome;
             processor.rebuilding(batch);
             try
@@ -644,6 +667,30 @@ public final class RecordReconciler
                 throw new IllegalStateException(
                         "The worker held back reconciled records");
             }
+        }
+    }
+
+    /**
+     * Sends a batch of rebuilt records to the stage's own input, for any
+     * of its pods to take (STAGES.md §9): after a restore, or any loss of
+     * many, the stage's pool redoes them, not this pod alone.
+     *
+     * @param batch the rebuilt records
+     * @throws InterruptedException if interrupted
+     * @throws IllegalStateException if a send fails; tried again at the
+     *                               next run
+     */
+    private void send(List<ConnectorMessage> batch)
+            throws InterruptedException
+    {
+        try
+        {
+            worker.sendRecovered(batch);
+        }
+        catch (ExecutionException | TimeoutException failed)
+        {
+            throw new IllegalStateException(
+                    "Recovered records couldn't be sent", failed);
         }
     }
 
@@ -694,7 +741,8 @@ public final class RecordReconciler
         // those took about 20 s an item (run 47, 2026-11-18).
         Map<UUID, List<CommittedRecords.Row>> rows =
                 CommittedRecords.withCorrections(table, byItem.keySet());
-        Recovery recovery = new Recovery("stage.claims_recovered");
+        // Few, and found again a minute later: taken here, not sent.
+        Recovery recovery = new Recovery("stage.claims_recovered", false);
         for (Map.Entry<UUID, Set<String>> item : byItem.entrySet())
         {
             recovery.add(item.getKey(), rebuild(item.getKey(),

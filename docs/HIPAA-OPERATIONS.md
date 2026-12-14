@@ -718,11 +718,11 @@ the time T restored to; every step below is audited under it.
    once it landed more than `sdh.landing.reconcile.grace` (10 minutes) ago, at runs `sdh.landing.reconcile.interval`
    (15 minutes) apart, so an item landed just before T may wait 25 minutes; the convert and transform stages first
    wait `sdh.reconcile.backlog-quiet` (15 minutes) for their queues, then use their own grace and interval
-   (DEPLOYMENT.md, "Keeping items from being stranded"). **At size this is the slow step:** each stage's
-   reconciler takes the items it finds without their messages one at a time, in its duties pod, so a restore point
-   in the middle of a large load leaves thousands to redo serially (the AWS drill of 2026-12-14: about 8 s an item at
-   split, so a T with 20,000 items in flight would take about two days). Choose a T before or after a load where you
-   can, and see KNOWN-GAPS.md §5.
+   (DEPLOYMENT.md, "Keeping items from being stranded"). Each stage's reconciler sends what it finds to the stage's
+   own input, so its whole pool redoes it (since 2026-12-14, DESIGN.md (iy)); a stage without its own input
+   (`sdh.stage.reprocess` unset) redoes it one item at a time on its duties pod, which at size is slow: on AWS, about
+   8 s an item at split, so a T with 20,000 items in flight would take about two days. Give every stage its own
+   input before relying on a restore at size.
 9. **Release the kept files** once the pipeline has caught up, with four eyes and the ticket:
    `POST /api/v1/restore/release`. Each stage's maintenance removes, at its next run, the files nothing references.
 10. **Record the result** in the ticket: T, the counts each report gave, and how long each step took.
@@ -739,8 +739,8 @@ waived.
 long it takes is the database's restore, then each stage's check (a walk of every table's files), then the
 pipeline's catching up. Measured on AWS on 2026-12-14 with 35,000 items loaded and T in the middle of the load: the
 database's restore 3 min 47 s; the checks about a minute for all four stages; the repairs, each in a one-off pod, landing
-52 s, convert 46 s, transform 28 s, split 10 min 12 s (38,000 files); the redo of the work since T, serial, about 8 s
-an item (step 8).
+52 s, convert 46 s, transform 28 s, split 10 min 12 s (38,000 files); the redo of the work since T, then serial, about 8
+s an item (step 8; since DESIGN.md (iy) the stages' pools share it, not yet measured at size).
 
 ### Other losses
 

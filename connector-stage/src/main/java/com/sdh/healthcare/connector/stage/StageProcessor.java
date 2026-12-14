@@ -177,6 +177,27 @@ public interface StageProcessor<O>
     }
 
     /**
+     * Notes records rebuilt from the stage before's table, by the
+     * reconciler or as {@code record.recovered}, about to be processed
+     * (STAGES.md §9): their queue messages are unknown. By default nothing.
+     *
+     * @param rebuiltMessages the rebuilt record messages
+     */
+    default void rebuilding(List<ConnectorMessage> rebuiltMessages)
+    {
+    }
+
+    /**
+     * Forgets records noted by {@link #rebuilding}, once processed. By
+     * default nothing.
+     *
+     * @param rebuiltMessages the rebuilt record messages
+     */
+    default void rebuilt(List<ConnectorMessage> rebuiltMessages)
+    {
+    }
+
+    /**
      * Whether the stage processes operators' corrections (STAGES.md
      * §15.6c). A stage that doesn't leaves them pending.
      *

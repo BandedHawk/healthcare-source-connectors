@@ -33,7 +33,8 @@ public sealed interface ConnectorMessage permits
         ConnectorMessage.ItemReceived, ConnectorMessage.ItemResult,
         ConnectorMessage.RecordConflict, ConnectorMessage.ItemEnd,
         ConnectorMessage.ItemProgressed, ConnectorMessage.RecordReprocess,
-        ConnectorMessage.ItemReprocess
+        ConnectorMessage.ItemReprocess, ConnectorMessage.RecordRecovered,
+        ConnectorMessage.ItemRecovered
 {
 
     /**
@@ -2918,6 +2919,132 @@ public sealed interface ConnectorMessage permits
         {
             return "ri-" + landed.itemId()
                     + ConnectorMessage.generationSuffix(generation);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @return the item's id
+         */
+        @Override
+        public UUID itemId()
+        {
+            return landed.itemId();
+        }
+    }
+
+    /**
+     * A record a stage's reconciler found never processed (STAGES.md §9),
+     * sent by the stage to its own input, signed by itself, so that any of
+     * its pods takes it rather than the one holding the duties: the stage's
+     * input as it was stored, rebuilt from the stage before's table. It is
+     * taken as that record, as one rebuilt (its queue message unknown), and
+     * partitioned as the record's own messages are.
+     *
+     * @param record the input record
+     */
+    record RecordRecovered(RecordInStorage record) implements ConnectorMessage
+    {
+
+        /**
+         * Checks the record is given.
+         *
+         * @throws NullPointerException if it is null
+         */
+        public RecordRecovered
+        {
+            java.util.Objects.requireNonNull(record, "record");
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @return {@link MessageType#RECORD_RECOVERED}
+         */
+        @Override
+        public MessageType type()
+        {
+            return MessageType.RECORD_RECOVERED;
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @return "rc-", the item id, the record id and the line's suffix
+         */
+        @Override
+        public String messageId()
+        {
+            return "rc-" + record.itemId() + "-" + record.recordId()
+                    + record.lineage().suffix();
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @return the record's item
+         */
+        @Override
+        public UUID itemId()
+        {
+            return record.itemId();
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @return the record's id, as for its other messages
+         */
+        @Override
+        public String orderingKey()
+        {
+            return record.recordId();
+        }
+    }
+
+    /**
+     * An item the split stage's reconciler found never split, or stalled
+     * (STAGES.md §5.3.12), sent by the stage to its own input, signed by
+     * itself, so that any of its pods takes it rather than the one holding
+     * the duties: the item's {@code item.landed} rebuilt from landing's
+     * table, taken as that. It is partitioned as the item's
+     * {@code item.landed} is.
+     *
+     * @param landed the item, as landed
+     */
+    record ItemRecovered(ItemLanded landed) implements ConnectorMessage
+    {
+
+        /**
+         * Checks the item is given.
+         *
+         * @throws NullPointerException if it is null
+         */
+        public ItemRecovered
+        {
+            java.util.Objects.requireNonNull(landed, "landed");
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @return {@link MessageType#ITEM_RECOVERED}
+         */
+        @Override
+        public MessageType type()
+        {
+            return MessageType.ITEM_RECOVERED;
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @return "rv-" and the item id
+         */
+        @Override
+        public String messageId()
+        {
+            return "rv-" + landed.itemId();
         }
 
         /**

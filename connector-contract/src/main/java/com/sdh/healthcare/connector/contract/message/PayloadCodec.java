@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemConver
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemEnd;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemProgressed;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemLanded;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemRecovered;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemReprocess;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemReceived;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemResult;
@@ -20,6 +21,7 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.ItemSplit;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.Problem;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordConflict;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInStorage;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordRecovered;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordReprocess;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordSplit;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
@@ -296,6 +298,10 @@ public final class PayloadCodec
                 payload.put("generation", reprocess.generation());
                 payload.put("landed", toJson(reprocess.landed()));
             }
+            case RecordRecovered recovered ->
+                    payload.put("record", toJson(recovered.record()));
+            case ItemRecovered recovered ->
+                    payload.put("landed", toJson(recovered.landed()));
             case RecordConflict conflict ->
             {
                 payload.put("recordId", conflict.recordId());
@@ -532,6 +538,10 @@ public final class PayloadCodec
                             landedInside(payload),
                             Math.toIntExact(number(payload, "generation")),
                             UUID.fromString(text(payload, "runId")));
+                    case RECORD_RECOVERED -> new RecordRecovered(
+                            reprocessed(payload));
+                    case ITEM_RECOVERED -> new ItemRecovered(
+                            landedInside(payload));
                     case RECORD_CONFLICT -> new RecordConflict(
                             text(payload, "recordId"),
                             itemId,
@@ -605,7 +615,7 @@ public final class PayloadCodec
                         instanceof RecordInStorage record))
         {
             throw new IllegalArgumentException(
-                    "record.reprocess holds no record");
+                    "The message holds no record");
         }
         return record;
     }
@@ -628,7 +638,7 @@ public final class PayloadCodec
                         instanceof ItemLanded landed))
         {
             throw new IllegalArgumentException(
-                    "item.reprocess holds no item");
+                    "The message holds no item");
         }
         return landed;
     }

@@ -513,6 +513,7 @@ public final class ConnectorRuntime implements AutoCloseable
             SplitReconciler reconciler = reconcile.enabled()
                     ? new SplitReconciler(checkpoints, splitter, landedItems,
                             intake, reconcile.grace(), clock)
+                            .sharingWith(reprocess)
                     : null;
             // Ends the convert stage never received, sent again (§13.2).
             ItemEndResender resender = ItemEndResender.of(dataSource,
