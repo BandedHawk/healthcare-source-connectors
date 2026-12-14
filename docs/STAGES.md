@@ -332,8 +332,9 @@ Per record: read the split record, convert it (§6.4), store it in `records`, se
 `record.failed`, stored in its original form, as now). The limits on conversion and the restarts without progress
 (§9.2) become per record: a record that has crashed a worker twice (its claim taken over twice) is stored
 unconverted, `CONVERT_SKIPPED`. Reconciling: records split more than the grace ago with no row in the convert
-registry are sent to its own input again (as built from 2026-12-14, revision (iy): each a `record.recovered`,
-signed by the stage; before, the duties pod's worker took them). It sends `item.converted`, then `item.result` to the producer when the
+registry are sent to its own input again (as built from 2026-12-14, revision (iy): a `record.recovered`, signed by
+the stage; before, the duties pod's worker took them; from revision (jb) it names the items and the pod that takes
+it reads their rows). It sends `item.converted`, then `item.result` to the producer when the
 intake has results on.
 
 **How it is built (step 4c, decided 2026-11-06):**
@@ -569,7 +570,8 @@ The sandbox gets the KEDA operator, the stages as scaled deployments, and topics
   expired claims (`RecordReconciler.sweepExpiredClaims`, `StageRegistry.expiredClaims`): the pod with the
   duties, each minute (`sdh.reconcile.claim-sweep`), hands in again the records of claims that expired at
   least a minute ago (`sdh.reconcile.claim-age`, longer than Kafka's 45 s session timeout, so a redelivery takes
-  the claim over first), rebuilt from their rows in the source, without the reconciler's waits, audited
+  the claim over first), rebuilt from their rows in the source (from revision (jb), 2026-12-14, sent by name to the
+  stage's own input where it has one, for any pod to read and take), without the reconciler's waits, audited
   `stage.claims_recovered`; the claim protocol makes it safe beside a message that does come again, which then
   finds the record stored. A partial index on the claims (`stage_record_claimed`) keeps it cheap. And the load
   test keeps every stage pod's event lines as the run goes (`load-test.sh`, `pod-logs/`), and notes each left

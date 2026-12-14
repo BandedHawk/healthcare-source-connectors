@@ -299,7 +299,12 @@ public final class PayloadCodec
                 payload.put("landed", toJson(reprocess.landed()));
             }
             case RecordRecovered recovered ->
-                    payload.put("record", toJson(recovered.record()));
+            {
+                Map<String, Object> records = new LinkedHashMap<>();
+                recovered.records().forEach((itemId, names) ->
+                        records.put(itemId.toString(), names));
+                payload.put("records", records);
+            }
             case ItemRecovered recovered ->
                     payload.put("landed", toJson(recovered.landed()));
             case RecordConflict conflict ->
@@ -539,7 +544,7 @@ public final class PayloadCodec
                             Math.toIntExact(number(payload, "generation")),
                             UUID.fromString(text(payload, "runId")));
                     case RECORD_RECOVERED -> new RecordRecovered(
-                            reprocessed(payload));
+                            recovered(payload));
                     case ITEM_RECOVERED -> new ItemRecovered(
                             landedInside(payload));
                     case RECORD_CONFLICT -> new RecordConflict(
@@ -832,6 +837,38 @@ public final class PayloadCodec
     {
         Object value = fields.get(key);
         return value == null ? null : (List<String>) value;
+    }
+
+    /**
+     * Reads a {@code record.recovered}'s items and their record names.
+     *
+     * @param fields the payload
+     * @return each item's names, in the order sent
+     * @throws IllegalArgumentException if they are missing or malformed
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<UUID, List<String>> recovered(Map<String, Object> fields)
+    {
+        if (!(fields.get("records") instanceof Map<?, ?> records))
+        {
+            throw new IllegalArgumentException("record.recovered: no records");
+        }
+        Map<UUID, List<String>> found = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> item : records.entrySet())
+        {
+            if (!(item.getValue() instanceof List<?> names))
+            {
+                throw new IllegalArgumentException(
+                        "record.recovered: an item without a list");
+            }
+            List<String> read = new ArrayList<>(names.size());
+            for (Object name : names)
+            {
+                read.add((String) name);
+            }
+            found.put(UUID.fromString((String) item.getKey()), read);
+        }
+        return found;
     }
 
     /**

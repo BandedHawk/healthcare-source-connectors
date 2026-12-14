@@ -25,7 +25,9 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -69,6 +71,13 @@ class StageReprocessTest
     final Map<UUID, List<ReprocessInputs.Input>> inputs =
             new ConcurrentHashMap<>();
 
+    /**
+     * The records of each item the stage before passed, for a {@code
+     * record.recovered} to be read from.
+     */
+    final Map<UUID, List<ConnectorMessage.RecordInStorage>> stored =
+            new ConcurrentHashMap<>();
+
     /** The item the records are from. */
     final UUID item = UUID.randomUUID();
 
@@ -102,7 +111,7 @@ class StageReprocessTest
                 new StageTestSupport.TestProcessor(1, committed), registry,
                 opener(), StageTestSupport.stageSealer(), output,
                 StageWorkerTest.SETTINGS, new StageWorker.Reprocessing(runs,
-                        itemId -> inputs.getOrDefault(itemId, List.of()),
+                        stageInputs(),
                         selfSealer(), self, SELF));
     }
 
@@ -111,6 +120,37 @@ class StageReprocessTest
     void close()
     {
         worker.close();
+    }
+
+    /**
+     * The stage's input as the stage before stored it: {@link #inputs} for
+     * a reprocess, {@link #stored} for a {@code record.recovered}.
+     *
+     * @return the input
+     */
+    ReprocessInputs stageInputs()
+    {
+        return new ReprocessInputs()
+        {
+            @Override
+            public List<Input> current(UUID itemId)
+            {
+                return inputs.getOrDefault(itemId, List.of());
+            }
+
+            @Override
+            public Map<UUID, List<ConnectorMessage.RecordInStorage>>
+                    recovered(Collection<UUID> itemIds)
+            {
+                Map<UUID, List<ConnectorMessage.RecordInStorage>> found =
+                        new LinkedHashMap<>();
+                for (UUID itemId : itemIds)
+                {
+                    found.put(itemId, stored.getOrDefault(itemId, List.of()));
+                }
+                return found;
+            }
+        };
     }
 
     /**
@@ -331,9 +371,11 @@ class StageReprocessTest
     }
 
     /**
-     * Records the reconciler rebuilt are sent to the stage itself, each a
-     * {@code record.recovered}, and taken by any pod as the records inside:
-     * stored and sent on, the item completed by its total.
+     * Records the reconciler found are sent to the stage itself by item, a
+     * {@code record.recovered}, and the pod that takes it reads them from
+     * the stage before's table: those the registry doesn't know by then are
+     * stored and sent on, the one already stored isn't again, and the item
+     * is completed by its total.
      *
      * @throws Exception if the worker fails
      */
@@ -341,17 +383,67 @@ class StageReprocessTest
     void sendsRecoveredRecordsToItselfAndTakesThemAsTheRecords()
             throws Exception
     {
+        stored.put(item, List.of(upstream(0), upstream(1), upstream(2)));
+        worker.handle(List.of(StageTestSupport.received(upstream(2))));
         assertThat(worker.sendsRecovered()).isTrue();
-        worker.sendRecovered(List.of(upstream(0), upstream(1)));
+        assertThat(worker.sendRecovered(Map.of(item, List.of())))
+                .isEqualTo(1);
 
         assertThat(self.sent).extracting(OutboundMessage::messageId)
-                .allMatch(id -> id.startsWith("rc-"));
+                .allMatch(id -> id.startsWith("rv-"));
         List<BrokerMessage> batch = new ArrayList<>(fromSelf());
-        batch.add(StageTestSupport.total(item, 2));
+        batch.add(StageTestSupport.total(item, 3));
         worker.handle(batch);
 
-        assertThat(sentRecords()).hasSize(2);
+        assertThat(sentRecords()).extracting(ConnectorMessage::messageId)
+                .hasSize(3).doesNotHaveDuplicates();
         assertThat(audit.names()).doesNotContain("stage.message_rejected");
+    }
+
+    /**
+     * A {@code record.recovered} that names an item's records, as the sweep
+     * of expired claims sends, is taken as those records only.
+     *
+     * @throws Exception if the worker fails
+     */
+    @Test
+    void takesOnlyTheRecordsARecoveredNames() throws Exception
+    {
+        stored.put(item, List.of(upstream(0), upstream(1), upstream(2)));
+        worker.sendRecovered(Map.of(item, List.of(StageRegistry.Key.of(item,
+                upstream(1).recordId(), Lineage.FIRST).recordId())));
+        worker.handle(fromSelf());
+
+        assertThat(sentRecords()).singleElement().satisfies(sent ->
+                assertThat(sent.recordId())
+                        .startsWith(upstream(1).recordId()));
+    }
+
+    /**
+     * Each {@code record.recovered} holds at most a batch's worth of items,
+     * and names at most as many records; an item's names go on to the
+     * next.
+     *
+     * @throws Exception if a send fails
+     */
+    @Test
+    void sendsABatchsWorthOfItemsOrNamesAMessage() throws Exception
+    {
+        Map<UUID, List<String>> records = new LinkedHashMap<>();
+        List<String> names = new ArrayList<>();
+        for (int n = 0; n < 250; n++)
+        {
+            names.add("rec-" + n);
+        }
+        records.put(item, names);
+        for (int n = 0; n < 150; n++)
+        {
+            records.put(UUID.randomUUID(), List.of());
+        }
+
+        // 100 names, 100, then 50 with 99 items, then 51 items.
+        assertThat(worker.sendRecovered(records)).isEqualTo(4);
+        assertThat(self.sent).hasSize(4);
     }
 
     /**
@@ -363,8 +455,9 @@ class StageReprocessTest
     @Test
     void takesARecoveredRecordOnlyFromTheStageItself() throws Exception
     {
+        stored.put(item, List.of(upstream(0)));
         worker.handle(List.of(StageTestSupport.received(
-                new RecordRecovered(upstream(0)))));
+                new RecordRecovered(Map.of(item, List.of())))));
 
         assertThat(sentRecords()).isEmpty();
         assertThat(audit.names()).filteredOn("stage.message_rejected"::equals)
@@ -413,7 +506,7 @@ class StageReprocessTest
                         Duration.ofMillis(1), Duration.ofMillis(50),
                         Duration.ofSeconds(5)),
                 new StageWorker.Reprocessing(runs,
-                        itemId -> inputs.getOrDefault(itemId, List.of()),
+                        stageInputs(),
                         selfSealer(), self, SELF));
         try
         {

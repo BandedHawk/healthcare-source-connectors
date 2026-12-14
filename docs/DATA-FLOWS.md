@@ -113,7 +113,7 @@ IDs, generations and counts. Topic names are `<pipeline>.<queue>`.
 | `record.split`, `record.stored`, `record.transformed` | the next stage, or the readers of gold | IDs, places in the item, format, lengths, where the record is stored, lineage. **No content:** a reader fetches the record from the table and decrypts it with the KEK |
 | `item.split`, `item.converted`, `item.transformed`, `item.progress` | the next stage, or the readers | counts, versions, completion. No content |
 | `item.reprocess`, `record.reprocess` | the stage itself | the input message, with a run ID |
-| `item.recovered`, `record.recovered` | the stage itself, its reconciler | the input message, rebuilt from the stage before's table, for any of its pods (DEPLOYMENT.md, "Keeping items from being stranded") |
+| `item.recovered`, `record.recovered` | the stage itself, its reconciler | `item.recovered`: the item's `item.landed`, rebuilt from landing's table; `record.recovered`: items and record names only, the rows read by the pod that takes it; for any of its pods (DEPLOYMENT.md, "Keeping items from being stranded") |
 | `item.received`, `item.result` | the producer | IDs, counts, status, and each problem's code, stage, seq, offset, line and column, with the producer's references for the item and its messages. **The producer's references are the one thing here that may name a person**, if the producer puts one in a file name or a correlation ID; that is why they are encrypted in landing and sealed here |
 
 A message can't be read without its recipient's private key, so a copy of the broker's disks or a topic exposes no

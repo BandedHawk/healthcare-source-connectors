@@ -98,6 +98,13 @@ public final class StageWorker<O> implements BatchHandler,
     /** The most reprocess objects a worker queues in an interval. */
     static final int REPROCESS_LIMIT = 100;
 
+    /**
+     * The most records of a {@code record.recovered} processed in one
+     * batch, and the most items, or records named, one is sent with: a
+     * batch's worth, as the reconciler hands in (STAGES.md §9).
+     */
+    static final int RECORDS_A_RUN = 100;
+
     /** Logs the worker's own events; never a body or a record id. */
     private static final Logger LOG = LoggerFactory.getLogger(
             StageWorker.class);
@@ -713,7 +720,7 @@ public final class StageWorker<O> implements BatchHandler,
                     continue;
                 }
                 opened.add(new Opened(signed.message(), received.body(),
-                        received.messageId()));
+                        received.messageId(), false));
             }
             catch (MessageRejectedException rejected)
             {
@@ -735,7 +742,98 @@ public final class StageWorker<O> implements BatchHandler,
             }
         }
         timed("open", started);
-        return run(opened);
+        // Records the stage's reconciler named, read and processed here
+        // after the rest (STAGES.md §9).
+        List<ConnectorMessage.RecordRecovered> named = new ArrayList<>();
+        List<Opened> rest = new ArrayList<>(opened.size());
+        for (Opened each : opened)
+        {
+            if (each.message() instanceof ConnectorMessage.RecordRecovered r)
+            {
+                named.add(r);
+            }
+            else
+            {
+                rest.add(each);
+            }
+        }
+        Outcome outcome = rest.isEmpty() && !named.isEmpty() ? Outcome.DONE
+                : run(rest);
+        for (ConnectorMessage.RecordRecovered each : named)
+        {
+            if (outcome != Outcome.DONE)
+            {
+                break;
+            }
+            outcome = recover(each);
+        }
+        return outcome;
+    }
+
+    /**
+     * Takes a {@code record.recovered}: reads the records it names from the
+     * stage before's table, rebuilt as this stage's input, and processes
+     * them as rebuilt records, {@link #RECORDS_A_RUN} at a time (STAGES.md
+     * §9). An item given without names has every record its rows hold that
+     * the registry doesn't know by now; one given with names, those of
+     * them its rows hold. A record processed meanwhile by another pod is
+     * known, or claimed, and is processed once. A read that fails is
+     * audited as a failed batch, and the message tried again.
+     *
+     * @param found the message
+     * @return {@code DONE}, or {@code RETRY} if it should be tried again
+     * @throws InterruptedException if interrupted
+     */
+    private Outcome recover(ConnectorMessage.RecordRecovered found)
+            throws InterruptedException
+    {
+        List<Opened> rebuilt = new ArrayList<>();
+        try
+        {
+            Map<UUID, List<ConnectorMessage.RecordInStorage>> read =
+                    reprocessing.inputs().recovered(found.records().keySet());
+            for (Map.Entry<UUID, List<String>> item
+                    : found.records().entrySet())
+            {
+                UUID itemId = item.getKey();
+                boolean unknown = item.getValue().isEmpty();
+                Set<String> names = unknown ? registry.knownRecords(itemId)
+                        : Set.copyOf(item.getValue());
+                for (ConnectorMessage.RecordInStorage record
+                        : read.getOrDefault(itemId, List.of()))
+                {
+                    String name = StageRegistry.Key.of(itemId,
+                            record.recordId(), record.lineage()).recordId();
+                    if (names.contains(name) != unknown)
+                    {
+                        rebuilt.add(new Opened(record, null, null, true));
+                    }
+                }
+            }
+        }
+        catch (InterruptedException interrupted)
+        {
+            throw interrupted;
+        }
+        catch (Exception failure)
+        {
+            Telemetry.get().auditWarn("stage.batch_failed",
+                    stageFields(ErrorCode.STAGE_BATCH_FAILED)
+                            .failure(failure));
+            return Outcome.RETRY;
+        }
+        LOG.info("stage.recovered_taken stage={} items={} records={}",
+                processor.stage(), found.records().size(), rebuilt.size());
+        for (int from = 0; from < rebuilt.size(); from += RECORDS_A_RUN)
+        {
+            Outcome outcome = run(rebuilt.subList(from,
+                    Math.min(rebuilt.size(), from + RECORDS_A_RUN)));
+            if (outcome != Outcome.DONE)
+            {
+                return outcome;
+            }
+        }
+        return Outcome.DONE;
     }
 
     /**
@@ -770,17 +868,22 @@ public final class StageWorker<O> implements BatchHandler,
     }
 
     /**
-     * Sends records the reconciler rebuilt to the stage's own input, each a
-     * {@code record.recovered} sealed to the stage itself and signed by it,
-     * so the stage's pods share them as they share its queue (STAGES.md
-     * §9). Only when {@link #sendsRecovered}.
+     * Sends records the reconciler found to the stage's own input, by name,
+     * as {@code record.recovered} messages sealed to the stage itself and
+     * signed by it, so the stage's pods share reading them as they share
+     * its queue (STAGES.md §9). Each message holds at most {@link
+     * #RECORDS_A_RUN} items, and names at most as many records; an item's
+     * names may be spread over several. Only when {@link #sendsRecovered}.
      *
-     * @param messages the rebuilt record messages
+     * @param records each item's record names, as in the registry; an
+     *                empty list for every record of it the registry
+     *                doesn't know when a pod takes it
+     * @return how many messages were sent
      * @throws InterruptedException if interrupted
      * @throws ExecutionException   if a send fails
      * @throws TimeoutException     if a send takes too long
      */
-    public void sendRecovered(List<ConnectorMessage> messages)
+    public int sendRecovered(Map<UUID, ? extends Collection<String>> records)
             throws InterruptedException, ExecutionException,
             TimeoutException
     {
@@ -789,16 +892,44 @@ public final class StageWorker<O> implements BatchHandler,
             throw new IllegalStateException(
                     "The stage has no input of its own to send to");
         }
-        List<OutboundMessage> sends = new ArrayList<>(messages.size());
-        for (ConnectorMessage message : messages)
+        List<Map<UUID, List<String>>> bodies = new ArrayList<>();
+        Map<UUID, List<String>> body = new LinkedHashMap<>();
+        int names = 0;
+        for (Map.Entry<UUID, ? extends Collection<String>> item
+                : records.entrySet())
         {
-            ConnectorMessage recovered = new ConnectorMessage
-                    .RecordRecovered((ConnectorMessage.RecordInStorage)
-                            message);
+            List<String> left = new ArrayList<>(item.getValue());
+            do
+            {
+                if (body.size() == RECORDS_A_RUN
+                        || (names == RECORDS_A_RUN && !left.isEmpty()))
+                {
+                    bodies.add(body);
+                    body = new LinkedHashMap<>();
+                    names = 0;
+                }
+                int take = Math.min(left.size(), RECORDS_A_RUN - names);
+                body.computeIfAbsent(item.getKey(), id -> new ArrayList<>())
+                        .addAll(left.subList(0, take));
+                names += take;
+                left = left.subList(take, left.size());
+            }
+            while (!left.isEmpty());
+        }
+        if (!body.isEmpty())
+        {
+            bodies.add(body);
+        }
+        List<OutboundMessage> sends = new ArrayList<>(bodies.size());
+        for (Map<UUID, List<String>> each : bodies)
+        {
+            ConnectorMessage recovered =
+                    new ConnectorMessage.RecordRecovered(each);
             sends.add(OutboundMessage.of(recovered,
                     reprocessing.sealer().seal(recovered)));
         }
         send(reprocessing.publisher(), sends);
+        return sends.size();
     }
 
     /**
@@ -818,7 +949,7 @@ public final class StageWorker<O> implements BatchHandler,
         List<Opened> opened = new ArrayList<>(messages.size());
         for (ConnectorMessage message : messages)
         {
-            opened.add(new Opened(message, null, null));
+            opened.add(new Opened(message, null, null, false));
         }
         return run(opened);
     }
@@ -900,9 +1031,11 @@ public final class StageWorker<O> implements BatchHandler,
      * @param body     its sealed body; null if it wasn't received
      * @param brokerId the broker's ID for it; null if none, or if it
      *                 wasn't received
+     * @param rebuilt  whether it is a record a {@code record.recovered}
+     *                 named, rebuilt from the stage before's table
      */
     private record Opened(ConnectorMessage message, byte[] body,
-            String brokerId)
+            String brokerId, boolean rebuilt)
     {
     }
 
@@ -938,12 +1071,9 @@ public final class StageWorker<O> implements BatchHandler,
                     runId = again.runId();
                     message = again.record();
                 }
-                else if (message
-                        instanceof ConnectorMessage.RecordRecovered found)
+                else if (received.rebuilt())
                 {
-                    // Taken as the record, rebuilt: its queue message is
-                    // unknown (STAGES.md §9).
-                    message = found.record();
+                    // Its queue message is unknown (STAGES.md §9).
                     recovered.add(message);
                 }
                 switch (processor.classify(message))

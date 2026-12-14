@@ -17,6 +17,8 @@ import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.stage.ReprocessInputs;
 import com.sdh.healthcare.connector.stage.ReprocessStore;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -103,6 +105,49 @@ public final class SourceInputs implements ReprocessInputs
                     : rebuild(messages, itemId, row, source.ref(
                             row.ingestedDate(), snapshot.snapshotId(),
                             row.kekRef()))));
+        }
+        return found;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * One scan of the table's newest snapshot for them all, with the
+     * records the stage before made from operators' corrections (STAGES.md
+     * §15.6d): as the reconciler rebuilds them (§9).
+     *
+     * @throws java.io.UncheckedIOException if the table can't be read
+     */
+    @Override
+    public Map<UUID, List<RecordInStorage>> recovered(
+            Collection<UUID> itemIds)
+    {
+        Map<UUID, List<RecordInStorage>> found = new LinkedHashMap<>();
+        for (UUID itemId : itemIds)
+        {
+            found.put(itemId, new ArrayList<>());
+        }
+        source.table().refresh();
+        Snapshot snapshot = source.table().currentSnapshot();
+        if (snapshot == null || found.isEmpty())
+        {
+            return found;
+        }
+        Map<UUID, List<CommittedRecords.Row>> rows =
+                CommittedRecords.withCorrections(source.table(),
+                        found.keySet());
+        for (Map.Entry<UUID, List<RecordInStorage>> item : found.entrySet())
+        {
+            for (CommittedRecords.Row row : rows.getOrDefault(item.getKey(),
+                    List.of()))
+            {
+                if (row.errorCode() == null)
+                {
+                    item.getValue().add(rebuild(messages, item.getKey(), row,
+                            source.ref(row.ingestedDate(),
+                                    snapshot.snapshotId(), row.kekRef())));
+                }
+            }
         }
         return found;
     }

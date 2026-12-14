@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.stage;
 
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
 import com.sdh.healthcare.connector.contract.message.Lineage;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -46,6 +47,27 @@ public interface ReprocessInputs
      * @throws Exception if the input can't be read now
      */
     List<Input> current(UUID itemId) throws Exception;
+
+    /**
+     * Every record of some items the stage before passed, each as its input
+     * message would have been sent, read together: for a pod that takes a
+     * {@code record.recovered} (STAGES.md §9), which names the records and
+     * leaves the reading to it. A record the stage before failed is left
+     * out; it is in that stage's fail store, never sent on (§15.1). By
+     * default the inputs can't be read this way, and a stage whose inputs
+     * can't sends no {@code record.recovered}.
+     *
+     * @param itemIds the items
+     * @return each item's messages, at their own lineage; an item with
+     *         none stored maps to an empty list
+     * @throws Exception if the input can't be read now
+     */
+    default Map<UUID, List<ConnectorMessage.RecordInStorage>> recovered(
+            Collection<UUID> itemIds) throws Exception
+    {
+        throw new UnsupportedOperationException(
+                "This stage's input can't be read by name");
+    }
 
     /**
      * Why an object chosen can't be queued, given its item's current

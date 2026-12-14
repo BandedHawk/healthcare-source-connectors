@@ -59,15 +59,20 @@ With a queue between the stages, a lost `item.landed` message would leave an ite
   (`sdh.stage.reprocess`, as in the reference settings), its reconciler does none of the work itself: it sends each
   item it finds to that input, an `item.recovered` at the split stage (the item's `item.landed`, rebuilt from
   `landed_items`, for items never split and those left part way) and a `record.recovered` at the convert and
-  transform stages (the record's input, rebuilt from the stage before's table), each sealed to the stage and signed
-  by it, and audited as before. Any of the stage's pods takes them as it takes its queue, and KEDA scales on them as
+  transform stages, each sealed to the stage and signed by it, and audited as before. A `record.recovered` only
+  names (revision (jb), 2026-12-14): up to 100 items, each with the names of its records or with none for every
+  record the registry doesn't know, and the pod that takes it reads their rows from the stage before's table, so the
+  reading is shared too (the AWS drill's convert and transform redo was held to about 20 items a minute by the
+  duties pod reading every row before sending). Any of the stage's pods takes them as it takes its queue, and KEDA scales on them as
   on any backlog, so after a restore to a point in the middle of a load the whole pool redoes the work since, not the
   one pod holding the duties (the AWS drill of 2026-12-14: about 8 s an item, one at a time, before). A stage takes
   them only when signed by itself (`stage.message_rejected` `wrong_signer`). Without its own input, a stage does the
-  work on the duties pod, as before. Expired claims are always taken on the duties pod: few, and found again a minute
-  later. Tested by `FileConnectorApplicationTest.sendsTheItemsItFindsToItsOwnInput` and
-  `StageReprocessTest.sendsRecoveredRecordsToItselfAndTakesThemAsTheRecords` and
-  `takesARecoveredRecordOnlyFromTheStageItself`.
+  work on the duties pod, as before. Records whose claims expired are sent the same way, by name (the sweep doesn't
+  send a record again for 15 minutes, so a sweep a minute later doesn't repeat what is still queued). Tested by
+  `FileConnectorApplicationTest.sendsTheItemsItFindsToItsOwnInput`, `StageReprocessTest`
+  (`sendsRecoveredRecordsToItselfAndTakesThemAsTheRecords`, `takesOnlyTheRecordsARecoveredNames`,
+  `sendsABatchsWorthOfItemsOrNamesAMessage`, `takesARecoveredRecordOnlyFromTheStageItself`) and
+  `ConvertStageTest.reconcilesByNameThroughItsOwnInput`.
 
 **Starting again after a long outage takes longer** (STAGES.md §13.4). The convert reconciler can't tell a record still queued from a lost one, so it waits for the queue first (design revision (bt)). At startup it waits `sdh.reconcile.backlog-quiet` (15 minutes) for the pods to begin receiving (not when it takes the duties over from a pod that ran lately: STAGES.md §9), then for as long as records older than the grace still come off the queue on any pod (`stage.reconcile_deferred`). Only then does it check the days it missed, so lost records are converted after the backlog. If the backlog takes longer than `sdh.reconcile.max-deferral` (6 hours) to drain, it goes ahead anyway (`stage.reconcile_deferral_capped`): it then converts records still queued: sent to the stage's own input, behind the backlog, or, without one, one at
 a time on the duties pod, alongside the other pods. Each is converted once, but the backlog drains more slowly, and a failed record it reaches first is audited `stage.placement_unknown` (its result can't name the producer's message). Raise `max-deferral` for a restart whose backlog will take longer. On a normal day, `reconcile_deferral_capped` means the queue is always more than the grace behind: add pods. Before a planned outage, drain the queues if you can, and check that each queue's retention (Kafka and Pub/Sub 7 days by default, SQS 4) is longer than the outage. Afterwards, check with the audit query of STAGES.md §13.2 that every item completed at each stage. Tested by `ConvertStageTest.waitsForABacklogToDrainThenGoesAheadAnyway` and `waitsAtStartupForTheQueueToStartDelivering`.

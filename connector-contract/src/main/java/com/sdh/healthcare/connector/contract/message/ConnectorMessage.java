@@ -2934,26 +2934,62 @@ public sealed interface ConnectorMessage permits
     }
 
     /**
-     * A record a stage's reconciler found never processed (STAGES.md §9),
+     * Records a stage's reconciler found never processed (STAGES.md §9),
      * sent by the stage to its own input, signed by itself, so that any of
-     * its pods takes it rather than the one holding the duties: the stage's
-     * input as it was stored, rebuilt from the stage before's table. It is
-     * taken as that record, as one rebuilt (its queue message unknown), and
-     * partitioned as the record's own messages are.
+     * its pods takes them rather than the one holding the duties. It names
+     * them only: the pod that takes it reads their rows from the stage
+     * before's table and rebuilds each as the stage's input, as one rebuilt
+     * (its queue message unknown), so the reading is shared by the stage's
+     * pool as the processing is (DESIGN.md (jb)). Each item is given with
+     * its records' names in the stage's registry ({@code StageRegistry.Key}),
+     * or with none, for every record of the item the registry doesn't know
+     * when the message is taken.
      *
-     * @param record the input record
+     * @param records each item's record names, in the order given; an
+     *                empty list for every record the registry doesn't know
      */
-    record RecordRecovered(RecordInStorage record) implements ConnectorMessage
+    record RecordRecovered(java.util.Map<UUID, List<String>> records)
+            implements ConnectorMessage
     {
 
+        /** The most items, and the most names, one message may hold. */
+        public static final int MOST = 1_000;
+
         /**
-         * Checks the record is given.
+         * Checks the records are given, and copies them.
          *
-         * @throws NullPointerException if it is null
+         * @throws NullPointerException     if they, an item or a name is
+         *                                  null
+         * @throws IllegalArgumentException if there are none, or more
+         *                                  than {@link #MOST} items or
+         *                                  names
          */
         public RecordRecovered
         {
-            java.util.Objects.requireNonNull(record, "record");
+            java.util.Objects.requireNonNull(records, "records");
+            if (records.isEmpty() || records.size() > MOST)
+            {
+                throw new IllegalArgumentException(
+                        "a record.recovered names 1 to " + MOST + " items");
+            }
+            java.util.Map<UUID, List<String>> copy =
+                    new java.util.LinkedHashMap<>();
+            int names = 0;
+            for (java.util.Map.Entry<UUID, List<String>> item
+                    : records.entrySet())
+            {
+                List<String> named = List.copyOf(item.getValue());
+                names += named.size();
+                copy.put(java.util.Objects.requireNonNull(item.getKey(),
+                        "item"), named);
+            }
+            if (names > MOST)
+            {
+                throw new IllegalArgumentException(
+                        "a record.recovered names at most " + MOST
+                                + " records");
+            }
+            records = java.util.Collections.unmodifiableMap(copy);
         }
 
         /**
@@ -2970,35 +3006,39 @@ public sealed interface ConnectorMessage permits
         /**
          * {@inheritDoc}
          *
-         * @return "rc-", the item id, the record id and the line's suffix
+         * @return "rv-" and a SHA-256 of the items and names it holds, in
+         *         an id short enough for every broker
          */
         @Override
         public String messageId()
         {
-            return "rc-" + record.itemId() + "-" + record.recordId()
-                    + record.lineage().suffix();
+            try
+            {
+                MessageDigest sha = MessageDigest.getInstance("SHA-256");
+                for (java.util.Map.Entry<UUID, List<String>> item
+                        : records.entrySet())
+                {
+                    sha.update((item.getKey() + "\n"
+                            + String.join("\n", item.getValue()) + "\n\n")
+                            .getBytes(StandardCharsets.UTF_8));
+                }
+                return "rv-" + HexFormat.of().formatHex(sha.digest());
+            }
+            catch (NoSuchAlgorithmException missing)
+            {
+                throw new IllegalStateException(missing);
+            }
         }
 
         /**
          * {@inheritDoc}
          *
-         * @return the record's item
+         * @return the first item it names
          */
         @Override
         public UUID itemId()
         {
-            return record.itemId();
-        }
-
-        /**
-         * {@inheritDoc}
-         *
-         * @return the record's id, as for its other messages
-         */
-        @Override
-        public String orderingKey()
-        {
-            return record.recordId();
+            return records.keySet().iterator().next();
         }
     }
 

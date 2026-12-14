@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,13 +41,15 @@ import org.slf4j.LoggerFactory;
  * reached the stage (STAGES.md §9, §17.3). It looks at the items with
  * records in the source committed between the lookback and the grace ago
  * (or since the registry's watermark, if that is earlier: below) that
- * aren't complete here; any of their records the registry doesn't know
- * has its input message rebuilt from its row and, where the stage has its
- * own input, sent there as a {@code record.recovered}, for any of its pods
- * to take, so that after a restore the whole pool redoes them, not this
- * pod alone; otherwise handed to this pod's worker, as if received.
- * Expired claims, few and found again a minute later, are always taken
- * here. A record rebuilt this way doesn't know its queue message,
+ * aren't complete here. Where the stage has its own input, such items are
+ * sent there by name, as {@code record.recovered} messages, and the pod
+ * that takes one reads their rows and takes the records its registry
+ * doesn't know by then: after a restore the whole pool reads and redoes
+ * them, not this pod alone (DESIGN.md (jb)). Records whose claims expired
+ * are sent so too, by their names. Otherwise each record the registry
+ * doesn't know has its input message rebuilt from its row here and handed
+ * to this pod's worker, as if received. A record rebuilt either way
+ * doesn't know its queue message,
  * so if it fails, the producer's result names no message for it; the
  * processor audits it, {@code stage.placement_unknown}.
  * <p>
@@ -81,6 +84,12 @@ public final class RecordReconciler
 
     /** The most rebuilt messages handed to the worker at once. */
     static final int BATCH = 100;
+
+    /**
+     * How long a record the sweep sent by name isn't sent again: long
+     * enough for the stage's pods to take it from a queue behind a backlog.
+     */
+    static final Duration SENT_HELD = Duration.ofMinutes(15);
 
     /** The most expired claims a sweep looks at. */
     static final int SWEEP_LIMIT = 1000;
@@ -144,6 +153,12 @@ public final class RecordReconciler
      * Only items still looked at are kept, so it can't grow without end.
      */
     private final Set<UUID> reportedMissing = new HashSet<>();
+
+    /**
+     * The records whose expired claims the sweep sent to the stage's own
+     * input, and when: not sent again until {@link #SENT_HELD} after.
+     */
+    private final Map<StageRegistry.Key, Instant> sweptSent = new HashMap<>();
 
     /**
      * When the reconciler waits for a backlog to drain (STAGES.md §9).
@@ -263,7 +278,9 @@ public final class RecordReconciler
      * Looks once: from the earlier of the watermark and the lookback ago,
      * to the grace ago, a day at a time.
      *
-     * @return how many records were handed to the worker
+     * @return how many records were handed to the worker, or where the
+     *         stage has its own input, how many were sent there, or where the
+     *         stage has its own input, how many items were sent there
      * @throws InterruptedException  if interrupted
      * @throws IllegalStateException if the worker held a batch back, or the
      *                               registry can't be reached; the rest is
@@ -511,10 +528,23 @@ public final class RecordReconciler
         {
             return;
         }
+        if (worker.sendsRecovered())
+        {
+            // Named only: the pod that takes them reads their rows, and
+            // takes those its registry doesn't know by then (DESIGN.md (jb)).
+            Map<UUID, List<String>> named = new LinkedHashMap<>();
+            for (UUID itemId : shortOf.keySet())
+            {
+                named.put(itemId, List.of());
+            }
+            send(named, "stage.records_recovered");
+            tally.recovered += named.size();
+            return;
+        }
         Map<UUID, List<CommittedRecords.Row>> rows =
                 CommittedRecords.withCorrections(source.table(),
                         shortOf.keySet());
-        Recovery recovery = new Recovery("stage.records_recovered", true);
+        Recovery recovery = new Recovery("stage.records_recovered");
         for (Map.Entry<UUID, Set<String>> item : shortOf.entrySet())
         {
             UUID itemId = item.getKey();
@@ -538,12 +568,6 @@ public final class RecordReconciler
         /** The audit event for each item recovered. */
         private final String event;
 
-        /**
-         * Whether its records may go to the stage's own input, for any pod
-         * to take, rather than be processed here.
-         */
-        private final boolean mayShare;
-
         /** The records gathered and not yet handed in. */
         private final List<ConnectorMessage> gathered = new ArrayList<>();
 
@@ -556,14 +580,11 @@ public final class RecordReconciler
         /**
          * Starts a recovery.
          *
-         * @param event    the audit event for each item recovered
-         * @param mayShare whether its records may go to the stage's own
-         *                 input
+         * @param event the audit event for each item recovered
          */
-        Recovery(String event, boolean mayShare)
+        Recovery(String event)
         {
             this.event = event;
-            this.mayShare = mayShare;
         }
 
         /**
@@ -615,7 +636,7 @@ public final class RecordReconciler
             {
                 return;
             }
-            handIn(List.copyOf(gathered), mayShare);
+            handIn(List.copyOf(gathered));
             for (Map.Entry<UUID, Integer> item : items.entrySet())
             {
                 Telemetry.get().auditWarn(event,
@@ -630,28 +651,20 @@ public final class RecordReconciler
     }
 
     /**
-     * Hands rebuilt messages on, a batch at a time: to the stage's own
-     * input, for any pod to take, where the stage has one and they may go
-     * there; otherwise to this pod's worker, as if received.
+     * Hands rebuilt messages to this pod's worker, as if received, a batch
+     * at a time: for a stage without an input of its own to send them to.
      *
-     * @param lost     the messages
-     * @param mayShare whether they may go to the stage's own input
+     * @param lost the messages
      * @throws InterruptedException  if interrupted
-     * @throws IllegalStateException if the worker held a batch back, or a
-     *                               send failed
+     * @throws IllegalStateException if the worker held a batch back
      */
-    private void handIn(List<ConnectorMessage> lost, boolean mayShare)
+    private void handIn(List<ConnectorMessage> lost)
             throws InterruptedException
     {
         for (int start = 0; start < lost.size(); start += BATCH)
         {
             List<ConnectorMessage> batch = lost.subList(start,
                     Math.min(lost.size(), start + BATCH));
-            if (mayShare && worker.sendsRecovered())
-            {
-                send(batch);
-                continue;
-            }
             BatchHandler.Outcome outcome;
             processor.rebuilding(batch);
             try
@@ -671,27 +684,83 @@ public final class RecordReconciler
     }
 
     /**
-     * Sends a batch of rebuilt records to the stage's own input, for any
-     * of its pods to take (STAGES.md §9): after a restore, or any loss of
-     * many, the stage's pool redoes them, not this pod alone.
+     * Sends records found to the stage's own input by name, for any of its
+     * pods to read and take (STAGES.md §9): after a restore, or any loss of
+     * many, the stage's pool reads and redoes them, not this pod alone.
+     * Each item is audited with how many of its records were named, or
+     * with none for all it is short of.
      *
-     * @param batch the rebuilt records
+     * @param named each item's record names; an empty list for every
+     *              record of it the registry doesn't know when taken
+     * @param event the audit event for each item
      * @throws InterruptedException if interrupted
      * @throws IllegalStateException if a send fails; tried again at the
      *                               next run
      */
-    private void send(List<ConnectorMessage> batch)
+    private void send(Map<UUID, List<String>> named, String event)
             throws InterruptedException
     {
         try
         {
-            worker.sendRecovered(batch);
+            worker.sendRecovered(named);
         }
         catch (ExecutionException | TimeoutException failed)
         {
             throw new IllegalStateException(
                     "Recovered records couldn't be sent", failed);
         }
+        for (Map.Entry<UUID, List<String>> item : named.entrySet())
+        {
+            Telemetry.get().auditWarn(event,
+                    Fields.of(Attr.STAGE, messages.stage())
+                            .with(Attr.ITEM_ID, item.getKey())
+                            .with(Attr.COUNT, item.getValue().size()));
+        }
+    }
+
+    /**
+     * Sends the records whose claims expired to the stage's own input by
+     * name, for any pod to read and take again: those not sent in the last
+     * {@link #SENT_HELD}, so a sweep a minute later doesn't send again what
+     * is still waiting on the queue. Logged as a sweep run here is.
+     *
+     * @param expired the records
+     * @return how many were sent
+     * @throws InterruptedException  if interrupted
+     * @throws IllegalStateException if a send fails
+     */
+    private int sendExpired(List<StageRegistry.Key> expired)
+            throws InterruptedException
+    {
+        Instant now = clock.instant();
+        sweptSent.values().removeIf(at -> at.plus(SENT_HELD).isBefore(now));
+        Map<UUID, List<String>> named = new LinkedHashMap<>();
+        for (StageRegistry.Key key : expired)
+        {
+            if (!sweptSent.containsKey(key))
+            {
+                named.computeIfAbsent(key.itemId(), item -> new ArrayList<>())
+                        .add(key.recordId());
+            }
+        }
+        int sent = 0;
+        if (!named.isEmpty())
+        {
+            send(named, "stage.claims_recovered");
+            for (Map.Entry<UUID, List<String>> item : named.entrySet())
+            {
+                for (String name : item.getValue())
+                {
+                    sweptSent.put(new StageRegistry.Key(item.getKey(), name),
+                            now);
+                    sent++;
+                }
+            }
+        }
+        LOG.info("stage.claims_swept stage={} expired={} recovered={}"
+                + " left={}", messages.stage(), expired.size(), sent,
+                expired.size() - sent);
+        return sent;
     }
 
     /**
@@ -706,9 +775,11 @@ public final class RecordReconciler
      * is processed once. Each item's records are rebuilt from their rows
      * in the source, as a run rebuilds them; a claim with no row there,
      * such as an operator's correction's, which its own step takes up
-     * again, is left. Audited per item, {@code stage.claims_recovered},
-     * with how many; and each sweep that finds any is logged, with how
-     * many it found, handed in and left.
+     * again, is left. Where the stage has its own input they are sent there
+     * by name instead, for any pod to read and take ({@link #sendExpired}).
+     * Audited per item, {@code stage.claims_recovered}, with how many; and
+     * each sweep that finds any is logged, with how many it found, handed
+     * in or sent, and left.
      *
      * @return how many records were handed to the worker
      * @throws InterruptedException  if interrupted
@@ -723,6 +794,10 @@ public final class RecordReconciler
         if (expired.isEmpty())
         {
             return 0;
+        }
+        if (worker.sendsRecovered())
+        {
+            return sendExpired(expired);
         }
         Table table = source.table();
         table.refresh();
@@ -741,8 +816,7 @@ public final class RecordReconciler
         // those took about 20 s an item (run 47, 2026-11-18).
         Map<UUID, List<CommittedRecords.Row>> rows =
                 CommittedRecords.withCorrections(table, byItem.keySet());
-        // Few, and found again a minute later: taken here, not sent.
-        Recovery recovery = new Recovery("stage.claims_recovered", false);
+        Recovery recovery = new Recovery("stage.claims_recovered");
         for (Map.Entry<UUID, Set<String>> item : byItem.entrySet())
         {
             recovery.add(item.getKey(), rebuild(item.getKey(),

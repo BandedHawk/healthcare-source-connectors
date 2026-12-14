@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.convert;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.sdh.healthcare.connector.broker.receive.BatchHandler;
 import com.sdh.healthcare.connector.broker.receive.BrokerMessage;
@@ -697,30 +698,7 @@ class ConvertStageTest
         ReprocessStore runs = new ReprocessStore(
                 postgres.getPostgresDatabase(), schema,
                 "convert", Duration.ofSeconds(10));
-        MessageOpener opener = new MessageOpener(
-                Map.of("convert", recipient.getPrivate()),
-                Map.of("split", (ECPublicKey) splitSigner.getPublic(),
-                        "convert-self", (ECPublicKey) signer.getPublic()));
-        worker = new StageWorker<>(processor, registry, opener,
-                new MessageSealer(
-                        new ECDSASigner((ECPrivateKey) signer.getPrivate()),
-                        "convert", downstream.getPublic(), "transform"),
-                message ->
-                {
-                    sent.add(message);
-                    return CompletableFuture.completedFuture(null);
-                },
-                new StageWorker.Settings(2, Duration.ofMinutes(1),
-                        Duration.ofSeconds(15), Duration.ofMillis(50),
-                        Duration.ofSeconds(5)),
-                new StageWorker.Reprocessing(runs, inputs, new MessageSealer(
-                        new ECDSASigner((ECPrivateKey) signer.getPrivate()),
-                        "convert-self", recipient.getPublic(), "convert"),
-                        message ->
-                        {
-                            self.add(message);
-                            return CompletableFuture.completedFuture(null);
-                        }, "convert-self"));
+        worker = selfSending(runs, inputs, self);
         UUID runId = runs.record("--item-id " + item + " --seq 1", "alice",
                 "test-build", id -> FailureReason.seal(kms, KEK, id, -2, 1,
                         "synthetic reason"),
@@ -789,6 +767,85 @@ class ConvertStageTest
                 .isEqualTo(1);
         assertThat(registry.knownRecords(item)).containsExactlyInAnyOrder(
                 messages.get(0).recordId(), corrected);
+    }
+
+    /**
+     * A worker for the stage that has an input of its own, for reprocess
+     * and {@code record.recovered} messages, signed as {@code
+     * convert-self}.
+     *
+     * @param runs   the stage's reprocess runs
+     * @param inputs its input as the split stage stored it
+     * @param self   what it sends to its own input, added to
+     * @return the worker
+     * @throws JOSEException if a signer can't be made
+     */
+    StageWorker<RecordStageProcessor.Prepared> selfSending(
+            ReprocessStore runs, SourceInputs inputs,
+            List<OutboundMessage> self) throws JOSEException
+    {
+        MessageOpener opener = new MessageOpener(
+                Map.of("convert", recipient.getPrivate()),
+                Map.of("split", (ECPublicKey) splitSigner.getPublic(),
+                        "convert-self", (ECPublicKey) signer.getPublic()));
+        return new StageWorker<>(processor, registry, opener,
+                new MessageSealer(
+                        new ECDSASigner((ECPrivateKey) signer.getPrivate()),
+                        "convert", downstream.getPublic(), "transform"),
+                message ->
+                {
+                    sent.add(message);
+                    return CompletableFuture.completedFuture(null);
+                },
+                new StageWorker.Settings(2, Duration.ofMinutes(1),
+                        Duration.ofSeconds(15), Duration.ofMillis(50),
+                        Duration.ofSeconds(5)),
+                new StageWorker.Reprocessing(runs, inputs, new MessageSealer(
+                        new ECDSASigner((ECPrivateKey) signer.getPrivate()),
+                        "convert-self", recipient.getPublic(), "convert"),
+                        message ->
+                        {
+                            self.add(message);
+                            return CompletableFuture.completedFuture(null);
+                        }, "convert-self"));
+    }
+
+    /**
+     * Where the stage has an input of its own, the reconciler sends the
+     * item short of a record there by name, a {@code record.recovered},
+     * reading nothing; the pod that takes it reads the record's piece from
+     * {@code split_records} and converts it, as one rebuilt.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void reconcilesByNameThroughItsOwnInput() throws Exception
+    {
+        List<RecordSplit> messages = split("1,2", "3,4");
+        assertThat(worker.handleOpened(List.of(messages.get(0))))
+                .isEqualTo(BatchHandler.Outcome.DONE);
+        worker.close();
+        List<OutboundMessage> self =
+                Collections.synchronizedList(new ArrayList<>());
+        worker = selfSending(new ReprocessStore(
+                postgres.getPostgresDatabase(), schema, "convert",
+                Duration.ofSeconds(10)), new SourceInputs(
+                        ConvertStages.source(NS, splitRecords),
+                        StageMessages.CONVERT), self);
+        RecordReconciler reconciler =
+                reconcilerAt(SPLIT_AT.plusSeconds(3600));
+
+        assertThat(reconciler.reconcile()).isOne();
+        assertThat(self).singleElement().satisfies(message -> assertThat(
+                message.type().wireName()).isEqualTo("record.recovered"));
+        assertThat(registry.knownRecords(item))
+                .containsExactly(messages.get(0).recordId());
+        assertThat(worker.handle(List.of(new BrokerMessage(
+                self.get(0).body(), self.get(0).messageId(), Map.of()))))
+                .isEqualTo(BatchHandler.Outcome.DONE);
+        assertThat(registry.knownRecords(item)).containsExactlyInAnyOrder(
+                messages.get(0).recordId(), messages.get(1).recordId());
+        assertThat(sentOf("record.stored")).isEqualTo(2);
     }
 
     /**
