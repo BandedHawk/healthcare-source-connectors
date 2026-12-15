@@ -228,7 +228,9 @@ public class PushWebConfiguration
                         // already let through or refused.
                         .dispatcherTypeMatchers(DispatcherType.ERROR)
                         .permitAll()
-                        .requestMatchers(HttpMethod.POST, endpoint)
+                        .requestMatchers(HttpMethod.POST, endpoint,
+                                PushController.closePath(
+                                        properties.landing().intake()))
                         .hasAuthority(authority)
                         .anyRequest().denyAll());
         if (settings.auth() == HttpSettings.Auth.OAUTH2)

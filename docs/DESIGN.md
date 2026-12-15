@@ -418,6 +418,32 @@ of every changed module; the Testcontainers harness (`load` 17 s, `accounting` 2
 period closed with exceptions, was acknowledged, and was amended to `CLOSED` 15 s after the decline, its
 acknowledgement signed); and the sandbox's harness pipeline, images rebuilt (`load` 15 s, `accounting` 262 s).
 
+**AC5** (2026-12-15, after the user's "Committed. Start AC5." and answers that day, PIPELINE-ACCOUNTING.md §9,
+§14): the producer's control totals, point A. The landing node keeps what producers declare in the shared schema
+(`AccountingDeclared`: `sdh_accounting_batch`, `sdh_accounting_declared`; `Declarations` at the intake): manifests
+(`Manifest`, `<anything>.sdh-manifest`, JSON, schema in docs/schemas) read once ready and never landed, their files
+named by the keyed hash of their reference and matched as they land or, when they landed first, from the ledger
+(`LandingLedger.firstOf`); push requests' `SDH-Batch` / `SDH-Document-Count` and
+`POST /intakes/<intake>/batches/<batch>/close` (`PushController.close`, under the push's security rule); queue
+attributes `sdh_batch` / `sdh_batch_count` (`BatchService`); a table's snapshot as a batch of its added files, each
+declaring its record count (`IntakeSource.declared`, `IcebergTableSource`). The landing node counts point A beside
+its own from the same items (`LandingAccounting.countWithProducer`, `ProducerAccounting`, stage `producer`); split
+counts items, and push batches closed with documents, that differ from those declared (`SplitAccounting`, given the
+shared schema). Two new count fields, `undeclared` and `mismatched` (columns added where missing). The balance shows
+the producer's point first and never links it; anything not as declared closes a period with exceptions. Settings
+`sdh.landing.declarations` (`allowed`, `required`) and `sdh.accounting.declaration-wait` (6 h). Fixed on the way:
+a verdict's counts kept their order (`Map.copyOf` had none), so a signed report lists its roots alike every time.
+The harness targets gained `pushTo`, and the `accounting` scenario pushes under a batch and closes it. Docs:
+PIPELINE-ACCOUNTING §14, HIPAA-OPERATIONS §3.5 (what producers send), DEPLOYMENT, UPGRADES §3.10 step 7,
+AUDIT-EVENTS (four events), the manifest schema, the landing settings files. Tests: `ManifestTest`,
+`ProducerAccountingTest`, `StageAccountingTest.countsItemsUnlikeTheirDeclaration`,
+`IntakeServiceTest.readsManifestsAndMatchesTheirFiles`. Found by the first harness run: a 6-hour wait is longer
+than the harness's 10-minute deadline, and the landing node refused to start; the wait unset is now 6 hours or the
+deadline if shorter, and the settings files leave it unset. Passed 2026-12-15: the full suites of every changed
+module (1,086 tests); the Testcontainers harness (`load` 17 s, `accounting` 282 s: the batch closed once, the
+periods closed, the one with exceptions amended); and the sandbox's harness pipeline, images rebuilt (`load` 15 s,
+`accounting` 268 s).
+
 Revision 2026-12-15 (jd), after the user's "Can we fix the reconciler scan as well?": the third drill A3 on AWS (KNOWN-GAPS.md §5) found the redo after a restore waiting on the reconcilers' search for what was missing, which took 29 minutes a pass at convert. `CommittedRecords.committedBetween` read the stage before's table through Iceberg's generic reader, every data file of the lookback whole, the records' encrypted content too, one after another, on the duties pod. It now plans the span's files from the table's metadata, and reads, 16 at once on virtual threads, only each file's footer and the pages of `item_id`, `record_id`, `chunk_index` and `ingested_at` (`DataFileRows`, the ranged reader a message's rows are read with); a file with deletes against it still goes through Iceberg's reader. Test: `CommittedBetweenTest` (40 files, multi-chunk records, the same answer as a scan). Not yet run on AWS: drill A3 again, in the next session. Also, the same day: **the reconciler counts only what it completed.** Its pass on transform logged `completed=14333` while the registry's completed count didn't move: `StageWorker.completeDue` answered `DONE` for an item that was only progressed, one with a record failed (done, but never complete, by design), and the reconciler counted and audited `stage.item_completion_recovered` for each. `completeDueItems` now says which items it completed, and only those are counted and audited (`RecordStageTest`, the failed-record case). **The PoC's audit archive takes a prefix per database** (`$STATE/audit-prefix`, written by `poc.sh reset` and `harness-up`). **The kits' deployed YAML blocks are checked** (`UpgradeGuideTest.theDeployedBlocksAreKubernetesResourcesOnly`): a settings example fenced plain `yaml` had gone into the landing Deployment on AWS.
 Revision 2026-12-14 (jb), after the user's "Build the reconciler change": the convert and transform stages' redo
 after a restore read by the pool, not the duties pod. Drill A3 again (ja) found split's redo through its pool done in

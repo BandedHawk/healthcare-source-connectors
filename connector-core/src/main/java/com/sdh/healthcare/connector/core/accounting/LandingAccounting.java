@@ -20,8 +20,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
@@ -154,6 +156,38 @@ public final class LandingAccounting
      */
     public PointCount count(AccountingPeriod.Span span)
     {
+        return count(span, new HashMap<>());
+    }
+
+    /**
+     * Counts a period, and the producer's point beside it, from the same
+     * items (PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param span     the period
+     * @param producer counts the producer's point
+     * @return landing's count, then the producer's
+     * @throws IllegalStateException if the stores can't be read
+     */
+    public List<PointCount> countWithProducer(AccountingPeriod.Span span,
+            ProducerAccounting producer)
+    {
+        Map<UUID, String> items = new HashMap<>();
+        PointCount landing = count(span, items);
+        return List.of(landing, producer.count(span, items));
+    }
+
+    /**
+     * Counts a period, an hour of it at a time, noting each item's intake.
+     *
+     * @param span    the period
+     * @param intakes takes each item counted, with its intake; null where
+     *                it isn't known
+     * @return the count
+     * @throws IllegalStateException if the stores can't be read
+     */
+    private PointCount count(AccountingPeriod.Span span,
+            Map<UUID, String> intakes)
+    {
         Instant now = clock.instant();
         PointTally tally = new PointTally(span.name(), STAGE, now, grace,
                 stuckAfter);
@@ -170,16 +204,19 @@ public final class LandingAccounting
             AccountingPeriod.Span slice = new AccountingPeriod.Span(start,
                     end);
             UUID[] ids = AccountingPeriod.idRange(slice);
-            Set<UUID> written = itemIds(ledger, ids, null);
-            Set<UUID> committed = itemIds(landedItems, ids, slice);
-            Set<UUID> all = new TreeSet<>(written);
-            all.addAll(committed);
+            Map<UUID, String> written = itemIds(ledger, ids, null);
+            Map<UUID, String> committed = itemIds(landedItems, ids, slice);
+            Set<UUID> all = new TreeSet<>(written.keySet());
+            all.addAll(committed.keySet());
             abandoned.stream().filter(slice::containsItem).forEach(all::add);
             for (UUID itemId : all)
             {
-                tally.add(item(itemId, written.contains(itemId),
-                        committed.contains(itemId) || purged.contains(itemId),
+                tally.add(item(itemId, written.containsKey(itemId),
+                        committed.containsKey(itemId)
+                                || purged.contains(itemId),
                         abandoned.contains(itemId)));
+                intakes.put(itemId, written.getOrDefault(itemId,
+                        committed.get(itemId)));
             }
         }
         tally.addRefused(refusals(span));
@@ -221,9 +258,9 @@ public final class LandingAccounting
      * @param ids   the slice's lowest and highest item IDs
      * @param slice the slice, to prune a table partitioned by when items
      *              were committed; null for a table that isn't
-     * @return the IDs
+     * @return the IDs, each with its intake; null where the row has none
      */
-    private static Set<UUID> itemIds(Table table, UUID[] ids,
+    private static Map<UUID, String> itemIds(Table table, UUID[] ids,
             AccountingPeriod.Span slice)
     {
         // Bounds one beyond the range in their high half, whose top bit is
@@ -242,9 +279,10 @@ public final class LandingAccounting
                     Expressions.lessThan(LandingTables.LANDED_AT,
                             micros(slice.end().plus(COMMIT_MARGIN))));
         }
-        Set<UUID> found = new HashSet<>();
+        Map<UUID, String> found = new HashMap<>();
         try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
-                .select(LandingTables.ITEM_ID).where(filter).build())
+                .select(LandingTables.ITEM_ID, LandingTables.INTAKE)
+                .where(filter).build())
         {
             for (Record row : rows)
             {
@@ -252,7 +290,12 @@ public final class LandingAccounting
                 // The filter prunes files; rows are checked here too.
                 if (between(itemId, ids))
                 {
-                    found.add(itemId);
+                    String intake = (String) row.getField(
+                            LandingTables.INTAKE);
+                    if (intake != null || !found.containsKey(itemId))
+                    {
+                        found.put(itemId, intake);
+                    }
                 }
             }
         }

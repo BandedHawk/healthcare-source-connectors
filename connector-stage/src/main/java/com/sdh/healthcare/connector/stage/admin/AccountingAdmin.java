@@ -46,6 +46,28 @@ public interface AccountingAdmin
             Duration grace, Duration stuckAfter) throws Exception;
 
     /**
+     * Counts the stage's points for a period, where it may read the shared
+     * control schema too: split checks each item's documents against what
+     * its producer declared there (PIPELINE-ACCOUNTING.md §14). Otherwise
+     * as {@link #countPoints(AccountingPeriod.Span, Clock, Duration,
+     * Duration)}.
+     *
+     * @param span         the period
+     * @param clock        the time
+     * @param grace        how long an item may be open before it is late
+     * @param stuckAfter   how long before it is stuck
+     * @param sharedSchema the pipeline's shared control schema
+     * @return the counts
+     * @throws Exception if the stage's stores can't be read
+     */
+    default List<PointCount> countPoints(AccountingPeriod.Span span,
+            Clock clock, Duration grace, Duration stuckAfter,
+            String sharedSchema) throws Exception
+    {
+        return countPoints(span, clock, grace, stuckAfter);
+    }
+
+    /**
      * The database holding the pipeline's shared control schema, to keep
      * and read the counts in: the stage's own, which the reference layout
      * grants their use (deploy/reference/postgres-layout.sql).

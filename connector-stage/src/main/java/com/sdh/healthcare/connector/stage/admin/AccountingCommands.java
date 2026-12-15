@@ -195,7 +195,8 @@ public final class AccountingCommands
                     request.period().span().name());
             List<PointCount> counts = context.countPoints(
                     request.period().span(), Clock.systemUTC(),
-                    request.grace(), request.stuckAfter());
+                    request.grace(), request.stuckAfter(),
+                    request.period().schema());
             AccountingCounts kept = new AccountingCounts(
                     context.accountingDatabase(), request.period().schema());
             // Laid out beforehand by the reference layout, when this finds
@@ -1042,6 +1043,11 @@ public final class AccountingCommands
                 + (count.unsignedSet() == 0 ? ""
                         : ", " + count.unsignedSet()
                                 + " made by an unsigned set")
+                + (count.undeclared() == 0 ? ""
+                        : ", " + count.undeclared() + " undeclared")
+                + (count.mismatched() == 0 ? ""
+                        : ", " + count.mismatched()
+                                + " not as declared")
                 + (count.unbalancedItems().isEmpty() ? ""
                         : " " + count.unbalancedItems());
     }
@@ -1063,6 +1069,8 @@ public final class AccountingCommands
                 "late", count.late(), "stuck", count.stuck(), "totalsPending",
                 count.totalsPending(), "unbalanced", count.unbalanced(),
                 "unsignedSet", count.unsignedSet(),
+                "undeclared", count.undeclared(), "mismatched",
+                count.mismatched(),
                 "unbalancedItems", count.unbalancedItems().stream()
                         .map(Object::toString).toList(), "sumHolds",
                 count.sumHolds());

@@ -6,8 +6,6 @@
  */
 package com.sdh.healthcare.connector.core.landing;
 
-import static com.sdh.healthcare.connector.core.landing.LandingTables.*;
-
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
@@ -39,6 +37,8 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.parquet.Parquet;
+
+import static com.sdh.healthcare.connector.core.landing.LandingTables.*;
 
 /**
  * The ledger table (design §5.3.2): what has been landed, so nothing is
@@ -283,6 +283,53 @@ public final class LandingLedger
     {
         return !itemIds(Expressions.and(Expressions.equal(INTAKE, intake),
                 Expressions.equal(ITEM_ID, itemId))).isEmpty();
+    }
+
+    /**
+     * The first item landed from each of some references, whatever its
+     * size or version: for a manifest that came after its files
+     * (docs/PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param intake the intake's name
+     * @param hashes the keyed hashes of the references
+     * @return the earliest entry of each found, by hash
+     * @throws IOException if the table can't be read
+     */
+    public Map<String, Entry> firstOf(String intake, Set<String> hashes)
+            throws IOException
+    {
+        Map<String, Entry> first = new HashMap<>();
+        if (hashes.isEmpty())
+        {
+            return first;
+        }
+        table.refresh();
+        try (CloseableIterable<Record> scan = IcebergGenerics.read(table)
+                .where(Expressions.and(Expressions.equal(INTAKE, intake),
+                        Expressions.in(SOURCE_REF_HASH, hashes.toArray())))
+                .build())
+        {
+            for (Record row : scan)
+            {
+                String hash = (String) row.getField(SOURCE_REF_HASH);
+                Long size = (Long) row.getField(ITEM_SIZE);
+                Long sourceSize = (Long) row.getField(SOURCE_SIZE);
+                String version = (String) row.getField(SOURCE_VERSION);
+                SourceRef source = new SourceRef(hash,
+                        sourceSize == null ? -1 : sourceSize,
+                        version == null ? "" : version);
+                Entry entry = new Entry(intake, source,
+                        (UUID) row.getField(ITEM_ID),
+                        (String) row.getField(ITEM_DIGEST),
+                        ((OffsetDateTime) row.getField(LANDED_AT)).toInstant(),
+                        size == null ? -1 : size,
+                        (String) row.getField(ITEM_SHA256));
+                first.merge(hash, entry, (one, other) ->
+                        other.landedAt().isBefore(one.landedAt()) ? other
+                                : one);
+            }
+        }
+        return first;
     }
 
     /**

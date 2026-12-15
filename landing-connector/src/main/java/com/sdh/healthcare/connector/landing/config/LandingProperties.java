@@ -90,13 +90,29 @@ public record LandingProperties(
      * @param http    the push endpoint, for a source of type {@code http}
      * @param broker  the broker messages are consumed from, for a source of
      *                type {@code queue}
+     * @param declarations whether producers must declare what they send
+     *                (docs/PIPELINE-ACCOUNTING.md §14): {@code allowed}, by
+     *                default, counts an item no producer declared as
+     *                undeclared; {@code required} counts it as not as
+     *                declared once the declaration wait passes, so its
+     *                period closes with exceptions
      */
     public record Landing(String intake,
             @DefaultValue("false") boolean standby,
             @DefaultValue Source source,
             @DefaultValue Http http,
-            @DefaultValue Broker broker)
+            @DefaultValue Broker broker,
+            @DefaultValue("allowed") Declarations declarations)
     {
+    }
+
+    /** Whether producers must declare what they send. */
+    public enum Declarations
+    {
+        /** Undeclared items are counted as such, and balance. */
+        ALLOWED,
+        /** Undeclared items are exceptions at the producer's point. */
+        REQUIRED
     }
 
     /**

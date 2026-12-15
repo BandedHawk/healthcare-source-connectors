@@ -7,14 +7,17 @@
 package com.sdh.healthcare.connector.landing.admin;
 
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
+import com.sdh.healthcare.connector.core.accounting.AccountingDeclared;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.LandingAccounting;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.accounting.ProducerAccounting;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.landing.config.LandingProperties;
 import com.sdh.healthcare.connector.landing.intake.ResubmitRequests;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
+import com.sdh.healthcare.connector.stage.AccountingSettings;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.RetentionPolicy;
@@ -277,6 +280,19 @@ final class LandingAdminContext implements DataAdmin, AccountingAdmin,
     public List<PointCount> countPoints(AccountingPeriod.Span span,
             Clock clock, Duration grace, Duration stuckAfter)
     {
+        return countPoints(span, clock, grace, stuckAfter, null);
+    }
+
+    /**
+     * Counts the node's point, and the producer's point beside it where
+     * the shared control schema is given (docs/PIPELINE-ACCOUNTING.md
+     * §14), with the default declaration wait.
+     */
+    @Override
+    public List<PointCount> countPoints(AccountingPeriod.Span span,
+            Clock clock, Duration grace, Duration stuckAfter,
+            String sharedSchema)
+    {
         Table ledger;
         try
         {
@@ -288,9 +304,22 @@ final class LandingAdminContext implements DataAdmin, AccountingAdmin,
             throw new IllegalStateException("Table " + LandingTables.LEDGER
                     + " does not exist: the node has never run here");
         }
-        return List.of(new LandingAccounting(ledger, landedItems(),
-                database.dataSource(), auditTables().schema(), clock, grace,
-                stuckAfter).count(span));
+        LandingAccounting counter = new LandingAccounting(ledger,
+                landedItems(), database.dataSource(), auditTables().schema(),
+                clock, grace, stuckAfter);
+        if (sharedSchema == null)
+        {
+            return List.of(counter.count(span));
+        }
+        AccountingDeclared declared = new AccountingDeclared(
+                database.dataSource(), sharedSchema);
+        declared.createIfMissing();
+        return counter.countWithProducer(span, new ProducerAccounting(
+                declared, properties.landing().intake(),
+                properties.landing().declarations()
+                        == LandingProperties.Declarations.REQUIRED,
+                AccountingSettings.DEFAULTS.declarationWait(), clock, grace,
+                stuckAfter));
     }
 
     @Override

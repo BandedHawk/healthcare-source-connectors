@@ -557,12 +557,12 @@ the periods counted and each period's report, balanced from those counts, so a r
 Once nothing of a period is in progress anywhere, the landing node **closes** it: it signs the period's report with
 the pipeline's accounting key and keeps it, unchangeable, in the audit archive. A period not closed within 24 hours
 of its end is **late**, alerted, and counted until it closes. A period closed with exceptions is **amended**, signed,
-as its failures are resolved, and **acknowledged** by a reviewer under a ticket. These parts are not built yet:
+as its failures are resolved, and **acknowledged** by a reviewer under a ticket. Producers may **declare** what
+they send (below), and the report checks what arrived against it. Not built yet: the buyer's delivery receipts
+from its FHIR server.
 
-- the producer's control totals: a manifest or count a producer sends with a batch;
-- the buyer's delivery receipts from its FHIR server.
-
-Until they are built, **no producer needs to send anything.**
+**No producer needs to send anything** unless the intake is set to require it (`sdh.landing.declarations:
+required`, below).
 
 **Before the first count**, the platform administrator:
 
@@ -600,11 +600,46 @@ the stages didn't yet note what they passed on.
 | `stuck` | `6h` | How long before it is stuck | At least `grace`. |
 | `stages` | all five | The points a period is balanced across, in order | Only for a pipeline without a transform stage: `[landing, split, convert]`, the same at every stage. Otherwise its periods never close. |
 | `acknowledge-within` | `3d` | At the landing node only: how long a period closed with exceptions may go unacknowledged before it is alerted (`SdhAccountingPeriodUnacknowledged`) | Shorter if exceptions must be reviewed sooner, as a daily review would; `0s` alerts as soon as one closes. |
+| `declaration-wait` | `6h`, or `deadline` if shorter | How long something a producer declared (a file, a pushed request, a batch's close, a queue message) may be still to come before it is an exception | No longer than `deadline`. Longer for producers that send a batch's files over hours; a declared file still missing keeps its period from closing until then. |
 | `key` | unset | At the landing node only: the accounting key, `kid` and `key-ref` (or `pem`, `passphrase`, `public-pem` and `sha256` for a local key), held where the message signing key is (`sdh.crypto.sign-provider`) | Unset, periods are never closed. |
 
 Each count reads the period's rows of the stage's registry, never a record. On a large feed (15 million documents a
 day) that is a scan of the day's rows at each stage every 15 minutes; the first AWS run of it measures what it
 costs ([PIPELINE-ACCOUNTING.md](PIPELINE-ACCOUNTING.md) §7). Only the pod holding a stage's duties counts.
+
+**What producers declare** (the producer's control totals, [PIPELINE-ACCOUNTING.md](PIPELINE-ACCOUNTING.md) §14).
+Without it, the count of what arrived rests on the producer's word. Agree with each producer which form it uses,
+by intake:
+
+| Intake | What the producer sends |
+|---|---|
+| Folder or bucket (directory, SFTP, SMB, S3, Azure Blob, GCS) | Beside each batch's files, in the same folder, a manifest named `<anything>.sdh-manifest`, as JSON ([schema](schemas/sdh-manifest.schema.json)): `{"batchId": "...", "files": [{"name": "a.xml", "size": 1024, "sha256": "...", "documents": 1}]}`. Only `name` is needed; give `size`, `sha256` and `documents` to have them checked. The manifest must match the intake's `include` pattern and be made ready as the files are (settled, or with its `.done` marker); it may come before or after its files. |
+| HTTP push | On each request, `SDH-Batch: <batch ID>`, and `SDH-Document-Count: <n>` if known. Once the batch is sent, `POST /intakes/<intake>/batches/<batch ID>/close` with `{"requests": <n>, "documents": <m>}` (`documents` optional), with the same credentials as a push. The answer gives the requests that arrived; `409` means the batch was closed before with other totals. |
+| Queue | On each message, the attributes (or headers) `sdh_batch` and `sdh_batch_count` (the batch's number of messages). |
+| Iceberg table | Nothing: each append's own counts are checked. |
+
+**A batch ID must never hold patient details** (no names, MRNs or dates of birth): it is 1 to 128 letters, digits,
+`.`, `_`, `:` or `-`, kept in the clear and shown in reports. File names in a manifest are only hashed, never kept.
+X12 and EDIFACT carry their own counts, checked at split as before; a CSV's rows can be declared only by a manifest
+or `SDH-Document-Count`.
+
+What the count shows, at the point named `producer`, which the landing node counts beside its own:
+
+- **Arrived as declared:** each file, request or message declared and arrived, with the size, digest and documents
+  declared. Balances.
+- **Undeclared:** an item no producer declared. Balances, unless the intake requires declarations
+  (`sdh.landing.declarations: required` on the landing node; `allowed` by default), when it is an exception once
+  `declaration-wait` passes.
+- **Not as declared** (`mismatched`): a declared file, request, message or close still missing once
+  `declaration-wait` passes, a file whose size or SHA-256 differs, an item whose documents differ from those
+  declared (found by split), or more messages than declared. The document is landed and processed all the same:
+  nothing is refused or dropped for it. Its period **closes with exceptions**, to be reviewed and acknowledged
+  (below) after asking the producer what was sent. A file that arrives after its period closed is counted in its
+  own period; the closed one is not amended for it.
+
+Where the pipeline's shared control schema isn't set, nothing is kept, and a manifest is landed as any other file.
+A manifest that isn't valid is audited `accounting.manifest_refused` (why, never its content), declares nothing,
+and is finished with at the source like a landed file.
 
 **Periods.** A period is named by its start, such as `2026-12-14T00:00:00Z`. An item belongs to the period it
 landed in, read from the time in its item ID, so every stage puts it in the same period.

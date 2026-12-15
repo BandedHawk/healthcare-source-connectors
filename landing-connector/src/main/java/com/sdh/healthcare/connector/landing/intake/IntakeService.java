@@ -6,6 +6,8 @@
  */
 package com.sdh.healthcare.connector.landing.intake;
 
+import com.sdh.healthcare.connector.core.accounting.AccountingDeclared;
+import com.sdh.healthcare.connector.core.accounting.Manifest;
 import com.sdh.healthcare.connector.core.checkpoint.CheckpointTamperedException;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseLostException;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
@@ -115,10 +117,27 @@ public final class IntakeService implements LandingIntake
      * @param ledger records landed items
      * @param index  the ledger's entries for this intake, in memory
      * @param ids    hashes source references with the ID key
+     * @param declarations what producers declare at the intake
+     *               (docs/PIPELINE-ACCOUNTING.md §14); null where the
+     *               pipeline's shared control schema isn't set, when a
+     *               manifest is landed as any other file
      */
     public record Storage(ItemLander lander, LandingLedger ledger,
-            LedgerIndex index, RecordIds ids)
+            LedgerIndex index, RecordIds ids, Declarations declarations)
     {
+        /**
+         * The landing storage, with no declarations kept.
+         *
+         * @param lander lands items
+         * @param ledger records landed items
+         * @param index  the ledger's entries for this intake
+         * @param ids    hashes source references with the ID key
+         */
+        public Storage(ItemLander lander, LandingLedger ledger,
+                LedgerIndex index, RecordIds ids)
+        {
+            this(lander, ledger, index, ids, null);
+        }
     }
 
     /**
@@ -428,6 +447,11 @@ public final class IntakeService implements LandingIntake
         health.answered();
         SourceRef ref = SourceRef.of(storage.ids(), intake, item.ref(),
                 item.size(), item.versionText());
+        if (storage.declarations() != null && Manifest.names(item.ref()))
+        {
+            manifest(item, ref);
+            return;
+        }
         if (unfinished != null)
         {
             if (unfinished.source().hash().equals(ref.hash()))
@@ -490,6 +514,31 @@ public final class IntakeService implements LandingIntake
                         >= grouping.maxWait().toMillis()))
         {
             landWaiting();
+        }
+    }
+
+    /**
+     * Reads a producer's manifest once it is ready, keeps what it declares
+     * and finishes with it at the source as with a file landed; it is
+     * never landed as an item (docs/PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param item     the manifest
+     * @param sighting its sighting
+     * @throws Exception if the source fails
+     */
+    private void manifest(ListedItem item, SourceRef sighting)
+            throws Exception
+    {
+        Declarations declarations = storage.declarations();
+        if (declarations.wasRead(sighting) || !readiness.ready(item))
+        {
+            return;
+        }
+        if (declarations.manifest(source, item, sighting, storage.ids(),
+                storage.ledger()))
+        {
+            source.afterLanding(item);
+            readiness.forget(item.ref());
         }
     }
 
@@ -562,6 +611,23 @@ public final class IntakeService implements LandingIntake
             long recording = System.nanoTime();
             storage.ledger().record(
                     missing.stream().map(LandingLedger.Entry::of).toList());
+            if (storage.declarations() != null)
+            {
+                storage.declarations().landed(items);
+                for (Finishing each : unrecorded)
+                {
+                    if (each.listed() != null)
+                    {
+                        source.declared(each.listed()).ifPresent(declared ->
+                                storage.declarations().arrived(
+                                        declared.batch(),
+                                        AccountingDeclared.Form.TABLE,
+                                        each.item().itemId(),
+                                        declared.units(), 1,
+                                        declared.documents()));
+                    }
+                }
+            }
             Telemetry.get().phaseDuration(TIMED, "ledger",
                     System.nanoTime() - recording);
             List<Announcer.Announcement> found = new ArrayList<>();

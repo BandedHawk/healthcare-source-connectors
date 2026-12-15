@@ -11,8 +11,11 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -72,6 +75,12 @@ public final class SplitAccounting
     private final Duration stuckAfter;
 
     /**
+     * The shared control schema holding the documents producers declared
+     * (PIPELINE-ACCOUNTING.md §14); null to check none.
+     */
+    private final String declaredSchema;
+
+    /**
      * Counts the split stage.
      *
      * @param dataSource the split stage's database
@@ -87,6 +96,35 @@ public final class SplitAccounting
             String failStage, Clock clock,
             Duration grace, Duration stuckAfter)
     {
+        this(dataSource, schema, failStage, clock, grace, stuckAfter, null);
+    }
+
+    /**
+     * Counts the split stage, checking each item's documents against those
+     * its producer declared (PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param dataSource     the split stage's database
+     * @param schema         its schema
+     * @param failStage      the fail store's name for the stage
+     * @param clock          the time
+     * @param grace          how long an item may be open before it is late
+     * @param stuckAfter     how long before it is stuck
+     * @param declaredSchema the shared control schema, where the landing
+     *                       node keeps what producers declared; null to
+     *                       check nothing
+     * @throws IllegalArgumentException if a schema isn't a plain
+     *                                  identifier
+     */
+    public SplitAccounting(DataSource dataSource, String schema,
+            String failStage, Clock clock, Duration grace,
+            Duration stuckAfter, String declaredSchema)
+    {
+        if (declaredSchema != null
+                && !IDENTIFIER.matcher(declaredSchema).matches())
+        {
+            throw new IllegalArgumentException("Invalid schema name");
+        }
+        this.declaredSchema = declaredSchema;
         if (!IDENTIFIER.matcher(schema).matches())
         {
             throw new IllegalArgumentException("Invalid schema name");
@@ -133,6 +171,7 @@ public final class SplitAccounting
                         FailureStore.table(schema));
         PointTally tally = new PointTally(span.name(), STAGE,
                 clock.instant(), grace, stuckAfter);
+        Map<UUID, Long> declared = declared(range);
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement statement = connection.prepareStatement(sql))
         {
@@ -148,10 +187,17 @@ public final class SplitAccounting
             {
                 while (rows.next())
                 {
-                    tally.add(item(rows.getObject(1, UUID.class),
-                            rows.getString(2), rows.getBoolean(3),
-                            (Long) rows.getObject(4), rows.getLong(5),
-                            rows.getLong(6)));
+                    UUID itemId = rows.getObject(1, UUID.class);
+                    boolean completed = rows.getBoolean(3);
+                    Long passed = (Long) rows.getObject(4);
+                    tally.add(item(itemId, rows.getString(2), completed,
+                            passed, rows.getLong(5), rows.getLong(6)));
+                    Long documents = declared.get(itemId);
+                    if (completed && passed != null && documents != null
+                            && documents.longValue() != passed.longValue())
+                    {
+                        tally.addMismatched(1);
+                    }
                 }
             }
         }
@@ -160,7 +206,110 @@ public final class SplitAccounting
             throw new IllegalStateException("Can't count the split stage ("
                     + failure.getSQLState() + ")", failure);
         }
+        tally.addMismatched(batchesUnlike(span));
         return tally.count();
+    }
+
+    /**
+     * The push batches closed in the period whose producer declared their
+     * documents only on the close, and whose items, all split, hold
+     * another number (PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param span the period
+     * @return how many
+     * @throws IllegalStateException if they can't be read
+     */
+    private long batchesUnlike(AccountingPeriod.Span span)
+    {
+        if (declaredSchema == null)
+        {
+            return 0;
+        }
+        String sql = """
+                SELECT count(*) FROM (
+                  SELECT b.documents,
+                         count(u.unit) AS units,
+                         count(s.item_id) FILTER (WHERE s.completed
+                             AND s.passed IS NOT NULL) AS split,
+                         COALESCE(sum(s.passed) FILTER (WHERE s.completed),
+                             0) AS found
+                    FROM %1$s.sdh_accounting_batch b
+                    JOIN %1$s.sdh_accounting_declared u
+                      USING (intake, batch)
+                    LEFT JOIN %2$s.split_item s ON s.item_id = u.item_id
+                   WHERE b.form = 'PUSH' AND b.documents IS NOT NULL
+                     AND b.closed_at >= ? AND b.closed_at < ?
+                   GROUP BY b.intake, b.batch, b.documents
+                  HAVING count(u.documents) = 0) batches
+                 WHERE units = split AND units > 0 AND found <> documents
+                """.formatted(declaredSchema, schema);
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(sql))
+        {
+            statement.setQueryTimeout(TIMEOUT_SECONDS);
+            statement.setTimestamp(1, Timestamp.from(span.start()));
+            statement.setTimestamp(2, Timestamp.from(span.end()));
+            try (ResultSet rows = statement.executeQuery())
+            {
+                rows.next();
+                return rows.getLong(1);
+            }
+        }
+        catch (SQLException failure)
+        {
+            if ("42P01".equals(failure.getSQLState()))
+            {
+                return 0;
+            }
+            throw new IllegalStateException("Can't read the batches"
+                    + " declared (" + failure.getSQLState() + ")", failure);
+        }
+    }
+
+    /**
+     * The documents producers declared for the period's items, as the
+     * landing node keeps them; none if it keeps none yet.
+     *
+     * @param range the period's item IDs
+     * @return the documents declared, by item
+     * @throws IllegalStateException if they can't be read
+     */
+    private Map<UUID, Long> declared(UUID[] range)
+    {
+        Map<UUID, Long> found = new HashMap<>();
+        if (declaredSchema == null)
+        {
+            return found;
+        }
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "SELECT item_id, documents FROM " + declaredSchema
+                                + ".sdh_accounting_declared WHERE item_id"
+                                + " BETWEEN ? AND ? AND documents IS NOT"
+                                + " NULL"))
+        {
+            statement.setQueryTimeout(TIMEOUT_SECONDS);
+            statement.setObject(1, range[0]);
+            statement.setObject(2, range[1]);
+            try (ResultSet rows = statement.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.put(rows.getObject(1, UUID.class), rows.getLong(2));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            if ("42P01".equals(failure.getSQLState()))
+            {
+                // No table yet: the landing node has kept no declaration.
+                return found;
+            }
+            throw new IllegalStateException("Can't read the documents"
+                    + " declared (" + failure.getSQLState() + ")", failure);
+        }
+        return found;
     }
 
     /**

@@ -167,7 +167,10 @@ sdh:
     interval: 15m
     deadline: 24h
     acknowledge-within: 3d
+    declaration-wait: 6h
     key: { kid: accounting-<pipeline>, key-ref: alias/sdh-<pipeline>-accounting }
+  landing:
+    declarations: allowed      # or required
 ```
 
 Without the schema it counts nothing on its schedule; `interval: 0s` turns the schedule off. The periods and each
@@ -187,6 +190,23 @@ a period is served here only: `POST /api/v1/accounting/periods/{period}/acknowle
 `accounting.acknowledge` (map it in this node's `control-application.yml`), and a second person where the period had an
 unexplained line. One left unacknowledged longer than `acknowledge-within` is kept in the gauge
 `sdh.accounting.unacknowledged_periods`, for the alert (PIPELINE-ACCOUNTING.md §13, HIPAA-OPERATIONS.md §3.5).
+
+**What producers declare.** With the shared schema given, the node also counts the producer's point: what each
+producer declared it sent against what arrived (PIPELINE-ACCOUNTING.md §14; what each producer sends, by intake:
+HIPAA-OPERATIONS.md §3.5):
+
+- a folder or bucket intake reads a manifest, `<anything>.sdh-manifest`, beside the files (JSON, the schema in
+  `docs/schemas/sdh-manifest.schema.json`), never lands it, and finishes with it at the source as with a file. It
+  must match `include` and be made ready as the files are;
+- the push endpoint takes `SDH-Batch` and `SDH-Document-Count` on each push, and the close of a batch at
+  `POST /intakes/<intake>/batches/<batch>/close` with `{"requests": n, "documents": m}`, under the same credentials;
+- a queue intake reads the message attributes `sdh_batch` and `sdh_batch_count`;
+- a table intake checks each append's own counts, with nothing from the producer.
+
+`declarations: allowed` (the default) counts items no producer declared as undeclared; `required` makes each an
+exception once `declaration-wait` has passed. Something declared and still missing after the wait, or arriving
+with another size, SHA-256 or number of documents, is an exception, and its period closes with exceptions; the
+document is landed all the same. A batch ID is shown in reports: it must never hold patient details.
 
 Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` becomes `SDH_LEASE_JDBC_URL`) or as
 an argument (`--sdh.lease.jdbc.url=…`).

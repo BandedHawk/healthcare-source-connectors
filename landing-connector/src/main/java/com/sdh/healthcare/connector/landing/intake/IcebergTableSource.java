@@ -106,8 +106,10 @@ public final class IcebergTableSource implements RemoteSource
      * @param step     its step's index in the plan
      * @param replaces its snapshot's {@link #REPLACES_PROPERTY}; null if
      *                 none
+     * @param declared what its snapshot declares of it
      */
-    private record Planned(ListedItem item, int step, String replaces)
+    private record Planned(ListedItem item, int step, String replaces,
+            Declared declared)
     {
     }
 
@@ -424,8 +426,13 @@ public final class IcebergTableSource implements RemoteSource
             }
             else
             {
+                // The snapshot's own count: its added files, and each one's
+                // records (PIPELINE-ACCOUNTING.md §14).
                 items.add(new Planned(new ListedItem(file.location(),
-                        file.fileSizeInBytes(), 0, uuid), step, replaces));
+                        file.fileSizeInBytes(), 0, uuid), step, replaces,
+                        new Declared("snapshot-"
+                                + Long.toUnsignedString(snapshotId),
+                                files.size(), file.recordCount())));
             }
         }
         return items;
@@ -520,6 +527,14 @@ public final class IcebergTableSource implements RemoteSource
      * @param item the item
      * @return the item ID as given; empty if none
      */
+    @Override
+    public synchronized Optional<Declared> declared(ListedItem item)
+    {
+        Planned planned = outstanding.get(item.ref());
+        return Optional.ofNullable(planned == null ? null
+                : planned.declared());
+    }
+
     @Override
     public synchronized Optional<String> replacesValue(ListedItem item)
     {

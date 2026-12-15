@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.landing.intake;
 
+import com.sdh.healthcare.connector.core.accounting.AccountingDeclared;
 import com.sdh.healthcare.connector.core.landing.ItemKind;
 import com.sdh.healthcare.connector.core.landing.ItemLander;
 import com.sdh.healthcare.connector.core.landing.LandedItem;
@@ -384,6 +385,64 @@ public final class PushService implements LandingIntake
             Telemetry.get().duplicatesSkipped(intake, 1);
         }
         return result;
+    }
+
+    /**
+     * Whether the intake keeps what producers declare
+     * (docs/PIPELINE-ACCOUNTING.md §14).
+     *
+     * @return true if the pipeline's shared control schema is set
+     */
+    public boolean declares()
+    {
+        return storage.declarations() != null;
+    }
+
+    /**
+     * Keeps a push landed under a producer's batch. Nothing is kept where
+     * the intake keeps no declarations.
+     *
+     * @param batch     the batch
+     * @param itemId    the item it landed as
+     * @param documents the documents it holds, if its producer said; null
+     *                  if not
+     */
+    public void declared(String batch, UUID itemId, Long documents)
+    {
+        if (storage.declarations() != null)
+        {
+            storage.declarations().arrived(batch,
+                    AccountingDeclared.Form.PUSH, itemId, null, 0,
+                    documents);
+        }
+    }
+
+    /**
+     * Closes a producer's batch with the requests and documents it sent.
+     *
+     * @param batch     the batch
+     * @param requests  the requests sent under it
+     * @param documents their documents, if its producer said; null if not
+     * @return what the batch is closed with
+     * @throws IllegalStateException if the intake keeps no declarations, or
+     *                               the batch can't be kept
+     */
+    public AccountingDeclared.Closed close(String batch, long requests,
+            Long documents)
+    {
+        if (storage.declarations() == null)
+        {
+            throw new IllegalStateException("No declarations kept");
+        }
+        AccountingDeclared.Closed closed = storage.declarations().store()
+                .close(intake, batch, requests, documents, clock.instant());
+        if (closed.now())
+        {
+            Telemetry.get().audit("accounting.batch_closed",
+                    Fields.of(Attr.INTAKE, intake)
+                            .with(Attr.COUNT, requests));
+        }
+        return closed;
     }
 
     /**

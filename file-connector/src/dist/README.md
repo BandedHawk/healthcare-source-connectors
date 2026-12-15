@@ -174,6 +174,10 @@ sdh:
   accounting: { zone: UTC, length: 1d, interval: 15m, deadline: 24h }
 ```
 
+In its count the stage also checks each item's documents against those its producer declared, where the landing
+node kept a declaration (a manifest's or a push's document count; PIPELINE-ACCOUNTING.md §14), reading them from the
+same schema. An item that differs is counted as not as declared, an exception, and still passes on.
+
 Without the schema it counts nothing on its schedule; `interval: 0s` turns the schedule off. The periods and each
 period's report are read through any stage's control API (`GET /api/v1/accounting/periods`). The landing node closes each period
 and signs its report; this stage then stops counting it. After a period closes with exceptions, the stage keeps its failures' changes in it, and how many are still open, in the

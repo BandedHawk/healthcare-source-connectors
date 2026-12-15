@@ -46,6 +46,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param acknowledgeWithin how long a period closed with exceptions may go
  *                 unacknowledged before the landing node counts it for the
  *                 alert (§13)
+ * @param declarationWait how long a unit a producer declared may be still
+ *                 to come, from when it was declared, before the
+ *                 producer's point counts it as not as declared (§14);
+ *                 6 hours by default, or the deadline if that is
+ *                 shorter, and no longer than the deadline
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -56,7 +61,8 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
         @DefaultValue("24h") Duration deadline,
         @DefaultValue("1h") Duration grace,
         @DefaultValue("6h") Duration stuck, CommonSettings.Signing key,
-        List<String> stages, @DefaultValue("3d") Duration acknowledgeWithin)
+        List<String> stages, @DefaultValue("3d") Duration acknowledgeWithin,
+        Duration declarationWait)
 {
 
     /** The settings' prefix, for messages. */
@@ -66,7 +72,7 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
     public static final AccountingSettings DEFAULTS = new AccountingSettings(
             "UTC", AccountingPeriod.DAY, Duration.ofMinutes(15),
             Duration.ofHours(24), Duration.ofHours(1), Duration.ofHours(6),
-            null, null, Duration.ofDays(3));
+            null, null, Duration.ofDays(3), Duration.ofHours(6));
 
     /**
      * Checks the settings.
@@ -81,6 +87,7 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
      * @param stages   the points balanced; null for all five
      * @param acknowledgeWithin how long before an unacknowledged period
      *                 counts for the alert
+     * @param declarationWait how long a declared unit may be still to come
      * @throws IllegalArgumentException if one is wrong
      */
     public AccountingSettings
@@ -93,6 +100,18 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
         stuck = stuck == null ? Duration.ofHours(6) : stuck;
         acknowledgeWithin = acknowledgeWithin == null ? Duration.ofDays(3)
                 : acknowledgeWithin;
+        if (declarationWait == null)
+        {
+            declarationWait = deadline.isPositive()
+                    && deadline.compareTo(Duration.ofHours(6)) < 0
+                            ? deadline : Duration.ofHours(6);
+        }
+        if (!declarationWait.isPositive() || (deadline.isPositive()
+                && declarationWait.compareTo(deadline) > 0))
+        {
+            throw new IllegalArgumentException(PREFIX + ".declaration-wait"
+                    + " must be positive and no longer than the deadline");
+        }
         if (acknowledgeWithin.isNegative())
         {
             throw new IllegalArgumentException(PREFIX
@@ -137,7 +156,8 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
     public AccountingSettings off()
     {
         return new AccountingSettings(zone, length, Duration.ZERO, deadline,
-                grace, stuck, key, stages, acknowledgeWithin);
+                grace, stuck, key, stages, acknowledgeWithin,
+                declarationWait);
     }
 
     /**

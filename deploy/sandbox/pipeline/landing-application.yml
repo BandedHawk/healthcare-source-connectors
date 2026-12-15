@@ -20,12 +20,18 @@ sdh:
     # How long a period closed with exceptions may go unacknowledged before it raises
     # SdhAccountingPeriodUnacknowledged (PIPELINE-ACCOUNTING.md §13). Read at the landing node only.
     acknowledge-within: 3d
+    # How long something a producer declared may be still to come before it is an exception at the producer's
+    # point (PIPELINE-ACCOUNTING.md §14). Read at the landing node only. Unset: 6h, or the deadline if shorter.
+    # declaration-wait: 6h
     # The pipeline's accounting key: the landing node closes each accounting period and signs its report with it
     # (PIPELINE-ACCOUNTING.md §12, HIPAA-OPERATIONS.md §3.5). Only the landing node is given it.
     key: { kid: "accounting-${PIPELINE}", key-ref: "${PIPELINE}-accounting" }
   connector-id: landing-${PIPELINE}
   landing:
     intake: ${PIPELINE}
+    # Whether producers must declare what they send (PIPELINE-ACCOUNTING.md §14, HIPAA-OPERATIONS.md §3.5):
+    # allowed counts an undeclared item as such; required makes it an exception once the wait passes.
+    declarations: allowed
     source: { type: http }
     http:
       port: 8443

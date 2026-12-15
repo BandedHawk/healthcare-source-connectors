@@ -46,8 +46,8 @@ public final class AccountingCounts
     private static final String COLUMNS = "period, stage, counted_at, items,"
             + " in_units, passed, refused, failed_open, failed_declined,"
             + " failed_superseded, in_progress, late, stuck,"
-            + " totals_pending, unbalanced, unsigned_set, unbalanced_items,"
-            + " in_digest, out_digest";
+            + " totals_pending, unbalanced, unsigned_set, undeclared,"
+            + " mismatched, unbalanced_items, in_digest, out_digest";
 
     /** The database holding the shared schema. */
     private final DataSource dataSource;
@@ -113,11 +113,29 @@ public final class AccountingCounts
                   totals_pending    bigint      NOT NULL,
                   unbalanced        bigint      NOT NULL,
                   unsigned_set      bigint      NOT NULL,
+                  undeclared        bigint      NOT NULL DEFAULT 0,
+                  mismatched        bigint      NOT NULL DEFAULT 0,
                   unbalanced_items  uuid[]      NOT NULL,
                   in_digest         bytea       NOT NULL,
                   out_digest        bytea       NOT NULL,
                   PRIMARY KEY (period, stage)
                 )""".formatted(table(schema));
+    }
+
+    /**
+     * The statements that bring a table from before AC5 up to date
+     * (PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param schema the shared control schema
+     * @return them
+     */
+    public static List<String> upgrades(String schema)
+    {
+        String counts = table(schema);
+        return List.of("ALTER TABLE " + counts + " ADD COLUMN IF NOT EXISTS"
+                + " undeclared bigint NOT NULL DEFAULT 0",
+                "ALTER TABLE " + counts + " ADD COLUMN IF NOT EXISTS"
+                + " mismatched bigint NOT NULL DEFAULT 0");
     }
 
     /**
@@ -139,6 +157,10 @@ public final class AccountingCounts
             SchemaChanges.apply(statement,
                     "CREATE SCHEMA IF NOT EXISTS " + schema);
             SchemaChanges.apply(statement, ddl(schema));
+            for (String upgrade : upgrades(schema))
+            {
+                SchemaChanges.apply(statement, upgrade);
+            }
         }
         catch (SQLException failure)
         {
@@ -157,7 +179,7 @@ public final class AccountingCounts
     {
         String sql = "INSERT INTO " + table + " (" + COLUMNS + ")"
                 + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                + " ?, ?, ?)"
+                + " ?, ?, ?, ?, ?)"
                 + " ON CONFLICT (period, stage) DO UPDATE SET"
                 + " counted_at = EXCLUDED.counted_at,"
                 + " items = EXCLUDED.items,"
@@ -172,6 +194,8 @@ public final class AccountingCounts
                 + " totals_pending = EXCLUDED.totals_pending,"
                 + " unbalanced = EXCLUDED.unbalanced,"
                 + " unsigned_set = EXCLUDED.unsigned_set,"
+                + " undeclared = EXCLUDED.undeclared,"
+                + " mismatched = EXCLUDED.mismatched,"
                 + " unbalanced_items = EXCLUDED.unbalanced_items,"
                 + " in_digest = EXCLUDED.in_digest,"
                 + " out_digest = EXCLUDED.out_digest";
@@ -191,7 +215,8 @@ public final class AccountingCounts
                 count.failedDeclined(), count.failedSuperseded(),
                 count.inProgress(), count.late(), count.stuck(),
                 count.totalsPending(), count.unbalanced(),
-                count.unsignedSet()})
+                count.unsignedSet(), count.undeclared(),
+                count.mismatched()})
             {
                 statement.setLong(column++, value);
             }
@@ -282,14 +307,15 @@ public final class AccountingCounts
      */
     private static PointCount read(ResultSet rows) throws SQLException
     {
-        UUID[] listed = (UUID[]) rows.getArray(17).getArray();
+        UUID[] listed = (UUID[]) rows.getArray(19).getArray();
         return new PointCount(rows.getString(1), rows.getString(2),
                 rows.getTimestamp(3).toInstant(), rows.getLong(4),
                 rows.getLong(5), rows.getLong(6), rows.getLong(7),
                 rows.getLong(8), rows.getLong(9), rows.getLong(10),
                 rows.getLong(11), rows.getLong(12), rows.getLong(13),
                 rows.getLong(14), rows.getLong(15), rows.getLong(16),
-                Arrays.asList(listed), SetDigest.fromBytes(rows.getBytes(18)),
-                SetDigest.fromBytes(rows.getBytes(19)));
+                rows.getLong(17), rows.getLong(18), Arrays.asList(listed),
+                SetDigest.fromBytes(rows.getBytes(20)),
+                SetDigest.fromBytes(rows.getBytes(21)));
     }
 }

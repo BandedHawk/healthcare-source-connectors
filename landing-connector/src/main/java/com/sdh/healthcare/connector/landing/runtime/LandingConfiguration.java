@@ -111,16 +111,17 @@ public class LandingConfiguration
      * @param camel      the Camel context
      * @param fatal      the exit hook
      * @param telemetry  the installed telemetry
+     * @param environment the settings, for the shared control schema
      * @return the runtime
      * @throws Exception if it can't start
      */
     @Bean(destroyMethod = "close")
     LandingRuntime landingRuntime(LandingProperties properties,
-            CamelContext camel, FatalExit fatal, Telemetry telemetry)
-            throws Exception
+            CamelContext camel, FatalExit fatal, Telemetry telemetry,
+            Environment environment) throws Exception
     {
-        LandingRuntime runtime =
-                LandingRuntime.start(properties, camel, fatal);
+        LandingRuntime runtime = LandingRuntime.start(properties, camel,
+                fatal, environment.getProperty(SHARED_SCHEMA));
         registerGauges(telemetry, runtime, properties);
         return runtime;
     }
@@ -408,7 +409,8 @@ public class LandingConfiguration
             LandingProperties properties) throws Exception
     {
         String schema = environment.getProperty(SHARED_SCHEMA);
-        AccountingDuty duty = runtime.accounting(accounting, schema);
+        AccountingDuty duty = runtime.accounting(accounting, schema,
+                properties.landing());
         try
         {
             closer(duty, accounting, schema, properties);

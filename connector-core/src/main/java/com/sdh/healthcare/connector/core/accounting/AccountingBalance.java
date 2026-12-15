@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.core.accounting;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -98,11 +99,12 @@ public final class AccountingBalance
             List<Link> links, List<String> reasons)
     {
         /**
-         * Copies the parts.
+         * Copies the parts, keeping the counts in the pipeline's order, so
+         * a report lists them alike every time.
          */
         public Verdict
         {
-            counts = Map.copyOf(counts);
+            counts = Collections.unmodifiableMap(new LinkedHashMap<>(counts));
             missing = List.copyOf(missing);
             links = List.copyOf(links);
             reasons = List.copyOf(reasons);
@@ -122,6 +124,11 @@ public final class AccountingBalance
             List<PointCount> counts)
     {
         Map<String, PointCount> byStage = new LinkedHashMap<>();
+        // The producer's point (PIPELINE-ACCOUNTING.md §14) is shown first
+        // and checked, never linked: items no producer declared land too.
+        Optional<PointCount> producer = counts.stream().filter(count ->
+                count.stage().equals(PointCount.PRODUCER)).findFirst();
+        producer.ifPresent(count -> byStage.put(PointCount.PRODUCER, count));
         for (String stage : stages)
         {
             counts.stream().filter(count -> count.stage().equals(stage))
@@ -135,6 +142,11 @@ public final class AccountingBalance
         for (String stage : missing)
         {
             reasons.add(stage + " hasn't counted the period");
+        }
+        if (producer.isPresent() && producer.get().undeclared() > 0)
+        {
+            reasons.add(PointCount.PRODUCER + ": "
+                    + producer.get().undeclared() + " items undeclared");
         }
         for (PointCount count : byStage.values())
         {
@@ -150,6 +162,15 @@ public final class AccountingBalance
             {
                 reasons.add(count.stage() + ": " + count.failedOpen()
                         + " failed and open");
+            }
+            if (count.mismatched() > 0)
+            {
+                // An exception at A: the period closes with it.
+                reasons.add(count.stage() + ": " + count.mismatched()
+                        + (count.stage().equals(PointCount.PRODUCER)
+                                ? " declared that don't match what arrived"
+                                : " items whose documents differ from those"
+                                        + " declared"));
             }
             if (count.unsignedSet() > 0)
             {

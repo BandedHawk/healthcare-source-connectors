@@ -159,6 +159,8 @@ CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_count (
   totals_pending    bigint      NOT NULL,
   unbalanced        bigint      NOT NULL,
   unsigned_set      bigint      NOT NULL,
+  undeclared        bigint      NOT NULL DEFAULT 0,
+  mismatched        bigint      NOT NULL DEFAULT 0,
   unbalanced_items  uuid[]      NOT NULL,
   in_digest         bytea       NOT NULL,
   out_digest        bytea       NOT NULL,
@@ -230,3 +232,40 @@ CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_open (
 ALTER TABLE :"control_schema".sdh_accounting_open OWNER TO :"catalog";
 GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_accounting_open TO :"splitter", :"convert", :"fhir";
 GRANT SELECT ON :"control_schema".sdh_accounting_open TO :"landing";
+-- What producers declared they sent, for the producer's point, A (docs/PIPELINE-ACCOUNTING.md §14): the landing
+-- node keeps each batch and each unit of it (a file a manifest names, a pushed request, an item holding a queue's or
+-- table's part), matched to the item it landed as; split reads the documents declared. As connector-core's
+-- AccountingDeclared.ddl makes them. Keyed hashes of file references and producers' batch IDs only: no PHI.
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_batch (
+  intake      text        NOT NULL,
+  batch       text        NOT NULL,
+  form        text        NOT NULL,
+  declared_at timestamptz NOT NULL,
+  units       bigint,
+  documents   bigint,
+  arrived     bigint      NOT NULL DEFAULT 0,
+  closed_at   timestamptz,
+  PRIMARY KEY (intake, batch)
+);
+CREATE INDEX IF NOT EXISTS sdh_accounting_batch_declared_at
+  ON :"control_schema".sdh_accounting_batch (declared_at);
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_declared (
+  intake    text   NOT NULL,
+  batch     text   NOT NULL,
+  unit      text   NOT NULL,
+  item_id   uuid,
+  size      bigint,
+  sha256    text,
+  documents bigint,
+  outcome   text   NOT NULL,
+  PRIMARY KEY (intake, batch, unit)
+);
+CREATE INDEX IF NOT EXISTS sdh_accounting_declared_item
+  ON :"control_schema".sdh_accounting_declared (item_id);
+CREATE INDEX IF NOT EXISTS sdh_accounting_declared_unit
+  ON :"control_schema".sdh_accounting_declared (intake, unit);
+ALTER TABLE :"control_schema".sdh_accounting_batch OWNER TO :"catalog";
+ALTER TABLE :"control_schema".sdh_accounting_declared OWNER TO :"catalog";
+GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_accounting_batch, :"control_schema".sdh_accounting_declared
+  TO :"landing";
+GRANT SELECT ON :"control_schema".sdh_accounting_batch, :"control_schema".sdh_accounting_declared TO :"splitter";

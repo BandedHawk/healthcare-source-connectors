@@ -300,9 +300,17 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
     public List<PointCount> countPoints(AccountingPeriod.Span span,
             Clock clock, Duration grace, Duration stuckAfter)
     {
+        return countPoints(span, clock, grace, stuckAfter, null);
+    }
+
+    @Override
+    public List<PointCount> countPoints(AccountingPeriod.Span span,
+            Clock clock, Duration grace, Duration stuckAfter,
+            String sharedSchema)
+    {
         return List.of(new SplitAccounting(database.dataSource(),
                 properties.stage().registrySchema(), ItemProcessor.STAGE,
-                clock, grace, stuckAfter).count(span));
+                clock, grace, stuckAfter, sharedSchema).count(span));
     }
 
     @Override

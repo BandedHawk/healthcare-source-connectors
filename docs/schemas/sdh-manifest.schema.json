@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.smiledigitalhealth.com/fhir/sdh/schemas/sdh-manifest.schema.json",
+  "title": "Producer manifest (<anything>.sdh-manifest)",
+  "description": "A producer's declaration of a batch of files or objects, placed beside them in the same folder (docs/PIPELINE-ACCOUNTING.md §14). Never put patient details in batchId: it is kept in the clear and shown in reports.",
+  "type": "object",
+  "required": ["batchId", "files"],
+  "properties": {
+    "batchId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+      "description": "The producer's batch ID: no patient details."
+    },
+    "files": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The file's name relative to the manifest's folder; no '..', not absolute, not another manifest."
+          },
+          "size": {"type": "integer", "minimum": 0, "description": "Its size in bytes."},
+          "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$", "description": "Its SHA-256, in hex."},
+          "documents": {"type": "integer", "minimum": 0, "description": "The documents (CSV rows, C-CDA documents, ...) it holds."}
+        }
+      }
+    }
+  }
+}

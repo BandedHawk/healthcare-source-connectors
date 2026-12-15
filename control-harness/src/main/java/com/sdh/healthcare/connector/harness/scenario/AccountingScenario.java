@@ -6,10 +6,6 @@
  */
 package com.sdh.healthcare.connector.harness.scenario;
 
-import static com.sdh.healthcare.connector.harness.Harness.OPERATOR;
-import static com.sdh.healthcare.connector.harness.Harness.REVIEWER;
-import static com.sdh.healthcare.connector.harness.Harness.VIEWER;
-
 import com.sdh.healthcare.connector.harness.Harness;
 import com.sdh.healthcare.connector.harness.HarnessFailure;
 import com.sdh.healthcare.connector.harness.Samples;
@@ -24,6 +20,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+
+import static com.sdh.healthcare.connector.harness.Harness.OPERATOR;
+import static com.sdh.healthcare.connector.harness.Harness.REVIEWER;
+import static com.sdh.healthcare.connector.harness.Harness.VIEWER;
 
 /**
  * Pipeline accounting (PIPELINE-ACCOUNTING.md §10, HIPAA-OPERATIONS.md
@@ -81,14 +81,28 @@ public final class AccountingScenario implements Scenario
     public void run(Harness harness) throws Exception
     {
         Samples samples = harness.samples();
+        // Pushed under a producer's batch, which is then closed
+        // (PIPELINE-ACCOUNTING.md §14).
+        String batch = "harness-" + UUID.randomUUID();
         List<String> items = List.of(
                 Steps.push(harness, Samples.single(samples.document(
-                        Samples.SYNTHEA, Samples.tag("accounting")))),
+                        Samples.SYNTHEA, Samples.tag("accounting"))),
+                        Map.of("SDH-Batch", batch,
+                                "SDH-Document-Count", "1")),
                 Steps.push(harness, Samples.batch(
                         samples.document(Samples.MASTER,
                                 Samples.tag("accounting")),
                         samples.document(Samples.EPIC,
-                                Samples.tag("accounting")))));
+                                Samples.tag("accounting"))),
+                        Map.of("SDH-Batch", batch,
+                                "SDH-Document-Count", "2")));
+        Map<String, Object> batchClosed = harness.target().pushTo("batches/"
+                + batch + "/close", "{\"requests\": 2, \"documents\": 3}"
+                        .getBytes(StandardCharsets.UTF_8), Map.of())
+                .expect(200).json();
+        HarnessFailure.check(Steps.number(batchClosed, "arrived") == 2,
+                "The batch closed short of its requests: " + batchClosed);
+        harness.note("batch", batch);
         for (String itemId : items)
         {
             Steps.complete(harness, Target.CONVERT, itemId);
@@ -327,10 +341,24 @@ public final class AccountingScenario implements Scenario
                         "period", period, "length", String.valueOf(LENGTH)))
                 .expect(200).json();
         List<Map<String, Object>> counts = maps(answer.get("counts"));
-        HarnessFailure.check(counts.size() == 1
-                && stage.equals(counts.getFirst().get("stage")),
-                stage + " counted other than its own point: " + answer);
+        // Landing counts the producer's point beside its own (§14).
+        List<String> expected = Target.LANDING.equals(stage)
+                ? List.of(stage, "producer") : List.of(stage);
+        HarnessFailure.check(counts.stream().map(each -> each.get("stage"))
+                .toList().equals(expected),
+                stage + " counted other than its own points: " + answer);
         Map<String, Object> count = counts.getFirst();
+        if (counts.size() > 1)
+        {
+            Map<String, Object> producer = counts.get(1);
+            HarnessFailure.check(Boolean.TRUE.equals(producer.get("sumHolds"))
+                    && Steps.number(producer, "passed") >= items.size(),
+                    "The producer's point doesn't show the batch in "
+                            + period + ": " + producer);
+        }
+        HarnessFailure.check(Steps.number(count, "mismatched") == 0,
+                stage + " found documents other than declared in " + period
+                        + ": " + count);
         HarnessFailure.check(Boolean.TRUE.equals(count.get("sumHolds")),
                 stage + "'s own sum doesn't hold for " + period + ": "
                         + count);

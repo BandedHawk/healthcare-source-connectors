@@ -17,7 +17,9 @@ import com.sdh.healthcare.connector.broker.send.QueueType;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.crypto.RecordCrypto;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
+import com.sdh.healthcare.connector.core.accounting.AccountingDeclared;
 import com.sdh.healthcare.connector.core.accounting.LandingAccounting;
+import com.sdh.healthcare.connector.core.accounting.ProducerAccounting;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
@@ -39,6 +41,7 @@ import com.sdh.healthcare.connector.landing.config.SourceSettings;
 import com.sdh.healthcare.connector.landing.intake.Announcer;
 import com.sdh.healthcare.connector.landing.intake.AzureBlobSource;
 import com.sdh.healthcare.connector.landing.intake.BatchService;
+import com.sdh.healthcare.connector.landing.intake.Declarations;
 import com.sdh.healthcare.connector.landing.intake.GcsSource;
 import com.sdh.healthcare.connector.landing.intake.IcebergTableSource;
 import com.sdh.healthcare.connector.landing.intake.IntakeHealth;
@@ -292,12 +295,17 @@ public final class LandingRuntime implements AutoCloseable
      * @param properties the node's settings
      * @param camel      the Camel context, for the publisher
      * @param fatal      stops the process, on lease loss and the like
+     * @param sharedSchema the pipeline's shared control schema, where what
+     *                   producers declare is kept (PIPELINE-ACCOUNTING.md
+     *                   §14); null if unset, when nothing is kept and a
+     *                   manifest is landed as any other file
      * @return the started runtime
      * @throws Exception if a setting is wrong, a key can't be loaded, the
      *                   lease is held, or storage can't be reached
      */
     public static LandingRuntime start(LandingProperties properties,
-            CamelContext camel, FatalExit fatal) throws Exception
+            CamelContext camel, FatalExit fatal, String sharedSchema)
+            throws Exception
     {
         String intake = require(properties.landing().intake(),
                 "sdh.landing.intake");
@@ -460,8 +468,16 @@ public final class LandingRuntime implements AutoCloseable
                     publisher, storageSettings.catalogName(),
                     storageSettings.namespace(), retry, ACK_TIMEOUT,
                     receipts, storageSettings.group().concurrency());
-            IntakeService.Storage storage =
-                    new IntakeService.Storage(lander, ledger, index, ids);
+            Declarations declarations = null;
+            if (sharedSchema != null && !sharedSchema.isBlank())
+            {
+                AccountingDeclared declared = new AccountingDeclared(
+                        dataSource, sharedSchema);
+                declared.createIfMissing();
+                declarations = new Declarations(declared, intake, clock);
+            }
+            IntakeService.Storage storage = new IntakeService.Storage(lander,
+                    ledger, index, ids, declarations);
             ResubmitRequests requests = new ResubmitRequests(dataSource,
                     properties.lease().jdbc().table(), Duration.ofSeconds(10));
             requests.createTableIfMissing();
@@ -787,24 +803,39 @@ public final class LandingRuntime implements AutoCloseable
      * @param settings     how to count
      * @param sharedSchema the shared control schema; null if unset, when
      *                     nothing is counted on a schedule
+     * @param landing      the intake's settings: its name, and whether it
+     *                     requires declarations, for the producer's point
+     *                     counted beside its own (§14)
      * @return the duty
      */
     public AccountingDuty accounting(AccountingSettings settings,
-            String sharedSchema)
+            String sharedSchema, LandingProperties.Landing landing)
     {
         return AccountingDuty.of(LandingAccounting.STAGE,
                 // Tables of its own, so counting never refreshes those the
                 // intake commits through.
-                (span, clock, grace, stuckAfter) -> List.of(
-                        new LandingAccounting(
-                                catalog.loadTable(TableIdentifier.of(
-                                        tables.namespace(),
-                                        LandingTables.LEDGER)),
-                                catalog.loadTable(TableIdentifier.of(
-                                        tables.namespace(),
-                                        LandingTables.LANDED_ITEMS)),
-                                dataSource, tables.auditSchema(), clock,
-                                grace, stuckAfter).count(span)),
+                (span, clock, grace, stuckAfter) ->
+                {
+                    LandingAccounting counter = new LandingAccounting(
+                            catalog.loadTable(TableIdentifier.of(
+                                    tables.namespace(),
+                                    LandingTables.LEDGER)),
+                            catalog.loadTable(TableIdentifier.of(
+                                    tables.namespace(),
+                                    LandingTables.LANDED_ITEMS)),
+                            dataSource, tables.auditSchema(), clock,
+                            grace, stuckAfter);
+                    AccountingDeclared declared = new AccountingDeclared(
+                            dataSource, sharedSchema);
+                    declared.createIfMissing();
+                    return counter.countWithProducer(span,
+                            new ProducerAccounting(declared,
+                                    landing.intake(), landing.declarations()
+                                            == LandingProperties
+                                                    .Declarations.REQUIRED,
+                                    settings.declarationWait(), clock,
+                                    grace, stuckAfter));
+                },
                 dataSource, sharedSchema, settings, lease::isHeld,
                 Clock.systemUTC());
     }

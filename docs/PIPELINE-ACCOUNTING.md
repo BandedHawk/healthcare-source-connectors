@@ -230,6 +230,20 @@ Answered by the user on 2026-12-15, for AC4:
 - **Unacknowledged:** a gauge of periods closed with exceptions and not acknowledged for longer than a setting (3
   days), and a warn rule on it; an amendment resolving every exception clears it.
 
+Answered by the user on 2026-12-15, for AC5:
+
+- **The manifest** for file and object intakes is JSON: the batch ID and each file's name, size, SHA-256 and document
+  count, with a JSON Schema in the docs. Landing keeps it, and never lands it as an item.
+- **Push:** each request names its batch (`SDH-Batch`, and `SDH-Document-Count` if known); a closing request,
+  `POST /batches/{batch}/close`, declares the total requests (and documents, if known). A batch not closed by the
+  deadline is an exception at A.
+- **CSV:** no trailer row; a CSV producer declares each file's documents in the manifest or the push headers. X12 and
+  EDIFACT already check their own counts at split.
+- **Queue and table intakes:** queue messages carry `SDH-Batch` and `SDH-Batch-Count` as headers; an Iceberg table's
+  committed snapshot's own record count is checked, with no producer action.
+- **A count that doesn't match** (documents split found against those declared, a size or digest, a file missing)
+  is an exception at A in the period's report, whichever arrived first; the item is landed and split as usual.
+
 Chosen by Claude the same day, within those answers: a stage's workers read the shared control schema from the
 same setting as its control API (`sdh.control.shared-schema`), so a buyer sets one name on both; and the duty runs
 only on the pod holding the stage's duties lease (the landing node's intake lease).
@@ -539,3 +553,108 @@ scenario, where the target closes periods: a document that can't be converted fa
 exceptions, a viewer can't acknowledge it, a reviewer does once, the failure is declined, and the period is
 amended back to `CLOSED` with its acknowledgement signed.
 
+
+## 14. AC5, as built (2026-12-15)
+
+The producer's control totals, point A (§5), with the user's answers of 2026-12-14 and 2026-12-15 (§9): every form
+is built (manifests, push headers, queue attributes, a table's own counts); whether producers must declare is a
+setting of each intake; a count that doesn't match is an exception at A, never a failed item.
+
+### 14.1 What a producer declares, by intake
+
+| Intake | How the producer declares | What is checked |
+|---|---|---|
+| Directory, SFTP, SMB, S3, Azure Blob, GCS | A manifest, `<anything>.sdh-manifest`, beside the files, in the same folder, matching the intake's `include` pattern and made ready as the files are (settled, or with its marker) | Each file named arrived, with the size and SHA-256 declared, if declared; split found the documents declared, if declared |
+| HTTP push | `SDH-Batch: <batch>` on each request, and `SDH-Document-Count: <n>` if known; then `POST /intakes/<intake>/batches/<batch>/close` with `{"requests": n, "documents": m}` (`documents` optional) | The requests closed with all arrived; each request's documents, or the batch's total where only the close gave one |
+| Queue | Message attributes (or headers) `sdh_batch` and `sdh_batch_count` (the batch's messages), named as `sdh_replaces` is so every broker carries them | The batch's messages all arrived |
+| Iceberg table | Nothing: each append snapshot declares its own added data files, and each file its own record count | Every Parquet file the snapshot added arrived (a file skipped, encrypted or not Parquet, is missing); split found each file's records |
+
+The manifest's form, `docs/schemas/sdh-manifest.schema.json`:
+
+```json
+{"batchId": "2026-12-15-run-7",
+ "files": [{"name": "a.xml", "size": 1024, "sha256": "<64 hex digits>", "documents": 1},
+           {"name": "sub/b.csv"}]}
+```
+
+Only `name` is needed: a file's name relative to the manifest's folder (no `..`, not absolute). A batch ID is 1 to
+128 letters, digits, `.`, `_`, `:` or `-`, starting with a letter or digit; it is kept in the clear and shown in
+reports, so **a producer must never make it from patient details**. File names are hashed with the ID key, as a
+landed file's path is, and never kept or logged. A manifest is at most 16 MiB and 100,000 files. Formats with
+their own counts (X12, EDIFACT) are checked at split as before, failing the item (`PARSE_X12_CONTROL_MISMATCH`,
+`PARSE_EDIFACT_CONTROL_MISMATCH`); a CSV declares its rows only through a manifest or the push header (no trailer
+row).
+
+### 14.2 How landing keeps it
+
+- **Manifests** are read by the landing node once ready, never landed as items, and then finished with at the
+  source as a landed file is (moved, renamed or deleted, by the intake's `access`); audited
+  `accounting.manifest_read` (the files named, the manifest's sighting). One that isn't valid is audited
+  `accounting.manifest_refused` with why but none of its content, declares nothing, and is finished with too. The
+  same manifest seen again declares nothing more; a second manifest naming a batch kept already adds only files not
+  in it.
+- **Files** landed before their manifest are found in the ledger by their reference's hash when the manifest is
+  read; files landed after are matched as they land. Each declared file keeps the first item it landed as: a later
+  version of the same file is a new item, undeclared.
+- **Push:** a request's `SDH-Batch` is kept when it lands (or is replayed); a close is kept once
+  (`accounting.batch_closed`), and a close repeated with other totals is answered `409` with what the batch was
+  closed with. `SDH-Document-Count` without `SDH-Batch`, or either not valid, is refused `400` before landing.
+- **Queue:** each landed batch item keeps the producer's batches its messages name, counting the messages; a
+  message whose attributes aren't valid is landed all the same, in no batch, and audited
+  `accounting.batch_header_refused`.
+- **Where kept:** two tables in the shared control schema, `sdh_accounting_batch` and `sdh_accounting_declared`
+  (`AccountingDeclared`), written by the landing node only and read by split; keyed hashes of references, batch IDs,
+  item IDs, sizes, digests and counts only. Where `sdh.control.shared-schema` isn't set, nothing is kept and a
+  manifest is landed as any other file (as before AC5).
+- **Never holding up landing:** a declaration that can't be kept is logged and tried again with the next item's;
+  only its count is late.
+
+### 14.3 The producer's point in the count
+
+The landing node counts point A beside its own, from the same items (`ProducerAccounting`), as stage `producer`;
+`accounting-count` at landing answers both. For each period:
+
+- **An item of the period** with declared units: each unit is in; passed on if it arrived as declared, else not as
+  declared (`mismatched`). A queue's or table's item only shows it was declared: its units are counted with its
+  batch.
+- **An item with none:** `undeclared`, which balances, at an intake with `sdh.landing.declarations: allowed` (the
+  default); at one with `required`, a unit still to come within `sdh.accounting.declaration-wait` (6 hours by
+  default), then not as declared.
+- **A batch first declared in the period:** its units still to come within the wait, then each not as declared; a
+  push batch not closed in the wait counts as one unit not as declared; a queue's or table's units in and passed as
+  they arrive, any beyond the count declared not as declared. A file's missing unit is counted in the period its
+  manifest was read in; each file that arrived, in its own item's period.
+- **Split's check:** split counts, as `mismatched`, each of the period's items whose documents differ from those
+  declared for it, and each push batch closed in the period whose documents were declared only on the close and
+  whose items, all split, hold another number. They still pass on.
+
+The producer's point is shown first in the balance and the report, and checked like any point (its own sum holds,
+its units open keep the period from closing), but never linked to landing: items no producer declared land too.
+Anything not as declared, at A or at split, closes the period **with exceptions** (§12.1), to be acknowledged
+(§13.3); unlike a failure, it is not watched for amendments, since a file arriving late is counted in its own
+period.
+
+### 14.4 Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `sdh.landing.declarations` | `allowed` | `allowed`: an undeclared item is counted as such and balances. `required`: it is an exception once the wait passes, so its period closes with exceptions |
+| `sdh.accounting.declaration-wait` | `6h`, or `deadline` if shorter | How long a declared unit (a file, a request, a close, a message) may be still to come before it is an exception; positive and no longer than `sdh.accounting.deadline`. The count command uses the default |
+
+### 14.5 Database and upgrade
+
+The two tables, and two columns on `sdh_accounting_count` (`undeclared`, `mismatched`), in the reference layout:
+the landing role may write the tables, split may read them. The landing node makes the tables where it may (the
+sandbox), and the counts' columns are added to a table made before.
+
+### 14.6 Tests
+
+`ManifestTest`: a manifest's fields, and what it may not hold, refused without quoting it. `ProducerAccountingTest`
+(Postgres): a manifest's files matched, with another digest, and missing (open within the wait, an exception
+after); undeclared items where declaring is required; a push batch closed short and a queue batch short, a close
+repeated keeping its first totals; the balance showing the producer's point first, unlinked.
+`StageAccountingTest`: split counts an item whose documents differ from its manifest's, and a push batch whose
+documents differ from its close. `IntakeServiceTest`: a manifest is read and not landed, matches a file landed
+before it and one after (with another digest), and one not valid is finished with. The harness's `accounting`
+scenario pushes its items under a batch with their documents, closes it, and checks the producer's point at
+landing and that split found the documents declared.

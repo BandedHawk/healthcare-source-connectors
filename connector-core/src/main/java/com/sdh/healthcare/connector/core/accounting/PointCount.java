@@ -49,6 +49,15 @@ import java.util.UUID;
  * @param unsignedSet     at gold, the records made by a set deployed
  *                        unsigned, which balance but are counted apart;
  *                        none elsewhere
+ * @param undeclared      at the producer's point, the items landed that no
+ *                        producer declared; none elsewhere
+ *                        (PIPELINE-ACCOUNTING.md §14)
+ * @param mismatched      the units that don't match what their producer
+ *                        declared: at the producer's point, a file or
+ *                        request missing past the deadline, a size or
+ *                        digest that differs, an item undeclared where
+ *                        declaring is required; at split, an item whose
+ *                        documents differ from those declared
  * @param unbalancedItems up to {@value #MAX_LISTED} of those items
  * @param inDigest        the digest of what came in
  * @param outDigest       the digest of what was passed on
@@ -57,9 +66,18 @@ public record PointCount(String period, String stage, Instant countedAt,
         long items, long in, long passed, long refused, long failedOpen,
         long failedDeclined, long failedSuperseded, long inProgress,
         long late, long stuck, long totalsPending, long unbalanced,
-        long unsignedSet, List<UUID> unbalancedItems, SetDigest inDigest,
+        long unsignedSet, long undeclared, long mismatched,
+        List<UUID> unbalancedItems, SetDigest inDigest,
         SetDigest outDigest)
 {
+    /**
+     * The producer's point, A (PIPELINE-ACCOUNTING.md §14): what producers
+     * declared, counted by the landing node beside its own point. Its units
+     * are declared files, requests or messages, and those that don't match
+     * aren't passed on.
+     */
+    public static final String PRODUCER = "producer";
+
     /** How many unbalanced items a count names at most. */
     public static final int MAX_LISTED = 100;
 
@@ -107,6 +125,7 @@ public record PointCount(String period, String stage, Instant countedAt,
     public boolean sumHolds()
     {
         return unbalanced == 0
-                && in == passed + refused + failed() + open();
+                && in == passed + refused + failed() + open()
+                        + (PRODUCER.equals(stage) ? mismatched : 0);
     }
 }

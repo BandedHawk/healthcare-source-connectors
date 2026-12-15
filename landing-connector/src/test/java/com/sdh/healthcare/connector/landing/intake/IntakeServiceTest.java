@@ -6,8 +6,6 @@
  */
 package com.sdh.healthcare.connector.landing.intake;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
@@ -16,6 +14,7 @@ import com.sdh.healthcare.connector.contract.jose.MessageOpener;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
 import com.sdh.healthcare.connector.contract.message.MessageType;
+import com.sdh.healthcare.connector.core.accounting.AccountingDeclared;
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseToken;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
@@ -30,16 +29,19 @@ import com.sdh.healthcare.connector.landing.config.LandingProperties;
 import com.sdh.healthcare.connector.landing.config.SourceSettings;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
@@ -48,6 +50,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -67,6 +70,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Tests for {@link IntakeService} on a real lander, ledger and directory,
@@ -259,6 +264,27 @@ class IntakeServiceTest
             FencedCommitter committer, Duration settle,
             IntakeService.Grouping grouping) throws Exception
     {
+        return service(source, lander, committer, settle, grouping, null);
+    }
+
+    /**
+     * A service as a fresh start would make it, keeping what producers
+     * declare.
+     *
+     * @param source       where items come from
+     * @param lander       the lander, under its committer
+     * @param committer    the lander's committer
+     * @param settle       how long items must settle
+     * @param grouping     how small items are landed together
+     * @param declarations what producers declare; null for none
+     * @return the service
+     * @throws Exception if the ledger can't be loaded
+     */
+    IntakeService service(IntakeSource source, ItemLander lander,
+            FencedCommitter committer, Duration settle,
+            IntakeService.Grouping grouping, Declarations declarations)
+            throws Exception
+    {
         LandingLedger ledger = new LandingLedger(ledgerTable, committer,
                 RETRY);
         Announcer announcer = new Announcer(new MessageSealer(
@@ -278,7 +304,7 @@ class IntakeServiceTest
         return new IntakeService(INTAKE, source,
                 new Readiness(settle, now::get),
                 new IntakeService.Storage(lander, ledger,
-                        ledger.load(INTAKE), ids),
+                        ledger.load(INTAKE), ids, declarations),
                 announcer, null, fatal::add, Clock.systemUTC(),
                 Duration.ofMillis(1), new IntakeHealth(INTAKE, now::get),
                 grouping);
@@ -524,6 +550,71 @@ class IntakeServiceTest
         assertThat(new LandingLedger(ledgerTable, committer(), RETRY)
                 .contains(messages.get(0).itemId())).isTrue();
         assertThat(fatal).isEmpty();
+    }
+
+    /**
+     * A manifest is read, never landed, and finished with at the source;
+     * the files it names are matched whether they landed before it or
+     * after, and one arriving with another digest is noted as such; a
+     * manifest that isn't valid declares nothing and is finished with too
+     * (docs/PIPELINE-ACCOUNTING.md §14).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void readsManifestsAndMatchesTheirFiles() throws Exception
+    {
+        try (EmbeddedPostgres postgres = EmbeddedPostgres.start())
+        {
+            AccountingDeclared store = new AccountingDeclared(
+                    postgres.getPostgresDatabase(), "control_t");
+            store.createIfMissing();
+            FencedCommitter committer = committer();
+            IntakeService service = service(
+                    new LocalDirectorySource(settings("read-write")),
+                    lander(committer), committer, Duration.ZERO,
+                    IntakeService.Grouping.NONE,
+                    new Declarations(store, INTAKE, Clock.systemUTC()));
+            service.recoverAtStartup();
+            String first = "1,first\n";
+            service.onListed(write("a.csv", first));
+            service.onListed(write("run.sdh-manifest", """
+                    {"batchId": "run-1", "files": [
+                      {"name": "a.csv", "sha256": "%s", "documents": 1},
+                      {"name": "b.csv", "sha256": "%s"}]}""".formatted(
+                            sha256(first), sha256("expected"))));
+            service.onListed(write("b.csv", "something else"));
+            service.onListed(write("bad.sdh-manifest", "not json"));
+
+            List<ConnectorMessage.ItemLanded> messages = landed();
+            assertThat(messages).hasSize(2);
+            Map<UUID, List<AccountingDeclared.Declared>> declared =
+                    store.ofItems(new UUID[] {new UUID(0, 0),
+                        new UUID(-1, -1)});
+            assertThat(declared.get(messages.get(0).itemId()))
+                    .extracting(AccountingDeclared.Declared::outcome)
+                    .containsExactly(AccountingDeclared.Outcome.MATCHED);
+            assertThat(declared.get(messages.get(1).itemId()))
+                    .extracting(AccountingDeclared.Declared::outcome)
+                    .containsExactly(AccountingDeclared.Outcome.SHA256);
+            assertThat(store.unarrived(INTAKE)).isEmpty();
+            assertThat(root.resolve("in/run.sdh-manifest")).doesNotExist();
+            assertThat(root.resolve("in/bad.sdh-manifest")).doesNotExist();
+            assertThat(fatal).isEmpty();
+        }
+    }
+
+    /**
+     * The SHA-256 of some text, in hex.
+     *
+     * @param text the text
+     * @return its digest
+     * @throws Exception if SHA-256 isn't there
+     */
+    static String sha256(String text) throws Exception
+    {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 
     /**

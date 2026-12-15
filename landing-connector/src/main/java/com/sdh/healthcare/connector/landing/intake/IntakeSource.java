@@ -64,6 +64,31 @@ public interface IntakeSource
     }
 
     /**
+     * What the source itself declares of an item, for the producer's
+     * point (docs/PIPELINE-ACCOUNTING.md §14), as a table's snapshot does
+     * of the data files it added.
+     *
+     * @param item the item
+     * @return the batch it is part of, its units and the item's
+     *         documents; empty if the source declares nothing
+     */
+    default Optional<Declared> declared(ListedItem item)
+    {
+        return Optional.empty();
+    }
+
+    /**
+     * What a source declares of an item.
+     *
+     * @param batch     the batch it is part of
+     * @param units     the batch's items
+     * @param documents the item's documents
+     */
+    record Declared(String batch, long units, long documents)
+    {
+    }
+
+    /**
      * The earlier item an item replaces, as its source gives it, such as a
      * table snapshot's {@code sdh.replaces} property (design §5.3.8). It
      * is checked as a marker's is; a source that gives one has no

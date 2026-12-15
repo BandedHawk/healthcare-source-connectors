@@ -365,13 +365,23 @@ stage and the record stages also note, with each item's end, how many records it
    says: it isn't watched for amendments, and it can be acknowledged by one person. Its failures are still in the
    stages' failure lists. Each such period is alerted as unacknowledged once `acknowledge-within` has passed: read its
    report, and acknowledge it once under the upgrade's ticket.
+7. **What producers declare (AC5, PIPELINE-ACCOUNTING.md §14).** Run the relayout of step 1 again from this
+   release: it adds the columns `undeclared` and `mismatched` to `control_<p>.sdh_accounting_count` and makes
+   `sdh_accounting_batch` and `sdh_accounting_declared`, with their grants (the landing node writes; split reads).
+   Nothing else is needed: by default (`sdh.landing.declarations: allowed`) nothing is required of producers, and
+   items no producer declared are counted as undeclared and balance. A file named `*.sdh-manifest` is from this
+   release read as a manifest, never landed, where the shared control schema is set: if a producer already sends
+   files with that ending as data, rename them before the upgrade. To have producers declare what they send, agree
+   the form with each (HIPAA-OPERATIONS.md §3.5) before setting `required`. A push with `SDH-Document-Count` but no
+   `SDH-Batch` is refused `400` from this release.
 
 With set signing on, the transform stage's version also names its set's signer from this release
 (PIPELINE-ACCOUNTING.md §10.6). The build is part of every version, so an upgrade changes the version anyway, and
 the drain check of §3 treats it as it would any upgrade.
 
 Going back to the release before (§4) leaves the tables and columns as they are; the older release neither reads nor
-writes them (one before AC4 reads only the period table's first six columns).
+writes them (one before AC4 reads only the period table's first six columns). One before AC5 lands a manifest as any
+other file, and ignores the batch headers.
 
 ## 4. Going back
 

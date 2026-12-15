@@ -489,8 +489,11 @@ public final class AccountingCloser
             AccountingBalance.Verdict verdict, Instant now)
             throws JOSEException
     {
+        // An open failure, or an exception at A (§14): something that
+        // doesn't match what its producer declared.
         boolean failuresOpen = verdict.counts().values().stream()
-                .anyMatch(count -> count.failedOpen() > 0);
+                .anyMatch(count -> count.failedOpen() > 0
+                        || count.mismatched() > 0);
         AccountingCloses.Standing standing =
                 verdict.state() == AccountingBalance.State.BALANCED
                         && !failuresOpen ? AccountingCloses.Standing.CLOSED
@@ -571,14 +574,14 @@ public final class AccountingCloser
                 one.stage().compareTo(other.stage())).toList())
         {
             sha256.update(count.stage().getBytes(StandardCharsets.UTF_8));
-            ByteBuffer numbers = ByteBuffer.allocate(Long.BYTES * 15);
+            ByteBuffer numbers = ByteBuffer.allocate(Long.BYTES * 17);
             for (long number : new long[] {count.items(), count.in(),
                     count.passed(), count.refused(), count.failedOpen(),
                     count.failedDeclined(), count.failedSuperseded(),
                     count.inProgress(), count.late(), count.stuck(),
                     count.totalsPending(), count.unbalanced(),
                     count.unsignedSet(), count.unbalancedItems().size(),
-                    0L})
+                    count.undeclared(), count.mismatched(), 0L})
             {
                 numbers.putLong(number);
             }

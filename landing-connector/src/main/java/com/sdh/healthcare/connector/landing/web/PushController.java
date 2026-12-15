@@ -6,6 +6,8 @@
  */
 package com.sdh.healthcare.connector.landing.web;
 
+import com.nimbusds.jose.util.JSONObjectUtils;
+import com.sdh.healthcare.connector.core.accounting.AccountingDeclared;
 import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
@@ -16,7 +18,11 @@ import com.sdh.healthcare.connector.landing.intake.PushService;
 import com.sdh.healthcare.connector.landing.runtime.LandingRuntime;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
@@ -86,6 +92,19 @@ public class PushController
      */
     public static final String REPLACES = "Replaces";
 
+    /**
+     * The header naming the producer's batch a push belongs to
+     * (docs/PIPELINE-ACCOUNTING.md §14): a plain token, never made from
+     * patient details.
+     */
+    public static final String BATCH = "SDH-Batch";
+
+    /** The header carrying the documents a push holds, if known. */
+    public static final String DOCUMENT_COUNT = "SDH-Document-Count";
+
+    /** A whole number of documents or requests. */
+    private static final Pattern WHOLE = Pattern.compile("[0-9]{1,15}");
+
     /** What an intake's name may hold, so its path needs no escaping. */
     private static final Pattern INTAKE_NAME =
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
@@ -143,6 +162,17 @@ public class PushController
                     + " at most 64, starting with a letter or digit");
         }
         return "/intakes/" + intake + "/items";
+    }
+
+    /**
+     * The path that closes a producer's batch at an intake, as a pattern.
+     *
+     * @param intake the intake's name
+     * @return {@code /intakes/<intake>/batches/*}{@code /close}
+     */
+    public static String closePath(String intake)
+    {
+        return path(intake).replace("/items", "/batches/*/close");
     }
 
     /**
@@ -208,9 +238,26 @@ public class PushController
                 return answer(HttpStatus.BAD_REQUEST, null);
             }
         }
+        String batch = request.getHeader(BATCH);
+        String documentCount = request.getHeader(DOCUMENT_COUNT);
+        if ((batch != null && !AccountingDeclared.BATCH_ID.matcher(batch)
+                .matches())
+                || (documentCount != null
+                        && !WHOLE.matcher(documentCount).matches())
+                || (documentCount != null && batch == null))
+        {
+            return answer(HttpStatus.BAD_REQUEST, null);
+        }
         PushService.Result result = service.receive(new PushService.Push(
                 sender, key, request.getContentLengthLong(), correlationId,
                 replaces, replacesRecord), request.getInputStream());
+        if (batch != null && (result.status() == PushService.Status.LANDED
+                || result.status() == PushService.Status.REPLAYED))
+        {
+            service.declared(batch, result.receipt().itemId(),
+                    documentCount == null ? null
+                            : Long.valueOf(documentCount));
+        }
         return switch (result.status())
         {
             case LANDED, REPLAYED -> answer(HttpStatus.ACCEPTED,
@@ -221,6 +268,90 @@ public class PushController
                     "{\"error\":\"unknown-replaces\"}");
             case BUSY, UNAVAILABLE -> unavailable();
         };
+    }
+
+    /**
+     * Closes a producer's batch, with the requests it sent under it and,
+     * if known, their documents, as a JSON body
+     * {@code {"requests": n, "documents": m}} (docs/PIPELINE-ACCOUNTING.md
+     * §14). Answers what the batch is closed with and the requests that
+     * arrived; {@code 409} if it was closed already with other totals,
+     * {@code 404} where the pipeline keeps no declarations.
+     *
+     * @param name    the intake named in the path
+     * @param batch   the batch
+     * @param request the request
+     * @return the answer
+     * @throws IOException if the body can't be read
+     */
+    @PostMapping("/intakes/{intake}/batches/{batch}/close")
+    public ResponseEntity<String> close(@PathVariable("intake") String name,
+            @PathVariable("batch") String batch, HttpServletRequest request)
+            throws IOException
+    {
+        if (!intake.equals(name) || !service.declares())
+        {
+            return answer(HttpStatus.NOT_FOUND, null);
+        }
+        if (sender(SecurityContextHolder.getContext().getAuthentication())
+                == null)
+        {
+            return answer(HttpStatus.FORBIDDEN, null);
+        }
+        if (!AccountingDeclared.BATCH_ID.matcher(batch).matches())
+        {
+            return answer(HttpStatus.BAD_REQUEST, null);
+        }
+        Map<String, Object> body;
+        try
+        {
+            body = JSONObjectUtils.parse(new String(request.getInputStream()
+                    .readNBytes(4096), StandardCharsets.UTF_8));
+        }
+        catch (ParseException notJson)
+        {
+            return answer(HttpStatus.BAD_REQUEST, null);
+        }
+        Long requests = whole(body.get("requests"));
+        Long documents = whole(body.get("documents"));
+        if (requests == null || (body.get("documents") != null
+                && documents == null))
+        {
+            return answer(HttpStatus.BAD_REQUEST, null);
+        }
+        AccountingDeclared.Closed closed;
+        try
+        {
+            closed = service.close(batch, requests, documents);
+        }
+        catch (IllegalStateException unkept)
+        {
+            return unavailable();
+        }
+        boolean same = closed.form() == AccountingDeclared.Form.PUSH
+                && requests.equals(closed.units())
+                && Objects.equals(documents, closed.documents());
+        String json = "{\"batch\":\"" + batch + "\",\"requests\":"
+                + closed.units() + ",\"documents\":" + closed.documents()
+                + ",\"arrived\":" + closed.arrived() + "}";
+        return answer(same ? HttpStatus.OK : HttpStatus.CONFLICT, json);
+    }
+
+    /**
+     * A whole number from a JSON body.
+     *
+     * @param value the value
+     * @return it; null if it isn't a whole number from 0
+     */
+    private static Long whole(Object value)
+    {
+        if (value instanceof Number number && number.doubleValue() >= 0
+                && number.doubleValue() == Math.rint(number.doubleValue())
+                && number.doubleValue() < 1e15)
+        {
+            return number.longValue();
+        }
+        return null;
     }
 
     /**
@@ -236,13 +367,6 @@ public class PushController
                 .build();
     }
 
-    /**
-     * Who an authentication names, to scope idempotency keys: the token's
-     * issuer and subject, or the client certificate's canonical subject.
-     *
-     * @param authentication the authentication; may be null
-     * @return the sender; null if not authenticated
-     */
     /**
      * The answer to a sender past its pushes a minute: audited once a run,
      * counted each time.
@@ -266,6 +390,13 @@ public class PushController
                 .build();
     }
 
+    /**
+     * Who an authentication names, to scope idempotency keys: the token's
+     * issuer and subject, or the client certificate's canonical subject.
+     *
+     * @param authentication the authentication; may be null
+     * @return the sender; null if not authenticated
+     */
     static String sender(Authentication authentication)
     {
         if (authentication == null || !authentication.isAuthenticated())

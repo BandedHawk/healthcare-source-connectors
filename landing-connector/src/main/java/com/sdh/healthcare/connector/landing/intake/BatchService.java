@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.landing.intake;
 
 import com.sdh.healthcare.connector.broker.receive.BatchHandler;
 import com.sdh.healthcare.connector.broker.receive.BrokerMessage;
+import com.sdh.healthcare.connector.core.accounting.AccountingDeclared;
 import com.sdh.healthcare.connector.core.landing.ItemKind;
 import com.sdh.healthcare.connector.core.landing.ItemLander;
 import com.sdh.healthcare.connector.core.landing.LandedItem;
@@ -15,8 +16,8 @@ import com.sdh.healthcare.connector.core.landing.LandedItems;
 import com.sdh.healthcare.connector.core.landing.LandingCheckpoint;
 import com.sdh.healthcare.connector.core.landing.LandingLedger;
 import com.sdh.healthcare.connector.core.landing.LedgerIndex;
-import com.sdh.healthcare.connector.core.landing.NewItem;
 import com.sdh.healthcare.connector.core.landing.MessageIndex;
+import com.sdh.healthcare.connector.core.landing.NewItem;
 import com.sdh.healthcare.connector.core.landing.RecordRef;
 import com.sdh.healthcare.connector.core.landing.SourceRef;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
@@ -38,6 +39,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -86,6 +88,17 @@ public final class BatchService implements LandingIntake, BatchHandler
     public static final String REPLACES_HEADER =
             BrokerSettings.REPLACES_ATTRIBUTE;
 
+    /**
+     * The message attribute or header naming the producer's batch a message
+     * belongs to (docs/PIPELINE-ACCOUNTING.md §14), named as
+     * {@link BrokerSettings#REPLACES_ATTRIBUTE} is, so every broker carries
+     * it.
+     */
+    public static final String BATCH_HEADER = "sdh_batch";
+
+    /** The attribute carrying how many messages the producer's batch holds. */
+    public static final String BATCH_COUNT_HEADER = "sdh_batch_count";
+
     /** The longest broker message ID a link may name. */
     private static final int MAX_LINKED_ID = 255;
 
@@ -96,9 +109,24 @@ public final class BatchService implements LandingIntake, BatchHandler
      * @param messageId the broker's ID for it; null if it has none
      * @param replaces  its {@link #REPLACES_HEADER} as the producer set it;
      *                  null if not set
+     * @param batch      its {@link #BATCH_HEADER}; null if not set
+     * @param batchCount its {@link #BATCH_COUNT_HEADER}; null if not set
      */
-    public record Message(byte[] body, String messageId, String replaces)
+    public record Message(byte[] body, String messageId, String replaces,
+            String batch, String batchCount)
     {
+
+        /**
+         * A message in no producer's batch.
+         *
+         * @param body      its body
+         * @param messageId the broker's ID for it; null if it has none
+         * @param replaces  its {@link #REPLACES_HEADER}; null if not set
+         */
+        public Message(byte[] body, String messageId, String replaces)
+        {
+            this(body, messageId, replaces, null, null);
+        }
 
         /**
          * A message that names no earlier one.
@@ -317,7 +345,9 @@ public final class BatchService implements LandingIntake, BatchHandler
         for (BrokerMessage message : messages)
         {
             batch.add(new Message(message.body(), message.messageId(),
-                    message.attribute(REPLACES_HEADER)));
+                    message.attribute(REPLACES_HEADER),
+                    message.attribute(BATCH_HEADER),
+                    message.attribute(BATCH_COUNT_HEADER)));
         }
         return switch (land(batch).status())
         {
@@ -363,6 +393,8 @@ public final class BatchService implements LandingIntake, BatchHandler
         List<String> refs = new ArrayList<>();
         List<String> links = new ArrayList<>();
         boolean linked = false;
+        Map<String, long[]> batches = new LinkedHashMap<>();
+        int unreadable = 0;
         int skipped = 0;
         long size = 0;
         try
@@ -392,6 +424,10 @@ public final class BatchService implements LandingIntake, BatchHandler
                 linked |= link != null;
                 bodies.add(message.body());
                 size += message.body().length;
+                if (!declared(message, batches))
+                {
+                    unreadable++;
+                }
             }
         }
         catch (Throwable failure)
@@ -432,6 +468,7 @@ public final class BatchService implements LandingIntake, BatchHandler
 
         recent.add(landed.landedAt(), keys);
         unrecorded = landed;
+        declare(itemId, batches, unreadable);
         Telemetry.get().audit("batch.landed", Fields.of(Attr.ITEM_ID, itemId)
                 .with(Attr.INTAKE, intake).with(Attr.COUNT, bodies.size()));
         Telemetry.get().batchLanded(intake, bodies.size());
@@ -453,6 +490,79 @@ public final class BatchService implements LandingIntake, BatchHandler
                     failure.getClass().getSimpleName());
         }
         return new Result(Status.LANDED, bodies.size(), skipped);
+    }
+
+    /**
+     * Notes the producer's batch a message names, if any
+     * (docs/PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param message the message
+     * @param batches the messages of each batch so far, with the count
+     *                declared, or -1 if none was
+     * @return false if its headers aren't valid, when it is in no batch
+     */
+    private static boolean declared(Message message,
+            Map<String, long[]> batches)
+    {
+        if (message.batch() == null)
+        {
+            return message.batchCount() == null;
+        }
+        Long count = null;
+        if (message.batchCount() != null)
+        {
+            try
+            {
+                count = Long.valueOf(message.batchCount().trim());
+            }
+            catch (NumberFormatException notANumber)
+            {
+                return false;
+            }
+        }
+        if (!AccountingDeclared.BATCH_ID.matcher(message.batch()).matches()
+                || (count != null && count < 0))
+        {
+            return false;
+        }
+        long[] seen = batches.computeIfAbsent(message.batch(),
+                key -> new long[] {0, -1});
+        seen[0]++;
+        if (count != null && seen[1] < 0)
+        {
+            seen[1] = count;
+        }
+        return true;
+    }
+
+    /**
+     * Keeps the producers' batches a landed item's messages arrived under;
+     * audits messages whose batch headers weren't valid, as undeclared.
+     *
+     * @param itemId     the item
+     * @param batches    the messages of each batch, with the count declared
+     * @param unreadable the messages with headers not valid
+     */
+    private void declare(UUID itemId, Map<String, long[]> batches,
+            int unreadable)
+    {
+        if (unreadable > 0)
+        {
+            Telemetry.get().auditWarn("accounting.batch_header_refused",
+                    Fields.of(Attr.ITEM_ID, itemId).with(Attr.INTAKE, intake)
+                            .with(Attr.COUNT, unreadable));
+        }
+        if (storage.declarations() == null)
+        {
+            return;
+        }
+        for (Map.Entry<String, long[]> batch : batches.entrySet())
+        {
+            long[] seen = batch.getValue();
+            storage.declarations().arrived(batch.getKey(),
+                    AccountingDeclared.Form.QUEUE, itemId,
+                    seen[1] < 0 ? null : seen[1], seen[0], null);
+        }
     }
 
     /**

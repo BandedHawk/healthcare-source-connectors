@@ -65,6 +65,12 @@ public final class PointTally
     /** The records made by a set deployed unsigned. */
     private long unsignedSet;
 
+    /** The items no producer declared. */
+    private long undeclared;
+
+    /** The units that don't match what their producer declared. */
+    private long mismatched;
+
     /** The units failed and open. */
     private long failedOpen;
 
@@ -221,6 +227,61 @@ public final class PointTally
     }
 
     /**
+     * Adds items no producer declared (PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param count how many
+     */
+    public void addUndeclared(long count)
+    {
+        undeclared += count;
+    }
+
+    /**
+     * Adds units that don't match what their producer declared
+     * (PIPELINE-ACCOUNTING.md §14). Which they are is landing's to list.
+     *
+     * @param units how many
+     */
+    public void addMismatched(long units)
+    {
+        mismatched += units;
+    }
+
+    /**
+     * Adds declared units at the producer's point, A
+     * (PIPELINE-ACCOUNTING.md §14): those arrived as declared, those that
+     * don't match, and those still to come, aged from when they were
+     * declared.
+     *
+     * @param units      the units
+     * @param passed     of those, arrived as declared
+     * @param mismatched of those, not as declared
+     * @param open       of those, still to come
+     * @param since      when those to come were declared
+     */
+    public void addDeclared(long units, long passed, long mismatched,
+            long open, Instant since)
+    {
+        items++;
+        in += units;
+        this.passed += passed;
+        this.mismatched += mismatched;
+        Duration age = Duration.between(since, now);
+        if (age.compareTo(stuckAfter) >= 0)
+        {
+            stuck += open;
+        }
+        else if (age.compareTo(grace) >= 0)
+        {
+            late += open;
+        }
+        else
+        {
+            inProgress += open;
+        }
+    }
+
+    /**
      * The count.
      *
      * @return the count of the items added
@@ -230,6 +291,7 @@ public final class PointTally
         return new PointCount(period, stage, now, items, in, passed,
                 refused, failedOpen, failedDeclined, failedSuperseded,
                 inProgress, late, stuck, totalsPending, unbalanced,
-                unsignedSet, unbalancedItems, inDigest, outDigest);
+                unsignedSet, undeclared, mismatched, unbalancedItems,
+                inDigest, outDigest);
     }
 }

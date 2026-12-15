@@ -892,7 +892,7 @@ public final class ConnectorRuntime implements AutoCloseable
                 (span, clock, grace, stuckAfter) -> List.of(
                         new SplitAccounting(dataSource, registrySchema,
                                 ItemProcessor.STAGE, clock, grace,
-                                stuckAfter).count(span)),
+                                stuckAfter, sharedSchema).count(span)),
                 dataSource, sharedSchema, settings, duties::holding,
                 Clock.systemUTC());
         // PIPELINE-ACCOUNTING.md §13: split's failures of a period closed

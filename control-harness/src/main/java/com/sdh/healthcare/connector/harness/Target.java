@@ -119,7 +119,25 @@ public interface Target extends AutoCloseable
      * @return the intake's answer
      * @throws Exception if the intake can't be reached
      */
-    Reply push(byte[] body, Map<String, String> headers) throws Exception;
+    default Reply push(byte[] body, Map<String, String> headers)
+            throws Exception
+    {
+        return pushTo("items", body, headers);
+    }
+
+    /**
+     * Sends a request to the pipeline's intake, as its listed producer: a
+     * push, to {@code items}, or the close of a producer's batch, to
+     * {@code batches/<batch>/close} (PIPELINE-ACCOUNTING.md §14).
+     *
+     * @param resource the path under {@code /intakes/<intake>/}
+     * @param body     the request's bytes
+     * @param headers  the request's headers
+     * @return the intake's answer
+     * @throws Exception if the intake can't be reached
+     */
+    Reply pushTo(String resource, byte[] body, Map<String, String> headers)
+            throws Exception;
 
     /**
      * Cuts a service off from the pipeline, as an outage would: its

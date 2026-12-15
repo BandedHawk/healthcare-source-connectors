@@ -709,12 +709,12 @@ public final class TestcontainersTarget implements Target
     }
 
     @Override
-    public Reply push(byte[] body, Map<String, String> headers)
-            throws Exception
+    public Reply pushTo(String resource, byte[] body,
+            Map<String, String> headers) throws Exception
     {
+        String path = "/intakes/" + PIPELINE + "/" + resource;
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(
-                "https://127.0.0.1:" + pushPort + "/intakes/" + PIPELINE
-                        + "/items"))
+                "https://127.0.0.1:" + pushPort + path))
                 .timeout(Duration.ofSeconds(60))
                 .header("Content-Type", "application/octet-stream");
         headers.forEach(request::header);
@@ -730,11 +730,11 @@ public final class TestcontainersTarget implements Target
         catch (ConnectException down)
         {
             // The landing node isn't listening, as while it restarts.
-            return new Reply("intake", "POST", "/intakes/" + PIPELINE
-                    + "/items", PRODUCER, 0, Map.of(), "not listening");
+            return new Reply("intake", "POST", path, PRODUCER, 0, Map.of(),
+                    "not listening");
         }
-        return new Reply("intake", "POST", "/intakes/" + PIPELINE + "/items",
-                PRODUCER, response.statusCode(), response.headers().map(),
+        return new Reply("intake", "POST", path, PRODUCER,
+                response.statusCode(), response.headers().map(),
                 response.body());
     }
 

@@ -321,10 +321,10 @@ public final class SandboxTarget implements Target
      * is down, is answered with status 0.
      */
     @Override
-    public Reply push(byte[] body, Map<String, String> headers)
-            throws Exception
+    public Reply pushTo(String resource, byte[] body,
+            Map<String, String> headers) throws Exception
     {
-        String path = "/intakes/" + PIPELINE + "/items";
+        String path = "/intakes/" + PIPELINE + "/" + resource;
         List<String> curl = new ArrayList<>(List.of("-n", "sdh-producers",
                 "exec", "-i", "deploy/producer", "--", "curl", "-sS", "-i",
                 "--max-time", "60", "--cacert", "/etc/producer/ca.crt",

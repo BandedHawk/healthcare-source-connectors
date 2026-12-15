@@ -431,10 +431,10 @@ public final class AwsTarget implements Target
      * is down, is answered with status 0.
      */
     @Override
-    public Reply push(byte[] body, Map<String, String> headers)
-            throws Exception
+    public Reply pushTo(String resource, byte[] body,
+            Map<String, String> headers) throws Exception
     {
-        String path = "/intakes/" + PIPELINE + "/items";
+        String path = "/intakes/" + PIPELINE + "/" + resource;
         try
         {
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(

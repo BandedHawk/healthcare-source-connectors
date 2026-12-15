@@ -6,10 +6,9 @@
  */
 package com.sdh.healthcare.connector.stage;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import com.sdh.healthcare.connector.core.accounting.AccountingBalance;
 import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
+import com.sdh.healthcare.connector.core.accounting.AccountingDeclared;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.accounting.SetDigest;
@@ -32,6 +31,8 @@ import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Tests {@link StageAccounting} and {@link SplitAccounting} on a real
@@ -198,6 +199,50 @@ class StageAccountingTest
         assertThat(count.failedSuperseded()).isEqualTo(1);
         assertThat(count.outDigest().size()).isZero();
         assertThat(count.sumHolds()).isTrue();
+    }
+
+    /**
+     * Split checks each item's documents against what its producer
+     * declared, per file and per push batch, and counts those that differ
+     * apart; they still pass on (docs/PIPELINE-ACCOUNTING.md §14).
+     *
+     * @throws SQLException if the rows can't be written
+     */
+    @Test
+    void countsItemsUnlikeTheirDeclaration() throws SQLException
+    {
+        AccountingDeclared declared = new AccountingDeclared(database,
+                schema);
+        declared.createIfMissing();
+        UUID asDeclared = item(1);
+        UUID short1 = item(2);
+        UUID pushedA = item(3);
+        UUID pushedB = item(4);
+        splitItem(asDeclared, 2);
+        splitItem(short1, 2);
+        splitItem(pushedA, 3);
+        splitItem(pushedB, 3);
+        declared.declare("in1", "run-1", DAY.start(), List.of(
+                new AccountingDeclared.Unit("u1", -1, null, 2L),
+                new AccountingDeclared.Unit("u2", -1, null, 3L)));
+        declared.match("in1", List.of(
+                new AccountingDeclared.Arrival("u1", asDeclared, 1, null),
+                new AccountingDeclared.Arrival("u2", short1, 1, null)));
+        Instant at = DAY.start().plus(Duration.ofHours(3));
+        declared.arrived("in1", "p-1", AccountingDeclared.Form.PUSH,
+                pushedA, at, null, 0, null);
+        declared.arrived("in1", "p-1", AccountingDeclared.Form.PUSH,
+                pushedB, at, null, 0, null);
+        declared.close("in1", "p-1", 2, 7L, at.plusSeconds(60));
+
+        PointCount checked = new SplitAccounting(database, schema, "split",
+                CLOCK, GRACE, STUCK, schema).count(DAY);
+        PointCount unchecked = split().count(DAY);
+
+        assertThat(checked.passed()).isEqualTo(4);
+        assertThat(checked.mismatched()).isEqualTo(2);
+        assertThat(checked.sumHolds()).isTrue();
+        assertThat(unchecked.mismatched()).isZero();
     }
 
     /**
