@@ -115,20 +115,22 @@ class AccountingDutyTest
         assertThat(AccountingSettings.DEFAULTS.scheduled()).isTrue();
         assertThat(AccountingSettings.DEFAULTS.off().scheduled()).isFalse();
         assertThatThrownBy(() -> new AccountingSettings("UTC",
-                Duration.ofMinutes(7), null, null, null, null, null, null))
+                Duration.ofMinutes(7), null, null, null, null, null, null,
+                null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings("Mars/Olympus",
-                null, null, null, null, null, null, null))
+                null, null, null, null, null, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings(null, null, null,
-                null, Duration.ofHours(2), Duration.ofHours(1), null, null))
+                null, Duration.ofHours(2), Duration.ofHours(1), null, null,
+                null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings(null, null, null,
-                null, null, null, null, List.of("split", "convert")))
+                null, null, null, null, List.of("split", "convert"), null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings(null, null, null,
                 null, null, null, null, List.of("landing", "convert",
-                        "split")))
+                        "split"), null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

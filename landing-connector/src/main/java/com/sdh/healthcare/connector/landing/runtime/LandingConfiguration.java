@@ -465,7 +465,7 @@ public class LandingConfiguration
                 archiveSettings.properties(), schema);
         duty.own(archive);
         AccountingCloser closer = new AccountingCloser(
-                duty.counts(), duty.closes(),
+                duty.counts(), duty.closes(), duty.changes(),
                 archive, key.signer(), key.kid(), key.fingerprint(),
                 properties.telemetry().pipeline(), accounting,
                 Clock.systemUTC());
@@ -473,6 +473,11 @@ public class LandingConfiguration
         Telemetry.get().gauge("sdh.accounting.late_periods", "{period}",
                 "Accounting periods past their deadline and not closed",
                 closer::late);
+        Telemetry.get().gauge("sdh.accounting.unacknowledged_periods",
+                "{period}", "Accounting periods closed with exceptions and"
+                        + " not acknowledged within"
+                        + " sdh.accounting.acknowledge-within",
+                closer::unacknowledged);
         LOG.info("accounting.closer key={} sha256={}", key.kid(),
                 key.fingerprint());
     }

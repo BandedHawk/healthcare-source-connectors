@@ -169,6 +169,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 | `audit.admin` | `audit-prune` | yes |
 | `keys.admin` | `keys`, `rotate`, `rekey`; `operator-keys`, `operator-key-register`, `operator-key-revoke` | `rekey` |
 | `data.admin` | `retention`, `retention-set`, `purges`, `purge`, `erase`, `restore-check`, `restore-repair`, `restore-release`, `patients-index` (indexing records for the patient lookup) | `purge`, `erase`, `restore-repair`, `restore-release` |
+| `accounting.acknowledge` | `accounting-acknowledge` (a period `CLOSED WITH EXCEPTIONS` reviewed, under a ticket; at the landing node; PIPELINE-ACCOUNTING.md §13) | `accounting-acknowledge` where the period closed with an unexplained line |
 
 - **Approving** an operation needs the same permissions as asking for it, from another principal. Principals are
   compared as authenticated, so one person must map to one principal through JWT and mTLS alike.
@@ -202,6 +203,7 @@ A starting point, from the roles of HIPAA-OPERATIONS.md §1; the security offici
 | Debuggers and verifiers in debug cases, the buyer's own (which is which is decided per case) | `debug.request`, `phi.debug`, `pipeline.view` | `sdh-debuggers` |
 | A vendor engineer in a debug case, only under a BAA and while the case needs them; never a verifier | `debug.request`, `phi.debug`, `pipeline.view` | `sdh-vendor-debuggers` |
 | Security official or named delegates, for debug cases (at least two) | `debug.approve`, `pipeline.view` | `sdh-debug-approvers` |
+| Operations lead and the privacy official or a named delegate, who review periods closed with exceptions (at least two, for an unexplained line) | `accounting.acknowledge`, `pipeline.view` | `sdh-accounting-reviewers` |
 
 Each permission that needs four eyes needs at least two holders, or its operations can never be approved. For
 support and debugging, which groups to fill, how many people a debug case needs, and when a vendor engineer may be
@@ -210,8 +212,9 @@ in one, see [SUPPORT-AND-DEBUG-ROLES.md](SUPPORT-AND-DEBUG-ROLES.md).
 ## 5. Separation of duties
 
 - **Four eyes** for what can't be undone or reads PHI in plaintext: `purge`, `erase`, `rekey`, `audit-prune`,
-  `restore-repair`, `restore-release`, and a plaintext `restore`. The requester can't approve their own request;
-  the approver sees its parameters, reason and ticket, never data.
+  `restore-repair`, `restore-release`, and a plaintext `restore`; and for acknowledging a period that closed with an
+  unexplained line, a possible loss of PHI (`accounting-acknowledge`). The requester can't approve their own
+  request; the approver sees its parameters, reason and ticket, never data.
 - **Two people between anyone and PHI results:** an operator's sealing key is registered by a `keys.admin` who isn't
   that operator.
 - **Keys:** the key custodians administer the KMS keys and can't use them; the stages use them and can't administer

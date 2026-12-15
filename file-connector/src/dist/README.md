@@ -176,7 +176,8 @@ sdh:
 
 Without the schema it counts nothing on its schedule; `interval: 0s` turns the schedule off. The periods and each
 period's report are read through any stage's control API (`GET /api/v1/accounting/periods`). The landing node closes each period
-and signs its report; this stage then stops counting it.
+and signs its report; this stage then stops counting it. After a period closes with exceptions, the stage keeps its failures' changes in it, and how many are still open, in the
+shared schema for the landing node's signed amendments (PIPELINE-ACCOUNTING.md §13); the reference layout grants it that.
 
 Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` becomes `SDH_LEASE_JDBC_URL`) or as an argument (`--sdh.lease.jdbc.url=…`).
 

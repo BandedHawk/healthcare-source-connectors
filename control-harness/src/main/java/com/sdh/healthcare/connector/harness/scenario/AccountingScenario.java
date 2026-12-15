@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.harness.scenario;
 
 import static com.sdh.healthcare.connector.harness.Harness.OPERATOR;
+import static com.sdh.healthcare.connector.harness.Harness.REVIEWER;
 import static com.sdh.healthcare.connector.harness.Harness.VIEWER;
 
 import com.sdh.healthcare.connector.harness.Harness;
@@ -72,7 +73,8 @@ public final class AccountingScenario implements Scenario
     public String summary()
     {
         return "each stage counts a period, and landing, split and convert"
-                + " balance item by item";
+                + " balance item by item; a period with a failure closes"
+                + " with exceptions, is acknowledged and amended";
     }
 
     @Override
@@ -119,9 +121,118 @@ public final class AccountingScenario implements Scenario
             List<String> closed = new ArrayList<>();
             for (String period : periods.keySet())
             {
-                closed.add(period + " " + closed(harness, period));
+                closed.add(period + " " + closed(harness, period, "CLOSED"));
             }
             harness.note("closed", closed);
+            exceptions(harness);
+        }
+    }
+
+    /**
+     * A period closed with exceptions (PIPELINE-ACCOUNTING.md §13): a
+     * document that can't be converted fails at convert, and its period
+     * closes with exceptions; a viewer can't acknowledge it, a reviewer
+     * does, once, under a ticket, and the landing node signs it; then the
+     * failure is declined, and the period is amended to closed.
+     *
+     * @param harness the harness
+     * @throws Exception if a step fails
+     */
+    private static void exceptions(Harness harness) throws Exception
+    {
+        Samples samples = harness.samples();
+        String item = Steps.push(harness, Samples.single(
+                Samples.unconvertible(samples.document(Samples.ALICE,
+                        Samples.tag("accounting-exception")))));
+        Map<String, Object> failure = failed(harness, item);
+        String period = period(item);
+        closed(harness, period, "CLOSED WITH EXCEPTIONS");
+        String path = "/accounting/periods/" + period + "/acknowledge";
+        HarnessFailure.check(harness.stage(Target.LANDING).action(VIEWER,
+                "POST", path, Steps.body("harness acknowledge", "ticket",
+                        "ACC-1")).status() == 403,
+                "A viewer could acknowledge a period");
+        harness.stage(Target.LANDING).action(REVIEWER, "POST", path,
+                Steps.body("harness acknowledge: reviewed", "ticket",
+                        "ACC-1")).expect(200);
+        HarnessFailure.check(harness.stage(Target.LANDING).action(REVIEWER,
+                "POST", path, Steps.body("harness acknowledge again",
+                        "ticket", "ACC-2")).status() == 400,
+                "A period was acknowledged twice");
+        harness.stage(Target.CONVERT).action(OPERATOR, "POST", "/failures/"
+                + item + "/" + Steps.number(failure, "seq") + "/decline",
+                Steps.body("harness decline: the producer resends",
+                        "category", "producer")).expect(200);
+        Map<String, Object> report = amended(harness, period);
+        harness.note("amended", period + " " + report.get("amendments")
+                + " amendment(s), acknowledged under "
+                + report.get("ticket"));
+    }
+
+    /**
+     * Waits for an item's failure at convert.
+     *
+     * @param harness the harness
+     * @param item    the item
+     * @return the failure, as listed
+     * @throws Exception if none comes in time
+     */
+    private static Map<String, Object> failed(Harness harness, String item)
+            throws Exception
+    {
+        Instant until = Instant.now().plus(CLOSE_WAIT);
+        while (true)
+        {
+            try
+            {
+                return FailuresScenario.open(harness, Target.CONVERT, item);
+            }
+            catch (HarnessFailure | IllegalStateException none)
+            {
+                HarnessFailure.check(Instant.now().isBefore(until),
+                        "Item " + item + " didn't fail at convert within "
+                                + CLOSE_WAIT);
+                Thread.sleep(2_000);
+            }
+        }
+    }
+
+    /**
+     * Waits for a period closed with exceptions, acknowledged, to be
+     * amended to closed, its acknowledgement signed.
+     *
+     * @param harness the harness
+     * @param period  the period
+     * @return its report
+     * @throws Exception if it isn't in time
+     */
+    private static Map<String, Object> amended(Harness harness,
+            String period) throws Exception
+    {
+        Instant until = Instant.now().plus(CLOSE_WAIT);
+        while (true)
+        {
+            Map<String, Object> report = harness.stage(Target.SPLIT).get(
+                    VIEWER, "/accounting/periods/" + period).expect(200)
+                    .json();
+            if ("CLOSED".equals(report.get("standing"))
+                    && Steps.number(report, "amendments") >= 1
+                    && String.valueOf(report.get("acknowledgementSha256"))
+                            .matches("[0-9a-f]{64}"))
+            {
+                // Its principal as authenticated: a JWT's subject, or a
+                // client certificate's name.
+                HarnessFailure.check("ACC-1".equals(report.get("ticket"))
+                        && String.valueOf(report.get("acknowledgedBy"))
+                                .contains(REVIEWER.name()),
+                        "Period " + period + " acknowledged other than"
+                                + " asked: " + report);
+                return report;
+            }
+            HarnessFailure.check(Instant.now().isBefore(until),
+                    "Period " + period + " not amended to closed within "
+                            + CLOSE_WAIT + ": " + report);
+            Thread.sleep(5_000);
         }
     }
 
@@ -130,12 +241,13 @@ public final class AccountingScenario implements Scenario
      * its standing and its report's digest and place.
      *
      * @param harness the harness
-     * @param period  the period, by its start
+     * @param period   the period, by its start
+     * @param expected the standing it must close with
      * @return its standing
      * @throws Exception if the report can't be read
      */
-    private static String closed(Harness harness, String period)
-            throws Exception
+    private static String closed(Harness harness, String period,
+            String expected) throws Exception
     {
         Instant until = Instant.now().plus(CLOSE_WAIT);
         while (true)
@@ -146,9 +258,9 @@ public final class AccountingScenario implements Scenario
             String standing = String.valueOf(report.get("standing"));
             if (standing.startsWith("CLOSED"))
             {
-                HarnessFailure.check(standing.equals("CLOSED"),
-                        "Period " + period + " closed with exceptions: "
-                                + report);
+                HarnessFailure.check(standing.equals(expected),
+                        "Period " + period + " closed " + standing
+                                + ", not " + expected + ": " + report);
                 HarnessFailure.check(String.valueOf(report.get(
                         "reportSha256")).matches("[0-9a-f]{64}")
                         && String.valueOf(report.get("reportLocation"))

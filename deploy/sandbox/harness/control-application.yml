@@ -25,6 +25,7 @@ sdh:
       "[audit.admin]": [audit.admin]
       "[keys.admin]": [keys.admin]
       "[data.admin]": [data.admin]
+      "[accounting.acknowledge]": [accounting.acknowledge]
       "[debug.request]": [debug.request]
       "[debug.approve]": [debug.approve]
       "[phi.debug]": [phi.debug]

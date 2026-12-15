@@ -29,3 +29,4 @@ sdh:
       "[audit.admin]": [audit.admin]
       "[keys.admin]": [keys.admin]
       "[data.admin]": [data.admin]
+      "[accounting.acknowledge]": [accounting.acknowledge]

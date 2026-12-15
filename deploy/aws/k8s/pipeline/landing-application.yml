@@ -23,6 +23,9 @@ sdh:
     deadline: 24h
     grace: 1h
     stuck: 6h
+    # How long a period closed with exceptions may go unacknowledged before it raises
+    # SdhAccountingPeriodUnacknowledged (PIPELINE-ACCOUNTING.md §13). Read at the landing node only.
+    acknowledge-within: 3d
     # The pipeline's accounting key: the landing node closes each accounting period and signs its report with it
     # (PIPELINE-ACCOUNTING.md §12, HIPAA-OPERATIONS.md §3.5). Only the landing node is given it.
     key: { kid: "accounting-${PIPELINE}", key-ref: "alias/sdh-poc-${PIPELINE}-accounting" }

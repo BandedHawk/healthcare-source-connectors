@@ -66,7 +66,14 @@ public enum Permission
     KEYS_ADMIN("keys.admin"),
 
     /** Sets retention, purges items and erases a pipeline. */
-    DATA_ADMIN("data.admin");
+    DATA_ADMIN("data.admin"),
+
+    /**
+     * Acknowledges a period closed with exceptions, with a ticket; with a
+     * second person where it had an unexplained line
+     * (PIPELINE-ACCOUNTING.md §13).
+     */
+    ACCOUNTING_ACKNOWLEDGE("accounting.acknowledge");
 
     /** The permission's name, as the customer's settings give it. */
     private final String key;

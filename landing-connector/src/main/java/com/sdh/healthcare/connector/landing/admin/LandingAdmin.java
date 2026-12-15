@@ -73,6 +73,7 @@ public final class LandingAdmin
         commands.addAll(DataCommands.<LandingAdminContext>all());
         commands.addAll(RestoreCommands.<LandingAdminContext>all());
         commands.addAll(AccountingCommands.<LandingAdminContext>all());
+        commands.add(AccountingCommands.<LandingAdminContext>acknowledge());
         return List.copyOf(commands);
     }
 

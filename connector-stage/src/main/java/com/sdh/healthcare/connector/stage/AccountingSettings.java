@@ -43,6 +43,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                 pipeline's order: all five by default; a pipeline with
  *                 no transform stage names {@code landing}, {@code split}
  *                 and {@code convert}
+ * @param acknowledgeWithin how long a period closed with exceptions may go
+ *                 unacknowledged before the landing node counts it for the
+ *                 alert (§13)
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -53,7 +56,7 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
         @DefaultValue("24h") Duration deadline,
         @DefaultValue("1h") Duration grace,
         @DefaultValue("6h") Duration stuck, CommonSettings.Signing key,
-        List<String> stages)
+        List<String> stages, @DefaultValue("3d") Duration acknowledgeWithin)
 {
 
     /** The settings' prefix, for messages. */
@@ -63,7 +66,7 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
     public static final AccountingSettings DEFAULTS = new AccountingSettings(
             "UTC", AccountingPeriod.DAY, Duration.ofMinutes(15),
             Duration.ofHours(24), Duration.ofHours(1), Duration.ofHours(6),
-            null, null);
+            null, null, Duration.ofDays(3));
 
     /**
      * Checks the settings.
@@ -76,6 +79,8 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
      * @param stuck    when it is stuck
      * @param key      the accounting key; null if none
      * @param stages   the points balanced; null for all five
+     * @param acknowledgeWithin how long before an unacknowledged period
+     *                 counts for the alert
      * @throws IllegalArgumentException if one is wrong
      */
     public AccountingSettings
@@ -86,6 +91,13 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
         deadline = deadline == null ? Duration.ofHours(24) : deadline;
         grace = grace == null ? Duration.ofHours(1) : grace;
         stuck = stuck == null ? Duration.ofHours(6) : stuck;
+        acknowledgeWithin = acknowledgeWithin == null ? Duration.ofDays(3)
+                : acknowledgeWithin;
+        if (acknowledgeWithin.isNegative())
+        {
+            throw new IllegalArgumentException(PREFIX
+                    + ".acknowledge-within may not be negative");
+        }
         if (interval.isNegative() || deadline.isNegative()
                 || !grace.isPositive() || stuck.compareTo(grace) < 0)
         {
@@ -125,7 +137,7 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
     public AccountingSettings off()
     {
         return new AccountingSettings(zone, length, Duration.ZERO, deadline,
-                grace, stuck, key, stages);
+                grace, stuck, key, stages, acknowledgeWithin);
     }
 
     /**

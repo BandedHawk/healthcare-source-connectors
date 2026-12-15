@@ -110,14 +110,15 @@ stage refuses a retention shorter than the closing deadline plus a day.
 
 A failure resolved after its period closed (a retry, a resend that passed, a decline) is recorded as an
 **amendment**: a signed addendum to the period, naming the failure and what resolved it, never a rewrite of the
-closed report. A period's current standing is its report plus its amendments.
+closed report. A period's current standing is its report plus its amendments. As built: §13.
 
 ### 4.4 Who signs off
 
 The daily review is the operations lead's (SUPPORT-AND-DEBUG-ROLES.md); a period closed with exceptions is
 acknowledged in the control API (`POST /accounting/periods/{period}/acknowledge`, a new permission,
 `accounting.acknowledge`, with a ticket). The privacy official is named where an exception could be a loss of PHI
-(an unexplained line at B to E), since that may be a breach to assess (HIPAA.md §6).
+(an unexplained line at B to E), since that may be a breach to assess (HIPAA.md §6). As built, with a second
+person for an unexplained line: §13.
 
 ## 5. The producer's side: control totals
 
@@ -217,6 +218,17 @@ Answered by the user on 2026-12-15, for AC3:
   until it closes, however long that takes.
 - **Exceptions:** a period whose documents have all settled closes, with open failures or an unexplained line, as
   `CLOSED WITH EXCEPTIONS`, signed as any close, for acknowledgement (§4.4, with AC4).
+
+Answered by the user on 2026-12-15, for AC4:
+
+- **Watched after closing:** only periods `CLOSED WITH EXCEPTIONS`, until none of their exceptions is left; `CLOSED`
+  periods are never counted again.
+- **An amendment names:** each stage's failures in the period that changed since the close (item ID, failure
+  number, old and new state, when), up to 1,000 a stage, the rest counted, with the open failures before and after.
+- **Acknowledgement:** one person with `accounting.acknowledge` and a ticket for open failures; with an unexplained
+  line, a second person's approval (four eyes), and the request names the privacy official's breach assessment.
+- **Unacknowledged:** a gauge of periods closed with exceptions and not acknowledged for longer than a setting (3
+  days), and a warn rule on it; an amendment resolving every exception clears it.
 
 Chosen by Claude the same day, within those answers: a stage's workers read the shared control schema from the
 same setting as its control API (`sdh.control.shared-schema`), so a buyer sets one name on both; and the duty runs
@@ -439,4 +451,91 @@ later keeping when it was late. `RegistryPrunerTest.holdsAnItemUntilItsPeriodClo
 kept while its period hasn't closed, and nothing goes while the table can't be read. The harness's `accounting`
 scenario, where the target closes periods (Testcontainers and the sandbox: one-minute periods counted every 15
 seconds), waits for the landing node to close the scenario's periods, `CLOSED` with a signed report.
+
+## 13. AC4, as built (2026-12-15)
+
+Amendments and acknowledgement, with the user's four answers of 2026-12-15 (§9): only periods closed with
+exceptions are watched; an amendment names each failure that changed; an unexplained line needs a second person to
+acknowledge; an unacknowledged period raises an alert after three days.
+
+### 13.1 What is watched
+
+- **Periods closed with exceptions** that still have failures open (`sdh_accounting_period.open_failures > 0`). A
+  `CLOSED` period has nothing to resolve and is never looked at again; nor is one closed with exceptions only for an
+  unexplained line, since no failure change can explain it (that needs an acknowledgement, §13.3).
+- **Who watches:** the stages with a fail store (split, convert, transform), each from its own duties, after each
+  scheduled count (`AccountingDuty`, its `Watcher`). Each reads its own failures' events
+  (`stage_failure_event`) of the period's items after the period closed, and counts its failures in the period open
+  now; it keeps both in the shared schema in one transaction: the changes in `sdh_accounting_change` (once each,
+  by period, stage, item, failure number and event), its open failures in `sdh_accounting_open` (in place of the
+  last). Item IDs, failure numbers and states only: no PHI, no reason text. Landing and gold hold no failures.
+- **What counts as resolved:** any change of state after the close: a retry passed or a resend superseded the
+  failure, it was declined, or it was reopened (which opens one again). The amendment gives each change as it is.
+
+### 13.2 Amendments
+
+- **Who:** the landing node's closer, after closing, on each run (`AccountingCloser.amend`). For each watched period
+  with changes not yet in an amendment, it reads them and each stage's open failures in one snapshot, so the open
+  failures are those after the changes.
+- **What it says:** the pipeline, the period, its number (from 1), when, the accounting key's ID and fingerprint,
+  the closed report's SHA-256, and the SHA-256 of the amendment before it (for the first, the report's again), so
+  the report and its amendments form a chain that can't lose a link unseen; the failures open at the close and
+  after; whether the period closed with an unexplained line; the standing after; and per stage, its open failures
+  after and its changes (item ID, failure number, event, when, from and to), up to 1,000 a stage, with how many
+  more were not listed. The stage's failure list (`GET /failures`) has every one.
+- **Signed and kept** like the report (§12.2): a JWS with the accounting key, beside the report as
+  `<shared control schema>/accounting/<period>/amendment-<n>.json` and `.jws`, in the audit archive's locked store.
+  The report is never rewritten. Then the period's row takes the amendment's number, its open failures and its
+  standing, and each change notes the amendment that took it; audited `accounting.period_amended`, with the
+  standing after, the changes taken and the amendment's SHA-256.
+- **Back to `CLOSED`:** once no failure is open at any stage and the period closed with no unexplained line, its
+  standing becomes `CLOSED` and it is no longer watched. Until then each new change makes a new amendment.
+- **Each stage's open failures:** as it last reported them, or, until it reports, as its count at the close gave
+  them. At these stages each failed unit is one failure, so a count's failed units and a fail store's open failures
+  agree.
+
+### 13.3 Acknowledgement
+
+- **The command:** `accounting-acknowledge --period <start> --ticket <ref>`, through the control API
+  `POST /accounting/periods/{period}/acknowledge` with `ticket`, at the landing node only (only its role writes a
+  period's standing). Permission `accounting.acknowledge`, a new one. Refused for a period not closed with
+  exceptions, or already acknowledged: once a period. The ticket is a reference, as for a purge, never free text.
+- **Four eyes for an unexplained line:** where the period closed with one, which may be a loss of PHI, the request
+  waits for a second person with the same permission (`GET /operations`, approve), and the ticket should hold the
+  privacy official's breach assessment (HIPAA.md §6). Open failures alone need one person.
+- **Signed:** at its next run the landing node signs the acknowledgement (the period, the report's SHA-256, the
+  amendments so far, open failures, whether unexplained, who, when, the ticket, and the approver if any) and keeps
+  it beside the report as `<period>/acknowledgement.json` and `.jws`; its SHA-256 goes in the period's row. Audited
+  as the control operation `accounting-acknowledge`, with the approver where there was one.
+- **Not acknowledged in time:** the landing node keeps a gauge, `sdh.accounting.unacknowledged_periods`: periods
+  closed with exceptions, not acknowledged, that closed longer ago than `sdh.accounting.acknowledge-within` (3 days
+  by default). The reference rule `SdhAccountingPeriodUnacknowledged` warns while it is above 0 for 15 minutes. A
+  period amended back to `CLOSED` no longer counts, acknowledged or not.
+
+### 13.4 The reads
+
+`accounting-report` (and `GET /accounting/periods/{period}`) adds the period's open failures, whether it had an
+unexplained line, its amendments, and its acknowledgement: when, by whom, the ticket, the approver and the signed
+acknowledgement's SHA-256.
+
+### 13.5 Database
+
+Two tables in the shared schema, `sdh_accounting_change` and `sdh_accounting_open`, and eight columns on
+`sdh_accounting_period` (`open_failures`, `unexplained`, `amendments`, `acknowledged_at`, `acknowledged_by`,
+`ticket`, `approved_by`, `acknowledgement_digest`), in the reference layout with their grants: split, convert and
+transform insert changes and keep their open failures; the landing node reads both and marks changes amended. The
+stages make them where they may (the sandbox); the landing node adds the columns to a table made before.
+
+### 13.6 Tests
+
+`AccountingChangesTest` (Postgres): a stage's events of a period after its close are read, not those before or of
+another period or stage, with its open failures; kept once; pending until marked amended. `AccountingCloserTest`:
+a period closed with two failures open is amended as each is resolved, each amendment's JWS verifies and chains to
+the one before, the second leaves none open and the period becomes `CLOSED`; a run with nothing new amends
+nothing; an acknowledgement is signed and kept once, and an unacknowledged period counts for the alert only after
+the setting's time. `AccountingCommandsTest`: an acknowledgement is taken once, under a ticket, needs four eyes only
+for an unexplained line, and is refused for a period closed clean or not closed. The harness's `accounting`
+scenario, where the target closes periods: a document that can't be converted fails, its period closes with
+exceptions, a viewer can't acknowledge it, a reviewer does once, the failure is declined, and the period is
+amended back to `CLOSED` with its acknowledgement signed.
 

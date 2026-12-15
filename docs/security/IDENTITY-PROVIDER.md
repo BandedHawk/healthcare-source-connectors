@@ -76,8 +76,8 @@ Decide, and write down in the change record:
    providers choose it for you (§4).
 2. **The groups or app roles**, one for each line of the approved mapping (IDENTITY.md §4.2). The examples use
    `sdh-viewers`, `sdh-operators`, `sdh-data-shape`, `sdh-phi-export`, `sdh-break-glass`, `sdh-auditors`,
-   `sdh-audit-admins`, `sdh-key-admins` and `sdh-data-admins`, and for debug cases `sdh-debuggers`,
-   `sdh-vendor-debuggers` and `sdh-debug-approvers` (SUPPORT-AND-DEBUG-ROLES.md §2). Each permission that needs four
+   `sdh-audit-admins`, `sdh-key-admins`, `sdh-data-admins` and `sdh-accounting-reviewers`, and for debug cases
+   `sdh-debuggers`, `sdh-vendor-debuggers` and `sdh-debug-approvers` (SUPPORT-AND-DEBUG-ROLES.md §2). Each permission that needs four
    eyes needs at least two people.
 3. **The principal claim:** the claim that names each person uniquely and is never given to anyone else. It is
    how the audit names them, and how their sealing keys are registered, so changing it later orphans both. Never
@@ -257,6 +257,7 @@ federate it through one that issues them. Where the pods can't reach the discove
          "[audit.admin]": [sdh-audit-admins]
          "[keys.admin]": [sdh-key-admins]
          "[data.admin]": [sdh-data-admins]
+         "[accounting.acknowledge]": [sdh-accounting-reviewers]
          "[debug.request]": [sdh-debuggers, sdh-vendor-debuggers]
          "[phi.debug]": [sdh-debuggers, sdh-vendor-debuggers]
          "[debug.approve]": [sdh-debug-approvers]

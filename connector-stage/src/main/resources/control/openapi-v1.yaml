@@ -635,6 +635,47 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
+  /accounting/periods/{period}/acknowledge:
+    post:
+      operationId: accountingAcknowledge
+      summary: Acknowledges a period closed with exceptions
+      description: >-
+        At the landing node only. Notes a period `CLOSED WITH EXCEPTIONS`
+        acknowledged under a ticket: its exceptions reviewed, and any open
+        failure accepted or being worked. Where the period closed with an
+        unexplained line, which may be a loss of PHI, it needs four eyes,
+        and the ticket should hold the privacy official's breach
+        assessment. Once a period; refused if the period isn't closed with
+        exceptions or was acknowledged already. The landing node signs the
+        acknowledgement at its next run and keeps it beside the period's
+        report. Permission `accounting.acknowledge`.
+      parameters:
+        - name: period
+          in: path
+          required: true
+          description: The period's start, as `/accounting/periods` lists
+            it, such as `2026-12-14T00:00:00Z`.
+          schema: {type: string}
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [ticket]
+                  properties:
+                    ticket:
+                      type: string
+                      description: The review's ticket; for an unexplained
+                        line, the one holding the breach assessment.
+                      pattern: "^[A-Za-z0-9._:/-]{1,64}$"
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        "202": {$ref: "#/components/responses/Accepted"}
+        default: {$ref: "#/components/responses/Problem"}
   /accounting/counts:
     post:
       operationId: accountingCount

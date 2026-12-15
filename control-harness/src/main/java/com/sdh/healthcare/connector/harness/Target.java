@@ -67,7 +67,8 @@ public interface Target extends AutoCloseable
         for (String permission : List.of("pipeline.view",
                 "pipeline.operate", "data.shape", "phi.export",
                 "phi.break-glass", "audit.read", "audit.admin", "keys.admin",
-                "data.admin", "debug.request", "debug.approve", "phi.debug"))
+                "data.admin", "debug.request", "debug.approve", "phi.debug",
+                "accounting.acknowledge"))
         {
             permissions.put(permission, List.of(permission));
         }

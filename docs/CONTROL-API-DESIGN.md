@@ -86,6 +86,7 @@ sdh:
       audit.admin: [sdh-audit-admins]
       keys.admin: [sdh-key-admins]
       data.admin: [sdh-data-admins]
+      accounting.acknowledge: [sdh-accounting-reviewers]
     approval:
       ttl: 24h                # a request unapproved for this long expires
       break-glass-ttl: 1h
@@ -193,6 +194,7 @@ travel only in request bodies.
 | | `POST /failures/shape` | the views of a span's open failures summed (`from`, `to`, `errorCode`), small counts left out, sealed (DEBUG-ACCESS.md §13.3, DA3) | sealed | `shape` |
 | | `POST /items/coverage` | the read coverage of a span's items summed (`from`, `to`), small counts left out, sealed (DA3) | sealed | `coverage` |
 | | `POST /items/find` | the records naming a patient (`identifiers`) or holding a FHIR resource (`resource`), sealed (DEBUG-ACCESS.md §4, DA3) | sealed | `find-items` |
+| `accounting.acknowledge` | `POST /accounting/periods/{period}/acknowledge` | acknowledge a period `CLOSED WITH EXCEPTIONS` under a `ticket`, at the landing node; four eyes where it closed with an unexplained line (PIPELINE-ACCOUNTING.md §13) | action | `accounting-acknowledge` |
 | `debug.request` | `POST /debug-cases` | open a debug case (`ticket`, `stages`, `items`: at most 100, each `itemId` or `itemId/seq`), to wait for approval (DEBUG-ACCESS.md §6, DA5) | action | new |
 | | `POST /debug-cases/{caseId}/grants` | ask for a grant (`grantee`, `tier` 1 or 2, `phase` `diagnose`, `fix-check` or `verify`, `hours` 1 to 24, 8 if not given) | action | new |
 | `debug.approve` | `POST /debug-cases/{caseId}/approve`, `/reject` | decide a case: not by whoever opened it | action | new |
@@ -1016,7 +1018,11 @@ depends on neither of the others.
     against convert the same item by item; the period's report (`GET /accounting/periods/{period}`, by a viewer
     at convert) with Merkle roots for each stage, and the period listed (`GET /accounting/periods`, at landing)
     with the verdict its report gives (since AC2, §11.2). No harness pipeline has a transform stage, so the period
-    stays open for want of transform's and gold's counts.
+    stays open for want of transform's and gold's counts. Where the target closes periods (since AC3, §12; one-minute
+    periods, balanced across landing, split and convert), each closes `CLOSED` with a signed report; then (since AC4,
+    §13) an unconvertible document fails at convert, its period closes `CLOSED WITH EXCEPTIONS`, a viewer is refused
+    acknowledging it, a reviewer (`accounting.acknowledge`) acknowledges it under a ticket and is refused a second
+    time, the failure is declined, and the period is amended back to `CLOSED` with its acknowledgement signed.
   - `failures`: a batch with an unconvertible document settles with one failure open and isn't complete; the
     failure is listed without its content, refused for export without `phi.export`, exported sealed to the
     exporter's key and opened; a dry retry run by its code chooses it, and it is declined for its producer,

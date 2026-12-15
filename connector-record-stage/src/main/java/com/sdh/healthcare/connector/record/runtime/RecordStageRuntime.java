@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.contract.jose.MessageSealer;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.table.PatientIndexTable;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
+import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
 import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
@@ -166,6 +167,9 @@ public final class RecordStageRuntime implements AutoCloseable
     /** The stage's database, where the counts are kept. */
     private final DataSource database;
 
+    /** Lists the stage's failure changes of a closed period. */
+    private final AccountingDuty.Watcher watcher;
+
     /** Prunes the registry; null if it is kept forever. */
     private final RegistryPruner pruner;
 
@@ -196,7 +200,8 @@ public final class RecordStageRuntime implements AutoCloseable
             RecordTable source, RecordTable sink, DrainGate gate,
             PauseWatch watch, AccountingDuty.Counter counter,
             DataSource database, RegistryPruner pruner,
-            StageProperties.Retention retention)
+            StageProperties.Retention retention,
+            AccountingDuty.Watcher watcher)
     {
     }
 
@@ -219,6 +224,7 @@ public final class RecordStageRuntime implements AutoCloseable
         this.watch = parts.watch();
         this.counter = parts.counter();
         this.database = parts.database();
+        this.watcher = parts.watcher();
         this.pruner = parts.pruner();
         this.retention = parts.retention();
     }
@@ -484,7 +490,10 @@ public final class RecordStageRuntime implements AutoCloseable
                             transform.messages() == StageMessages.TRANSFORM
                                     ? () -> tables.existingSink().table()
                                     : null),
-                    dataSource, pruner, stage.retention()));
+                    dataSource, pruner, stage.retention(),
+                    (span, after) -> AccountingChanges.since(dataSource,
+                            stage.registrySchema(), stageName, span,
+                            after)));
         }
         catch (Exception | Error failure)
         {
@@ -538,6 +547,9 @@ public final class RecordStageRuntime implements AutoCloseable
     {
         AccountingDuty duty = AccountingDuty.of(stage, counter, database,
                 sharedSchema, settings, duties::holding, Clock.systemUTC());
+        // PIPELINE-ACCOUNTING.md §13: the stage's failures of a period
+        // closed with exceptions, for its amendments.
+        duty.watchWith(watcher);
         if (pruner != null && duty.closes() != null)
         {
             // PIPELINE-ACCOUNTING.md §4.2: a period's rows outlive its

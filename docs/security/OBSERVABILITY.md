@@ -227,6 +227,7 @@ The stages' own metrics. The names are as they leave the pod; §4 gives Promethe
 | `sdh.stage.failures`, `sdh.stage.failures_open`, `sdh.stage.failures_oldest_age` | counter, gauges | all | failures recorded; open now; the oldest open one's age |
 | `sdh.audit.archive_lag` | gauge | every stage and control process with an audit archive | how far the audit archive is behind the journal: the oldest uncopied entry's age, or the time since the last pass that succeeded (DESIGN.md (jc)) |
 | `sdh.accounting.late_periods` | gauge | the landing node, where it closes accounting periods | the accounting periods past their deadline and not closed ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §12) |
+| `sdh.accounting.unacknowledged_periods` | gauge | the landing node, where it closes accounting periods | the periods closed with exceptions, not acknowledged, that closed longer ago than `sdh.accounting.acknowledge-within` ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §13) |
 | `sdh.stage.version_differs`, `sdh.stage.superseded_on_arrival`, `sdh.stage.reprocessed` | counter | record stages | records seen again under another version, stored after a newer one, or reprocessed |
 | `sdh.commit.duration`, `sdh.publish.duration`, `sdh.stage.phase_duration` | histogram (s) | all | time per commit, per send, and per phase of an item |
 | `sdh.push.requests`, `sdh.push.wait_duration` | counter, histogram | landing (HTTP push) | pushes by result, and their wait |
@@ -245,6 +246,7 @@ Tune the thresholds to your feeds after a few weeks; these are starting points.
 | Failures open | `sdh.stage.failures_open` > 0 for an hour, or `sdh.stage.failures_oldest_age` > 1 day | records waiting for someone to correct them (HIPAA-OPERATIONS.md, failures) |
 | Audit archive behind (`SdhAuditArchiveBehind`, page) | `sdh.audit.archive_lag` > 10 minutes for 5 | the archive's store is unreachable or refusing writes; new audit entries rest on the journal alone (NIST SP 800-53 AU-5; HIPAA-OPERATIONS.md §3.4) |
 | Accounting period late (`SdhAccountingPeriodLate`, warn) | `sdh.accounting.late_periods` > 0 for 15 minutes | a period is past its deadline (24 hours after it ends, by default) and not closed: documents of it still in progress, or a stage that hasn't counted it; its report names what holds it (HIPAA-OPERATIONS.md §3.5) |
+| Accounting period unacknowledged (`SdhAccountingPeriodUnacknowledged`, warn) | `sdh.accounting.unacknowledged_periods` > 0 for 15 minutes | a period closed with exceptions has been neither acknowledged nor amended back to closed within `sdh.accounting.acknowledge-within` (3 days by default): review it and acknowledge it under a ticket, with a second person for an unexplained line (HIPAA-OPERATIONS.md §3.5) |
 | Failures rising | rate of `sdh.stage.failures` or `sdh.items.failed` above its usual | a source or mapping problem |
 | No progress | rate of `sdh.records.stored` = 0 for 15 min on a stage while the one before it stores | a stage is stuck |
 | CPU throttled | rate of `sdh.process.cpu_wait` / rate of `sdh.process.cpu_time` > 0.25 | raise the CPU limit |

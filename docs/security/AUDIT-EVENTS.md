@@ -356,6 +356,7 @@ holds its intake's lease.
 |---|---|---|---|
 | `accounting.period_late` | W | `period`, `state` (its verdict), `count` (the reasons its report gives) | a period was found past its deadline and not closed: something in it is still in progress, or a stage hasn't counted it. Once a period; it is counted until it closes, and the `SdhAccountingPeriodLate` alert stays on while any period is late |
 | `accounting.period_closed` | I | `period`, `state` (`CLOSED` or `CLOSED_WITH_EXCEPTIONS`), `count` (the items landed in it), `report_digest` | a period closed: its report was signed with the pipeline's accounting key and kept in the audit archive's locked store, and the SHA-256 of the signed report is the digest given. Once a period |
+| `accounting.period_amended` | I | `period`, `state` (the standing after: `CLOSED` once no exception is left, else `CLOSED_WITH_EXCEPTIONS`), `count` (the failure changes it takes), `report_digest` (the SHA-256 of the signed amendment) | failures of a period closed with exceptions changed after it closed (a retry or resend that passed, a decline, a reopen); they were signed into its next amendment, kept beside its report and chained to it ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §13). The report itself is never rewritten |
 
 ### 5.3 Table intakes
 
@@ -406,6 +407,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `accounting` | all | | `stage`, `period`, `state` (the period's verdict) |
 | `accounting-periods` | all | | `stage`, `count` (the periods listed) |
 | `accounting-report` | all | | `stage`, `period`, `state` (the period's verdict) |
+| `accounting-acknowledge` | landing | yes, where the period had an unexplained line | `stage`, `period`, `ticket`, `state` (`acknowledged`, or `unchanged` if it already was); `approved_by` with four eyes. **Review:** each against its ticket; one with an unexplained line must have the privacy official's breach assessment (HIPAA-OPERATIONS §3.5) |
 | `restore` | split | with `--plaintext`: yes | `item_id`, `table`, `offset`, `bytes`, `outcome` (`plaintext`, `sealed`), `recipient_key`, `ticket`. **Review:** every `plaintext` must have its ticket (HIPAA-OPERATIONS.md §5) |
 | `release` | split | | `item_id`, `action`, `correction` |
 | `resubmit` | landing | | `intake`, `item_id`, `table`, `state`, `reason` |

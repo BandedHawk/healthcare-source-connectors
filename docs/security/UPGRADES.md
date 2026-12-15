@@ -354,12 +354,24 @@ stage and the record stages also note, with each item's end, how many records it
    periods counted from before step 3's first whole period will close `CLOSED WITH EXCEPTIONS`, for want of the
    passed counts: note them as such in the pipeline's records.
 
+6. **Amendments and acknowledgement (AC4, PIPELINE-ACCOUNTING.md §13).** Run the relayout of step 1 again from this
+   release: it adds the columns of `control_<p>.sdh_accounting_period` and makes `sdh_accounting_change` and
+   `sdh_accounting_open`, with their grants (split, convert and transform write; the landing node reads and marks).
+   Add `accounting.acknowledge` to `sdh.control.permissions` in every stage's `control-application.yml`, mapped to the
+   accounting reviewers' group (`sdh-accounting-reviewers` in the reference), at least two people: the acknowledging
+   itself is served at the landing node. Optionally set `sdh.accounting.acknowledge-within` at the landing node (3
+   days by default) and add the reference rule `SdhAccountingPeriodUnacknowledged`. A period closed with exceptions
+   before this release has no open failures or unexplained line recorded (the columns are new), whatever its report
+   says: it isn't watched for amendments, and it can be acknowledged by one person. Its failures are still in the
+   stages' failure lists. Each such period is alerted as unacknowledged once `acknowledge-within` has passed: read its
+   report, and acknowledge it once under the upgrade's ticket.
+
 With set signing on, the transform stage's version also names its set's signer from this release
 (PIPELINE-ACCOUNTING.md §10.6). The build is part of every version, so an upgrade changes the version anyway, and
 the drain check of §3 treats it as it would any upgrade.
 
-Going back to the release before (§4) leaves the table and columns as they are; the older release neither reads nor
-writes them.
+Going back to the release before (§4) leaves the tables and columns as they are; the older release neither reads nor
+writes them (one before AC4 reads only the period table's first six columns).
 
 ## 4. Going back
 

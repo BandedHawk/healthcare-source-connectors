@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage;
 
+import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
 import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
 import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
@@ -85,6 +86,18 @@ public final class AccountingDuty implements AutoCloseable
      */
     private volatile Closing closing;
 
+    /**
+     * The failures' changes kept, for the amendments; null if not
+     * counting.
+     */
+    private final AccountingChanges changes;
+
+    /**
+     * Lists the stage's failure changes of a watched period: at stages
+     * with a fail store; null at the others.
+     */
+    private volatile Watcher watcher;
+
     /** What closing the duty closes, such as the closer's key. */
     private final List<AutoCloseable> owned = new ArrayList<>();
 
@@ -119,7 +132,7 @@ public final class AccountingDuty implements AutoCloseable
     public AccountingDuty(String stage, Counter counter, AccountingCounts kept,
             AccountingSettings settings, BooleanSupplier holding, Clock clock)
     {
-        this(stage, counter, kept, null, settings, holding, clock);
+        this(stage, counter, kept, null, null, settings, holding, clock);
     }
 
     /**
@@ -130,18 +143,21 @@ public final class AccountingDuty implements AutoCloseable
      * @param counter  counts the stage's points
      * @param kept     where the counts are kept; null if not counting
      * @param closes   the periods' standing; null for none
+     * @param changes  the failures' changes kept; null for none
      * @param settings the settings
      * @param holding  whether this pod holds the stage's duties
      * @param clock    the time
      */
     public AccountingDuty(String stage, Counter counter, AccountingCounts kept,
-            AccountingCloses closes, AccountingSettings settings,
-            BooleanSupplier holding, Clock clock)
+            AccountingCloses closes, AccountingChanges changes,
+            AccountingSettings settings, BooleanSupplier holding,
+            Clock clock)
     {
         this.stage = stage;
         this.counter = counter;
         this.kept = kept;
         this.closes = closes;
+        this.changes = changes;
         this.settings = settings;
         this.holding = holding;
         this.clock = clock;
@@ -178,8 +194,48 @@ public final class AccountingDuty implements AutoCloseable
         }
         return new AccountingDuty(stage, counter,
                 new AccountingCounts(database, sharedSchema),
-                new AccountingCloses(database, sharedSchema), settings,
+                new AccountingCloses(database, sharedSchema),
+                new AccountingChanges(database, sharedSchema), settings,
                 holding, clock);
+    }
+
+    /**
+     * Sets what lists the stage's failure changes of a period closed with
+     * exceptions, for its amendments (PIPELINE-ACCOUNTING.md §13): at the
+     * stages with a fail store.
+     *
+     * @param lister it; null for none
+     */
+    public void watchWith(Watcher lister)
+    {
+        this.watcher = lister;
+    }
+
+    /**
+     * The failures' changes kept, for the closer.
+     *
+     * @return them; null if not counting
+     */
+    public AccountingChanges changes()
+    {
+        return changes;
+    }
+
+    /** Lists a stage's failure changes of a period. */
+    @FunctionalInterface
+    public interface Watcher
+    {
+
+        /**
+         * The stage's failure changes of a period's items after a time.
+         *
+         * @param span  the period
+         * @param after only after this: its close
+         * @return them, and the stage's failures open in the period now
+         * @throws Exception if they can't be read
+         */
+        AccountingChanges.Seen changes(AccountingPeriod.Span span,
+                Instant after) throws Exception;
     }
 
     /**
@@ -368,6 +424,10 @@ public final class AccountingDuty implements AutoCloseable
             {
                 closes.createIfMissing();
             }
+            if (changes != null && watcher != null)
+            {
+                changes.createIfMissing();
+            }
             tableReady = true;
         }
         List<AccountingPeriod.Span> spans;
@@ -405,12 +465,45 @@ public final class AccountingDuty implements AutoCloseable
                                 .toMillis());
             }
         }
+        watch();
         Closing after = closing;
         if (after != null)
         {
             after.run();
         }
         return spans.size();
+    }
+
+    /**
+     * Keeps the stage's failure changes of each period closed with
+     * exceptions that still has failures open.
+     *
+     * @throws Exception if they can't be read or kept
+     */
+    private void watch() throws Exception
+    {
+        Watcher lister = watcher;
+        if (lister == null || closes == null || changes == null)
+        {
+            return;
+        }
+        AccountingPeriod periods = settings.periods();
+        for (AccountingCloses.Row row : closes.watched())
+        {
+            AccountingPeriod.Span span = periods.containing(
+                    Instant.parse(row.period()));
+            if (!span.name().equals(row.period()) || row.closedAt() == null)
+            {
+                continue;
+            }
+            int added = changes.record(row.period(), stage,
+                    lister.changes(span, row.closedAt()), clock.instant());
+            if (added > 0)
+            {
+                LOG.info("accounting.changes stage={} period={} new={}",
+                        stage, row.period(), added);
+            }
+        }
     }
 
     /** Stops counting; a run under way is interrupted. */

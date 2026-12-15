@@ -83,6 +83,19 @@ public final class AccountingCommands
     }
 
     /**
+     * The landing node's command, besides {@link #all}: only its role may
+     * write a period's standing.
+     *
+     * @param <C> what it reads from
+     * @return {@code accounting-acknowledge}
+     */
+    public static <C extends AccountingAdmin>
+            AdminCommand<C> acknowledge()
+    {
+        return new AcknowledgeCommand<>();
+    }
+
+    /**
      * Which period, and where the counts are kept.
      *
      * @param span   the period
@@ -574,13 +587,21 @@ public final class AccountingCommands
                         + ", out " + HexFormat.of().formatHex(
                                 count.outDigest().merkleRoot()));
             }
-            out.println("  standing: " + standing.label()
-                    + (standing.row() == null
-                            || standing.row().digest() == null ? ""
-                                    : ", signed report "
-                                            + standing.row().location()
-                                            + " sha256 "
-                                            + standing.row().digest()));
+            AccountingCloses.Row row = standing.row();
+            StringBuilder line = new StringBuilder("  standing: ")
+                    .append(standing.label());
+            if (row != null && row.digest() != null)
+            {
+                line.append(", signed report ").append(row.location())
+                        .append(" sha256 ").append(row.digest())
+                        .append(", ").append(row.amendments())
+                        .append(" amendment(s)");
+                if (row.acknowledgedAt() != null)
+                {
+                    line.append(", acknowledged under ").append(row.ticket());
+                }
+            }
+            out.println(line);
         }
 
         @Override
@@ -599,6 +620,16 @@ public final class AccountingCommands
                         : row.closedAt().toString());
                 report.put("reportSha256", row.digest());
                 report.put("reportLocation", row.location());
+                report.put("openFailures", row.openFailures());
+                report.put("unexplained", row.unexplained());
+                report.put("amendments", row.amendments());
+                report.put("acknowledgedAt", row.acknowledgedAt() == null
+                        ? null : row.acknowledgedAt().toString());
+                report.put("acknowledgedBy", row.acknowledgedBy());
+                report.put("ticket", row.ticket());
+                report.put("approvedBy", row.approvedBy());
+                report.put("acknowledgementSha256",
+                        row.acknowledgementDigest());
             }
             report.put("countedAt", countedAt(verdict));
             report.put("roots", Answers.list(verdict.counts().values(),
@@ -608,6 +639,182 @@ public final class AccountingCommands
                             "out", HexFormat.of().formatHex(
                                     count.outDigest().merkleRoot()))));
             return report;
+        }
+    }
+
+    /**
+     * Acknowledges a period closed with exceptions (PIPELINE-ACCOUNTING.md
+     * §4.4, §13), with a ticket; where it closed with an unexplained line,
+     * which may be a loss of PHI, a second person must approve, and the
+     * ticket should hold the privacy official's breach assessment. The
+     * landing node signs the acknowledgement at its next run. Only once a
+     * period.
+     *
+     * @param <C> what it reads from
+     */
+    static final class AcknowledgeCommand<C extends AccountingAdmin>
+            implements CliOperation<C, AcknowledgeCommand.Request,
+                    AcknowledgeCommand.Result>,
+            Answering<AcknowledgeCommand.Result>
+    {
+        /**
+         * What is asked.
+         *
+         * @param schema      the pipeline's shared control schema
+         * @param period      the period's name: its start
+         * @param ticket      the ticket it is acknowledged under
+         * @param unexplained whether the period had an unexplained line,
+         *                    as it stood when asked
+         */
+        record Request(String schema, String period, String ticket,
+                boolean unexplained)
+        {
+        }
+
+        /**
+         * What was done.
+         *
+         * @param period       the period
+         * @param acknowledged true if this acknowledged it
+         * @param row          its standing after
+         */
+        record Result(String period, boolean acknowledged,
+                AccountingCloses.Row row)
+        {
+        }
+
+        /** Creates the command. */
+        AcknowledgeCommand()
+        {
+        }
+
+        @Override
+        public Permission permission()
+        {
+            return Permission.ACCOUNTING_ACKNOWLEDGE;
+        }
+
+        @Override
+        public Kind kind()
+        {
+            return Kind.ACTION;
+        }
+
+        @Override
+        public Approval approval(Request request)
+        {
+            return request.unexplained() ? Approval.FOUR_EYES
+                    : Approval.NONE;
+        }
+
+        @Override
+        public String name()
+        {
+            return "accounting-acknowledge";
+        }
+
+        @Override
+        public String usage()
+        {
+            return """
+                    accounting-acknowledge --schema <s> --period <start>
+                            --ticket <ref>
+                        Acknowledges a period CLOSED WITH EXCEPTIONS: its
+                        exceptions reviewed under the ticket. Where it
+                        closed with an unexplained line, a second person
+                        must approve through the API, and the ticket
+                        should hold the privacy official's breach
+                        assessment. Once a period; the landing node signs
+                        it. At the landing node only.
+                    """;
+        }
+
+        @Override
+        public Set<String> options()
+        {
+            return Set.of("schema", "period", "ticket");
+        }
+
+        @Override
+        public Set<String> flags()
+        {
+            return Set.of();
+        }
+
+        @Override
+        public Request bind(AdminArgs arguments, C context)
+        {
+            String schema = schema(arguments);
+            String period = arguments.option("period").orElseThrow(() ->
+                    new AdminArgs.UsageException("--period is required:"
+                            + " the period's start, as accounting-periods"
+                            + " lists it"));
+            String ticket = DataCommands.ticket(arguments);
+            AccountingCloses.Row row = new AccountingCloses(
+                    context.accountingDatabase(), schema).of(period)
+                    .filter(found -> found.standing()
+                            == AccountingCloses.Standing
+                                    .CLOSED_WITH_EXCEPTIONS)
+                    .orElseThrow(() -> new AdminArgs.UsageException(
+                            "The period isn't closed with exceptions"));
+            if (row.acknowledgedAt() != null)
+            {
+                throw new AdminArgs.UsageException("The period was"
+                        + " acknowledged already, at "
+                        + row.acknowledgedAt() + " under " + row.ticket());
+            }
+            return new Request(schema, period, ticket, row.unexplained());
+        }
+
+        @Override
+        public Result run(Request request, C context, Invocation invocation)
+        {
+            invocation.audit().add(Attr.STAGE, context.stage());
+            invocation.audit().add(Attr.PERIOD, request.period());
+            invocation.audit().add(Attr.TICKET, request.ticket());
+            AccountingCloses closes = new AccountingCloses(
+                    context.accountingDatabase(), request.schema());
+            String approvedBy = request.unexplained()
+                    ? invocation.audit().fields().toStrings().get(
+                            Attr.APPROVED_BY.key())
+                    : null;
+            boolean done = closes.acknowledge(request.period(),
+                    invocation.principal(), request.ticket(), approvedBy,
+                    Instant.now());
+            invocation.audit().add(Attr.STATE, done ? "acknowledged"
+                    : "unchanged");
+            return new Result(request.period(), done,
+                    closes.of(request.period()).orElse(null));
+        }
+
+        @Override
+        public void print(Result result, PrintStream out)
+        {
+            AccountingCloses.Row row = result.row();
+            out.println(result.period() + (result.acknowledged()
+                    ? " acknowledged" : " not acknowledged: it isn't"
+                            + " closed with exceptions, or already was")
+                    + (row == null || row.acknowledgedAt() == null ? ""
+                            : " (" + row.acknowledgedBy() + ", "
+                                    + row.ticket() + ")"));
+        }
+
+        @Override
+        public Map<String, Object> answer(Result result)
+        {
+            AccountingCloses.Row row = result.row();
+            Map<String, Object> answer = new LinkedHashMap<>();
+            answer.put("period", result.period());
+            answer.put("acknowledged", result.acknowledged());
+            if (row != null)
+            {
+                answer.put("acknowledgedAt", row.acknowledgedAt() == null
+                        ? null : row.acknowledgedAt().toString());
+                answer.put("acknowledgedBy", row.acknowledgedBy());
+                answer.put("ticket", row.ticket());
+                answer.put("approvedBy", row.approvedBy());
+            }
+            return answer;
         }
     }
 

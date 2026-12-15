@@ -11,12 +11,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
 import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
 import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.PointTally;
 import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPrivateKey;
@@ -26,6 +28,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,7 +41,10 @@ import org.junit.jupiter.api.Test;
  * Tests {@link AccountingCloser} on Postgres and an in-memory store: a
  * period closes once settled and unchanged across two runs, signed, kept
  * and noted once; one with an open failure closes with exceptions; one not
- * settled by its deadline is noted late, once, and closes later.
+ * settled by its deadline is noted late, once, and closes later; one
+ * closed with exceptions is amended, signed and chained, as its failures
+ * are resolved, and becomes closed once none is open; an acknowledgement
+ * is signed, and an unacknowledged period counted for the alert.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -62,6 +68,9 @@ class AccountingCloserTest
 
     /** The periods' standing. */
     private AccountingCloses closes;
+
+    /** The failures' changes after closing. */
+    private AccountingChanges changes;
 
     /** The store. */
     private AuditArchive archive;
@@ -91,6 +100,7 @@ class AccountingCloserTest
         counts = new AccountingCounts(database, schema);
         counts.createIfMissing();
         closes = new AccountingCloses(database, schema);
+        changes = new AccountingChanges(database, schema);
         archive = new AuditArchive(new InMemoryFileIO(), "mem://archive",
                 schema);
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
@@ -143,7 +153,7 @@ class AccountingCloserTest
      */
     private AccountingCloser closer(Instant now) throws Exception
     {
-        return new AccountingCloser(counts, closes, archive,
+        return new AccountingCloser(counts, closes, changes, archive,
                 new ECDSASigner((ECPrivateKey) key.getPrivate()),
                 "accounting-test", "ab".repeat(32), "test",
                 AccountingSettings.DEFAULTS,
@@ -265,5 +275,119 @@ class AccountingCloserTest
                 closes.unclosed(), closes.closedOf(List.of(DAY))))
                 .extracting(AccountingPeriod.Span::name)
                 .containsExactly("2026-12-15T00:00:00Z");
+    }
+
+    /**
+     * A period closed with two failures open is amended as each is
+     * resolved: each amendment signed, kept beside the report and chained
+     * to the one before; the second leaves none open, so the period
+     * becomes closed and is no longer watched. A run with nothing new
+     * makes no amendment.
+     *
+     * @throws Exception if a run fails
+     */
+    @Test
+    void amendsAsFailuresAreResolvedThenCloses() throws Exception
+    {
+        // The test's counts hold the failure at their last point; in a
+        // pipeline it is split's, convert's or transform's.
+        countAll(AFTER, 0, 1);
+        AccountingCloser closing = closer(AFTER);
+        closing.run();
+        assertThat(closing.run()).isEqualTo(1);
+        AccountingCloses.Row row = closes.of(DAY).orElseThrow();
+        assertThat(row.openFailures()).isEqualTo(1);
+        assertThat(closes.watched()).extracting(AccountingCloses.Row::period)
+                .containsExactly(DAY);
+        changes.createIfMissing();
+        Instant first = AFTER.plus(Duration.ofHours(1));
+        changes.record(DAY, "gold", new AccountingChanges.Seen(List.of(
+                new AccountingChanges.Change(DAY, "gold", item, 1, 1,
+                        first, "FAILED", "REVISION_PENDING")), 1), first);
+        AccountingCloser closer = closer(first);
+        closer.run();
+        row = closes.of(DAY).orElseThrow();
+        assertThat(row.amendments()).isEqualTo(1);
+        assertThat(row.standing()).isEqualTo(
+                AccountingCloses.Standing.CLOSED_WITH_EXCEPTIONS);
+        String directory = AccountingCloser.directory(DAY);
+        byte[] firstJws = archive.readObject(directory + "amendment-1.jws")
+                .orElseThrow();
+        Map<String, Object> amendment = verified(firstJws);
+        assertThat(amendment).containsEntry("amendment", 1L)
+                .containsEntry("reportSha256", row.digest())
+                .containsEntry("previousSha256", row.digest())
+                .containsEntry("openAfter", 1L);
+        closer.run();
+        assertThat(closes.of(DAY).orElseThrow().amendments()).isEqualTo(1);
+        Instant second = first.plus(Duration.ofHours(1));
+        changes.record(DAY, "gold", new AccountingChanges.Seen(List.of(
+                new AccountingChanges.Change(DAY, "gold", item, 1, 2,
+                        second, "REVISION_PENDING", "SUPERSEDED")), 0),
+                second);
+        closer(second).run();
+        row = closes.of(DAY).orElseThrow();
+        assertThat(row.amendments()).isEqualTo(2);
+        assertThat(row.openFailures()).isZero();
+        assertThat(row.standing())
+                .isEqualTo(AccountingCloses.Standing.CLOSED);
+        assertThat(closes.watched()).isEmpty();
+        Map<String, Object> last = verified(archive.readObject(directory
+                + "amendment-2.jws").orElseThrow());
+        assertThat(last).containsEntry("previousSha256", HexFormat.of()
+                .formatHex(MessageDigest.getInstance("SHA-256")
+                        .digest(firstJws)))
+                .containsEntry("standing", "CLOSED");
+    }
+
+    /**
+     * A period closed with exceptions counts for the alert once it has
+     * gone unacknowledged too long; acknowledged, once, its
+     * acknowledgement is signed and kept, and it no longer counts.
+     *
+     * @throws Exception if a run fails
+     */
+    @Test
+    void signsAnAcknowledgementAndCountsThoseMissing() throws Exception
+    {
+        countAll(AFTER, 0, 1);
+        AccountingCloser closing = closer(AFTER);
+        closing.run();
+        closing.run();
+        Instant days = AFTER.plus(Duration.ofDays(4));
+        AccountingCloser closer = closer(days);
+        closer.run();
+        assertThat(closer.unacknowledged()).isEqualTo(1);
+        assertThat(closes.acknowledge(DAY, "ops@example.test", "INC-1",
+                null, days)).isTrue();
+        assertThat(closes.acknowledge(DAY, "other@example.test", "INC-2",
+                null, days)).isFalse();
+        closer.run();
+        assertThat(closer.unacknowledged()).isZero();
+        AccountingCloses.Row row = closes.of(DAY).orElseThrow();
+        byte[] jws = archive.readObject(AccountingCloser.directory(DAY)
+                + "acknowledgement.jws").orElseThrow();
+        assertThat(row.acknowledgementDigest()).isEqualTo(HexFormat.of()
+                .formatHex(MessageDigest.getInstance("SHA-256").digest(jws)));
+        assertThat(verified(jws)).containsEntry("ticket", "INC-1")
+                .containsEntry("acknowledgedBy", "ops@example.test")
+                .containsEntry("reportSha256", row.digest());
+        assertThat(closes.acknowledgementsToSign()).isEmpty();
+    }
+
+    /**
+     * A JWS checked with the accounting key's public half.
+     *
+     * @param jws the JWS
+     * @return its payload
+     * @throws Exception if it doesn't verify
+     */
+    private Map<String, Object> verified(byte[] jws) throws Exception
+    {
+        JWSObject parsed = JWSObject.parse(new String(jws,
+                StandardCharsets.US_ASCII));
+        assertThat(parsed.verify(new ECDSAVerifier(
+                (ECPublicKey) key.getPublic()))).isTrue();
+        return parsed.getPayload().toJSONObject();
     }
 }

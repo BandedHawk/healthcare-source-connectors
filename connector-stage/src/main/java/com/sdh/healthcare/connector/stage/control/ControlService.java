@@ -1238,6 +1238,14 @@ public final class ControlService implements AutoCloseable
             {
                 AdminArgs arguments = arguments(route, variables, fields)
                         .withInput(new ByteArrayInputStream(new byte[0]));
+                if (route.operation().startsWith(ACCOUNTING)
+                        && sharedSchema != null)
+                {
+                    // As when it was asked: the stage's schema, never the
+                    // caller's (an acknowledgement with a second person).
+                    arguments = arguments.withOption("schema",
+                            sharedSchema);
+                }
                 Object request = command.bind(route.toCaller()
                         ? arguments.withOutputToCaller() : arguments,
                         target);

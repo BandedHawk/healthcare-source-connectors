@@ -139,6 +139,26 @@ groups:
             period(s) past their deadline and not closed. List them with
             GET /accounting/periods (standing LATE) and read each one's
             report for what holds it (HIPAA-OPERATIONS.md §3.5).
+      - alert: SdhAccountingPeriodUnacknowledged
+        # PIPELINE-ACCOUNTING.md §13: a period closed with exceptions has
+        # gone unacknowledged for longer than
+        # sdh.accounting.acknowledge-within (3 days by default). An
+        # amendment that resolves every exception clears it without one.
+        expr: >
+          max by (service_namespace)
+            (sdh_accounting_unacknowledged_periods) > 0
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "An accounting period closed with exceptions is unacknowledged"
+          description: >
+            {{ $labels.service_namespace }}: {{ $value }} accounting
+            period(s) closed with exceptions and not acknowledged in time.
+            Review each (GET /accounting/periods/{period}) and acknowledge
+            it under a ticket; one with an unexplained line needs a second
+            person and the privacy official's breach assessment
+            (HIPAA-OPERATIONS.md §3.5).
 
   - name: sdh-failures
     rules:

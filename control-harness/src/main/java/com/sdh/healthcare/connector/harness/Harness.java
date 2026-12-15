@@ -96,6 +96,13 @@ public final class Harness
     public static final Operator APPROVER = Operator.of("sal-approver",
             "pipeline.view", "debug.request", "debug.approve");
 
+    /**
+     * Reviews accounting periods closed with exceptions, and acknowledges
+     * them (PIPELINE-ACCOUNTING.md §13).
+     */
+    public static final Operator REVIEWER = Operator.of("rhea-reviewer",
+            "pipeline.view", "accounting.acknowledge");
+
     /** Authenticated, with no role at all. */
     public static final Operator NOBODY = Operator.of("nemo-nobody");
 

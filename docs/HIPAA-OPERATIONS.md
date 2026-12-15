@@ -556,9 +556,9 @@ way and of each period that ended within the last 24 hours, and keeps the count.
 the periods counted and each period's report, balanced from those counts, so a report is the same whoever asks.
 Once nothing of a period is in progress anywhere, the landing node **closes** it: it signs the period's report with
 the pipeline's accounting key and keeps it, unchangeable, in the audit archive. A period not closed within 24 hours
-of its end is **late**, alerted, and counted until it closes. These parts are not built yet:
+of its end is **late**, alerted, and counted until it closes. A period closed with exceptions is **amended**, signed,
+as its failures are resolved, and **acknowledged** by a reviewer under a ticket. These parts are not built yet:
 
-- amending a closed period, and acknowledging one closed with exceptions;
 - the producer's control totals: a manifest or count a producer sends with a batch;
 - the buyer's delivery receipts from its FHIR server.
 
@@ -566,8 +566,12 @@ Until they are built, **no producer needs to send anything.**
 
 **Before the first count**, the platform administrator:
 
-- applies the reference layout's accounting table (`postgres-relayout.sql`,
+- applies the reference layout's accounting tables (`postgres-relayout.sql`,
   [security/UPGRADES.md](security/UPGRADES.md) §3.10);
+- maps the identity provider's group of **accounting reviewers** to `accounting.acknowledge` (the reference
+  `control-application.yml` names it `sdh-accounting-reviewers`): the operations lead, and the privacy official or a
+  named delegate. At least two, so a period with an unexplained line can be acknowledged
+  ([security/IDENTITY.md](security/IDENTITY.md) §4.2);
 - sets `sdh.control.shared-schema` for every stage's control API, as `control-application.yml` does, **and for
   every stage's workers**, as the reference `*-application.yml` do. Without it on a stage's workers, that stage
   counts nothing on its schedule (its log says `accounting.no_shared_schema`), and every period stays `OPEN`
@@ -595,6 +599,7 @@ the stages didn't yet note what they passed on.
 | `grace` | `1h` | How long a document may be in progress, since it landed, before it is late | |
 | `stuck` | `6h` | How long before it is stuck | At least `grace`. |
 | `stages` | all five | The points a period is balanced across, in order | Only for a pipeline without a transform stage: `[landing, split, convert]`, the same at every stage. Otherwise its periods never close. |
+| `acknowledge-within` | `3d` | At the landing node only: how long a period closed with exceptions may go unacknowledged before it is alerted (`SdhAccountingPeriodUnacknowledged`) | Shorter if exceptions must be reviewed sooner, as a daily review would; `0s` alerts as soon as one closes. |
 | `key` | unset | At the landing node only: the accounting key, `kid` and `key-ref` (or `pem`, `passphrase`, `public-pem` and `sha256` for a local key), held where the message signing key is (`sdh.crypto.sign-provider`) | Unset, periods are never closed. |
 
 Each count reads the period's rows of the stage's registry, never a record. On a large feed (15 million documents a
@@ -621,7 +626,7 @@ landed in, read from the time in its item ID, so every stage puts it in the same
 | `OPEN` | Not yet closed, within its deadline. | Nothing. |
 | `LATE` | Past its deadline and not closed: documents of it are still in progress, or a stage hasn't counted it. Alerted (`SdhAccountingPeriodLate`) and audited `accounting.period_late`, once. It is still counted every 15 minutes, and closes on its own once settled. | Read its report for what holds it, by stage and count, and act on that stage as for `OPEN` below: count a missing stage, or run `stuck`. |
 | `CLOSED` | Every document of it is accounted for: delivered or refused, nothing in progress, no failure open, and balanced. Its report was signed and kept, and audited `accounting.period_closed` with the report's digest. | Nothing. It is never counted again. |
-| `CLOSED WITH EXCEPTIONS` | Settled, but with a failure open, or an unexplained line. Signed and kept the same way. | Work its open failures (§7) and, for an unexplained line, as for `UNEXPLAINED` below. Acknowledging it, with a ticket, comes with a later part. |
+| `CLOSED WITH EXCEPTIONS` | Settled, but with a failure open, or an unexplained line. Signed and kept the same way. As its failures are resolved it is amended (below), and once none is open, with no unexplained line, it becomes `CLOSED`. | Work its open failures (§7) and, for an unexplained line, as for `UNEXPLAINED` below; then acknowledge it (below). Alerted (`SdhAccountingPeriodUnacknowledged`) if it is neither acknowledged nor back to `CLOSED` within `acknowledge-within`. |
 
 A period closes once every stage has counted it at least a minute after it ended, nothing of it is in progress,
 and two counts 15 minutes apart are the same, so a document between stages isn't taken for a loss: on a quiet
@@ -633,6 +638,30 @@ feed, about half an hour after the period ends.
 `sdh.report_digest` of its `accounting.period_closed` audit event, and its signature against the accounting key's
 public half. The store's lock keeps both for its retention: nobody, the product included, can change or remove
 them.
+
+**After a period closes with exceptions.** Split, convert and transform watch its failures. Each time one changes
+(a retry or resend passed, a decline, a reopen), the landing node signs an **amendment** at its next run: which
+failures changed, from what to what, and how many are still open, by stage. It is kept beside the report as
+`<period>/amendment-<n>.jws` (and `.json`), chained to the report and to the amendment before it by their SHA-256,
+and audited `accounting.period_amended`. The report itself is never changed: a period's standing is its report and
+its amendments, in order. Check an amendment as the report: its signature, and that its `previousSha256` is the
+SHA-256 of the `.jws` before it (for the first, the report's).
+
+**Acknowledging a period closed with exceptions.** Whoever reviews it (the operations lead, at the daily review)
+reads its report and amendments, works or accepts each exception, and records it under a ticket, at the landing
+node, with `accounting.acknowledge`:
+
+- `POST /api/v1/accounting/periods/2026-12-14T00:00:00Z/acknowledge` with `reason` and `ticket` (a reference such
+  as `OPS-1234`, never free text). CLI: `accounting-acknowledge --schema control_<pipeline> --period
+  2026-12-14T00:00:00Z --ticket OPS-1234`.
+- **An unexplained line** (a document lost or made without evidence between stages, or a gold record from a set not
+  let in) may be a loss of PHI, so a breach for the privacy official to assess (HIPAA.md §6). Acknowledging such a
+  period waits for a **second person** with the same permission to approve it (`GET /api/v1/operations`), and its
+  ticket should be the one holding the privacy official's assessment. The CLI can't take it under the `hipaa`
+  profile.
+- Once a period: a second acknowledgement is refused. The landing node signs the acknowledgement at its next run and
+  keeps it beside the report as `<period>/acknowledgement.jws`; the report then shows who acknowledged it, when,
+  under which ticket, who approved it, and the signed acknowledgement's SHA-256.
 
 **The Merkle roots** are a fingerprint of the set of documents each stage took in and passed on in the period. Keep
 them with the period's records: a later count with the same roots counted the same documents, and one document's

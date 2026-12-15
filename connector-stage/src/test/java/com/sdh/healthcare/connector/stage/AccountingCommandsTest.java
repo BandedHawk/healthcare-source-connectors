@@ -10,6 +10,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
 import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
@@ -19,6 +20,8 @@ import com.sdh.healthcare.connector.stage.admin.AccountingCommands;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AuditRecord;
+import com.sdh.healthcare.connector.stage.admin.CliOperation;
+import com.sdh.healthcare.connector.stage.admin.Operation;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.time.Clock;
@@ -130,15 +133,6 @@ class AccountingCommandsTest
     }
 
     /**
-     * Runs a command against the test's schema.
-     *
-     * @param name    the command
-     * @param context the stage it runs at
-     * @param options its options
-     * @return what it printed
-     * @throws Exception if it fails
-     */
-    /**
      * Lists the periods counted latest first, and reports one with each
      * point's Merkle roots, as kept; a period not named by its start, or
      * a limit below one, is refused.
@@ -176,6 +170,102 @@ class AccountingCommandsTest
                         AdminArgs.UsageException.class);
     }
 
+    /**
+     * A period closed with exceptions is acknowledged once, under a ticket,
+     * by one person; with an unexplained line it needs a second person;
+     * one closed clean, or open, is refused, as is a missing ticket.
+     *
+     * @throws Exception if a command fails
+     */
+    @Test
+    void acknowledgesAPeriodClosedWithExceptionsOnce() throws Exception
+    {
+        Stage landing = new Stage("landing");
+        AccountingCloses closes = new AccountingCloses(database, schema);
+        closes.createIfMissing();
+        Instant at = Instant.parse("2026-12-15T01:00:00Z");
+        closes.close("2026-12-13T00:00:00Z",
+                AccountingCloses.Standing.CLOSED_WITH_EXCEPTIONS, at, "aa",
+                "mem://a", 2, false);
+        closes.close("2026-12-12T00:00:00Z",
+                AccountingCloses.Standing.CLOSED_WITH_EXCEPTIONS, at, "bb",
+                "mem://b", 0, true);
+        closes.close("2026-12-11T00:00:00Z",
+                AccountingCloses.Standing.CLOSED, at, "cc", "mem://c", 0,
+                false);
+        assertThat(acknowledge(landing, "2026-12-13T00:00:00Z"))
+                .isEqualTo(Operation.Approval.NONE);
+
+        String done = run("accounting-acknowledge", landing, "--period",
+                "2026-12-13T00:00:00Z", "--ticket", "OPS-12");
+
+        assertThat(done).startsWith("2026-12-13T00:00:00Z acknowledged")
+                .contains("alice, OPS-12");
+        AccountingCloses.Row row = closes.of("2026-12-13T00:00:00Z")
+                .orElseThrow();
+        assertThat(row.acknowledgedBy()).isEqualTo("alice");
+        assertThat(row.approvedBy()).isNull();
+        assertThat(acknowledge(landing, "2026-12-12T00:00:00Z"))
+                .isEqualTo(Operation.Approval.FOUR_EYES);
+        assertThatThrownBy(() -> run("accounting-acknowledge", landing,
+                "--period", "2026-12-13T00:00:00Z", "--ticket", "OPS-13"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("acknowledged already");
+        assertThatThrownBy(() -> run("accounting-acknowledge", landing,
+                "--period", "2026-12-11T00:00:00Z", "--ticket", "OPS-14"))
+                .isInstanceOf(AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> run("accounting-acknowledge", landing,
+                "--period", "2026-12-10T00:00:00Z", "--ticket", "OPS-15"))
+                .isInstanceOf(AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> run("accounting-acknowledge", landing,
+                "--period", "2026-12-12T00:00:00Z"))
+                .isInstanceOf(AdminArgs.UsageException.class);
+        assertThat(run("accounting-report", landing, "--period",
+                "2026-12-13T00:00:00Z")).contains(
+                        "0 amendment(s), acknowledged under OPS-12");
+    }
+
+    /**
+     * The approval an acknowledgement of a period needs.
+     *
+     * @param context the stage
+     * @param period  the period
+     * @return the approval
+     */
+    @SuppressWarnings("unchecked")
+    private Operation.Approval acknowledge(Stage context, String period)
+    {
+        CliOperation<Stage, Object, Object> command =
+                (CliOperation<Stage, Object, Object>) (Object)
+                        AccountingCommands.<Stage>acknowledge();
+        Object request = command.bind(AdminArgs.parse(List.of(
+                "accounting-acknowledge", "--schema", schema, "--period",
+                period, "--ticket", "OPS-1"), command.flags()), context);
+        return command.approval(request);
+    }
+
+    /**
+     * Every accounting command, the landing node's too.
+     *
+     * @return them
+     */
+    private static List<AdminCommand<Stage>> commands()
+    {
+        List<AdminCommand<Stage>> all = new ArrayList<>(
+                AccountingCommands.<Stage>all());
+        all.add(AccountingCommands.<Stage>acknowledge());
+        return all;
+    }
+
+    /**
+     * Runs a command against the test's schema.
+     *
+     * @param name    the command
+     * @param context the stage it runs at
+     * @param options its options
+     * @return what it printed
+     * @throws Exception if it fails
+     */
     private String run(String name, Stage context, String... options)
             throws Exception
     {
@@ -195,8 +285,8 @@ class AccountingCommandsTest
     private String runIn(String in, String name, Stage context,
             String... options) throws Exception
     {
-        AdminCommand<Stage> command = AccountingCommands.<Stage>all()
-                .stream().filter(each -> each.name().equals(name))
+        AdminCommand<Stage> command = commands().stream()
+                .filter(each -> each.name().equals(name))
                 .findFirst().orElseThrow();
         List<String> all = new ArrayList<>(List.of(name, "--schema", in));
         all.addAll(List.of(options));

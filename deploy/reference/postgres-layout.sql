@@ -172,13 +172,61 @@ GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_accounting_count
 -- the landing node, which closes periods and signs their reports, and read by every stage, which stops counting a
 -- closed period and holds its registry rows until it closes. As connector-core's AccountingCloses.ddl makes it.
 CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_period (
-  period    text        NOT NULL PRIMARY KEY,
-  standing  text        NOT NULL,
-  late_at   timestamptz,
-  closed_at timestamptz,
-  digest    text,
-  location  text
+  period                 text        NOT NULL PRIMARY KEY,
+  standing               text        NOT NULL,
+  late_at                timestamptz,
+  closed_at              timestamptz,
+  digest                 text,
+  location               text,
+  open_failures          bigint      NOT NULL DEFAULT 0,
+  unexplained            boolean     NOT NULL DEFAULT false,
+  amendments             integer     NOT NULL DEFAULT 0,
+  acknowledged_at        timestamptz,
+  acknowledged_by        text,
+  ticket                 text,
+  approved_by            text,
+  acknowledgement_digest text
 );
+-- Added with AC4 (docs/PIPELINE-ACCOUNTING.md §13), for a table made before it.
+ALTER TABLE :"control_schema".sdh_accounting_period
+  ADD COLUMN IF NOT EXISTS open_failures bigint NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS unexplained boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS amendments integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS acknowledged_at timestamptz,
+  ADD COLUMN IF NOT EXISTS acknowledged_by text,
+  ADD COLUMN IF NOT EXISTS ticket text,
+  ADD COLUMN IF NOT EXISTS approved_by text,
+  ADD COLUMN IF NOT EXISTS acknowledgement_digest text;
 ALTER TABLE :"control_schema".sdh_accounting_period OWNER TO :"catalog";
 GRANT SELECT ON :"control_schema".sdh_accounting_period TO :"landing", :"splitter", :"convert", :"fhir";
 GRANT INSERT, UPDATE ON :"control_schema".sdh_accounting_period TO :"landing";
+
+-- After a period closes with exceptions (docs/PIPELINE-ACCOUNTING.md §13): each stage with a fail store keeps its
+-- failures' changes of the period since the close, and how many of its failures in it are open now, in one
+-- transaction; the landing node signs them into the period's amendments and notes which amendment took each. Item
+-- IDs, failure numbers and states only: no PHI. As connector-core's AccountingChanges.ddl makes them.
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_change (
+  period     text        NOT NULL,
+  stage      text        NOT NULL,
+  item_id    uuid        NOT NULL,
+  seq        bigint      NOT NULL,
+  event      integer     NOT NULL,
+  at         timestamptz NOT NULL,
+  from_state text        NOT NULL,
+  to_state   text        NOT NULL,
+  amendment  integer,
+  PRIMARY KEY (period, stage, item_id, seq, event)
+);
+ALTER TABLE :"control_schema".sdh_accounting_change OWNER TO :"catalog";
+GRANT SELECT, INSERT ON :"control_schema".sdh_accounting_change TO :"splitter", :"convert", :"fhir";
+GRANT SELECT, UPDATE ON :"control_schema".sdh_accounting_change TO :"landing";
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_open (
+  period     text        NOT NULL,
+  stage      text        NOT NULL,
+  open       bigint      NOT NULL,
+  checked_at timestamptz NOT NULL,
+  PRIMARY KEY (period, stage)
+);
+ALTER TABLE :"control_schema".sdh_accounting_open OWNER TO :"catalog";
+GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_accounting_open TO :"splitter", :"convert", :"fhir";
+GRANT SELECT ON :"control_schema".sdh_accounting_open TO :"landing";

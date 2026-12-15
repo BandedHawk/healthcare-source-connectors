@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.broker.send.QueueType;
 import com.sdh.healthcare.connector.contract.crypto.UnwrapCache;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
+import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
 import com.sdh.healthcare.connector.core.accounting.SplitAccounting;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.CheckpointCodec;
@@ -882,18 +883,23 @@ public final class ConnectorRuntime implements AutoCloseable
      * @param settings     how to count
      * @param sharedSchema the shared control schema; null if unset, when
      *                     nothing is counted on a schedule
-     * @return the duty
+     * @return the duty, watching split's failures of closed periods
      */
     public AccountingDuty accounting(AccountingSettings settings,
             String sharedSchema)
     {
-        return AccountingDuty.of(ItemProcessor.STAGE,
+        AccountingDuty duty = AccountingDuty.of(ItemProcessor.STAGE,
                 (span, clock, grace, stuckAfter) -> List.of(
                         new SplitAccounting(dataSource, registrySchema,
                                 ItemProcessor.STAGE, clock, grace,
                                 stuckAfter).count(span)),
                 dataSource, sharedSchema, settings, duties::holding,
                 Clock.systemUTC());
+        // PIPELINE-ACCOUNTING.md §13: split's failures of a period closed
+        // with exceptions, for its amendments.
+        duty.watchWith((span, after) -> AccountingChanges.since(dataSource,
+                registrySchema, ItemProcessor.STAGE, span, after));
+        return duty;
     }
 
     /**

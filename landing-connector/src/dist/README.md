@@ -166,6 +166,7 @@ sdh:
     length: 1d
     interval: 15m
     deadline: 24h
+    acknowledge-within: 3d
     key: { kid: accounting-<pipeline>, key-ref: alias/sdh-<pipeline>-accounting }
 ```
 
@@ -179,6 +180,13 @@ node's role may sign with it) and keeps it in the audit archive, which must then
 counted but never closed. A period not closed by its deadline is audited `accounting.period_late` and kept in the
 gauge `sdh.accounting.late_periods`, for the alert. A pipeline with no transform stage sets
 `stages: [landing, split, convert]` at every stage.
+
+A period that closed **with exceptions** is amended as its failures are retried, resent or declined: the node signs
+each amendment with the same key and keeps it beside the report, never changing the report itself. Acknowledging such
+a period is served here only: `POST /api/v1/accounting/periods/{period}/acknowledge` with a ticket, by someone with
+`accounting.acknowledge` (map it in this node's `control-application.yml`), and a second person where the period had an
+unexplained line. One left unacknowledged longer than `acknowledge-within` is kept in the gauge
+`sdh.accounting.unacknowledged_periods`, for the alert (PIPELINE-ACCOUNTING.md §13, HIPAA-OPERATIONS.md §3.5).
 
 Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` becomes `SDH_LEASE_JDBC_URL`) or as
 an argument (`--sdh.lease.jdbc.url=…`).

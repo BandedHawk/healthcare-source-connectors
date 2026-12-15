@@ -284,6 +284,7 @@ sdh:
       "[audit.admin]": [sdh-audit-admins]
       "[keys.admin]": [sdh-key-admins]
       "[data.admin]": [sdh-data-admins]
+      "[accounting.acknowledge]": [sdh-accounting-reviewers]
       "[debug.request]": [sdh-debuggers, sdh-vendor-debuggers]
       "[phi.debug]": [sdh-debuggers, sdh-vendor-debuggers]
       "[debug.approve]": [sdh-debug-approvers]
