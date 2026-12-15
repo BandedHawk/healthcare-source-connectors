@@ -151,7 +151,7 @@ database (HIPAA-OPERATIONS.md §3.4): S3 or an S3-compatible store such as Seawe
 Storage, with Object Lock or a locked retention policy for counsel's period. Name it as a catalog's store is
 named:
 
-```yaml
+```yaml settings
 sdh:
   telemetry:
     journal:

@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.contract.crypto.WrappedKey;
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.position.RecordOrigin;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.DataFileRows;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -40,8 +41,15 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
@@ -71,6 +79,16 @@ public final class CommittedRecords
     public static final int ITEMS_A_SCAN = 500;
 
     /** The columns a {@link Row} is read from. */
+    /**
+     * How many data files {@link #committedBetween} reads at once: its
+     * reads wait on the store, not the CPU.
+     */
+    static final int SCAN_FILES_AT_ONCE = 16;
+
+    /** The columns {@link #committedBetween} reads of each file. */
+    private static final List<String> SPAN_COLUMNS =
+            List.of(ITEM_ID, RECORD_ID, CHUNK_INDEX, INGESTED_AT);
+
     private static final String[] ROW_COLUMNS = {RECORD_ID, SEQ,
         SOURCE_OFFSET, SOURCE_LENGTH, FORMAT, CONTENT_TYPE, MAPPING,
         ERROR_CODE, PLAINTEXT_LENGTH, CHUNK_COUNT, INGESTED_AT, KEK_REF,
@@ -661,6 +679,17 @@ public final class CommittedRecords
      * Finds the items with records committed in a span of time, and those
      * records' IDs: for a reconciler, to find records whose messages were
      * lost.
+     * <p>
+     * The span's data files are planned from the table's metadata, which
+     * leaves out those whose {@code ingested_at} falls outside it, and
+     * {@value #SCAN_FILES_AT_ONCE} are read at once. Of each, only the
+     * pages of the four small columns this needs are read, with its footer
+     * ({@link DataFileRows}): a reader of the whole table read every file
+     * whole, its records' content too, one after another, which after a
+     * restore to the middle of a load took a stage's duties pod most of an
+     * hour (the AWS drill of 2026-12-15, DESIGN.md (jd)). A file with
+     * deletes against it is read through Iceberg's reader, which applies
+     * them.
      *
      * @param table the table
      * @param from  the start of the span, inclusive
@@ -671,13 +700,134 @@ public final class CommittedRecords
     public static Map<UUID, Set<String>> committedBetween(Table table,
             Instant from, Instant to)
     {
+        Expression span = Expressions.and(
+                Expressions.equal(CHUNK_INDEX, 0),
+                Expressions.greaterThanOrEqual(INGESTED_AT, micros(from)),
+                Expressions.lessThan(INGESTED_AT, micros(to)));
+        List<DataFile> files = new ArrayList<>();
+        boolean deletes = false;
+        try (CloseableIterable<FileScanTask> tasks =
+                table.newScan().filter(span).planFiles())
+        {
+            for (FileScanTask task : tasks)
+            {
+                files.add(task.file());
+                deletes |= !task.deletes().isEmpty();
+            }
+        }
+        catch (IOException error)
+        {
+            throw new UncheckedIOException(error);
+        }
+        if (deletes)
+        {
+            return committedBetweenByScan(table, span);
+        }
+        Map<UUID, Set<String>> found = new ConcurrentHashMap<>();
+        long fromMicros = micros(from);
+        long toMicros = micros(to);
+        Semaphore slots = new Semaphore(SCAN_FILES_AT_ONCE);
+        List<Future<?>> reads = new ArrayList<>(files.size());
+        try (ExecutorService pool =
+                Executors.newVirtualThreadPerTaskExecutor())
+        {
+            for (DataFile file : files)
+            {
+                slots.acquireUninterruptibly();
+                reads.add(pool.submit(() ->
+                {
+                    try
+                    {
+                        readCommitted(table, file, fromMicros, toMicros,
+                                found);
+                    }
+                    finally
+                    {
+                        slots.release();
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> read : reads)
+            {
+                read.get();
+            }
+        }
+        catch (ExecutionException failed)
+        {
+            Throwable cause = failed.getCause();
+            if (cause instanceof IOException io)
+            {
+                throw new UncheckedIOException(io);
+            }
+            if (cause instanceof RuntimeException runtime)
+            {
+                throw runtime;
+            }
+            throw new IllegalStateException(cause);
+        }
+        catch (InterruptedException interrupted)
+        {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted reading "
+                    + "the committed records", interrupted);
+        }
+        return new LinkedHashMap<>(found);
+    }
+
+    /**
+     * Reads one data file's committed records into what a scan has found:
+     * only its {@code item_id}, {@code record_id}, {@code chunk_index} and
+     * {@code ingested_at} pages.
+     *
+     * @param table      the table
+     * @param file       the data file
+     * @param fromMicros the span's start, inclusive, in microseconds
+     * @param toMicros   its end, exclusive
+     * @param found      each item's record IDs, added to
+     * @throws IOException if the file can't be read
+     */
+    private static void readCommitted(Table table, DataFile file,
+            long fromMicros, long toMicros, Map<UUID, Set<String>> found)
+            throws IOException
+    {
+        long rows = file.recordCount();
+        for (long first = 0; first < rows; first += Integer.MAX_VALUE)
+        {
+            int count = (int) Math.min(Integer.MAX_VALUE, rows - first);
+            for (Record row : DataFileRows.read(table.io(), table.schema(),
+                    file.location(), file.fileSizeInBytes(), first, count,
+                    SPAN_COLUMNS))
+            {
+                Integer chunk = (Integer) row.getField(CHUNK_INDEX);
+                long at = micros(((OffsetDateTime) row.getField(INGESTED_AT))
+                        .toInstant());
+                if (chunk != null && chunk == 0 && at >= fromMicros
+                        && at < toMicros)
+                {
+                    found.computeIfAbsent((UUID) row.getField(ITEM_ID),
+                            item -> ConcurrentHashMap.newKeySet())
+                            .add((String) row.getField(RECORD_ID));
+                }
+            }
+        }
+    }
+
+    /**
+     * Finds the items with records committed in a span, through Iceberg's
+     * reader: for a table with deletes, which it applies.
+     *
+     * @param table the table
+     * @param span  the span, as a filter
+     * @return each item's record IDs
+     * @throws UncheckedIOException if the table can't be read
+     */
+    private static Map<UUID, Set<String>> committedBetweenByScan(Table table,
+            Expression span)
+    {
         Map<UUID, Set<String>> found = new LinkedHashMap<>();
         try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
-                .where(Expressions.and(
-                        Expressions.equal(CHUNK_INDEX, 0),
-                        Expressions.greaterThanOrEqual(INGESTED_AT,
-                                micros(from)),
-                        Expressions.lessThan(INGESTED_AT, micros(to))))
+                .where(span)
                 .select(ITEM_ID, RECORD_ID)
                 .build())
         {
