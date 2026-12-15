@@ -116,29 +116,29 @@ class AccountingDutyTest
         assertThat(AccountingSettings.DEFAULTS.off().scheduled()).isFalse();
         assertThatThrownBy(() -> new AccountingSettings("UTC",
                 Duration.ofMinutes(7), null, null, null, null, null, null,
-                null, null))
+                null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings("Mars/Olympus",
-                null, null, null, null, null, null, null, null, null))
+                null, null, null, null, null, null, null, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings(null, null, null,
                 null, Duration.ofHours(2), Duration.ofHours(1), null, null,
-                null, null))
+                null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings(null, null, null,
                 null, null, null, null, List.of("split", "convert"), null,
-                null))
+                null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings(null, null, null,
                 null, null, null, null, List.of("landing", "convert",
-                        "split"), null, null))
+                        "split"), null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountingSettings(null, null, null,
                 Duration.ofHours(2), null, null, null, null, null,
-                Duration.ofHours(3)))
+                Duration.ofHours(3), null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(new AccountingSettings(null, null, null,
-                Duration.ofMinutes(2), null, null, null, null, null, null)
+                Duration.ofMinutes(2), null, null, null, null, null, null, null)
                 .declarationWait()).isEqualTo(Duration.ofMinutes(2));
     }
 }

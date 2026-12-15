@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
+import static com.sdh.healthcare.connector.harness.Harness.LOADER;
 import static com.sdh.healthcare.connector.harness.Harness.OPERATOR;
 import static com.sdh.healthcare.connector.harness.Harness.REVIEWER;
 import static com.sdh.healthcare.connector.harness.Harness.VIEWER;
@@ -118,6 +119,14 @@ public final class AccountingScenario implements Scenario
                 "POST", "/accounting/counts", Steps.body("harness accounting",
                         "length", String.valueOf(LENGTH))).status() == 403,
                 "A viewer could count a period");
+        // Gold's delivery (PIPELINE-ACCOUNTING.md §15) is the loader's, at
+        // the transform stage only, which harness pipelines don't have.
+        String gold = "/accounting/periods/" + periods.keySet().iterator()
+                .next() + "/gold?length=" + LENGTH;
+        HarnessFailure.check(harness.stage(Target.CONVERT).get(VIEWER, gold)
+                .status() == 403, "A viewer could list gold's records");
+        HarnessFailure.check(harness.stage(Target.CONVERT).get(LOADER, gold)
+                .status() == 400, "Gold was listed at a stage without it");
         List<String> states = new ArrayList<>();
         for (Map.Entry<String, List<String>> period : periods.entrySet())
         {

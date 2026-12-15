@@ -51,6 +51,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                 producer's point counts it as not as declared (§14);
  *                 6 hours by default, or the deadline if that is
  *                 shorter, and no longer than the deadline
+ * @param receipts whether the buyer's loader must report its delivery of
+ *                 gold's records (§15): {@code optional} by default, when
+ *                 a period closes without receipts; {@code required},
+ *                 when it waits for them. Read at the transform stage
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -62,8 +66,22 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
         @DefaultValue("1h") Duration grace,
         @DefaultValue("6h") Duration stuck, CommonSettings.Signing key,
         List<String> stages, @DefaultValue("3d") Duration acknowledgeWithin,
-        Duration declarationWait)
+        Duration declarationWait, Receipts receipts)
 {
+
+    /** Whether the buyer's loader must report its delivery (§15). */
+    public enum Receipts
+    {
+
+        /**
+         * A period closes without receipts, its delivery not reported;
+         * once any is reported for it, every record is waited for.
+         */
+        OPTIONAL,
+
+        /** A period waits for every record's receipt. */
+        REQUIRED
+    }
 
     /** The settings' prefix, for messages. */
     public static final String PREFIX = "sdh.accounting";
@@ -72,7 +90,8 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
     public static final AccountingSettings DEFAULTS = new AccountingSettings(
             "UTC", AccountingPeriod.DAY, Duration.ofMinutes(15),
             Duration.ofHours(24), Duration.ofHours(1), Duration.ofHours(6),
-            null, null, Duration.ofDays(3), Duration.ofHours(6));
+            null, null, Duration.ofDays(3), Duration.ofHours(6),
+            Receipts.OPTIONAL);
 
     /**
      * Checks the settings.
@@ -88,6 +107,7 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
      * @param acknowledgeWithin how long before an unacknowledged period
      *                 counts for the alert
      * @param declarationWait how long a declared unit may be still to come
+     * @param receipts whether delivery receipts are required
      * @throws IllegalArgumentException if one is wrong
      */
     public AccountingSettings
@@ -100,6 +120,7 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
         stuck = stuck == null ? Duration.ofHours(6) : stuck;
         acknowledgeWithin = acknowledgeWithin == null ? Duration.ofDays(3)
                 : acknowledgeWithin;
+        receipts = receipts == null ? Receipts.OPTIONAL : receipts;
         if (declarationWait == null)
         {
             declarationWait = deadline.isPositive()
@@ -157,7 +178,22 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
     {
         return new AccountingSettings(zone, length, Duration.ZERO, deadline,
                 grace, stuck, key, stages, acknowledgeWithin,
-                declarationWait);
+                declarationWait, receipts);
+    }
+
+    /**
+     * How long after a period ends the transform stage waits for a
+     * record's receipt, where receipts are sent, before it counts the
+     * record not delivered (§15): an hour short of the deadline, so the
+     * period can close by it, or half the deadline if that is two hours or
+     * less.
+     *
+     * @return the wait
+     */
+    public Duration receiptWait()
+    {
+        return deadline.compareTo(Duration.ofHours(2)) > 0
+                ? deadline.minusHours(1) : deadline.dividedBy(2);
     }
 
     /**

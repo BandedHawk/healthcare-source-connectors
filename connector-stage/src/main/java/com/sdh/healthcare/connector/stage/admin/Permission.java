@@ -73,7 +73,14 @@ public enum Permission
      * second person where it had an unexplained line
      * (PIPELINE-ACCOUNTING.md §13).
      */
-    ACCOUNTING_ACKNOWLEDGE("accounting.acknowledge");
+    ACCOUNTING_ACKNOWLEDGE("accounting.acknowledge"),
+
+    /**
+     * Lists gold's records of a period for the buyer's loader, and takes
+     * its receipts of what the buyer's FHIR server did with them
+     * (PIPELINE-ACCOUNTING.md §15): for the loader's service identity only.
+     */
+    ACCOUNTING_DELIVER("accounting.deliver");
 
     /** The permission's name, as the customer's settings give it. */
     private final String key;

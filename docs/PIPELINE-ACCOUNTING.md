@@ -131,8 +131,12 @@ CSV trailer row; a manifest with a file. The pipeline would take one at each int
   its declared size and digest, and split found the declared number of documents.
 - **Push:** a header per request, `SDH-Batch` and `SDH-Batch-Count`, and a closing request that names the batch's
   total; or the manifest pushed as its own request.
-- **Formats with their own counts** (X12, HL7 v2 batches, a CSV with a trailer): split checks the format's count,
-  and a mismatch fails the item with a code of its own, as a truncated batch does today.
+- **Formats with their own counts** (X12 and EDIFACT; HL7 v2 batches when that format arrives): split checks the
+  format's count, and a mismatch fails the item with a code of its own, as a truncated batch does today. CSV has
+  no standard trailer, so it has none (§9).
+
+As built (§14), the push header is `SDH-Document-Count` with the batch's total on its close, and a CSV declares its
+rows only through a manifest or that header.
 
 A batch declared but not wholly arrived by the period's deadline is an exception at A, naming the batch and what
 is missing (a file, or a count short). Optional per intake: a producer that sends no manifest is reported as
@@ -145,6 +149,9 @@ downstream replacements). The report gives, per period, the gold resources made 
 a file the buyer's loader compares with its server's receipts. A buyer that reports back the IDs its server
 accepted (`POST /accounting/periods/{period}/delivered`, a count and a digest over the IDs) closes point F in the
 same report; one that doesn't sees F as "not reported".
+
+As built (§15), the loader reports each record's outcome by its ID, not a count and digest, and reads gold's list
+from `GET /accounting/periods/{period}/gold`.
 
 ## 7. What it costs
 
@@ -243,6 +250,20 @@ Answered by the user on 2026-12-15, for AC5:
   committed snapshot's own record count is checked, with no producer action.
 - **A count that doesn't match** (documents split found against those declared, a size or digest, a file missing)
   is an exception at A in the period's report, whichever arrived first; the item is landed and split as usual.
+
+AC6, answered by the user on 2026-12-15:
+
+- **Delivered unit:** the gold record, by its record ID (a keyed hash, no PHI), never the FHIR resources inside
+  it, so accounting still reads only gold's plain columns.
+- **Receipt:** each record ID with accepted or rejected and the server's HTTP status (never its message text), up
+  to 10,000 a request.
+- **Where:** the transform stage's control API serves gold's list for the loader
+  (`GET /accounting/periods/{period}/gold`) and takes its receipts
+  (`POST /accounting/periods/{period}/delivered`), kept in the shared schema for the landing node's close; a new
+  permission, `accounting.deliver`, for the loader's service identity only.
+- **Closing:** a setting, `sdh.accounting.receipts`: `optional` (the default) closes without receipts, F shown as
+  not reported; `required` waits for them until the deadline. Either way a record rejected, or one not reported
+  where receipts were sent, is an exception, and receipts after the close come in as amendments.
 
 Chosen by Claude the same day, within those answers: a stage's workers read the shared control schema from the
 same setting as its control API (`sdh.control.shared-schema`), so a buyer sets one name on both; and the duty runs
@@ -658,3 +679,78 @@ documents differ from its close. `IntakeServiceTest`: a manifest is read and not
 before it and one after (with another digest), and one not valid is finished with. The harness's `accounting`
 scenario pushes its items under a batch with their documents, closes it, and checks the producer's point at
 landing and that split found the documents declared.
+
+## 15. AC6, as built (2026-12-15)
+
+Point F, gold to the buyer's FHIR server, after the user's "Committed. Let's start AC6." and the four answers of §9.
+Loading gold into the buyer's server stays the buyer's (§6); the pipeline gives the loader gold's list and keeps what
+the loader reports back.
+
+### 15.1 What the buyer's loader does
+
+The loader is a service identity holding `accounting.deliver` and nothing else (`sdh-fhir-loader` in the reference
+role mappings). At the transform stage's control API, for each period:
+
+1. **Lists gold's records:** `GET /api/v1/accounting/periods/{period}/gold`, a page at a time in item order, each
+   record of an item's latest generation by its item, number and record ID. A page ends with an item and holds
+   about `limit` records (1,000 by default, at most 10,000); `next` is the item to give as `after` for the next
+   page, null on the last. Give `zone` and `length` when the pipeline's periods aren't UTC days.
+2. **Loads them** as it already does, through `connector-queue-reader`, which names each record by the same ID.
+3. **Reports what its FHIR server did:** `POST /api/v1/accounting/periods/{period}/delivered` with a `reason` and
+   `receipts`, up to 10,000 a request, each `{"recordId": ..., "outcome": "accepted" | "rejected", "status": <HTTP
+   status>}`. Never the server's message: it may quote the record. A receipt sent again is left alone, so a loader
+   may retry; a later receipt of a record (a retry that was accepted) replaces its outcome.
+
+Record IDs are keyed hashes of content: no PHI is listed or kept.
+
+### 15.2 The count
+
+The transform stage counts point F, named `delivered`, beside gold, in the same reading of gold's plain columns
+(`OutputAccounting.count(span, Delivery)`). Each gold record of the period is one unit:
+
+| A record | Counted as |
+|---|---|
+| Accepted | passed |
+| Rejected | failed and open: an exception |
+| Not reported, where the period is waited for | in progress, until the wait is over; then failed and open (not delivered) |
+| Not reported, where it isn't | `undeclared`: "not reported", and balances |
+| Reported, but not one of gold's records of the period | `mismatched`: an exception |
+
+A period is waited for where `sdh.accounting.receipts: required`, or, where `optional` (the default), once any
+receipt is reported for it. The wait is the deadline less an hour (half the deadline if that is two hours or
+less), so the period closes, with exceptions, by its deadline (`AccountingSettings.receiptWait`). The balance shows
+`delivered` last, after gold, never linked: the loader may load from several periods at once.
+
+Receipts after a period closed: the transform stage's duty finds each closed period with receipts taken since its
+close that it hasn't checked (`AccountingReceipts.closedWithNewReceipts`), counts the period's delivery again, and
+keeps each record's change of outcome since the close and the records now rejected or not delivered, in one
+transaction (`DeliveryWatch`, into `sdh_accounting_change`, whose new `record_id` names the record, and
+`sdh_accounting_open`). The landing node signs them into the period's next amendment, now for any closed period
+with changes pending (`AccountingCloses.amendable`), not only those closed with exceptions. A period that closed
+"not reported" and then gets its receipts is amended, and stays `CLOSED`; one whose delivery exceptions are all
+resolved goes back to `CLOSED`, unless it also had something not as declared (§14), which stays until acknowledged.
+
+### 15.3 Settings and permission
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `sdh.accounting.receipts` | `optional` | At the transform stage: `optional` closes a period without receipts, F shown as not reported, and waits for every record once any is reported; `required` always waits, so a loader that doesn't report makes every period close with exceptions |
+
+`accounting.deliver` (IDENTITY.md §4) covers both operations, at the transform stage only; elsewhere they are
+refused.
+
+### 15.4 Database and upgrade
+
+`sdh_accounting_receipt` (period, record ID, change number, outcome, status, time), and the column `record_id` on
+`sdh_accounting_change`, in the shared control schema (`AccountingReceipts.ddl`, `AccountingChanges.upgrades`,
+deploy/reference/postgres-layout.sql): the transform role reads and writes receipts. UPGRADES.md §3.10 step 8.
+
+### 15.5 Tests
+
+`AccountingReceiptsTest`: a receipt sent again is left alone, a change is kept as the record's next, many records
+are read back, and what isn't a receipt is refused. `OutputAccountingTest`: point F with no receipts (not reported),
+required (in progress), with receipts (accepted, rejected, waited for, then not delivered, one not gold's), and the
+balance's reasons; gold listed a page at a time; and receipts after a close turned into an amendment's changes, the
+period then amendable. `DeliveryCommandsTest`: the receipts' lines. The harness's `accounting` scenario checks that
+a viewer can't list gold and that the loader is refused at a stage without it; harness pipelines have no transform
+stage, so the count itself runs on AWS, with the load test.

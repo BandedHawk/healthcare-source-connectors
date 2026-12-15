@@ -558,8 +558,8 @@ Once nothing of a period is in progress anywhere, the landing node **closes** it
 the pipeline's accounting key and keeps it, unchangeable, in the audit archive. A period not closed within 24 hours
 of its end is **late**, alerted, and counted until it closes. A period closed with exceptions is **amended**, signed,
 as its failures are resolved, and **acknowledged** by a reviewer under a ticket. Producers may **declare** what
-they send (below), and the report checks what arrived against it. Not built yet: the buyer's delivery receipts
-from its FHIR server.
+they send (below), and the report checks what arrived against it. The buyer's FHIR loader may report what its server
+did with each gold record (below), and the report checks gold against it.
 
 **No producer needs to send anything** unless the intake is set to require it (`sdh.landing.declarations:
 required`, below).
@@ -601,6 +601,7 @@ the stages didn't yet note what they passed on.
 | `stages` | all five | The points a period is balanced across, in order | Only for a pipeline without a transform stage: `[landing, split, convert]`, the same at every stage. Otherwise its periods never close. |
 | `acknowledge-within` | `3d` | At the landing node only: how long a period closed with exceptions may go unacknowledged before it is alerted (`SdhAccountingPeriodUnacknowledged`) | Shorter if exceptions must be reviewed sooner, as a daily review would; `0s` alerts as soon as one closes. |
 | `declaration-wait` | `6h`, or `deadline` if shorter | How long something a producer declared (a file, a pushed request, a batch's close, a queue message) may be still to come before it is an exception | No longer than `deadline`. Longer for producers that send a batch's files over hours; a declared file still missing keeps its period from closing until then. |
+| `receipts` | `optional` | At the transform stage only: whether the buyer's loader must report its delivery of gold (below). `optional` closes a period without receipts, its delivery shown as not reported; `required` waits for every gold record's receipt | `required` once your loader reports, so a loader that stops is caught: every period then closes with exceptions. |
 | `key` | unset | At the landing node only: the accounting key, `kid` and `key-ref` (or `pem`, `passphrase`, `public-pem` and `sha256` for a local key), held where the message signing key is (`sdh.crypto.sign-provider`) | Unset, periods are never closed. |
 
 Each count reads the period's rows of the stage's registry, never a record. On a large feed (15 million documents a
@@ -640,6 +641,37 @@ What the count shows, at the point named `producer`, which the landing node coun
 Where the pipeline's shared control schema isn't set, nothing is kept, and a manifest is landed as any other file.
 A manifest that isn't valid is audited `accounting.manifest_refused` (why, never its content), declares nothing,
 and is finished with at the source like a landed file.
+
+**What the buyer's loader reports** (point F, delivery to your FHIR server, [PIPELINE-ACCOUNTING.md](PIPELINE-ACCOUNTING.md)
+§15). Gold is the pipeline's end; loading it into your FHIR server is yours. Without receipts, the report shows
+every gold record made, but not that your server took it. To close that gap, your loader, under a service identity
+holding `accounting.deliver` and nothing else (`sdh-fhir-loader` in the reference role mappings), does this at the
+transform stage's control API for each period:
+
+1. `GET /api/v1/accounting/periods/{period}/gold` lists the period's gold records by record ID, a page at a time:
+   pass each page's `next` as `after` until it is null. Add `zone` and `length` if your periods aren't UTC days.
+2. It loads them, as it does now.
+3. `POST /api/v1/accounting/periods/{period}/delivered`, with a `reason`, reports up to 10,000 records at a time:
+   `{"receipts": [{"recordId": "...", "outcome": "accepted", "status": 201}, ...]}`, `outcome` `accepted` or
+   `rejected`, `status` your server's HTTP status. **Never send your server's error message:** it may quote the
+   record. A receipt sent again changes nothing, so your loader may retry; a later receipt of a record (a retry
+   that was accepted) replaces its outcome.
+
+**Report every record of a period, or none.** Once any receipt of a period arrives, every gold record of it is
+waited for, until an hour before the deadline (`deadline`, 24 hours by default). What the count shows, at the point
+named `delivered`, after gold:
+
+- **Accepted:** delivered. Balances.
+- **Not reported,** where no receipt of the period was sent and `receipts` is `optional`: "not reported". Balances;
+  the report says delivery wasn't checked.
+- **Rejected,** or **not delivered** (not reported once the wait is over): an exception. The period closes with
+  exceptions; fix the record or your server, load it again and report it. The new receipt comes in as the period's
+  signed amendment, and the period goes back to `CLOSED` once none is left.
+- **Reported but not one of the period's gold records** (the wrong period, or an ID mistyped): an exception, kept
+  until the period is acknowledged.
+
+Receipts sent after a period closed are amended into it the same way: a period that closed "not reported" and then
+has every record reported accepted stays `CLOSED`, with an amendment saying so.
 
 **Periods.** A period is named by its start, such as `2026-12-14T00:00:00Z`. An item belongs to the period it
 landed in, read from the time in its item ID, so every stage puts it in the same period.

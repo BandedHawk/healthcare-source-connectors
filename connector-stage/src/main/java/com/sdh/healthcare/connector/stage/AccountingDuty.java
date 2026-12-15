@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -97,6 +98,13 @@ public final class AccountingDuty implements AutoCloseable
      * with a fail store; null at the others.
      */
     private volatile Watcher watcher;
+
+    /**
+     * Checks the buyer's receipts taken after a period closed, for its
+     * amendments (PIPELINE-ACCOUNTING.md §15): at the transform stage; null
+     * at the others.
+     */
+    private volatile Callable<Integer> deliveries;
 
     /** What closing the duty closes, such as the closer's key. */
     private final List<AutoCloseable> owned = new ArrayList<>();
@@ -209,6 +217,18 @@ public final class AccountingDuty implements AutoCloseable
     public void watchWith(Watcher lister)
     {
         this.watcher = lister;
+    }
+
+    /**
+     * Sets what checks the buyer's receipts taken after a period closed
+     * (PIPELINE-ACCOUNTING.md §15): at the transform stage.
+     *
+     * @param check it, giving the periods it found changes in; null for
+     *              none
+     */
+    public void watchDeliveries(Callable<Integer> check)
+    {
+        this.deliveries = check;
     }
 
     /**
@@ -466,6 +486,11 @@ public final class AccountingDuty implements AutoCloseable
             }
         }
         watch();
+        Callable<Integer> check = deliveries;
+        if (check != null)
+        {
+            check.call();
+        }
         Closing after = closing;
         if (after != null)
         {

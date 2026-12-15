@@ -444,6 +444,32 @@ module (1,086 tests); the Testcontainers harness (`load` 17 s, `accounting` 282 
 periods closed, the one with exceptions amended); and the sandbox's harness pipeline, images rebuilt (`load` 15 s,
 `accounting` 268 s).
 
+**AC6** (2026-12-15, after the user's "Committed. Let's start AC6." and four answers that day,
+PIPELINE-ACCOUNTING.md §9, §15): point F, the buyer's delivery of gold. The transform stage serves its loader, under
+a new permission `accounting.deliver`: `accounting-gold` (`GET /accounting/periods/{period}/gold`, gold's records of
+a period by item, number and record ID, a page at a time, `OutputAccounting.records`) and `accounting-delivered`
+(`POST /accounting/periods/{period}/delivered`, up to 10,000 receipts, each accepted or rejected with the HTTP
+status; new route input `RECEIPTS`), kept in `sdh_accounting_receipt` one row a change (`AccountingReceipts`). The
+transform stage counts point F, `PointCount.DELIVERED`, beside gold from the same reading
+(`OutputAccounting.count(span, Delivery)`): accepted passes, rejected is failed and open, not reported is
+`undeclared` where the period isn't waited for and in progress, then not delivered (failed and open), where it is,
+and a receipt of a record gold didn't make is `mismatched`. A period is waited for with `sdh.accounting.receipts:
+required`, or once any receipt of it arrives; the wait is the deadline less an hour. Shown last in the balance,
+never linked. Receipts after a close: `DeliveryWatch`, on the transform stage's duty, counts the period's delivery
+again and keeps each record's change since the close (`AccountingChanges.Change` gains `recordId`, the table a
+`record_id` column) and the records open now; the closer now amends any closed period with changes pending
+(`AccountingCloses.amendable`), and an amendment no longer clears a period closed with something not as declared.
+Reference layout, role mappings (`sdh-fhir-loader`), the harness's `LOADER`. Docs: PIPELINE-ACCOUNTING §6 and §15,
+HIPAA-OPERATIONS §3.5 (what the loader reports), DEPLOYMENT, UPGRADES §3.10 step 8, IDENTITY, IDENTITY-PROVIDER,
+CONTROL-API-DEPLOYMENT, CONTROL-API-DESIGN, AUDIT-EVENTS, the OpenAPI contract, the transform settings files and kit
+README. Tests: `AccountingReceiptsTest`, `OutputAccountingTest` (delivery, pages, receipts after a close),
+`DeliveryCommandsTest`. Found by the first harness run: binding runs before the permission check, so the refusal at a
+stage without gold moved from binding to running, and a viewer is refused 403 before it. Passed 2026-12-15: the full
+suites of every changed module (1,094 tests); the Testcontainers harness (`load` 21 s, `accounting` 232 s: a viewer
+denied gold's list, the loader refused at convert); and the sandbox's harness pipeline, images rebuilt (`load` 15 s,
+`accounting` 298 s). Harness pipelines have no transform stage, so point F's count runs only in the unit tests until
+an AWS run.
+
 Revision 2026-12-15 (jd), after the user's "Can we fix the reconciler scan as well?": the third drill A3 on AWS (KNOWN-GAPS.md §5) found the redo after a restore waiting on the reconcilers' search for what was missing, which took 29 minutes a pass at convert. `CommittedRecords.committedBetween` read the stage before's table through Iceberg's generic reader, every data file of the lookback whole, the records' encrypted content too, one after another, on the duties pod. It now plans the span's files from the table's metadata, and reads, 16 at once on virtual threads, only each file's footer and the pages of `item_id`, `record_id`, `chunk_index` and `ingested_at` (`DataFileRows`, the ranged reader a message's rows are read with); a file with deletes against it still goes through Iceberg's reader. Test: `CommittedBetweenTest` (40 files, multi-chunk records, the same answer as a scan). Not yet run on AWS: drill A3 again, in the next session. Also, the same day: **the reconciler counts only what it completed.** Its pass on transform logged `completed=14333` while the registry's completed count didn't move: `StageWorker.completeDue` answered `DONE` for an item that was only progressed, one with a record failed (done, but never complete, by design), and the reconciler counted and audited `stage.item_completion_recovered` for each. `completeDueItems` now says which items it completed, and only those are counted and audited (`RecordStageTest`, the failed-record case). **The PoC's audit archive takes a prefix per database** (`$STATE/audit-prefix`, written by `poc.sh reset` and `harness-up`). **The kits' deployed YAML blocks are checked** (`UpgradeGuideTest.theDeployedBlocksAreKubernetesResourcesOnly`): a settings example fenced plain `yaml` had gone into the landing Deployment on AWS.
 Revision 2026-12-14 (jb), after the user's "Build the reconciler change": the convert and transform stages' redo
 after a restore read by the pool, not the duties pod. Drill A3 again (ja) found split's redo through its pool done in

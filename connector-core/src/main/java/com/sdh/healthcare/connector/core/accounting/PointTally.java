@@ -282,6 +282,33 @@ public final class PointTally
     }
 
     /**
+     * Adds gold's records of the period as delivered to the buyer
+     * (PIPELINE-ACCOUNTING.md §15): each is an item of one unit.
+     *
+     * @param accepted    accepted by the buyer's server
+     * @param rejected    rejected by it, or not delivered within the wait
+     *                    where receipts were sent: failed and open
+     * @param open        not yet reported, within the wait
+     * @param notReported not reported where no receipt is asked for
+     * @param unknown     reported, but not made by gold in the period
+     * @param since       when the wait began: the period's end
+     */
+    public void addDelivery(long accepted, long rejected, long open,
+            long notReported, long unknown, Instant since)
+    {
+        long units = accepted + rejected + open + notReported + unknown;
+        items += units;
+        in += units;
+        passed += accepted;
+        failedOpen += rejected;
+        undeclared += notReported;
+        mismatched += unknown;
+        addDeclared(0, 0, 0, open, since);
+        // addDeclared counts an item; these units are counted above.
+        items--;
+    }
+
+    /**
      * The count.
      *
      * @return the count of the items added

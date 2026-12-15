@@ -30,3 +30,4 @@ sdh:
       "[keys.admin]": [keys.admin]
       "[data.admin]": [data.admin]
       "[accounting.acknowledge]": [accounting.acknowledge]
+      "[accounting.deliver]": [accounting.deliver]

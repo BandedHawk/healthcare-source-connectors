@@ -635,6 +635,101 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
+  /accounting/periods/{period}/gold:
+    get:
+      operationId: accountingGold
+      summary: Gold's records of a period, for the buyer's loader
+      description: >-
+        At the transform stage only. Gold's records of an accounting period,
+        a page at a time in item order: each record of an item's latest
+        generation, by its item, number and record ID, a keyed hash and
+        never content. The buyer's loader compares them with what its FHIR
+        server accepted and reports each with
+        `/accounting/periods/{period}/delivered`. Give a page's `next` as
+        `after` for the next page; the last page's `next` is null.
+        Permission `accounting.deliver`.
+      parameters:
+        - name: period
+          in: path
+          required: true
+          description: The period's start, such as `2026-12-14T00:00:00Z`.
+          schema: {type: string}
+        - name: zone
+          in: query
+          description: The periods' time zone, as `sdh.accounting.zone` (UTC).
+          schema: {type: string}
+        - name: length
+          in: query
+          description: The periods' length, as `sdh.accounting.length` (1d).
+          schema: {type: string}
+        - name: after
+          in: query
+          description: The item to read on after, a page's `next`.
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          description: About how many records a page holds, 1 to 10000
+            (1000); a page ends with an item.
+          schema: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /accounting/periods/{period}/delivered:
+    post:
+      operationId: accountingDelivered
+      summary: Takes the buyer's loader's receipts of a period's records
+      description: >-
+        At the transform stage only. Keeps what the buyer's FHIR server did
+        with each of a period's gold records: accepted or rejected, with its
+        HTTP status, never its message. A record reported as it was is left
+        alone, so a receipt may be sent again; a later receipt of a record
+        replaces its outcome. The transform stage counts the period's
+        delivery, point F, from them; one taken after the period closed
+        comes in as its amendment. Permission `accounting.deliver`.
+      parameters:
+        - name: period
+          in: path
+          required: true
+          description: The period's start, such as `2026-12-14T00:00:00Z`.
+          schema: {type: string}
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [receipts]
+                  properties:
+                    zone:
+                      type: string
+                      description: The periods' time zone (UTC).
+                    length:
+                      type: string
+                      description: The periods' length (1d).
+                    receipts:
+                      type: array
+                      minItems: 1
+                      maxItems: 10000
+                      items:
+                        type: object
+                        required: [recordId, outcome, status]
+                        properties:
+                          recordId:
+                            type: string
+                            pattern: "^[A-Za-z0-9._:/+=-]{1,200}$"
+                          outcome:
+                            type: string
+                            enum: [accepted, rejected]
+                          status:
+                            type: integer
+                            minimum: 100
+                            maximum: 599
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
   /accounting/periods/{period}/acknowledge:
     post:
       operationId: accountingAcknowledge

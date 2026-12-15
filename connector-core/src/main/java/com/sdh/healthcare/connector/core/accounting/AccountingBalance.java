@@ -134,6 +134,12 @@ public final class AccountingBalance
             counts.stream().filter(count -> count.stage().equals(stage))
                     .findFirst().ifPresent(count -> byStage.put(stage, count));
         }
+        // The buyer's delivery (§15) is shown last, checked, never linked:
+        // gold is the pipeline's end; loading it is the buyer's.
+        Optional<PointCount> delivered = counts.stream().filter(count ->
+                count.stage().equals(PointCount.DELIVERED)).findFirst();
+        delivered.ifPresent(count -> byStage.put(PointCount.DELIVERED,
+                count));
         List<String> missing = new ArrayList<>(stages);
         missing.removeAll(byStage.keySet());
         List<String> reasons = new ArrayList<>();
@@ -148,6 +154,11 @@ public final class AccountingBalance
             reasons.add(PointCount.PRODUCER + ": "
                     + producer.get().undeclared() + " items undeclared");
         }
+        if (delivered.isPresent() && delivered.get().undeclared() > 0)
+        {
+            reasons.add(PointCount.DELIVERED + ": "
+                    + delivered.get().undeclared() + " records not reported");
+        }
         for (PointCount count : byStage.values())
         {
             if (count.open() > 0 || count.totalsPending() > 0)
@@ -161,7 +172,9 @@ public final class AccountingBalance
             if (count.failedOpen() > 0)
             {
                 reasons.add(count.stage() + ": " + count.failedOpen()
-                        + " failed and open");
+                        + (count.stage().equals(PointCount.DELIVERED)
+                                ? " rejected or not delivered"
+                                : " failed and open"));
             }
             if (count.mismatched() > 0)
             {
@@ -169,8 +182,11 @@ public final class AccountingBalance
                 reasons.add(count.stage() + ": " + count.mismatched()
                         + (count.stage().equals(PointCount.PRODUCER)
                                 ? " declared that don't match what arrived"
-                                : " items whose documents differ from those"
-                                        + " declared"));
+                                : count.stage().equals(PointCount.DELIVERED)
+                                        ? " reported that gold didn't make"
+                                                + " in the period"
+                                        : " items whose documents differ"
+                                                + " from those declared"));
             }
             if (count.unsignedSet() > 0)
             {

@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.stage;
 import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.accounting.PointTally;
 import java.io.IOException;
@@ -22,12 +23,15 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -189,6 +193,20 @@ public final class OutputAccounting
     }
 
     /**
+     * Where the buyer's delivery receipts are, and how they are waited for
+     * (PIPELINE-ACCOUNTING.md §15).
+     *
+     * @param receipts    the receipts
+     * @param required    whether every record's receipt is waited for
+     * @param receiptWait how long after the period ends a record's
+     *                    receipt is waited for, where receipts are sent
+     */
+    public record Delivery(AccountingReceipts receipts, boolean required,
+            Duration receiptWait)
+    {
+    }
+
+    /**
      * Counts a period, an hour of it at a time.
      *
      * @param span the period
@@ -197,8 +215,29 @@ public final class OutputAccounting
      */
     public PointCount count(AccountingPeriod.Span span)
     {
+        return count(span, null).get(0);
+    }
+
+    /**
+     * Counts a period, an hour of it at a time, and, given the receipts,
+     * the buyer's delivery of gold's records of it, point F
+     * ({@value PointCount#DELIVERED}), from the same reading of gold: each
+     * record of an item's latest generation, by its record ID.
+     *
+     * @param span     the period
+     * @param delivery the receipts; null to count gold alone
+     * @return gold's count, then the delivery's if asked
+     * @throws IllegalStateException if the stores can't be read
+     */
+    public List<PointCount> count(AccountingPeriod.Span span,
+            Delivery delivery)
+    {
+        Instant now = clock.instant();
         PointTally tally = new PointTally(span.name(), counted,
-                clock.instant(), grace, stuckAfter);
+                now, grace, stuckAfter);
+        boolean reporting = delivery != null && (delivery.required()
+                || delivery.receipts().any(span.name()));
+        long[] outcomes = new long[3];
         output.refresh();
         Map<String, Instant> letIn = firstLetIn();
         for (Instant start = span.start(); start.isBefore(span.end());
@@ -208,7 +247,18 @@ public final class OutputAccounting
                     ? start.plus(SLICE) : span.end();
             UUID[] ids = AccountingPeriod.idRange(
                     new AccountingPeriod.Span(start, end));
-            Map<UUID, Map<Place, Made>> inOutput = outputPlaces(ids, letIn);
+            Map<UUID, Map<Place, String>> recordIds = new HashMap<>();
+            Map<UUID, Map<Place, Made>> inOutput = outputPlaces(ids, letIn,
+                    recordIds);
+            if (reporting)
+            {
+                delivered(span.name(), latest(recordIds), delivery,
+                        outcomes);
+            }
+            else if (delivery != null)
+            {
+                outcomes[2] += latest(recordIds).size();
+            }
             Map<UUID, Map<Place, String>> registered = registered(ids);
             Set<UUID> ended = ended(ids);
             Set<UUID> items = new TreeSet<>(inOutput.keySet());
@@ -225,7 +275,217 @@ public final class OutputAccounting
                         .count());
             }
         }
-        return tally.count();
+        if (delivery == null)
+        {
+            return List.of(tally.count());
+        }
+        return List.of(tally.count(), delivery(span, delivery, reporting,
+                outcomes, now));
+    }
+
+    /**
+     * A page of gold's records of a period, for the buyer's loader
+     * (PIPELINE-ACCOUNTING.md §15).
+     *
+     * @param records each record of an item's latest generation, by item
+     *                and number: its item, number and ID
+     * @param next    the item to read on after; null on the last page
+     */
+    public record Page(List<GoldRecord> records, UUID next)
+    {
+    }
+
+    /**
+     * One of gold's records, by its plain columns.
+     *
+     * @param itemId   the item it came from
+     * @param seq      its number in the item
+     * @param recordId its ID: what a receipt names
+     */
+    public record GoldRecord(UUID itemId, long seq, String recordId)
+    {
+    }
+
+    /**
+     * Gold's records of a period, a page at a time, in item order: each
+     * record of an item's latest generation that passed, read by its plain
+     * columns only. A page ends with an item, so it holds at least
+     * {@code limit} records unless it is the last.
+     *
+     * @param gold  gold
+     * @param span  the period
+     * @param after the item to read on after; null from the start
+     * @param limit how many records a page holds, at least
+     * @return the page
+     */
+    public static Page records(Table gold, AccountingPeriod.Span span,
+            UUID after, int limit)
+    {
+        gold.refresh();
+        List<GoldRecord> found = new ArrayList<>();
+        Instant from = after == null ? span.start()
+                : AccountingPeriod.landedAt(after);
+        // Slices of an hour, from the one the last item read landed in.
+        Instant start = span.start();
+        while (!start.plus(SLICE).isAfter(from)
+                && start.plus(SLICE).isBefore(span.end()))
+        {
+            start = start.plus(SLICE);
+        }
+        for (; start.isBefore(span.end()); start = start.plus(SLICE))
+        {
+            Instant end = start.plus(SLICE).isBefore(span.end())
+                    ? start.plus(SLICE) : span.end();
+            UUID[] ids = AccountingPeriod.idRange(
+                    new AccountingPeriod.Span(start, end));
+            TreeMap<UUID, Map<Place, GoldRecord>> items =
+                    new TreeMap<>(OutputAccounting::compare);
+            Expression filter = Expressions.and(
+                    Expressions.greaterThan(RecordsTable.ITEM_ID, new UUID(
+                            ids[0].getMostSignificantBits() - 1, 0L)),
+                    Expressions.lessThan(RecordsTable.ITEM_ID, new UUID(
+                            ids[1].getMostSignificantBits() + 1, 0L)),
+                    Expressions.equal(RecordsTable.CHUNK_INDEX, 0),
+                    Expressions.isNull(RecordsTable.ERROR_CODE));
+            try (CloseableIterable<Record> rows = IcebergGenerics.read(gold)
+                    .select(RecordsTable.ITEM_ID, RecordsTable.RECORD_ID,
+                            RecordsTable.SEQ, RecordsTable.GENERATION,
+                            RecordsTable.LINE, RecordsTable.CHUNK_INDEX,
+                            RecordsTable.ERROR_CODE)
+                    .where(filter).build())
+            {
+                for (Record row : rows)
+                {
+                    UUID itemId = (UUID) row.getField(RecordsTable.ITEM_ID);
+                    if (!within(itemId, ids)
+                            || (after != null && compare(itemId, after) <= 0)
+                            || (Integer) row.getField(
+                                    RecordsTable.CHUNK_INDEX) != 0
+                            || row.getField(RecordsTable.ERROR_CODE) != null)
+                    {
+                        continue;
+                    }
+                    Integer generation = (Integer) row.getField(
+                            RecordsTable.GENERATION);
+                    long seq = (Long) row.getField(RecordsTable.SEQ);
+                    items.computeIfAbsent(itemId, key -> new HashMap<>())
+                            .put(place(seq, generation == null ? 1
+                                    : generation, Lineage.parseLine(
+                                            (String) row.getField(
+                                                    RecordsTable.LINE))),
+                                    new GoldRecord(itemId, seq,
+                                            (String) row.getField(
+                                                    RecordsTable.RECORD_ID)));
+                }
+            }
+            catch (IOException failure)
+            {
+                throw new UncheckedIOException(failure);
+            }
+            for (Map.Entry<UUID, Map<Place, GoldRecord>> item
+                    : items.entrySet())
+            {
+                int latest = item.getValue().keySet().stream()
+                        .mapToInt(Place::generation).max().orElse(1);
+                item.getValue().entrySet().stream()
+                        .filter(entry -> entry.getKey().generation()
+                                == latest)
+                        .map(Map.Entry::getValue)
+                        .sorted(Comparator.comparingLong(
+                                GoldRecord::seq))
+                        .forEach(found::add);
+                if (found.size() >= limit)
+                {
+                    return new Page(List.copyOf(found), item.getKey());
+                }
+            }
+        }
+        return new Page(List.copyOf(found), null);
+    }
+
+    /**
+     * Point F from what the slices found.
+     *
+     * @param span      the period
+     * @param delivery  the receipts
+     * @param reporting whether receipts are waited for
+     * @param outcomes  the records accepted, rejected, and not reported
+     * @param now       the time
+     * @return the count
+     */
+    private PointCount delivery(AccountingPeriod.Span span,
+            Delivery delivery, boolean reporting, long[] outcomes,
+            Instant now)
+    {
+        PointTally delivered = new PointTally(span.name(),
+                PointCount.DELIVERED, now, grace, stuckAfter);
+        long matched = outcomes[0] + outcomes[1];
+        long unknown = reporting ? Math.max(0,
+                delivery.receipts().reported(span.name()) - matched) : 0;
+        boolean waited = !span.end().plus(delivery.receiptWait())
+                .isAfter(now);
+        long missing = reporting && waited ? outcomes[2] : 0;
+        long open = reporting && !waited ? outcomes[2] : 0;
+        long notReported = reporting ? 0 : outcomes[2];
+        delivered.addDelivery(outcomes[0], outcomes[1] + missing, open,
+                notReported, unknown, span.end());
+        return delivered.count();
+    }
+
+    /**
+     * The record IDs of each item's latest generation.
+     *
+     * @param recordIds the record IDs of a slice, by item and place
+     * @return the IDs, each once
+     */
+    static Set<String> latest(Map<UUID, Map<Place, String>> recordIds)
+    {
+        Set<String> found = new HashSet<>();
+        for (Map<Place, String> places : recordIds.values())
+        {
+            int latest = places.keySet().stream()
+                    .mapToInt(Place::generation).max().orElse(1);
+            places.forEach((place, id) ->
+            {
+                if (place.generation() == latest && id != null)
+                {
+                    found.add(id);
+                }
+            });
+        }
+        return found;
+    }
+
+    /**
+     * Adds a slice's records to the delivery's outcomes.
+     *
+     * @param period    the period
+     * @param recordIds the slice's records
+     * @param delivery  the receipts
+     * @param outcomes  the records accepted, rejected and not reported,
+     *                  added to
+     */
+    private static void delivered(String period, Set<String> recordIds,
+            Delivery delivery, long[] outcomes)
+    {
+        Map<String, String> found = delivery.receipts().outcomes(period,
+                recordIds);
+        for (String id : recordIds)
+        {
+            String outcome = found.get(id);
+            if (AccountingReceipts.ACCEPTED.equals(outcome))
+            {
+                outcomes[0]++;
+            }
+            else if (AccountingReceipts.REJECTED.equals(outcome))
+            {
+                outcomes[1]++;
+            }
+            else
+            {
+                outcomes[2]++;
+            }
+        }
     }
 
     /**
@@ -283,12 +543,14 @@ public final class OutputAccounting
      * The places of a slice's records in the output: each record's first
      * chunk, of a record that passed, with how it was made.
      *
-     * @param ids   the slice's lowest and highest item IDs
-     * @param letIn when each version was first let in
+     * @param ids       the slice's lowest and highest item IDs
+     * @param letIn     when each version was first let in
+     * @param recordIds each place's record ID, by item, added to
      * @return the places, by item
      */
     private Map<UUID, Map<Place, Made>> outputPlaces(UUID[] ids,
-            Map<String, Instant> letIn)
+            Map<String, Instant> letIn,
+            Map<UUID, Map<Place, String>> recordIds)
     {
         // Bounds one beyond the range in their high half, whose top bit is
         // clear, so files are pruned alike whether Iceberg compares UUIDs
@@ -302,7 +564,8 @@ public final class OutputAccounting
                 Expressions.isNull(RecordsTable.ERROR_CODE));
         Map<UUID, Map<Place, Made>> places = new HashMap<>();
         try (CloseableIterable<Record> rows = IcebergGenerics.read(output)
-                .select(RecordsTable.ITEM_ID, RecordsTable.SEQ,
+                .select(RecordsTable.ITEM_ID, RecordsTable.RECORD_ID,
+                        RecordsTable.SEQ,
                         RecordsTable.GENERATION, RecordsTable.LINE,
                         RecordsTable.CHUNK_INDEX, RecordsTable.ERROR_CODE,
                         RecordsTable.STAGE_VERSION, RecordsTable.INGESTED_AT)
@@ -320,11 +583,15 @@ public final class OutputAccounting
                 }
                 Integer generation = (Integer) row.getField(
                         RecordsTable.GENERATION);
+                Place at = place((Long) row.getField(RecordsTable.SEQ),
+                        generation == null ? 1 : generation,
+                        Lineage.parseLine((String) row.getField(
+                                RecordsTable.LINE)));
+                recordIds.computeIfAbsent(itemId, key -> new HashMap<>())
+                        .put(at, (String) row.getField(
+                                RecordsTable.RECORD_ID));
                 places.computeIfAbsent(itemId, key -> new HashMap<>())
-                        .merge(place((Long) row.getField(RecordsTable.SEQ),
-                                generation == null ? 1 : generation,
-                                Lineage.parseLine((String) row.getField(
-                                        RecordsTable.LINE))),
+                        .merge(at,
                                 made((String) row.getField(
                                         RecordsTable.STAGE_VERSION),
                                         (OffsetDateTime) row.getField(

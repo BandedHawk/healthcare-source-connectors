@@ -169,6 +169,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 | `audit.admin` | `audit-prune` | yes |
 | `keys.admin` | `keys`, `rotate`, `rekey`; `operator-keys`, `operator-key-register`, `operator-key-revoke` | `rekey` |
 | `data.admin` | `retention`, `retention-set`, `purges`, `purge`, `erase`, `restore-check`, `restore-repair`, `restore-release`, `patients-index` (indexing records for the patient lookup) | `purge`, `erase`, `restore-repair`, `restore-release` |
+| `accounting.deliver` | `accounting-gold` (gold's records of a period, by record ID, for the buyer's loader) and `accounting-delivered` (the loader's receipts of them); at the transform stage; PIPELINE-ACCOUNTING.md §15. For the loader's service identity only | — |
 | `accounting.acknowledge` | `accounting-acknowledge` (a period `CLOSED WITH EXCEPTIONS` reviewed, under a ticket; at the landing node; PIPELINE-ACCOUNTING.md §13) | `accounting-acknowledge` where the period closed with an unexplained line |
 
 - **Approving** an operation needs the same permissions as asking for it, from another principal. Principals are
@@ -204,6 +205,7 @@ A starting point, from the roles of HIPAA-OPERATIONS.md §1; the security offici
 | A vendor engineer in a debug case, only under a BAA and while the case needs them; never a verifier | `debug.request`, `phi.debug`, `pipeline.view` | `sdh-vendor-debuggers` |
 | Security official or named delegates, for debug cases (at least two) | `debug.approve`, `pipeline.view` | `sdh-debug-approvers` |
 | Operations lead and the privacy official or a named delegate, who review periods closed with exceptions (at least two, for an unexplained line) | `accounting.acknowledge`, `pipeline.view` | `sdh-accounting-reviewers` |
+| The buyer's FHIR loader, a service identity (a client certificate or a client-credentials token), not a person | `accounting.deliver` | `sdh-fhir-loader` |
 
 Each permission that needs four eyes needs at least two holders, or its operations can never be approved. For
 support and debugging, which groups to fill, how many people a debug case needs, and when a vendor engineer may be

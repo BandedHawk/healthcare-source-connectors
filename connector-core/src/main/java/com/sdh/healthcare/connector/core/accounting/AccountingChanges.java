@@ -42,20 +42,43 @@ public final class AccountingChanges
     private static final int TIMEOUT_SECONDS = 60;
 
     /**
-     * A failure's change of state.
+     * A failure's change of state, or a gold record's delivery
+     * (PIPELINE-ACCOUNTING.md §15): then the stage is
+     * {@value PointCount#DELIVERED}, the item is {@link #deliveryKey} of
+     * the record, the number 0 and the event the receipt's number.
      *
-     * @param period  the period its item landed in
-     * @param stage   the stage whose failure it is
-     * @param itemId  the item
-     * @param seq     the failure's number within the item
-     * @param event   the event's number within the failure
-     * @param at      when
-     * @param from    the state before
-     * @param to      the state after
+     * @param period   the period its item landed in
+     * @param stage    the stage whose failure it is
+     * @param itemId   the item
+     * @param seq      the failure's number within the item
+     * @param event    the event's number within the failure
+     * @param at       when
+     * @param from     the state before
+     * @param to       the state after
+     * @param recordId the gold record a delivery change is of; null for a
+     *                 failure's
      */
     public record Change(String period, String stage, UUID itemId, long seq,
-            int event, Instant at, String from, String to)
+            int event, Instant at, String from, String to, String recordId)
     {
+
+        /**
+         * A failure's change of state.
+         *
+         * @param period the period its item landed in
+         * @param stage  the stage whose failure it is
+         * @param itemId the item
+         * @param seq    the failure's number within the item
+         * @param event  the event's number within the failure
+         * @param at     when
+         * @param from   the state before
+         * @param to     the state after
+         */
+        public Change(String period, String stage, UUID itemId, long seq,
+                int event, Instant at, String from, String to)
+        {
+            this(period, stage, itemId, seq, event, at, from, to, null);
+        }
 
         /**
          * How the change moves the open failures: -1 if it closed one, +1
@@ -72,10 +95,16 @@ public final class AccountingChanges
          * Whether a state is open.
          *
          * @param state the state's name
-         * @return true for {@code FAILED} or {@code REVISION_PENDING}
+         * @return true for {@code FAILED} or {@code REVISION_PENDING}, and
+         *         for a gold record rejected or not delivered
          */
         private static boolean open(String state)
         {
+            if (AccountingReceipts.REJECTED.equals(state)
+                    || AccountingReceipts.MISSING.equals(state))
+            {
+                return true;
+            }
             try
             {
                 return FailureStore.State.valueOf(state).open();
@@ -111,6 +140,20 @@ public final class AccountingChanges
 
     /** The database holding the shared schema. */
     private final DataSource dataSource;
+
+    /**
+     * The key a gold record's delivery changes are kept under, as their
+     * item: a name-based UUID of the record's ID, so the record ID, a keyed
+     * hash, stays the only thing that names it.
+     *
+     * @param recordId the gold record's ID
+     * @return the key
+     */
+    public static UUID deliveryKey(String recordId)
+    {
+        return UUID.nameUUIDFromBytes(("delivered:" + recordId)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
 
     /** The changes' table, with its schema. */
     private final String table;
@@ -154,6 +197,7 @@ public final class AccountingChanges
                   from_state text        NOT NULL,
                   to_state   text        NOT NULL,
                   amendment  integer,
+                  record_id  text,
                   PRIMARY KEY (period, stage, item_id, seq, event)
                 )""".formatted(schema), """
                 CREATE TABLE IF NOT EXISTS %s.sdh_accounting_open (
@@ -163,6 +207,19 @@ public final class AccountingChanges
                   checked_at timestamptz NOT NULL,
                   PRIMARY KEY (period, stage)
                 )""".formatted(schema));
+    }
+
+    /**
+     * What a table made before AC6 lacks (PIPELINE-ACCOUNTING.md §15).
+     *
+     * @param schema the shared control schema
+     * @return the statements, each harmless where it was done before
+     */
+    public static List<String> upgrades(String schema)
+    {
+        AccountingCounts.table(schema);
+        return List.of("ALTER TABLE " + schema + ".sdh_accounting_change"
+                + " ADD COLUMN IF NOT EXISTS record_id text");
     }
 
     /**
@@ -182,6 +239,10 @@ public final class AccountingChanges
             for (String create : ddl(schema))
             {
                 SchemaChanges.apply(statement, create);
+            }
+            for (String upgrade : upgrades(schema))
+            {
+                SchemaChanges.apply(statement, upgrade);
             }
         }
         catch (SQLException failure)
@@ -279,8 +340,8 @@ public final class AccountingChanges
     public int record(String period, String stage, Seen seen, Instant at)
     {
         String insert = "INSERT INTO " + table + " (period, stage, item_id,"
-                + " seq, event, at, from_state, to_state) VALUES"
-                + " (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
+                + " seq, event, at, from_state, to_state, record_id) VALUES"
+                + " (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
         String open = "INSERT INTO " + openTable + " (period, stage, open,"
                 + " checked_at) VALUES (?, ?, ?, ?) ON CONFLICT (period, stage)"
                 + " DO UPDATE SET open = EXCLUDED.open, checked_at ="
@@ -308,6 +369,7 @@ public final class AccountingChanges
                                     Timestamp.from(change.at()));
                             statement.setString(7, change.from());
                             statement.setString(8, change.to());
+                            statement.setString(9, change.recordId());
                             statement.addBatch();
                         }
                         for (int count : statement.executeBatch())
@@ -403,7 +465,7 @@ public final class AccountingChanges
             throws SQLException
     {
         String sql = "SELECT stage, item_id, seq, event, at, from_state,"
-                + " to_state FROM " + table + " WHERE period = ? AND"
+                + " to_state, record_id FROM " + table + " WHERE period = ? AND"
                 + " amendment IS NULL ORDER BY at, stage, item_id, seq, event";
         List<Change> found = new ArrayList<>();
         try (PreparedStatement select = connection.prepareStatement(sql))
@@ -417,7 +479,8 @@ public final class AccountingChanges
                     found.add(new Change(period, rows.getString(1),
                             rows.getObject(2, UUID.class), rows.getLong(3),
                             rows.getInt(4), rows.getTimestamp(5).toInstant(),
-                            rows.getString(6), rows.getString(7)));
+                            rows.getString(6), rows.getString(7),
+                            rows.getString(8)));
                 }
             }
         }

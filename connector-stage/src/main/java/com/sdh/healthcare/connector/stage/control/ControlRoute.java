@@ -76,6 +76,9 @@ public record ControlRoute(String method, String path, String operation,
     /** The body field the patient lookup's identifiers are given in. */
     public static final String IDENTIFIERS = "identifiers";
 
+    /** The field holding a delivery's receipts. */
+    public static final String RECEIPTS = "receipts";
+
     /** The body field naming the change or incident an operation is for. */
     public static final String TICKET = "ticket";
 
@@ -127,7 +130,14 @@ public record ControlRoute(String method, String path, String operation,
          * {@value ControlRoute#SIGNATURE}, on a line, and the set,
          * {@value ControlRoute#SET}.
          */
-        SEAL_SIGNED_SET
+        SEAL_SIGNED_SET,
+
+        /**
+         * The buyer's delivery receipts, {@value ControlRoute#RECEIPTS}:
+         * each a record ID, accepted or rejected, and the HTTP status, one
+         * a line (PIPELINE-ACCOUNTING.md §15).
+         */
+        RECEIPTS
     }
 
     /**
@@ -261,6 +271,10 @@ public record ControlRoute(String method, String path, String operation,
                         Map.of()),
                 query("/accounting/periods", "accounting-periods",
                         Map.of("limit", "limit"), Map.of()),
+                query("/accounting/periods/{period}/gold", "accounting-gold",
+                        Map.of("period", "period", "zone", "zone",
+                                "length", "length", "after", "after",
+                                "limit", "limit"), Map.of()),
                 query("/accounting/periods/{period}", "accounting-report",
                         Map.of("period", "period"), Map.of()),
                 query("/failures/waiting", "waiting",
@@ -362,6 +376,10 @@ public record ControlRoute(String method, String path, String operation,
                         "accounting-acknowledge", Map.of("period", "period",
                                 TICKET, "ticket"), Map.of(), Set.of(),
                         Input.NONE),
+                action("POST", "/accounting/periods/{period}/delivered",
+                        "accounting-delivered", Map.of("period", "period",
+                                "zone", "zone", "length", "length"),
+                        Map.of(), Set.of(), Input.RECEIPTS),
                 action("POST", "/accounting/counts", "accounting-count",
                         Map.of("period", "period", "zone", "zone", "length",
                                 "length", "grace", "grace", "stuck",

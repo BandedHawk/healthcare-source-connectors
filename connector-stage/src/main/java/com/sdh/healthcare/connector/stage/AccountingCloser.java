@@ -246,7 +246,7 @@ public final class AccountingCloser
         if (changes != null)
         {
             changes.createIfMissing();
-            for (AccountingCloses.Row row : closes.watched())
+            for (AccountingCloses.Row row : closes.amendable())
             {
                 amend(row, now);
             }
@@ -278,18 +278,23 @@ public final class AccountingCloser
         // Each stage's open failures: as it last reported them, or as it
         // counted them at the close if it hasn't reported since.
         Map<String, Long> open = new TreeMap<>();
+        // Exceptions no change resolves (§14): not as declared, which
+        // stays until the period is acknowledged.
+        boolean kept = false;
         for (PointCount count : counts.of(row.period()))
         {
             if (count.failedOpen() > 0)
             {
                 open.put(count.stage(), count.failedOpen());
             }
+            kept |= count.mismatched() > 0;
         }
         open.putAll(seen.open());
         long openAfter = open.values().stream().mapToLong(Long::longValue)
                 .sum();
         AccountingCloses.Standing standing = openAfter == 0
-                && !row.unexplained() ? AccountingCloses.Standing.CLOSED
+                && !row.unexplained() && !kept
+                        ? AccountingCloses.Standing.CLOSED
                         : AccountingCloses.Standing.CLOSED_WITH_EXCEPTIONS;
         int number = row.amendments() + 1;
         String directory = directory(row.period());
@@ -364,6 +369,16 @@ public final class AccountingCloser
                     .map(change ->
                     {
                         Map<String, Object> listed = new LinkedHashMap<>();
+                        if (change.recordId() != null)
+                        {
+                            // A delivery's change (§15): by gold's record.
+                            listed.put("recordId", change.recordId());
+                            listed.put("receipt", change.event());
+                            listed.put("at", change.at().toString());
+                            listed.put("from", change.from());
+                            listed.put("to", change.to());
+                            return listed;
+                        }
                         listed.put("itemId", change.itemId().toString());
                         listed.put("seq", change.seq());
                         listed.put("event", change.event());

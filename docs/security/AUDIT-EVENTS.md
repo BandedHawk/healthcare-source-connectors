@@ -411,6 +411,8 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `accounting` | all | | `stage`, `period`, `state` (the period's verdict) |
 | `accounting-periods` | all | | `stage`, `count` (the periods listed) |
 | `accounting-report` | all | | `stage`, `period`, `state` (the period's verdict) |
+| `accounting-gold` | transform | | `stage`, `period`, `count` (the records listed) |
+| `accounting-delivered` | transform | | `stage`, `period`, `count` (the receipts that changed a record's outcome) |
 | `accounting-acknowledge` | landing | yes, where the period had an unexplained line | `stage`, `period`, `ticket`, `state` (`acknowledged`, or `unchanged` if it already was); `approved_by` with four eyes. **Review:** each against its ticket; one with an unexplained line must have the privacy official's breach assessment (HIPAA-OPERATIONS §3.5) |
 | `restore` | split | with `--plaintext`: yes | `item_id`, `table`, `offset`, `bytes`, `outcome` (`plaintext`, `sealed`), `recipient_key`, `ticket`. **Review:** every `plaintext` must have its ticket (HIPAA-OPERATIONS.md §5) |
 | `release` | split | | `item_id`, `action`, `correction` |

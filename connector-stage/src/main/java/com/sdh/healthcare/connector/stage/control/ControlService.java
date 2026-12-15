@@ -6,9 +6,8 @@
  */
 package com.sdh.healthcare.connector.stage.control;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
-
 import com.nimbusds.jose.util.JSONObjectUtils;
+import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.stage.StageReleases;
@@ -55,6 +54,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * Serves the control API's operations (CONTROL-API-DESIGN.md §4, §5, §8,
@@ -1705,6 +1706,8 @@ public final class ControlService implements AutoCloseable
                 input = signedSet(fields.remove(ControlRoute.SIGNATURE),
                         set(fields.remove(ControlRoute.SET)));
             }
+            case RECEIPTS -> input = receipts(fields.remove(
+                    ControlRoute.RECEIPTS));
             case NONE ->
             {
             }
@@ -1764,6 +1767,47 @@ public final class ControlService implements AutoCloseable
                         + " control characters");
             }
             lines.append(identifier).append('\n');
+        }
+        return lines.toString().getBytes(UTF_8);
+    }
+
+    /**
+     * A delivery's receipts as the command reads them: one a line, the
+     * record ID, {@code accepted} or {@code rejected}, and the status
+     * (PIPELINE-ACCOUNTING.md §15).
+     *
+     * @param value the field's value
+     * @return the lines
+     * @throws AdminArgs.UsageException if it isn't a list of receipts
+     */
+    private static byte[] receipts(Object value)
+    {
+        if (!(value instanceof List<?> list) || list.isEmpty()
+                || list.size() > AccountingReceipts.MAX_RECEIPTS)
+        {
+            throw new AdminArgs.UsageException("receipts must be a list of"
+                    + " 1 to " + AccountingReceipts.MAX_RECEIPTS);
+        }
+        StringBuilder lines = new StringBuilder();
+        for (Object each : list)
+        {
+            if (!(each instanceof Map<?, ?> receipt)
+                    || !(receipt.get("recordId") instanceof String id)
+                    || !AccountingReceipts.RECORD_ID.matcher(id).matches()
+                    || !(receipt.get("outcome") instanceof String outcome)
+                    || !(outcome.equals("accepted")
+                            || outcome.equals("rejected"))
+                    || !(receipt.get("status") instanceof Number status)
+                    || status.intValue() < 100 || status.intValue() > 599
+                    || status.doubleValue() != status.intValue())
+            {
+                throw new AdminArgs.UsageException("Each receipt is"
+                        + " {\"recordId\": gold's record ID, \"outcome\":"
+                        + " \"accepted\" or \"rejected\", \"status\":"
+                        + " the HTTP status}");
+            }
+            lines.append(id).append(' ').append(outcome).append(' ')
+                    .append(status.intValue()).append('\n');
         }
         return lines.toString().getBytes(UTF_8);
     }

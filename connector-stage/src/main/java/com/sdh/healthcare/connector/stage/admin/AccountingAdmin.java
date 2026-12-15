@@ -11,7 +11,9 @@ import com.sdh.healthcare.connector.core.accounting.PointCount;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import javax.sql.DataSource;
+import org.apache.iceberg.Table;
 
 /**
  * What a stage gives the accounting commands (docs/PIPELINE-ACCOUNTING.md
@@ -75,4 +77,16 @@ public interface AccountingAdmin
      * @return the database
      */
     DataSource accountingDatabase();
+
+    /**
+     * Gold, where the stage writes it: at the transform stage, which lists
+     * its records for the buyer's loader and takes the loader's receipts
+     * (PIPELINE-ACCOUNTING.md §15).
+     *
+     * @return gold; empty at another stage
+     */
+    default Optional<Table> gold()
+    {
+        return Optional.empty();
+    }
 }

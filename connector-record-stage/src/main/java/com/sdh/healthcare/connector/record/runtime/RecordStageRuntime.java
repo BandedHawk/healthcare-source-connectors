@@ -15,6 +15,7 @@ import com.sdh.healthcare.connector.contract.table.PatientIndexTable;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
 import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
+import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
@@ -50,6 +51,7 @@ import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
 import com.sdh.healthcare.connector.stage.AccountingDuty;
 import com.sdh.healthcare.connector.stage.AccountingSettings;
+import com.sdh.healthcare.connector.stage.DeliveryWatch;
 import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.DrainGate;
@@ -81,6 +83,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.apache.camel.CamelContext;
@@ -170,6 +173,12 @@ public final class RecordStageRuntime implements AutoCloseable
     /** Lists the stage's failure changes of a closed period. */
     private final AccountingDuty.Watcher watcher;
 
+    /**
+     * Where gold's delivery receipts are, once counting is set up: at the
+     * transform stage only (PIPELINE-ACCOUNTING.md §15); null elsewhere.
+     */
+    private final AtomicReference<OutputAccounting.Delivery> delivery;
+
     /** Prunes the registry; null if it is kept forever. */
     private final RegistryPruner pruner;
 
@@ -193,6 +202,9 @@ public final class RecordStageRuntime implements AutoCloseable
      * @param database  the stage's database
      * @param pruner    prunes the registry; null if it is kept forever
      * @param retention how long finished items' rows are kept
+     * @param watcher   lists the stage's failure changes
+     * @param delivery  where gold's delivery receipts are, once set; null
+     *                  but at the transform stage
      */
     private record Parts(String stage, List<AutoCloseable> resources,
             StageWorker<RecordStageProcessor.Prepared> worker,
@@ -201,7 +213,8 @@ public final class RecordStageRuntime implements AutoCloseable
             PauseWatch watch, AccountingDuty.Counter counter,
             DataSource database, RegistryPruner pruner,
             StageProperties.Retention retention,
-            AccountingDuty.Watcher watcher)
+            AccountingDuty.Watcher watcher,
+            AtomicReference<OutputAccounting.Delivery> delivery)
     {
     }
 
@@ -227,6 +240,7 @@ public final class RecordStageRuntime implements AutoCloseable
         this.watcher = parts.watcher();
         this.pruner = parts.pruner();
         this.retention = parts.retention();
+        this.delivery = parts.delivery();
     }
 
     /**
@@ -483,17 +497,20 @@ public final class RecordStageRuntime implements AutoCloseable
             opened.add(gate);
             Telemetry.get().audit("connector.started",
                     Fields.of(Attr.STAGE, stageName));
+            AtomicReference<OutputAccounting.Delivery> delivery =
+                    transform.messages() == StageMessages.TRANSFORM
+                            ? new AtomicReference<>() : null;
             return new RecordStageRuntime(new Parts(stageName,
                     List.copyOf(opened), worker, receiver, health, duties,
                     source, sink, gate, watch, counter(dataSource,
                             stage.registrySchema(), stageName,
-                            transform.messages() == StageMessages.TRANSFORM
-                                    ? () -> tables.existingSink().table()
-                                    : null),
+                            delivery == null ? null
+                                    : () -> tables.existingSink().table(),
+                            delivery),
                     dataSource, pruner, stage.retention(),
                     (span, after) -> AccountingChanges.since(dataSource,
                             stage.registrySchema(), stageName, span,
-                            after)));
+                            after), delivery));
         }
         catch (Exception | Error failure)
         {
@@ -512,10 +529,13 @@ public final class RecordStageRuntime implements AutoCloseable
      * @param gold       loads gold afresh at the transform stage, so
      *                   counting never refreshes the table the worker
      *                   commits through; null at another stage
+     * @param delivery   where gold's delivery receipts are, once set, to
+     *                   count point F beside gold; null for none
      * @return the counter
      */
     static AccountingDuty.Counter counter(DataSource dataSource,
-            String schema, String stageName, Supplier<Table> gold)
+            String schema, String stageName, Supplier<Table> gold,
+            AtomicReference<OutputAccounting.Delivery> delivery)
     {
         return (span, clock, grace, stuckAfter) ->
         {
@@ -525,9 +545,12 @@ public final class RecordStageRuntime implements AutoCloseable
             {
                 return List.of(own);
             }
-            return List.of(own, new OutputAccounting(gold.get(),
-                    dataSource, schema, stageName, OutputAccounting.GOLD,
-                    clock, grace, stuckAfter).count(span));
+            List<PointCount> counted = new ArrayList<>(List.of(own));
+            counted.addAll(new OutputAccounting(gold.get(), dataSource,
+                    schema, stageName, OutputAccounting.GOLD, clock, grace,
+                    stuckAfter).count(span, delivery == null ? null
+                            : delivery.get()));
+            return counted;
         };
     }
 
@@ -550,6 +573,25 @@ public final class RecordStageRuntime implements AutoCloseable
         // PIPELINE-ACCOUNTING.md §13: the stage's failures of a period
         // closed with exceptions, for its amendments.
         duty.watchWith(watcher);
+        if (delivery != null && duty.closes() != null)
+        {
+            // PIPELINE-ACCOUNTING.md §15: gold's delivery to the buyer,
+            // counted beside gold, and receipts after a close amended.
+            AccountingReceipts receipts = new AccountingReceipts(database,
+                    sharedSchema);
+            receipts.createIfMissing();
+            delivery.set(new OutputAccounting.Delivery(receipts,
+                    settings.receipts()
+                            == AccountingSettings.Receipts.REQUIRED,
+                    settings.receiptWait()));
+            duty.watchDeliveries(new DeliveryWatch(receipts, duty.changes(),
+                    duty.counts(), settings.periods(), span -> counter.count(
+                            span, Clock.systemUTC(), settings.grace(),
+                            settings.stuck()).stream().filter(count ->
+                                    count.stage().equals(
+                                            PointCount.DELIVERED))
+                            .findFirst(), Clock.systemUTC()));
+        }
         if (pruner != null && duty.closes() != null)
         {
             // PIPELINE-ACCOUNTING.md §4.2: a period's rows outlive its

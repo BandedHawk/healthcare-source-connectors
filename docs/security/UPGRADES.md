@@ -374,6 +374,15 @@ stage and the record stages also note, with each item's end, how many records it
    files with that ending as data, rename them before the upgrade. To have producers declare what they send, agree
    the form with each (HIPAA-OPERATIONS.md §3.5) before setting `required`. A push with `SDH-Document-Count` but no
    `SDH-Batch` is refused `400` from this release.
+8. **The buyer's delivery (AC6, PIPELINE-ACCOUNTING.md §15).** Run the relayout of step 1 again from this release:
+   it makes `control_<p>.sdh_accounting_receipt`, with its grant (the transform stage reads and writes), and adds
+   `record_id` to `sdh_accounting_change`. Add `accounting.deliver` to `sdh.control.permissions` in every stage's
+   `control-application.yml`, mapped to the loader's service identity only (`sdh-fhir-loader` in the reference); it
+   is served at the transform stage. Nothing else is needed: by default (`sdh.accounting.receipts: optional`) a
+   period closes without receipts, its delivery shown as not reported. Periods counted before the upgrade have no
+   delivery point; from the first count after it, the transform stage counts one for every period it counts. From
+   this release the landing node amends any closed period with changes pending, not only those closed with
+   exceptions.
 
 With set signing on, the transform stage's version also names its set's signer from this release
 (PIPELINE-ACCOUNTING.md §10.6). The build is part of every version, so an upgrade changes the version anyway, and

@@ -13,15 +13,16 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStor
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
+import com.sdh.healthcare.connector.core.crypto.IdKeys;
+import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.crypto.WrappedRows;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
-import com.sdh.healthcare.connector.core.crypto.IdKeys;
-import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
 import com.sdh.healthcare.connector.core.storage.PatientIndex;
@@ -33,6 +34,7 @@ import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.record.runtime.StageTables;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
+import com.sdh.healthcare.connector.stage.AccountingSettings;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.OutputAccounting;
 import com.sdh.healthcare.connector.stage.PartWay;
@@ -55,22 +57,23 @@ import com.sdh.healthcare.connector.stage.admin.AuditRecord;
 import com.sdh.healthcare.connector.stage.admin.AuditTarget;
 import com.sdh.healthcare.connector.stage.admin.DataAdmin;
 import com.sdh.healthcare.connector.stage.admin.DataCommands;
+import com.sdh.healthcare.connector.stage.admin.DeliveryCommands;
 import com.sdh.healthcare.connector.stage.admin.DrainAdmin;
 import com.sdh.healthcare.connector.stage.admin.DrainCheckCommand;
 import com.sdh.healthcare.connector.stage.admin.DrainCommand;
 import com.sdh.healthcare.connector.stage.admin.FailedDocument;
 import com.sdh.healthcare.connector.stage.admin.FailureAdmin;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
-import com.sdh.healthcare.connector.stage.admin.KeyCommands;
-import com.sdh.healthcare.connector.stage.admin.PatientAdmin;
 import com.sdh.healthcare.connector.stage.admin.FindItemsCommand;
-import com.sdh.healthcare.connector.stage.admin.LineageCommand;
-import com.sdh.healthcare.connector.stage.admin.ReplayAdmin;
-import com.sdh.healthcare.connector.stage.admin.ReplayCommand;
+import com.sdh.healthcare.connector.stage.admin.KeyCommands;
 import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
+import com.sdh.healthcare.connector.stage.admin.LineageCommand;
+import com.sdh.healthcare.connector.stage.admin.PatientAdmin;
 import com.sdh.healthcare.connector.stage.admin.PatientsCommand;
 import com.sdh.healthcare.connector.stage.admin.PatientsIndexCommand;
 import com.sdh.healthcare.connector.stage.admin.ProducerSeal;
+import com.sdh.healthcare.connector.stage.admin.ReplayAdmin;
+import com.sdh.healthcare.connector.stage.admin.ReplayCommand;
 import com.sdh.healthcare.connector.stage.admin.ReprocessCommand;
 import com.sdh.healthcare.connector.stage.admin.RestoreCommands;
 import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
@@ -217,6 +220,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         new FindItemsCommand<>()));
         commands.addAll(FailureCommands.<RecordStageAdmin<P>>all());
         commands.addAll(AccountingCommands.<RecordStageAdmin<P>>all());
+        commands.addAll(DeliveryCommands.<RecordStageAdmin<P>>all());
         commands.add(new ShapeCommand<>());
         commands.add(new CoverageCommand<>());
         commands.add(new LineageCommand<>());
@@ -399,6 +403,45 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 database.dataSource(), schema, stage(),
                 OutputAccounting.GOLD, clock, grace, stuckAfter)
                 .count(span));
+    }
+
+    /**
+     * Counts as {@link #countPoints(AccountingPeriod.Span, Clock, Duration,
+     * Duration)}, and, at the transform stage, the buyer's delivery of
+     * gold, point F, from the receipts in the shared schema
+     * (PIPELINE-ACCOUNTING.md §15), as receipts are waited for by default.
+     */
+    @Override
+    public List<PointCount> countPoints(AccountingPeriod.Span span,
+            Clock clock, Duration grace, Duration stuckAfter,
+            String sharedSchema)
+    {
+        if (messages != StageMessages.TRANSFORM || sharedSchema == null)
+        {
+            return countPoints(span, clock, grace, stuckAfter);
+        }
+        String schema = settings.stage().registrySchema();
+        PointCount own = new StageAccounting(database.dataSource(), schema,
+                stage(), clock, grace, stuckAfter).count(span);
+        RecordTable gold = tables().existingSink();
+        gold.table().refresh();
+        List<PointCount> counted = new ArrayList<>(List.of(own));
+        counted.addAll(new OutputAccounting(gold.table(),
+                database.dataSource(), schema, stage(),
+                OutputAccounting.GOLD, clock, grace, stuckAfter)
+                .count(span, new OutputAccounting.Delivery(
+                        new AccountingReceipts(database.dataSource(),
+                                sharedSchema), false,
+                        AccountingSettings.DEFAULTS.receiptWait())));
+        return counted;
+    }
+
+    @Override
+    public Optional<Table> gold()
+    {
+        return messages == StageMessages.TRANSFORM
+                ? Optional.of(tables().existingSink().table())
+                : Optional.empty();
     }
 
     @Override

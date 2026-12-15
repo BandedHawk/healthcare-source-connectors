@@ -103,6 +103,13 @@ public final class Harness
     public static final Operator REVIEWER = Operator.of("rhea-reviewer",
             "pipeline.view", "accounting.acknowledge");
 
+    /**
+     * The buyer's FHIR loader: lists gold's records and reports their
+     * delivery (PIPELINE-ACCOUNTING.md §15), and nothing else.
+     */
+    public static final Operator LOADER = Operator.of("lou-loader",
+            "accounting.deliver");
+
     /** Authenticated, with no role at all. */
     public static final Operator NOBODY = Operator.of("nemo-nobody");
 

@@ -76,7 +76,8 @@ Decide, and write down in the change record:
    providers choose it for you (§4).
 2. **The groups or app roles**, one for each line of the approved mapping (IDENTITY.md §4.2). The examples use
    `sdh-viewers`, `sdh-operators`, `sdh-data-shape`, `sdh-phi-export`, `sdh-break-glass`, `sdh-auditors`,
-   `sdh-audit-admins`, `sdh-key-admins`, `sdh-data-admins` and `sdh-accounting-reviewers`, and for debug cases
+   `sdh-audit-admins`, `sdh-key-admins`, `sdh-data-admins` and `sdh-accounting-reviewers`, `sdh-fhir-loader` for
+   the buyer's FHIR loader, a service identity (PIPELINE-ACCOUNTING.md §15), and for debug cases
    `sdh-debuggers`, `sdh-vendor-debuggers` and `sdh-debug-approvers` (SUPPORT-AND-DEBUG-ROLES.md §2). Each permission that needs four
    eyes needs at least two people.
 3. **The principal claim:** the claim that names each person uniquely and is never given to anyone else. It is
@@ -258,6 +259,7 @@ federate it through one that issues them. Where the pods can't reach the discove
          "[keys.admin]": [sdh-key-admins]
          "[data.admin]": [sdh-data-admins]
          "[accounting.acknowledge]": [sdh-accounting-reviewers]
+         "[accounting.deliver]": [sdh-fhir-loader]
          "[debug.request]": [sdh-debuggers, sdh-vendor-debuggers]
          "[phi.debug]": [sdh-debuggers, sdh-vendor-debuggers]
          "[debug.approve]": [sdh-debug-approvers]

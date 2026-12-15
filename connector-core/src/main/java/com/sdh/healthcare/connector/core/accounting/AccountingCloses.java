@@ -370,6 +370,24 @@ public final class AccountingCloses
     }
 
     /**
+     * The periods the landing node may amend: those {@link #watched}, and
+     * every closed period with changes not yet in an amendment, such as
+     * a delivery receipt taken after the close (§15).
+     *
+     * @return their rows, oldest first
+     * @throws IllegalStateException if they can't be read
+     */
+    public List<Row> amendable()
+    {
+        String schema = table.substring(0, table.indexOf('.'));
+        return select("WHERE (standing = 'CLOSED_WITH_EXCEPTIONS' AND"
+                + " open_failures > 0) OR (closed_at IS NOT NULL AND period"
+                + " IN (SELECT period FROM " + schema
+                + ".sdh_accounting_change WHERE amendment IS NULL))"
+                + " ORDER BY period", null);
+    }
+
+    /**
      * Notes a period's amendment, once: the next in turn.
      *
      * @param period       the period

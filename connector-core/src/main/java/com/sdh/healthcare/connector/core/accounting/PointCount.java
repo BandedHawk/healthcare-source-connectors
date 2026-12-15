@@ -78,6 +78,16 @@ public record PointCount(String period, String stage, Instant countedAt,
      */
     public static final String PRODUCER = "producer";
 
+    /**
+     * The point of gold's records delivered to the buyer's FHIR server
+     * (PIPELINE-ACCOUNTING.md §15, point F), counted by the transform stage
+     * beside gold, from the receipts its loader reports, and never linked:
+     * a record not reported is counted as {@link #undeclared()}, one
+     * rejected, or not delivered where receipts were sent, as failed and
+     * open, and one reported that gold didn't make as {@link #mismatched()}.
+     */
+    public static final String DELIVERED = "delivered";
+
     /** How many unbalanced items a count names at most. */
     public static final int MAX_LISTED = 100;
 
@@ -126,6 +136,8 @@ public record PointCount(String period, String stage, Instant countedAt,
     {
         return unbalanced == 0
                 && in == passed + refused + failed() + open()
-                        + (PRODUCER.equals(stage) ? mismatched : 0);
+                        + (PRODUCER.equals(stage) || DELIVERED.equals(stage)
+                                ? mismatched : 0)
+                        + (DELIVERED.equals(stage) ? undeclared : 0);
     }
 }

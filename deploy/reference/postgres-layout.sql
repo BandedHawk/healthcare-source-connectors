@@ -206,7 +206,8 @@ GRANT INSERT, UPDATE ON :"control_schema".sdh_accounting_period TO :"landing";
 -- After a period closes with exceptions (docs/PIPELINE-ACCOUNTING.md §13): each stage with a fail store keeps its
 -- failures' changes of the period since the close, and how many of its failures in it are open now, in one
 -- transaction; the landing node signs them into the period's amendments and notes which amendment took each. Item
--- IDs, failure numbers and states only: no PHI. As connector-core's AccountingChanges.ddl makes them.
+-- IDs, failure numbers and states only: no PHI. As connector-core's AccountingChanges.ddl makes them. A change of a
+-- gold record's delivery (§15), from the transform stage, names the record's ID, a keyed hash, in record_id.
 CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_change (
   period     text        NOT NULL,
   stage      text        NOT NULL,
@@ -217,8 +218,10 @@ CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_change (
   from_state text        NOT NULL,
   to_state   text        NOT NULL,
   amendment  integer,
+  record_id  text,
   PRIMARY KEY (period, stage, item_id, seq, event)
 );
+ALTER TABLE :"control_schema".sdh_accounting_change ADD COLUMN IF NOT EXISTS record_id text;
 ALTER TABLE :"control_schema".sdh_accounting_change OWNER TO :"catalog";
 GRANT SELECT, INSERT ON :"control_schema".sdh_accounting_change TO :"splitter", :"convert", :"fhir";
 GRANT SELECT, UPDATE ON :"control_schema".sdh_accounting_change TO :"landing";
@@ -269,3 +272,20 @@ ALTER TABLE :"control_schema".sdh_accounting_declared OWNER TO :"catalog";
 GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_accounting_batch, :"control_schema".sdh_accounting_declared
   TO :"landing";
 GRANT SELECT ON :"control_schema".sdh_accounting_batch, :"control_schema".sdh_accounting_declared TO :"splitter";
+-- The buyer's delivery receipts, for point F (docs/PIPELINE-ACCOUNTING.md §15): what the buyer's loader reports its
+-- FHIR server did with each gold record, by the record's ID (a keyed hash), one row a change of its outcome, with the
+-- server's HTTP status only. The transform stage takes and reads them. As connector-core's AccountingReceipts.ddl
+-- makes them.
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_receipt (
+  period    text        NOT NULL,
+  record_id text        NOT NULL,
+  n         integer     NOT NULL,
+  outcome   text        NOT NULL,
+  status    integer     NOT NULL,
+  at        timestamptz NOT NULL,
+  PRIMARY KEY (period, record_id, n)
+);
+CREATE INDEX IF NOT EXISTS sdh_accounting_receipt_at
+  ON :"control_schema".sdh_accounting_receipt (period, at);
+ALTER TABLE :"control_schema".sdh_accounting_receipt OWNER TO :"catalog";
+GRANT SELECT, INSERT ON :"control_schema".sdh_accounting_receipt TO :"fhir";

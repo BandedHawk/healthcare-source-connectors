@@ -87,6 +87,7 @@ sdh:
       keys.admin: [sdh-key-admins]
       data.admin: [sdh-data-admins]
       accounting.acknowledge: [sdh-accounting-reviewers]
+      accounting.deliver: [sdh-fhir-loader]
     approval:
       ttl: 24h                # a request unapproved for this long expires
       break-glass-ttl: 1h
@@ -194,6 +195,7 @@ travel only in request bodies.
 | | `POST /failures/shape` | the views of a span's open failures summed (`from`, `to`, `errorCode`), small counts left out, sealed (DEBUG-ACCESS.md §13.3, DA3) | sealed | `shape` |
 | | `POST /items/coverage` | the read coverage of a span's items summed (`from`, `to`), small counts left out, sealed (DA3) | sealed | `coverage` |
 | | `POST /items/find` | the records naming a patient (`identifiers`) or holding a FHIR resource (`resource`), sealed (DEBUG-ACCESS.md §4, DA3) | sealed | `find-items` |
+| `accounting.deliver` | `GET /accounting/periods/{period}/gold`, `POST /accounting/periods/{period}/delivered` | at the transform stage, for the buyer's FHIR loader only: gold's records of a period by record ID, a page at a time (`after`, `limit`), and the loader's receipts of them (`receipts`: each `recordId`, `outcome` `accepted` or `rejected`, `status`), at most 10,000 a request (PIPELINE-ACCOUNTING.md §15) |
 | `accounting.acknowledge` | `POST /accounting/periods/{period}/acknowledge` | acknowledge a period `CLOSED WITH EXCEPTIONS` under a `ticket`, at the landing node; four eyes where it closed with an unexplained line (PIPELINE-ACCOUNTING.md §13) | action | `accounting-acknowledge` |
 | `debug.request` | `POST /debug-cases` | open a debug case (`ticket`, `stages`, `items`: at most 100, each `itemId` or `itemId/seq`), to wait for approval (DEBUG-ACCESS.md §6, DA5) | action | new |
 | | `POST /debug-cases/{caseId}/grants` | ask for a grant (`grantee`, `tier` 1 or 2, `phase` `diagnose`, `fix-check` or `verify`, `hours` 1 to 24, 8 if not given) | action | new |

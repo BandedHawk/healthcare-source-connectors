@@ -19,7 +19,9 @@ sdh:
   # schema, the one its control API is given (PIPELINE-ACCOUNTING.md §10.7; HIPAA-OPERATIONS.md §3.5). Zone and
   # length must be the same at every stage of the pipeline; interval 0s turns counting on a schedule off.
   control: { shared-schema: "${CONTROL_SCHEMA}" }
-  accounting: { zone: UTC, length: 1d, interval: 15m, deadline: 24h, grace: 1h, stuck: 6h }
+  # receipts: optional closes a period without the buyer's delivery receipts (point F shown as not reported);
+  # required waits for every gold record's receipt (PIPELINE-ACCOUNTING.md §15, HIPAA-OPERATIONS.md §3.5).
+  accounting: { zone: UTC, length: 1d, interval: 15m, deadline: 24h, grace: 1h, stuck: 6h, receipts: optional }
   connector-id: transform-${PIPELINE}
   transform:
     wstl: /etc/sdh/wstl/set.tar.gz

@@ -10,7 +10,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.accounting.AccountingBalance;
+import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
+import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
+import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import java.io.IOException;
@@ -25,6 +29,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.apache.iceberg.CatalogProperties;
@@ -310,6 +315,174 @@ class OutputAccountingTest
     }
 
     /**
+     * A gold record's ID, as these tests make them.
+     *
+     * @param itemId the item
+     * @param seq    its number
+     * @param line   its line text; null for the first
+     * @return the ID
+     */
+    private static String recordId(UUID itemId, long seq, String line)
+    {
+        return "out-" + itemId + "-" + seq + "-" + line;
+    }
+
+    /**
+     * Point F (PIPELINE-ACCOUNTING.md §15): gold's records against the
+     * buyer's receipts. Accepted passes, rejected is failed and open, one
+     * not reported is waited for and then not delivered, and a receipt of
+     * a record gold didn't make is not as declared. With no receipt, a
+     * period's records are not reported, unless receipts are required.
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void countsTheBuyersDeliveryFromItsReceipts() throws Exception
+    {
+        UUID two = item(1);
+        UUID one = item(2);
+        for (long seq : new long[] {1, 2})
+        {
+            registered(two, seq, List.of(), "SENT");
+            goldRow(two, seq, null);
+        }
+        registered(one, 1, List.of(), "SENT");
+        goldRow(one, 1, null);
+        AccountingReceipts receipts = new AccountingReceipts(database,
+                schema);
+        receipts.createIfMissing();
+        OutputAccounting counter = new OutputAccounting(gold, database,
+                schema, "transform", OutputAccounting.GOLD, CLOCK, GRACE,
+                STUCK);
+        PointCount none = counter.count(DAY, new OutputAccounting.Delivery(
+                receipts, false, Duration.ofHours(23))).get(1);
+        assertThat(none.stage()).isEqualTo(PointCount.DELIVERED);
+        assertThat(none.undeclared()).isEqualTo(3);
+        assertThat(none.sumHolds()).isTrue();
+        PointCount required = counter.count(DAY,
+                new OutputAccounting.Delivery(receipts, true,
+                        Duration.ofHours(23))).get(1);
+        assertThat(required.undeclared()).isZero();
+        assertThat(required.open()).isEqualTo(3);
+        receipts.take(DAY.name(), List.of(
+                new AccountingReceipts.Receipt(recordId(two, 1, null), true,
+                        201),
+                new AccountingReceipts.Receipt(recordId(two, 2, null), false,
+                        422),
+                new AccountingReceipts.Receipt("not-gold", true, 201)),
+                CLOCK.instant());
+        PointCount waiting = counter.count(DAY,
+                new OutputAccounting.Delivery(receipts, false,
+                        Duration.ofHours(23))).get(1);
+        assertThat(waiting.in()).isEqualTo(4);
+        assertThat(waiting.passed()).isEqualTo(1);
+        assertThat(waiting.failedOpen()).isEqualTo(1);
+        assertThat(waiting.open()).isEqualTo(1);
+        assertThat(waiting.mismatched()).isEqualTo(1);
+        assertThat(waiting.sumHolds()).isTrue();
+        PointCount waited = counter.count(DAY,
+                new OutputAccounting.Delivery(receipts, false,
+                        Duration.ofHours(1))).get(1);
+        assertThat(waited.failedOpen()).isEqualTo(2);
+        assertThat(waited.open()).isZero();
+        assertThat(waited.sumHolds()).isTrue();
+        AccountingBalance.Verdict verdict = AccountingBalance.of(DAY.name(),
+                List.of("transform", "gold"), List.of(waited));
+        assertThat(verdict.counts().keySet()).containsExactly(
+                PointCount.DELIVERED);
+        assertThat(verdict.reasons()).anyMatch(reason -> reason.contains(
+                "rejected or not delivered"));
+    }
+
+    /**
+     * Gold's records are listed for the loader a page at a time, each page
+     * ending with an item, the latest generation only.
+     *
+     * @throws Exception if gold can't be written or read
+     */
+    @Test
+    void listsGoldsRecordsAPageAtATime() throws Exception
+    {
+        UUID first = item(1);
+        UUID second = item(2);
+        UUID third = item(5);
+        goldRow(first, 1, null);
+        goldRow(first, 2, null);
+        goldRow(second, 1, null);
+        goldRow(third, 1, null);
+        OutputAccounting.Page page = OutputAccounting.records(gold, DAY,
+                null, 2);
+        assertThat(page.records()).extracting(
+                OutputAccounting.GoldRecord::recordId).containsExactly(
+                        recordId(first, 1, null), recordId(first, 2, null));
+        assertThat(page.next()).isEqualTo(first);
+        page = OutputAccounting.records(gold, DAY, page.next(), 2);
+        assertThat(page.records()).extracting(
+                OutputAccounting.GoldRecord::itemId).containsExactly(second,
+                        third);
+        assertThat(page.next()).isEqualTo(third);
+        page = OutputAccounting.records(gold, DAY, page.next(), 2);
+        assertThat(page.records()).isEmpty();
+        assertThat(page.next()).isNull();
+    }
+
+    /**
+     * Receipts taken after a period closed come in as its amendment's
+     * changes, with the records rejected or not delivered now, and the
+     * landing node may then amend it.
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void turnsReceiptsAfterTheCloseIntoChanges() throws Exception
+    {
+        UUID only = item(1);
+        registered(only, 1, List.of(), "SENT");
+        goldRow(only, 1, null);
+        AccountingReceipts receipts = new AccountingReceipts(database,
+                schema);
+        receipts.createIfMissing();
+        AccountingCloses closes = new AccountingCloses(database, schema);
+        closes.createIfMissing();
+        AccountingChanges changes = new AccountingChanges(database, schema);
+        changes.createIfMissing();
+        AccountingCounts counts = new AccountingCounts(database, schema);
+        counts.createIfMissing();
+        OutputAccounting counter = new OutputAccounting(gold, database,
+                schema, "transform", OutputAccounting.GOLD, CLOCK, GRACE,
+                STUCK);
+        OutputAccounting.Delivery delivery = new OutputAccounting.Delivery(
+                receipts, false, Duration.ofHours(23));
+        counts.put(counter.count(DAY, delivery).get(1));
+        Instant closedAt = CLOCK.instant().minusSeconds(60);
+        assertThat(closes.close(DAY.name(),
+                AccountingCloses.Standing.CLOSED, closedAt, "d", "l", 0,
+                false)).isTrue();
+        DeliveryWatch watch = new DeliveryWatch(receipts, changes, counts,
+                AccountingPeriod.utcDays(), span -> Optional.of(
+                        counter.count(span, delivery).get(1)), CLOCK);
+        assertThat(watch.call()).isZero();
+        receipts.take(DAY.name(), List.of(new AccountingReceipts.Receipt(
+                recordId(only, 1, null), false, 409)), CLOCK.instant());
+        assertThat(watch.call()).isOne();
+        AccountingChanges.Snapshot seen = changes.snapshot(DAY.name());
+        assertThat(seen.pending()).singleElement().satisfies(change ->
+        {
+            assertThat(change.stage()).isEqualTo(PointCount.DELIVERED);
+            assertThat(change.recordId()).isEqualTo(recordId(only, 1,
+                    null));
+            assertThat(change.from()).isEqualTo(
+                    AccountingReceipts.NOT_REPORTED);
+            assertThat(change.to()).isEqualTo(AccountingReceipts.REJECTED);
+            assertThat(change.openDelta()).isOne();
+        });
+        assertThat(seen.open()).containsEntry(PointCount.DELIVERED, 1L);
+        assertThat(closes.amendable())
+                .extracting(AccountingCloses.Row::period)
+                .containsExactly(DAY.name());
+    }
+
+    /**
      * Appends a record's one chunk to gold, made by a version.
      *
      * @param itemId  the item
@@ -322,7 +495,7 @@ class OutputAccountingTest
             throws IOException
     {
         Record row = GenericRecord.create(gold.schema());
-        row.setField(RecordsTable.RECORD_ID, "out-" + seq + "-" + line);
+        row.setField(RecordsTable.RECORD_ID, recordId(itemId, seq, line));
         row.setField(RecordsTable.ITEM_ID, itemId);
         row.setField(RecordsTable.SEQ, seq);
         row.setField(RecordsTable.CHUNK_INDEX, 0);
