@@ -2,10 +2,10 @@
 
 Design, written 2026-12-14 after the user's question: how a buyer reconciles what went into the pipeline against
 what was processed or stopped at a failure, in time, so that nothing is lost and nothing appears without supporting
-evidence. **Not built.** It builds on what is: the landing ledger, each stage's registry and fail store, gold's
-provenance and lineage (DEBUG-ACCESS.md DA6, TRANSFORM-PROVENANCE.md), the producer's failure report and resend
-handling (STAGES.md §15.9, UPSTREAM-CORRECTIONS.md), and the load test's "exactly once" verdict, which already
-balances a run this way for testing (`deploy/aws/k8s/pipeline/load-test.sh`).
+evidence. **AC1 built (§10), its load-test verdict left for the next AWS run; AC2 built (§11); AC3 built (§12); AC4 to AC7 not built.** It builds on what is: the landing ledger, each stage's
+registry and fail store, gold's provenance and lineage (DEBUG-ACCESS.md DA6, TRANSFORM-PROVENANCE.md), the
+producer's failure report and resend handling (STAGES.md §15.9, UPSTREAM-CORRECTIONS.md), and the load test's
+"exactly once" verdict, which already balances a run this way for testing (`deploy/aws/k8s/pipeline/load-test.sh`).
 
 ## 1. What a buyer needs
 
@@ -165,11 +165,278 @@ again. To be measured on AWS when built.
 | AC6 | Delivery: gold's IDs and digests for the buyer's loader, and the receipt endpoint; point F | AC2 |
 | AC7 | A buyer runbook: the daily review, what each exception means and who acts, sign-off, and a drill that hides a record to see the report catch it | AC3 |
 
-## 9. Open questions
+## 9. Decisions (were the open questions)
 
-- **The period:** a day in UTC, or the buyer's day in their time zone; and smaller periods for a large feed.
-- **The deadline:** 24 hours after the period ends, or shorter for a buyer whose producers expect results sooner.
-- **Control totals:** which intakes each buyer's producers can send a manifest to, and whether an undeclared batch
-  is allowed at all under a buyer's agreement.
-- **The accounting key:** one per pipeline, or one per buyer across pipelines.
-- **Delivery receipts:** whether buyers' loaders can report back, or point F stays the buyer's own reconciliation.
+Answered by the user on 2026-12-14:
+
+- **The period:** one UTC day by default; a setting allows the buyer's time zone, or smaller periods for a large
+  feed.
+- **The deadline:** 24 hours after the period ends by default, set by a setting.
+- **Control totals:** a setting per intake, allowed (the default: point A shows "undeclared") or required (an
+  undeclared batch is an exception at A). Producers' capabilities aren't known yet, so AC5 builds all three forms:
+  the object manifest, the push batch headers, and the formats' own counts.
+- **The accounting key:** one per pipeline.
+- **Delivery receipts:** an optional endpoint (§6); a buyer whose loader doesn't report sees F as "not reported".
+- **Documentation:** each part updates the guides it touches (install, upgrade, operations, DEPLOYMENT's settings,
+  the kit READMEs), and says what the buyer and their producers must provide for each setting, what each choice
+  means for the report, and how the accounting works. AC7's runbook ties them together.
+
+Proposed by Claude on 2026-12-14, for the user's review:
+
+- **Who counts:** each stage counts its own point, from its own schema and stores, with no new rights. It writes
+  its counts and its ID-set digests, in 4,096 buckets by item ID, to a table in the pipeline's shared control
+  schema. The balance between points compares those rows. A mismatch narrows to the buckets that differ, and only
+  their identifiers are listed. This keeps CONTROL-API-DESIGN.md §1's rule that no one process holds every stage's
+  rights.
+- **The period key:** an item's period comes from the time in its UUIDv7 item ID, minted at landing, so every stage
+  puts an item in the same period without reading another's `landed_at`.
+
+Answered by the user on 2026-12-15, for §2.1's last check:
+
+- **Proof of a signed set:** with set signing on, the transform stage's version carries its signer (§10.6), so the
+  check reads gold's plain columns only.
+- **A set deployed unsigned:** its records balance and are counted apart, as made by an unsigned set; the
+  operations guide tells buyers to turn signing on.
+
+Answered by the user on 2026-12-15, for AC2:
+
+- **Which periods are counted:** the period under way and each that ended within the deadline (24 hours by
+  default). After AC3, a closed period is never counted again.
+- **On by default:** every 15 minutes wherever the shared control schema is set; a setting makes it less often or
+  turns it off, and the AWS run measures its cost.
+- **The report's digests:** a Merkle root over each count's 4,096 bucket digests. A proof of one record lists its
+  bucket's identifiers and a 12-step path, and counting needs no more memory.
+
+Answered by the user on 2026-12-15, for AC3:
+
+- **Who closes:** the landing node, one active pod holding its intake's lease. It reads every stage's counts from
+  the shared table, and its role alone may sign with the pipeline's accounting key.
+- **Where the closed report is kept:** under `accounting/` in the audit archive's locked store, through the same
+  settings; its lock period must be at least six years.
+- **A late period:** audited once as `accounting.period_late`, a gauge for its alert, and counted every interval
+  until it closes, however long that takes.
+- **Exceptions:** a period whose documents have all settled closes, with open failures or an unexplained line, as
+  `CLOSED WITH EXCEPTIONS`, signed as any close, for acknowledgement (§4.4, with AC4).
+
+Chosen by Claude the same day, within those answers: a stage's workers read the shared control schema from the
+same setting as its control API (`sdh.control.shared-schema`), so a buyer sets one name on both; and the duty runs
+only on the pod holding the stage's duties lease (the landing node's intake lease).
+
+## 10. AC1, as designed (2026-12-14)
+
+How §2's rule becomes code, under the choices of §9. **Built in part, 2026-12-14** (DESIGN.md (je)): the period,
+the set digest, the shared table, the balance, the landing, split, convert, transform and gold counts, and the
+commands to count and balance a period (§10.5), and the set-version check (§10.6). Left: the load test's verdict,
+on the next AWS run.
+
+### 10.1 The period of an item
+
+`AccountingPeriod` maps an item ID to its period from the UUIDv7's 48-bit time (`UuidV7`, minted at landing by
+every intake: batch, push, listing and resubmit). Settings: `sdh.accounting.zone` (default `UTC`) and
+`sdh.accounting.length` (`1d` by default; `60m` and other divisors of a day for a large feed; §11.1). Every stage
+uses the same function, so an item is in one period everywhere. A grouped item's ID is minted when it is queued,
+up to `max-wait` (1 s) before its commit, so an item queued just before midnight belongs to the day it was queued.
+The ledger's `landed_at` may differ by that second, and that is harmless because no point reads it.
+
+### 10.2 What each stage counts
+
+Each stage counts its own point for a period, from its own schema and stores, on its duties pod. It writes one row
+per (period, point) to `<control schema>.sdh_accounting_count`.
+
+| Point | Stage | In | Out (passed on) | Failed | In progress |
+|---|---|---|---|---|---|
+| B | landing | every item ID it holds or gave up, plus refusals with no ID | items with a ledger row (bytes committed, then the row) | refused: items given up (`item.abandoned`) and pushes or table rewrites refused before an ID (`push.too_large`, `push.broken`, `push.unknown_replaces`, `intake.table_rewrite`, by when) | bytes committed but no ledger row yet, by age |
+| C | split | items from `item.landed` (`split_landed`) | items ended, each with its record count | the fail store's split failures, by state | items not ended, by age |
+| D | convert, transform | records the item's end says to expect (`stage_item.expected`) | records `SENT`, and `same_as` ones apart | the fail store, by state | `CLAIMED`, `STORED`, and records expected but not arrived, by age |
+
+At landing, a ledger row whose bytes are no longer in `landed_items` must have a done purge request
+(`sdh_control_purges`), or the item is unbalanced: its data went without a reason. Whether split heard of each landed
+item is the link from landing to split: landing's out digest against split's in digest. Landing reads the two
+Iceberg tables an hour of the period at a time, their item ID column only, so a 15-million-document day holds about
+625,000 IDs at once.
+
+Point E (gold) is counted by the transform stage, from its own registry and gold, record by record
+(`OutputAccounting`, in `connector-stage`, which the transform stage takes as a dependency). A record's place is
+its item, number, generation and line. Each place gold holds must be one the registry holds as stored (`STORED` or
+`SENT`): one it holds as claimed is still being stored (in progress), and one it doesn't hold was made without
+evidence. Each place the registry holds as stored must be in gold, or it was lost. Both are unbalanced, and are
+checked whether or not the item's end has been sent, since the registry claims a record before gold holds it. Once
+the transform stage has sent an item's end, the item comes into gold as `<item>:<n>`, n being the records of its
+latest generation in gold, so the link from transform to gold compares what transform said it passed on with what
+gold holds. A reprocess's second line at a place is evidenced by its own registry row, and counts once in n. Gold is
+read by its plain columns only (item, number, generation, line, chunk, error code), an hour at a time.
+
+### 10.3 Comparing sets, not just counts
+
+Equal counts can hide a lost item and an extra one. So each row also holds two **bucketed set digests**, one of what
+came in and one of what went out. For each element, take the SHA-256 of its identifier. Its first 12 bits pick one
+of 4,096 buckets, and each bucket keeps a count and the XOR of its elements' hashes. An element is an item ID at
+landing and split. From split onwards it is an item ID with its record count (`<item>:<n>`), since that is how the
+next stage learns what to expect.
+
+The balance between two points compares one stage's out digest with the next stage's in digest, bucket by bucket.
+Equal buckets need nothing more. For a bucket that differs, the balance asks both stages for that bucket's
+identifiers and names the difference, which is the **unexplained** line. These are product identifiers only, with
+no PHI. That one comparison is both the forward check (lost between stages) and most of §2.1's reverse check (a
+record at a stage for an item the stage before never passed on).
+
+### 10.4 The balance and the verdict
+
+`AccountingBalance` reads a period's rows, checks each point's own sum (in = out + failed + in progress) and each
+pair of adjacent digests, and gives the verdict: balanced, open (something in progress), or unexplained (listed).
+The load test's "exactly once" verdict moves onto it.
+
+### 10.5 The commands
+
+Beside AC2's counting on a schedule (§11), an operator may count and balance a period by hand
+(HIPAA-OPERATIONS.md §3.5 is the buyer's guide):
+
+- `accounting-count` (`POST /accounting/counts`, `pipeline.operate`) at each stage counts its point, or points (the
+  transform stage counts its own and gold's), from its own stores, and keeps the count in the shared table in place
+  of its last.
+- `accounting` (`GET /accounting`, `pipeline.view`) at any stage balances the period from the counts kept.
+- Both take the period (`--period`, a day or an instant in it; by default the last whole period), and its zone and
+  length, which every stage must give alike. Through the CLI they take the shared control schema as `--schema`;
+  the control API fills it from `sdh.control.shared-schema`, never from the caller, and refuses them if it is
+  unset.
+- Each is audited with the stage and the period (`sdh.period`), a balance with its verdict (`sdh.state`).
+
+### 10.6 The set-version check
+
+§2.1's last check, built 2026-12-15 under §9's answers of that day:
+
+- **Signed, in the version:** with `sdh.transform.wstl-signers` set, the transform stage's version ends
+  `/signed-<signer>`, the first 12 hex digits of the SHA-256 of the key that signed its set (the key the gold
+  provenance's Device names). A set deployed unsigned makes a version without it. The version is stamped on every
+  gold row (`stage_version`), in the clear.
+- **Deployed then:** at gold's count, each record's version must be one the transform stage had let in
+  (`stage_release`) by the time the record was written (`ingested_at`), allowing 5 minutes between the database's
+  clock and the pod's. A record made by any other version, or with no version, was made without evidence: its item
+  is unbalanced, and the period unexplained.
+- **Unsigned:** a record made by a version without the mark balances, and is counted apart as `unsigned_set`. The
+  balance names how many, without changing its verdict.
+- **What it can't see:** the check proves a record was made by a version the stage let in; that the set was signed
+  rests on the stage refusing at start a set whose signature doesn't verify against `wstl-signers`.
+
+## 11. AC2, as built (2026-12-15)
+
+Built 2026-12-15 under §9's answers of that day (DESIGN.md (je)). Left: its cost at scale, measured on the next AWS
+run.
+
+### 11.1 Counting on a schedule
+
+- **Settings** (`AccountingSettings`, `sdh.accounting.*`, on every stage's workers): `zone` (`UTC`), `length`
+  (`1d`), `interval` (`15m`; `0s` off), `deadline` (`24h`), `grace` (`1h`), `stuck` (`6h`). Zone and length must be
+  the same at every stage. The shared control schema is `sdh.control.shared-schema`, the control API's setting;
+  without it on a stage's workers that stage counts nothing on its schedule and logs `accounting.no_shared_schema`.
+- **The duty** (`AccountingDuty`): a thread of its own on every pod, which counts only while the pod holds the
+  stage's duties (`StageDuties.holding()`; the landing node while it holds its intake's lease), so one pod of a
+  stage counts and a long count never holds up the reconciler or the claim sweep. Its first run is a minute after
+  start, then each interval. Each run counts the period under way and every period whose end is within the
+  deadline, oldest first, each in place of its last count, through the same counters as `accounting-count`. A
+  count a pod made as it lost the duties is still a true count, and the next holder's replaces it.
+- **Its own tables:** the landing node and the transform stage count from tables loaded afresh for each count, never
+  refreshing the ones their intake or worker commits through.
+- **The table and its schema** are made where missing (`CREATE SCHEMA` and `CREATE TABLE IF NOT EXISTS`, looked
+  for first, so a stage without the right finds the reference layout's and runs nothing): the sandbox lays out no
+  shared schema for its demo pipelines.
+- **Not audited:** a scheduled count reads no record and changes nothing but its count; it is logged
+  (`accounting.counted` with the point, period, items, unbalanced, in progress and milliseconds, or
+  `accounting.count_failed`).
+
+### 11.2 The report and its reads
+
+- `accounting-periods` (`GET /accounting/periods`, `pipeline.view`): the periods counted, latest first (`--limit`,
+  31 by default, up to 366), each with its verdict, when last counted and the reasons.
+- `accounting-report` (`GET /accounting/periods/{period}`, `pipeline.view`): one period's report (§3) from the counts
+  kept: the verdict, each point's count and open items, each link, when last counted, and each point's Merkle roots
+  over what it took in and passed on, as hex. Named by its start, as `accounting-periods` lists it.
+- **The Merkle root** (`SetDigest.merkleRoot`): leaves are the SHA-256 of `0x00`, the bucket's number in two bytes,
+  its count and its XOR; nodes the SHA-256 of `0x01` and their children; 12 levels over 4,096 buckets. A record's
+  presence is shown by recounting its bucket from the bucket's identifiers and its path (`merklePath`, `verify`).
+- **Not yet in the report** (§3): the release and set versions in force, and the resend links made or resolved in
+  the period; the signature and the `CLOSED` states come with AC3.
+
+## 12. AC3, as built (2026-12-15)
+
+Closing, with the user's four answers of 2026-12-15 (§9): the landing node closes; reports go to the audit
+archive's locked store; a late period is counted until it closes; a settled period with exceptions closes with
+them.
+
+### 12.1 When a period closes
+
+- **Who:** the landing node, after each of its scheduled counts, while it holds its intake's lease
+  (`AccountingCloser`, run by its `AccountingDuty`). It reads every stage's kept counts from the shared table, so it
+  needs no rights beyond the table's; its role alone signs with the pipeline's accounting key.
+- **Settled:** every point named in `sdh.accounting.stages` has counted the period at least a minute after it ended
+  (a grouped item's wait for its commit), and no point has anything in progress, late, stuck or with its total to
+  come. Open failures don't hold a period open (§4.1).
+- **Unchanged across two runs:** the counts' fingerprint (every number and both digests of every point, not when
+  they were made) must be the same at two runs an interval apart. A document one stage has passed on and the next
+  hasn't yet taken in shows as a difference between them; two equal runs mean nothing was in flight.
+- **How it closes:** `CLOSED` if the balance is `BALANCED` and no failure is open; otherwise `CLOSED WITH
+  EXCEPTIONS`, for acknowledgement (§4.4, with AC4). An unexplained line closes with exceptions too: it is
+  recorded, signed and alerted, rather than held open where it would block nothing.
+- **The stages balanced:** `sdh.accounting.stages`, by default all five points. A pipeline with no transform stage
+  names `landing`, `split` and `convert`, or its periods would never settle. The reads of §11.2 still show every
+  point, so a missing transform shows there as a reason.
+
+### 12.2 The report, signed and kept
+
+- **The report:** §11.2's, plus the pipeline, the period's end and zone, the standing, when it closed, and the
+  accounting key's ID and the SHA-256 of its public half. JSON, with no PHI: counts, digests, roots, and item IDs only
+  where a stage's sum doesn't hold.
+- **Signed** as a JWS (ES256, compact), with the key's ID in its header, by the pipeline's accounting key
+  (`sdh.accounting.key`, at the landing node only): a KMS key of its own, apart from the landing node's message
+  signing key, so either can be replaced alone. Held where the message signing key is (`sdh.crypto.sign-provider`):
+  AWS KMS, GCP KMS, Azure Key Vault, Vault transit, or a local PEM with its pinned public half. Probed with a
+  signature at start.
+- **Kept** in the audit archive (`sdh.telemetry.journal.archive.*`, required where the key is set), under
+  `<location>/<shared control schema>/accounting/<period>.json` (the report) and `.jws` (the signed report). The
+  store's own lock keeps them: its retention must be at least six years, or the buyer's longer rule (§4.2). The
+  closer only writes new objects; a period is closed once, so it never writes the same one twice.
+- **Noted** in `sdh_accounting_period` in the shared schema (`AccountingCloses`): one row a period once late or
+  closed, with the standing, when it was found late, when it closed, the signed report's SHA-256 and where it is.
+  Written by the landing node only; read by every stage. Then audited, `accounting.period_closed`, with the
+  standing, the items landed and the digest.
+- **Checking a report:** fetch the `.jws`, check its SHA-256 against the audit event's `sdh.report_digest`, and its
+  signature against the accounting key's public half (from the KMS, or pinned at the key ceremony).
+
+### 12.3 Late periods
+
+- A period whose deadline (`sdh.accounting.deadline`, 24 hours after it ends by default) passes before it settles is
+  noted `LATE` in the table and audited `accounting.period_late` once, with its verdict and the number of reasons
+  its report gives. The landing node keeps a gauge, `sdh.accounting.late_periods`, and the reference rule
+  `SdhAccountingPeriodLate` warns while it is above 0 for 15 minutes.
+- A late period is counted at every stage on each run until it closes, however long that takes: each run counts
+  the periods within the deadline that haven't closed, and before them every period counted and not closed. A
+  closed period is never counted again.
+
+### 12.4 Retention waits for the close
+
+- A record stage's registry pruner keeps an item's rows until its period has closed: its rows are what the period
+  is counted from. The hold is a bound on the item's UUIDv7 ID (the start of the oldest period counted and not
+  closed), so it costs one more condition on the pruner's query. While the periods table can't be read, nothing is
+  pruned that run.
+- Where the pipeline is accounted and its registry pruned, a record stage refuses to start with
+  `sdh.stage.retention.after` shorter than the deadline and a day.
+- Stored data's own retentions (`landed_items`, `split_records`) are at least seven days already; a deadline
+  raised past six days must stay a day under them, or a late period's landing count would change as its items
+  expire. Not checked at start.
+
+### 12.5 The reads
+
+`accounting-periods` and `accounting-report` (§11.2) give each period's standing beside its verdict: `OPEN`, `LATE`,
+`CLOSED` or `CLOSED WITH EXCEPTIONS`; the report adds when it was found late, when it closed, and the signed report's
+SHA-256 and place.
+
+### 12.6 Tests
+
+`AccountingCloserTest` (Postgres, an in-memory store, a P-256 key): a settled period closes on the second unchanged
+run, its JWS verifies with the key and names the standing, and it isn't counted again; a period counted too soon or
+changing waits; an open failure closes with exceptions; a late period is noted once, stays counted, and closes
+later keeping when it was late. `RegistryPrunerTest.holdsAnItemUntilItsPeriodCloses`: an item finished long ago is
+kept while its period hasn't closed, and nothing goes while the table can't be read. The harness's `accounting`
+scenario, where the target closes periods (Testcontainers and the sandbox: one-minute periods counted every 15
+seconds), waits for the landing node to close the scenario's periods, `CLOSED` with a signed report.
+

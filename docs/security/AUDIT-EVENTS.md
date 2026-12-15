@@ -109,6 +109,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.outcome` | what came of an operation or an object reprocessed | per event: `stored`, `failed`, `plaintext`, `sealed`, `intact`, `list`, `find`, `awaiting-approval`; for settings, `first`, `same`, `changed`, `added`, `removed` |
 | `sdh.parts` | sealed parts a control API answer sent | a number |
 | `sdh.paused` | whether a stage is paused | `true`, `false` |
+| `sdh.period` | an accounting period, by its start ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §10) | an ISO-8601 instant |
 | `sdh.permission` | the permission a control API call needed | such as `pipeline.view`, `phi.break-glass` |
 | `sdh.position` | a byte position within a record | a number |
 | `sdh.profile` | the compliance profile a process started under | `hipaa`, `none` |
@@ -118,6 +119,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.record_id` | a record | `base32(HMAC-SHA-256)` over its content (DESIGN.md §7.3) |
 | `sdh.recipient_key` | the public key an export or lookup was sealed to | SHA-256, hex |
 | `sdh.refused_count` | a reprocess run's objects refused | a number |
+| `sdh.report_digest` | a closed accounting period's signed report ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §12) | the SHA-256 of the signed report as kept, hex |
 | `sdh.release` | a stage's release | a digest of its versions (STAGES.md §14.4a) |
 | `sdh.request_id` | a control API request, also named in its answer | a UUID |
 | `sdh.requested_by` | the principal who asked for a four-eyes operation | a principal |
@@ -138,7 +140,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.snapshot_id` | an Iceberg snapshot of a table an intake reads | a number |
 | `sdh.source_ref` | where an item came from, as its keyed hash, which the landing tables hold too | hex; two items with the same one came from the same path, key or message ID. Never the reference itself |
 | `sdh.stage` | the stage | `intake`, `split`, `archive`, `convert`, `transform` |
-| `sdh.state` | a checkpoint's, failure's, request's or run's state | a state name |
+| `sdh.state` | a checkpoint's, failure's, request's or run's state, or an accounting period's verdict | a state name; a verdict is `BALANCED`, `OPEN` or `UNEXPLAINED` |
 | `sdh.stored_version` | the version a record's stored output was made with | a version digest |
 | `sdh.superseded_by` | the lineage or generation that superseded an object | such as `g2` |
 | `sdh.table` | an Iceberg table | its name |
@@ -345,6 +347,16 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | `push.replayed` | I | `intake`, `item_id` | an HTTP push with a key already landed was answered with the first receipt |
 | `push.unknown_replaces` | W | `intake` | an HTTP push named an item it replaces that isn't known |
 
+### 5.4 Accounting periods
+
+The landing node closes each accounting period ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §12) while it
+holds its intake's lease.
+
+| Event | Level | Fields | Meaning |
+|---|---|---|---|
+| `accounting.period_late` | W | `period`, `state` (its verdict), `count` (the reasons its report gives) | a period was found past its deadline and not closed: something in it is still in progress, or a stage hasn't counted it. Once a period; it is counted until it closes, and the `SdhAccountingPeriodLate` alert stays on while any period is late |
+| `accounting.period_closed` | I | `period`, `state` (`CLOSED` or `CLOSED_WITH_EXCEPTIONS`), `count` (the items landed in it), `report_digest` | a period closed: its report was signed with the pipeline's accounting key and kept in the audit archive's locked store, and the SHA-256 of the signed report is the digest given. Once a period |
+
 ### 5.3 Table intakes
 
 Events of an intake that reads an Iceberg table (DESIGN.md §5.3.18). Each also carries the snapshot it concerns as
@@ -390,6 +402,10 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `audit-verify`, `audit-export` | all | | `outcome` (`intact` or changed), `count` |
 | `audit-find` | all | | `count`, `recipient_key`. **Review:** each run must match a request on the privacy official's log |
 | `audit-prune` | all | yes | `count` |
+| `accounting-count` | all | | `stage`, `period`, `count` (the points counted: two at transform, its own and gold's) |
+| `accounting` | all | | `stage`, `period`, `state` (the period's verdict) |
+| `accounting-periods` | all | | `stage`, `count` (the periods listed) |
+| `accounting-report` | all | | `stage`, `period`, `state` (the period's verdict) |
 | `restore` | split | with `--plaintext`: yes | `item_id`, `table`, `offset`, `bytes`, `outcome` (`plaintext`, `sealed`), `recipient_key`, `ticket`. **Review:** every `plaintext` must have its ticket (HIPAA-OPERATIONS.md §5) |
 | `release` | split | | `item_id`, `action`, `correction` |
 | `resubmit` | landing | | `intake`, `item_id`, `table`, `state`, `reason` |

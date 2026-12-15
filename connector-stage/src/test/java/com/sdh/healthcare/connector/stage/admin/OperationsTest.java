@@ -63,6 +63,8 @@ class OperationsTest
                 operations.add((Operation<?, ?, ?>) each));
         AuditCommands.all().forEach(each ->
                 operations.add((Operation<?, ?, ?>) each));
+        AccountingCommands.all().forEach(each ->
+                operations.add((Operation<?, ?, ?>) each));
         for (Operation<?, ?, ?> operation : operations)
         {
             found.put(operation.name(), operation.permission().key() + " "
@@ -90,7 +92,11 @@ class OperationsTest
                 Map.entry("audit-verify", "audit.read QUERY"),
                 Map.entry("audit-export", "audit.read QUERY"),
                 Map.entry("audit-find", "phi.export SEALED"),
-                Map.entry("audit-prune", "audit.admin LONG")));
+                Map.entry("audit-prune", "audit.admin LONG"),
+                Map.entry("accounting", "pipeline.view QUERY"),
+                Map.entry("accounting-periods", "pipeline.view QUERY"),
+                Map.entry("accounting-report", "pipeline.view QUERY"),
+                Map.entry("accounting-count", "pipeline.operate ACTION")));
         AuditCommands.Prune prune = new AuditCommands.Prune();
         assertThat(prune.approval(new AuditCommands.Prune.Request(null)))
                 .isEqualTo(Operation.Approval.FOUR_EYES);

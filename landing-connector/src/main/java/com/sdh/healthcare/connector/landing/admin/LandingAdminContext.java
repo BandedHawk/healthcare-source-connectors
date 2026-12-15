@@ -7,6 +7,9 @@
 package com.sdh.healthcare.connector.landing.admin;
 
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
+import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.LandingAccounting;
+import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.landing.config.LandingProperties;
@@ -15,8 +18,10 @@ import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.RetentionPolicy;
+import com.sdh.healthcare.connector.stage.admin.AccountingAdmin;
 import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
 import com.sdh.healthcare.connector.stage.admin.DataAdmin;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +48,8 @@ import org.apache.iceberg.exceptions.NoSuchTableException;
  * @author Jonas Barnett
  * @since 0.1.0
  */
-final class LandingAdminContext implements DataAdmin, AutoCloseable
+final class LandingAdminContext implements DataAdmin, AccountingAdmin,
+        AutoCloseable
 {
 
     /** The node's settings. */
@@ -260,6 +266,37 @@ final class LandingAdminContext implements DataAdmin, AutoCloseable
     public String stage()
     {
         return "landing";
+    }
+
+    /**
+     * Counts landing's point of a period from the ledger, {@code
+     * landed_items} and the node's audit journal and purges
+     * (docs/PIPELINE-ACCOUNTING.md §10.2).
+     */
+    @Override
+    public List<PointCount> countPoints(AccountingPeriod.Span span,
+            Clock clock, Duration grace, Duration stuckAfter)
+    {
+        Table ledger;
+        try
+        {
+            ledger = catalog().loadTable(TableIdentifier.of(
+                    properties.storage().namespace(), LandingTables.LEDGER));
+        }
+        catch (NoSuchTableException missing)
+        {
+            throw new IllegalStateException("Table " + LandingTables.LEDGER
+                    + " does not exist: the node has never run here");
+        }
+        return List.of(new LandingAccounting(ledger, landedItems(),
+                database.dataSource(), auditTables().schema(), clock, grace,
+                stuckAfter).count(span));
+    }
+
+    @Override
+    public DataSource accountingDatabase()
+    {
+        return database.dataSource();
     }
 
     @Override

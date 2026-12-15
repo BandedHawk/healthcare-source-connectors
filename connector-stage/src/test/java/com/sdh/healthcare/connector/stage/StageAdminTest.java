@@ -185,7 +185,7 @@ class StageAdminTest
         registry.expect(complete, 1);
         registry.claim("r9", complete, Duration.ofMinutes(5));
         registry.store(List.of(entry("r9", complete, false)));
-        registry.markCompleted(complete);
+        registry.markCompleted(complete, 0L);
         Thread.sleep(20);
 
         JdbcLeaseStore leases = new JdbcLeaseStore(StageTestSupport.database(),

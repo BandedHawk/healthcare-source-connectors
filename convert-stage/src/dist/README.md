@@ -181,6 +181,21 @@ Its identity may write and read there, never delete. The `audit-verify --archive
 against it, `audit-find` gives the events about some items or records, and the gauge `sdh.audit.archive_lag`
 says how far behind it is (alert `SdhAuditArchiveBehind`).
 
+**Accounting.** Every 15 minutes the stage counts its point of each accounting period, on the pod holding its duties, into the
+pipeline's shared control schema, the one its control API is given (HIPAA-OPERATIONS.md §3.5). It reads no
+record. Give it the schema, and the period's zone and length **the same at every stage of the pipeline**:
+
+```yaml settings
+sdh:
+  control: { shared-schema: control_<pipeline> }
+  accounting: { zone: UTC, length: 1d, interval: 15m, deadline: 24h }
+```
+
+Without the schema it counts nothing on its schedule; `interval: 0s` turns the schedule off. The periods and each
+period's report are read through any stage's control API (`GET /api/v1/accounting/periods`). The landing node closes each period
+and signs its report; while a period isn't closed, this stage keeps its registry rows for it, and with
+`sdh.stage.retention.after` set it must be at least the deadline and a day.
+
 Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` becomes `SDH_LEASE_JDBC_URL`) or as an argument (`--sdh.lease.jdbc.url=…`).
 
 ## Run on a host

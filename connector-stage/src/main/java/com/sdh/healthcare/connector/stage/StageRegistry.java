@@ -677,6 +677,10 @@ public final class StageRegistry
             // missing, for that stage to send it again.
             SchemaChanges.apply(statement, "ALTER TABLE " + items
                     + " ADD COLUMN IF NOT EXISTS total_wanted_at timestamptz");
+            // Added 2026-12-14 (docs/PIPELINE-ACCOUNTING.md §10.2): the
+            // records the last item-complete message passed on.
+            SchemaChanges.apply(statement, "ALTER TABLE " + items
+                    + " ADD COLUMN IF NOT EXISTS passed bigint");
             SchemaChanges.apply(statement,
                     "CREATE INDEX IF NOT EXISTS stage_item_wanted"
                     + " ON " + items + " (stage, total_wanted_at)");
@@ -2987,24 +2991,30 @@ public final class StageRegistry
 
     /**
      * Marks an item's item-complete message sent, and counts the
-     * completion (STAGES.md §15.6e): the next is numbered after it.
+     * completion (STAGES.md §15.6e): the next is numbered after it. The
+     * records the message passed on are noted with it, for the stage's
+     * accounting (docs/PIPELINE-ACCOUNTING.md §10.2): the next stage
+     * expects that many.
      *
      * @param itemId the item's id
+     * @param passed the records the message passed on
      * @throws IllegalStateException if the database can't be reached
      */
-    public void markCompleted(UUID itemId)
+    public void markCompleted(UUID itemId, long passed)
     {
         String sql = """
                 UPDATE %s SET completed_at = clock_timestamp(),
-                       completion = completion + 1, reported = true
+                       completion = completion + 1, reported = true,
+                       passed = ?
                  WHERE stage = ? AND item_id = ? AND completed_at IS NULL"""
                 .formatted(items);
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement update = connection.prepareStatement(sql))
         {
             update.setQueryTimeout(queryTimeoutSeconds);
-            update.setString(1, stage);
-            update.setObject(2, itemId);
+            update.setLong(1, passed);
+            update.setString(2, stage);
+            update.setObject(3, itemId);
             update.executeUpdate();
         }
         catch (SQLException failure)

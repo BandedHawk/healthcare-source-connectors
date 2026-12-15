@@ -6,6 +6,11 @@
 # (connector-runtime): the profile, as the node applies it at startup, refuses nothing.
 sdh:
   compliance: { profile: hipaa }
+  # Each period's books counted every 15 minutes by the stage's duties pod, into the pipeline's shared control
+  # schema, the one its control API is given (PIPELINE-ACCOUNTING.md §10.7; HIPAA-OPERATIONS.md §3.5). Zone and
+  # length must be the same at every stage of the pipeline; interval 0s turns counting on a schedule off.
+  control: { shared-schema: "control_${PIPELINE}" }
+  accounting: { zone: UTC, length: 1d, interval: 15m, deadline: 24h, grace: 1h, stuck: 6h }
   connector-id: convert-${PIPELINE}
   telemetry:
     pipeline: ${PIPELINE}                 # sent as service.namespace (OBSERVABILITY.md §2.2)

@@ -35,7 +35,8 @@ public final class Scenarios
     public static List<Scenario> all()
     {
         return List.of(new SupportScenario(), new AccessScenario(),
-                new LoadScenario(), new FailuresScenario(),
+                new LoadScenario(), new AccountingScenario(),
+                new FailuresScenario(),
                 new BreakGlassScenario(), new DebugScenario(),
                 new PauseScenario(),
                 new KeysScenario(), new OutagesScenario(),

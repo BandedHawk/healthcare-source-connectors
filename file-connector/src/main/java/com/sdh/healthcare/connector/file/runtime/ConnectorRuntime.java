@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.broker.send.QueueType;
 import com.sdh.healthcare.connector.contract.crypto.UnwrapCache;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
+import com.sdh.healthcare.connector.core.accounting.SplitAccounting;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.CheckpointCodec;
 import com.sdh.healthcare.connector.core.checkpoint.HoldReleases;
@@ -53,6 +54,8 @@ import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
+import com.sdh.healthcare.connector.stage.AccountingDuty;
+import com.sdh.healthcare.connector.stage.AccountingSettings;
 import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.DrainGate;
@@ -192,6 +195,9 @@ public final class ConnectorRuntime implements AutoCloseable
     /** The KEK new batches are wrapped with, as rotated (§11). */
     private final KekWatch kek;
 
+    /** The stage's registry schema, which accounting counts from. */
+    private final String registrySchema;
+
     /**
      * The tables the runtime uses.
      *
@@ -229,6 +235,7 @@ public final class ConnectorRuntime implements AutoCloseable
      * @param gate           the drain check
      * @param watch          the pause's watch
      * @param kek            the KEK's watch
+     * @param registrySchema the stage's registry schema
      */
     private record Parts(HikariDataSource dataSource, Catalog catalog,
             Catalog landingCatalog, ClosablePublisher publisher,
@@ -237,7 +244,8 @@ public final class ConnectorRuntime implements AutoCloseable
             SplitCorrections corrections, SplitReprocess reprocess,
             StageReceiver receiver, StageHealth health, StageDuties duties,
             Tables tables, KeyMaterial keys, AuditJournals.Opened journal,
-            RecordIds ids, DrainGate gate, PauseWatch watch, KekWatch kek)
+            RecordIds ids, DrainGate gate, PauseWatch watch, KekWatch kek,
+            String registrySchema)
     {
     }
 
@@ -261,6 +269,7 @@ public final class ConnectorRuntime implements AutoCloseable
         this.receiver = parts.receiver();
         this.watch = parts.watch();
         this.kek = parts.kek();
+        this.registrySchema = parts.registrySchema();
         this.health = parts.health();
         this.duties = parts.duties();
         this.tables = parts.tables();
@@ -569,7 +578,7 @@ public final class ConnectorRuntime implements AutoCloseable
                     processor, splitter, correcting, reprocess, receiver,
                     health, duties,
                     new Tables(splitRecords, landedItems, checkpoints), keys,
-                    journal, ids, gate, watch, kek));
+                    journal, ids, gate, watch, kek, stage.registrySchema()));
         }
         catch (Exception | Error failure)
         {
@@ -863,6 +872,28 @@ public final class ConnectorRuntime implements AutoCloseable
     public KeyMaterial keys()
     {
         return keys;
+    }
+
+    /**
+     * Split's counting on a schedule, not yet started: on the pod that
+     * holds its duties, into the pipeline's shared control schema
+     * (docs/PIPELINE-ACCOUNTING.md §10.7).
+     *
+     * @param settings     how to count
+     * @param sharedSchema the shared control schema; null if unset, when
+     *                     nothing is counted on a schedule
+     * @return the duty
+     */
+    public AccountingDuty accounting(AccountingSettings settings,
+            String sharedSchema)
+    {
+        return AccountingDuty.of(ItemProcessor.STAGE,
+                (span, clock, grace, stuckAfter) -> List.of(
+                        new SplitAccounting(dataSource, registrySchema,
+                                ItemProcessor.STAGE, clock, grace,
+                                stuckAfter).count(span)),
+                dataSource, sharedSchema, settings, duties::holding,
+                Clock.systemUTC());
     }
 
     /**

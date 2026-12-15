@@ -206,6 +206,19 @@ public interface Target extends AutoCloseable
     }
 
     /**
+     * Whether the target's pipeline counts one-minute accounting periods
+     * on its own, every 15 seconds, and closes them at the landing node
+     * with an accounting key (PIPELINE-ACCOUNTING.md §12), so that a
+     * period closes within a scenario.
+     *
+     * @return false unless it does
+     */
+    default boolean closesPeriods()
+    {
+        return false;
+    }
+
+    /**
      * Whether the target can take its database back to an earlier point,
      * for the restore scenario (DESIGN.md §18): its store keeps object
      * versions, and its database can be backed up while the pipeline runs

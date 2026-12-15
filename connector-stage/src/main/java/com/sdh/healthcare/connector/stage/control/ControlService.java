@@ -112,6 +112,9 @@ public final class ControlService implements AutoCloseable
     /** How many operations are listed unless asked. */
     static final int DEFAULT_LIMIT = 100;
 
+    /** The accounting operations' names' start. */
+    private static final String ACCOUNTING = "accounting";
+
     /** The operations' path. */
     static final String OPERATIONS = ControlRoute.PREFIX + "/operations";
 
@@ -205,6 +208,13 @@ public final class ControlService implements AutoCloseable
      * export form; null if none is set, and the export form is refused.
      */
     private final String exportSignOff;
+
+    /**
+     * The pipeline's shared control schema, where the accounting commands
+     * keep and read the stages' counts; null if none is set, and they are
+     * refused.
+     */
+    private final String sharedSchema;
 
     /** Runs approved operations; null until started. */
     private volatile ControlRunner runner;
@@ -300,6 +310,7 @@ public final class ControlService implements AutoCloseable
         this.approval = control.approval();
         this.basePath = control.basePath();
         this.exportSignOff = control.debug().exportSignOff();
+        this.sharedSchema = control.sharedSchema();
     }
 
     /**
@@ -591,6 +602,13 @@ public final class ControlService implements AutoCloseable
                     // The reference is the stage's, never the caller's.
                     arguments = arguments.withOption("sign-off",
                             exportSignOff);
+                }
+                if (route.operation().startsWith(ACCOUNTING)
+                        && sharedSchema != null)
+                {
+                    // The schema is the stage's, never the caller's.
+                    arguments = arguments.withOption("schema",
+                            sharedSchema);
                 }
                 request = operation.bind(route.toCaller()
                         ? arguments.withOutputToCaller() : arguments,

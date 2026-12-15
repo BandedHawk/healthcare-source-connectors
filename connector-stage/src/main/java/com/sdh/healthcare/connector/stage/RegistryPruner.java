@@ -20,7 +20,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +39,12 @@ import org.slf4j.LoggerFactory;
  * with no retention set it does nothing. Each run that deletes anything is
  * audited, {@code stage.registry_pruned}, with the counts and the cutoff,
  * never an item's ID.
+ * <p>
+ * Where the pipeline is accounted (docs/PIPELINE-ACCOUNTING.md §4.2), an
+ * item is also held until its period has closed: its rows are what the
+ * period is counted from. An item's period comes from the time in its
+ * UUIDv7 ID, so the hold is a bound on the ID: items whose ID is at or
+ * after the start of the oldest period counted and not closed are kept.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -76,6 +84,12 @@ public final class RegistryPruner
     private Instant lastRun;
 
     /**
+     * The start of the oldest period not closed, before which items may
+     * go; null while the pipeline isn't accounted.
+     */
+    private volatile Supplier<Optional<Instant>> hold;
+
+    /**
      * Creates the pruner.
      *
      * @param dataSource   the database
@@ -101,6 +115,30 @@ public final class RegistryPruner
     }
 
     /**
+     * Holds each item until its accounting period has closed.
+     *
+     * @param oldestUnclosed gives the start of the oldest period counted
+     *                       and not closed; empty if every one has closed
+     */
+    public void holdUntilClosed(Supplier<Optional<Instant>> oldestUnclosed)
+    {
+        this.hold = oldestUnclosed;
+    }
+
+    /**
+     * The lowest UUIDv7 an item landed at a time may have: any item landed
+     * earlier has a lower ID, as Postgres compares UUIDs byte by byte.
+     *
+     * @param at the time
+     * @return the bound
+     */
+    static UUID lowestAt(Instant at)
+    {
+        return new UUID((at.toEpochMilli() << 16) | 0x7000L,
+                0x8000_0000_0000_0000L);
+    }
+
+    /**
      * Prunes, if retention is set and the interval has passed since the
      * last run.
      *
@@ -120,7 +158,25 @@ public final class RegistryPruner
             return;
         }
         lastRun = now;
-        pruneBefore(now.minus(retention.after()));
+        Supplier<Optional<Instant>> held = hold;
+        UUID below = null;
+        if (held != null)
+        {
+            Optional<Instant> oldest;
+            try
+            {
+                oldest = held.get();
+            }
+            catch (RuntimeException unknown)
+            {
+                // Which periods closed is unknown: nothing goes this run.
+                LOG.warn("stage.registry_prune_held stage={} error={}",
+                        stage, unknown.getClass().getSimpleName());
+                return;
+            }
+            below = lowestAt(oldest.orElse(now));
+        }
+        pruneBefore(now.minus(retention.after()), below);
     }
 
     /**
@@ -132,11 +188,26 @@ public final class RegistryPruner
      */
     long pruneBefore(Instant cutoff) throws SQLException
     {
+        return pruneBefore(cutoff, null);
+    }
+
+    /**
+     * Deletes the rows of every item finished before a time and, if a
+     * bound is given, whose ID is below it.
+     *
+     * @param cutoff the time
+     * @param below  the items' IDs' bound, their periods closed; null for
+     *               none
+     * @return the items whose rows were deleted
+     * @throws SQLException if the database fails
+     */
+    long pruneBefore(Instant cutoff, UUID below) throws SQLException
+    {
         long itemCount = 0;
         long recordCount = 0;
         while (true)
         {
-            long[] done = pruneBatch(cutoff);
+            long[] done = pruneBatch(cutoff, below);
             itemCount += done[0];
             recordCount += done[1];
             if (done[0] < retention.batch()
@@ -160,22 +231,24 @@ public final class RegistryPruner
      * Deletes one batch of finished items' rows, in one transaction.
      *
      * @param cutoff finished before this
+     * @param below  the IDs' bound; null for none
      * @return the items, and the per-record rows, deleted
      * @throws SQLException if the database fails
      */
-    private long[] pruneBatch(Instant cutoff) throws SQLException
+    private long[] pruneBatch(Instant cutoff, UUID below) throws SQLException
     {
         String pick = """
                 SELECT i.item_id FROM %s i
                 WHERE i.stage = ? AND i.completed_at IS NOT NULL
-                  AND i.completed_at < ?
+                  AND i.completed_at < ?%s
                   AND NOT EXISTS (SELECT 1 FROM %s f
                                   WHERE f.stage = i.stage
                                     AND f.item_id = i.item_id
                                     AND f.state IN %s)
                 ORDER BY i.completed_at
                 LIMIT ?
-                FOR UPDATE SKIP LOCKED""".formatted(items, failures,
+                FOR UPDATE SKIP LOCKED""".formatted(items,
+                below == null ? "" : "\n  AND i.item_id < ?", failures,
                 FailureStore.State.OPEN_SQL);
         try (Connection connection = dataSource.getConnection())
         {
@@ -189,7 +262,12 @@ public final class RegistryPruner
                     select.setQueryTimeout(queryTimeoutSeconds);
                     select.setString(1, stage);
                     select.setTimestamp(2, Timestamp.from(cutoff));
-                    select.setInt(3, retention.batch());
+                    int next = 3;
+                    if (below != null)
+                    {
+                        select.setObject(next++, below);
+                    }
+                    select.setInt(next, retention.batch());
                     try (ResultSet rows = select.executeQuery())
                     {
                         while (rows.next())

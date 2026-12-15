@@ -13,6 +13,8 @@ import com.sdh.healthcare.connector.contract.jose.MessageSealer;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.table.PatientIndexTable;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
+import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
+import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseKeeper;
@@ -45,11 +47,14 @@ import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
 import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
+import com.sdh.healthcare.connector.stage.AccountingDuty;
+import com.sdh.healthcare.connector.stage.AccountingSettings;
 import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.DrainGate;
 import com.sdh.healthcare.connector.stage.ItemEndResender;
 import com.sdh.healthcare.connector.stage.KekWatch;
+import com.sdh.healthcare.connector.stage.OutputAccounting;
 import com.sdh.healthcare.connector.stage.PauseWatch;
 import com.sdh.healthcare.connector.stage.PurgePass;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
@@ -57,6 +62,7 @@ import com.sdh.healthcare.connector.stage.RegistryPruner;
 import com.sdh.healthcare.connector.stage.RekeyPass;
 import com.sdh.healthcare.connector.stage.ReprocessStore;
 import com.sdh.healthcare.connector.stage.RetentionPolicy;
+import com.sdh.healthcare.connector.stage.StageAccounting;
 import com.sdh.healthcare.connector.stage.StageDuties;
 import com.sdh.healthcare.connector.stage.StageHealth;
 import com.sdh.healthcare.connector.stage.StageKeys;
@@ -74,6 +80,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
+import javax.sql.DataSource;
 import org.apache.camel.CamelContext;
 import org.apache.iceberg.Table;
 import org.slf4j.Logger;
@@ -152,6 +160,18 @@ public final class RecordStageRuntime implements AutoCloseable
     /** Pauses the input and the worker (CONTROL-API-DESIGN.md §9). */
     private final PauseWatch watch;
 
+    /** Counts the stage's points of a period (PIPELINE-ACCOUNTING.md). */
+    private final AccountingDuty.Counter counter;
+
+    /** The stage's database, where the counts are kept. */
+    private final DataSource database;
+
+    /** Prunes the registry; null if it is kept forever. */
+    private final RegistryPruner pruner;
+
+    /** How long finished items' rows are kept. */
+    private final StageProperties.Retention retention;
+
     /**
      * What a set-up runtime holds.
      *
@@ -165,12 +185,18 @@ public final class RecordStageRuntime implements AutoCloseable
      * @param sink      the sink table
      * @param gate      the drain check
      * @param watch     the pause's watch
+     * @param counter   counts the stage's points of a period
+     * @param database  the stage's database
+     * @param pruner    prunes the registry; null if it is kept forever
+     * @param retention how long finished items' rows are kept
      */
     private record Parts(String stage, List<AutoCloseable> resources,
             StageWorker<RecordStageProcessor.Prepared> worker,
             StageReceiver receiver, StageHealth health, StageDuties duties,
             RecordTable source, RecordTable sink, DrainGate gate,
-            PauseWatch watch)
+            PauseWatch watch, AccountingDuty.Counter counter,
+            DataSource database, RegistryPruner pruner,
+            StageProperties.Retention retention)
     {
     }
 
@@ -191,6 +217,10 @@ public final class RecordStageRuntime implements AutoCloseable
         this.sink = parts.sink();
         this.gate = parts.gate();
         this.watch = parts.watch();
+        this.counter = parts.counter();
+        this.database = parts.database();
+        this.pruner = parts.pruner();
+        this.retention = parts.retention();
     }
 
     /**
@@ -449,13 +479,82 @@ public final class RecordStageRuntime implements AutoCloseable
                     Fields.of(Attr.STAGE, stageName));
             return new RecordStageRuntime(new Parts(stageName,
                     List.copyOf(opened), worker, receiver, health, duties,
-                    source, sink, gate, watch));
+                    source, sink, gate, watch, counter(dataSource,
+                            stage.registrySchema(), stageName,
+                            transform.messages() == StageMessages.TRANSFORM
+                                    ? () -> tables.existingSink().table()
+                                    : null),
+                    dataSource, pruner, stage.retention()));
         }
         catch (Exception | Error failure)
         {
             closeAll(opened);
             throw failure;
         }
+    }
+
+    /**
+     * Counts a record stage's point of a period, and, at the transform
+     * stage, gold's (docs/PIPELINE-ACCOUNTING.md §10.2).
+     *
+     * @param dataSource the stage's database
+     * @param schema     its registry's schema
+     * @param stageName  the stage
+     * @param gold       loads gold afresh at the transform stage, so
+     *                   counting never refreshes the table the worker
+     *                   commits through; null at another stage
+     * @return the counter
+     */
+    static AccountingDuty.Counter counter(DataSource dataSource,
+            String schema, String stageName, Supplier<Table> gold)
+    {
+        return (span, clock, grace, stuckAfter) ->
+        {
+            PointCount own = new StageAccounting(dataSource, schema,
+                    stageName, clock, grace, stuckAfter).count(span);
+            if (gold == null)
+            {
+                return List.of(own);
+            }
+            return List.of(own, new OutputAccounting(gold.get(),
+                    dataSource, schema, stageName, OutputAccounting.GOLD,
+                    clock, grace, stuckAfter).count(span));
+        };
+    }
+
+    /**
+     * The stage's counting on a schedule, not yet started: on the pod that
+     * holds its duties, into the pipeline's shared control schema.
+     *
+     * @param settings     how to count
+     * @param sharedSchema the shared control schema; null if unset, when
+     *                     nothing is counted on a schedule
+     * @return the duty
+     * @throws IllegalArgumentException if the registry's retention is
+     *                                  shorter than the deadline and a day
+     */
+    public AccountingDuty accounting(AccountingSettings settings,
+            String sharedSchema)
+    {
+        AccountingDuty duty = AccountingDuty.of(stage, counter, database,
+                sharedSchema, settings, duties::holding, Clock.systemUTC());
+        if (pruner != null && duty.closes() != null)
+        {
+            // PIPELINE-ACCOUNTING.md §4.2: a period's rows outlive its
+            // deadline, and each item's are held until its period closes.
+            Duration least = settings.deadline().plus(Duration.ofDays(1));
+            if (retention.after().compareTo(least) < 0)
+            {
+                throw new IllegalArgumentException("sdh.stage.retention.after"
+                        + " (" + retention.after() + ") must be at least"
+                        + " sdh.accounting.deadline and a day (" + least
+                        + ") while the pipeline is accounted");
+            }
+            AccountingCloses closes = duty.closes();
+            pruner.holdUntilClosed(() -> closes.oldestUnclosed(
+                    settings.periods()));
+        }
+        return duty;
     }
 
     /**

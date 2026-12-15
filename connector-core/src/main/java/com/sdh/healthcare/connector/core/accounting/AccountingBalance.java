@@ -1,0 +1,219 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.core.accounting;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Balances a period from the stages' counts (docs/PIPELINE-ACCOUNTING.md
+ * §2, §10.4): each point's own sum, and between each stage and the next,
+ * what one passed on against what the other took in, compared by their set
+ * digests.
+ *
+ * <p>The verdict is {@link State#BALANCED} only when every stage of the
+ * pipeline has counted, nothing is open and every pair's sets are equal.
+ * While anything is in progress, or a total is still to come, a difference
+ * between two stages may be an item on its way, so the period is
+ * {@link State#OPEN}. Once nothing is open, a difference can't be one: it
+ * is {@link State#UNEXPLAINED}, with the buckets to list.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+public final class AccountingBalance
+{
+    /** The stages of a pipeline, in order. */
+    public static final List<String> STAGES =
+            List.of("landing", "split", "convert", "transform", "gold");
+
+    /** Not instantiated: this class only has static methods. */
+    private AccountingBalance()
+    {
+    }
+
+    /** A period's standing. */
+    public enum State
+    {
+        /** Everything is accounted for, and nothing is open. */
+        BALANCED,
+
+        /** Something is still in progress, or a stage hasn't counted. */
+        OPEN,
+
+        /** Something can't be accounted for, and nothing is open. */
+        UNEXPLAINED
+    }
+
+    /**
+     * Between a stage and the next.
+     *
+     * @param from      the stage passing on
+     * @param to        the stage taking in
+     * @param passedOn  how many items the first passed on
+     * @param takenIn   how many items the second took in
+     * @param differing the buckets where the two sets differ
+     */
+    public record Link(String from, String to, long passedOn, long takenIn,
+            List<Integer> differing)
+    {
+        /**
+         * Copies the buckets.
+         */
+        public Link
+        {
+            differing = List.copyOf(differing);
+        }
+
+        /**
+         * Whether the two sets are equal.
+         *
+         * @return true if no bucket differs
+         */
+        public boolean equal()
+        {
+            return differing.isEmpty();
+        }
+    }
+
+    /**
+     * A period's balance.
+     *
+     * @param period  the period's name
+     * @param state   its standing
+     * @param counts  the stages' counts, by stage, in pipeline order
+     * @param missing the stages that haven't counted it
+     * @param links   each stage against the next, where both counted
+     * @param reasons why it isn't balanced, in words with counts only
+     */
+    public record Verdict(String period, State state,
+            Map<String, PointCount> counts, List<String> missing,
+            List<Link> links, List<String> reasons)
+    {
+        /**
+         * Copies the parts.
+         */
+        public Verdict
+        {
+            counts = Map.copyOf(counts);
+            missing = List.copyOf(missing);
+            links = List.copyOf(links);
+            reasons = List.copyOf(reasons);
+        }
+    }
+
+    /**
+     * Balances a period.
+     *
+     * @param period the period's name
+     * @param stages the pipeline's stages, in order: a subset of
+     *               {@link #STAGES}, for a pipeline that ends sooner
+     * @param counts the stages' counts of it
+     * @return the verdict
+     */
+    public static Verdict of(String period, List<String> stages,
+            List<PointCount> counts)
+    {
+        Map<String, PointCount> byStage = new LinkedHashMap<>();
+        for (String stage : stages)
+        {
+            counts.stream().filter(count -> count.stage().equals(stage))
+                    .findFirst().ifPresent(count -> byStage.put(stage, count));
+        }
+        List<String> missing = new ArrayList<>(stages);
+        missing.removeAll(byStage.keySet());
+        List<String> reasons = new ArrayList<>();
+        boolean open = !missing.isEmpty();
+        boolean unexplained = false;
+        for (String stage : missing)
+        {
+            reasons.add(stage + " hasn't counted the period");
+        }
+        for (PointCount count : byStage.values())
+        {
+            if (count.open() > 0 || count.totalsPending() > 0)
+            {
+                open = true;
+                reasons.add(count.stage() + ": " + count.open()
+                        + " in progress (" + count.late() + " late, "
+                        + count.stuck() + " stuck), "
+                        + count.totalsPending() + " items' totals to come");
+            }
+            if (count.failedOpen() > 0)
+            {
+                reasons.add(count.stage() + ": " + count.failedOpen()
+                        + " failed and open");
+            }
+            if (count.unsignedSet() > 0)
+            {
+                // Counted apart; they balance (PIPELINE-ACCOUNTING §2.1).
+                reasons.add(count.stage() + ": " + count.unsignedSet()
+                        + " made by a set deployed unsigned");
+            }
+            if (!count.sumHolds())
+            {
+                unexplained = true;
+                reasons.add(count.stage() + ": its own sum doesn't hold ("
+                        + count.unbalanced() + " unbalanced in "
+                        + count.unbalancedItems().size() + "+ items)");
+            }
+        }
+        List<Link> links = new ArrayList<>();
+        for (int position = 0; position + 1 < stages.size(); position++)
+        {
+            Optional<Link> link = link(byStage.get(stages.get(position)),
+                    byStage.get(stages.get(position + 1)));
+            link.ifPresent(links::add);
+        }
+        for (Link link : links)
+        {
+            if (!link.equal())
+            {
+                reasons.add(link.from() + " passed on " + link.passedOn()
+                        + " items, " + link.to() + " took in "
+                        + link.takenIn() + "; " + link.differing().size()
+                        + " buckets differ");
+            }
+        }
+        boolean linksDiffer = links.stream().anyMatch(link -> !link.equal());
+        State state;
+        if (unexplained || (!open && linksDiffer))
+        {
+            state = State.UNEXPLAINED;
+        }
+        else if (open)
+        {
+            state = State.OPEN;
+        }
+        else
+        {
+            state = State.BALANCED;
+        }
+        return new Verdict(period, state, byStage, missing, links, reasons);
+    }
+
+    /**
+     * Compares what one stage passed on with what the next took in.
+     *
+     * @param from the stage passing on; null if it hasn't counted
+     * @param to   the stage taking in; null if it hasn't counted
+     * @return the link; empty if either hasn't counted
+     */
+    private static Optional<Link> link(PointCount from, PointCount to)
+    {
+        if (from == null || to == null)
+        {
+            return Optional.empty();
+        }
+        return Optional.of(new Link(from.stage(), to.stage(),
+                from.outDigest().size(), to.inDigest().size(),
+                from.outDigest().differingBuckets(to.inDigest())));
+    }
+}

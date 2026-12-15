@@ -12,6 +12,8 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordLoca
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
+import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
@@ -32,16 +34,20 @@ import com.sdh.healthcare.connector.record.runtime.StageTables;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.stage.ControlState;
+import com.sdh.healthcare.connector.stage.OutputAccounting;
 import com.sdh.healthcare.connector.stage.PartWay;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.RegistryReport;
 import com.sdh.healthcare.connector.stage.ReprocessInputs;
 import com.sdh.healthcare.connector.stage.ReprocessStore;
 import com.sdh.healthcare.connector.stage.RetentionPolicy;
+import com.sdh.healthcare.connector.stage.StageAccounting;
 import com.sdh.healthcare.connector.stage.StageBuild;
 import com.sdh.healthcare.connector.stage.StageKeys;
 import com.sdh.healthcare.connector.stage.StageRegistry;
 import com.sdh.healthcare.connector.stage.StageReleases;
+import com.sdh.healthcare.connector.stage.admin.AccountingAdmin;
+import com.sdh.healthcare.connector.stage.admin.AccountingCommands;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
@@ -74,6 +80,7 @@ import com.sdh.healthcare.connector.stage.admin.StuckCommand;
 import com.sdh.healthcare.connector.stage.admin.VersionCommand;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -110,7 +117,7 @@ import org.apache.iceberg.Table;
  */
 public final class RecordStageAdmin<P extends RecordStageSettings>
         implements StageAdmin, DrainAdmin, PatientAdmin, DataAdmin,
-        LineageAdmin, ReplayAdmin, AutoCloseable
+        LineageAdmin, ReplayAdmin, AccountingAdmin, AutoCloseable
 {
 
     /** How long a database call may wait for a connection. */
@@ -209,6 +216,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         new PatientsIndexCommand<>(),
                         new FindItemsCommand<>()));
         commands.addAll(FailureCommands.<RecordStageAdmin<P>>all());
+        commands.addAll(AccountingCommands.<RecordStageAdmin<P>>all());
         commands.add(new ShapeCommand<>());
         commands.add(new CoverageCommand<>());
         commands.add(new LineageCommand<>());
@@ -367,6 +375,36 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     public JdbcLeaseStore leases()
     {
         return database.leases();
+    }
+
+    /**
+     * Counts the stage's point of a period from its registry and fail
+     * store, and, at the transform stage, gold's from gold and the
+     * registry (docs/PIPELINE-ACCOUNTING.md §10).
+     */
+    @Override
+    public List<PointCount> countPoints(AccountingPeriod.Span span,
+            Clock clock, Duration grace, Duration stuckAfter)
+    {
+        String schema = settings.stage().registrySchema();
+        PointCount own = new StageAccounting(database.dataSource(), schema,
+                stage(), clock, grace, stuckAfter).count(span);
+        if (messages != StageMessages.TRANSFORM)
+        {
+            return List.of(own);
+        }
+        RecordTable gold = tables().existingSink();
+        gold.table().refresh();
+        return List.of(own, new OutputAccounting(gold.table(),
+                database.dataSource(), schema, stage(),
+                OutputAccounting.GOLD, clock, grace, stuckAfter)
+                .count(span));
+    }
+
+    @Override
+    public DataSource accountingDatabase()
+    {
+        return writing.dataSource();
     }
 
     @Override

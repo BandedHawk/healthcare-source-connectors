@@ -944,8 +944,18 @@ aws kms list-aliases --query "Aliases[?starts_with(AliasName, 'alias/sdh-claims-
 Check: the platform administrator is refused `kms:DescribeKey` on a KEK (no root statement), and the custodians
 `kms:Encrypt`.
 
-Seven aliases: `alias/sdh-claims-landed-items`, `-records`, `-fhir`, and `alias/sdh-claims-<stage>-signing` for
-`landing`, `splitter`, `convert` and `transform`.
+Eight aliases: `alias/sdh-claims-landed-items`, `-records`, `-fhir`, `alias/sdh-claims-<stage>-signing` for
+`landing`, `splitter`, `convert` and `transform`, and `alias/sdh-claims-accounting`, the accounting key, which the
+landing node alone signs closed accounting periods' reports with (HIPAA-OPERATIONS.md §3.5; the run of
+2026-12-04 made seven: the accounting key came after it). Export its public half into the ceremony's record, with
+its fingerprint: it is what anyone checks a closed period's report with.
+
+```sh
+# not yet run: as the key custodians' role
+aws kms get-public-key --key-id alias/sdh-claims-accounting --query PublicKey --output text \
+  | base64 -d | openssl pkey -pubin -inform DER -out <record>/accounting-public.pem
+openssl pkey -pubin -in <record>/accounting-public.pem -outform DER | sha256sum
+```
 
 **When the aliases are still taken** by an earlier `keys/` whose keys are pending deletion (`AlreadyExistsException`;
 a key policy from before `kms:DeleteAlias` was given leaves them for the 30 days), move them onto the new keys
@@ -1145,6 +1155,13 @@ the signature at every start. The rest stays as the reference has it, except, ea
   name it as `sdh.telemetry.journal.archive.location`, `s3://${AUDIT_BUCKET}/${PIPELINE}`. Under the hipaa profile
   a stage refuses to start without it (`audit-archive`), or if the bucket has no Object Lock with a default
   retention (`audit-archive-lock`);
+- **the accounting settings** (`sdh.accounting.*`, HIPAA-OPERATIONS.md §3.5): the reference counts UTC days every
+  15 minutes, each stage into `control_${PIPELINE}` (`sdh.control.shared-schema`, also on its workers). A buyer who
+  reconciles by its own time zone, or wants a loss seen within the hour, sets `zone` or `length`, **the same in
+  every stage's settings**, and records why. The landing node's settings also name the accounting key
+  (`sdh.accounting.key`, `alias/sdh-${PIPELINE}-accounting`, §4.3), which closes each period with a signed report
+  kept in the audit bucket: **its Object Lock retention must be at least six years** (2,190 days), or the buyer's
+  longer rule;
 - **`network-policies.yaml`'s `to-platform`** keeps its ports: the collector in `sdh-infra` is the only platform
   service in the cluster here, and §5.3 adds what RDS, MSK and S3 need.
 

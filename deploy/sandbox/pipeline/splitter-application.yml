@@ -7,6 +7,11 @@ sdh:
   # Synthetic data only, on plaintext in-cluster services and Vault over HTTP: the HIPAA profile is off (design
   # §7.6). A deployment holding PHI leaves it at its default, hipaa.
   compliance: { profile: none }
+  # Each period's books counted every 15 minutes by the stage's duties pod, into the pipeline's shared control
+  # schema, the one its control API is given (PIPELINE-ACCOUNTING.md §10.7; HIPAA-OPERATIONS.md §3.5). Zone and
+  # length must be the same at every stage of the pipeline; interval 0s turns counting on a schedule off.
+  control: { shared-schema: "${CONTROL_SCHEMA}" }
+  accounting: { zone: UTC, length: 1d, interval: 15m, deadline: 24h, grace: 1h, stuck: 6h }
   connector-id: split-${PIPELINE}
   landing:
     intake: ${PIPELINE}

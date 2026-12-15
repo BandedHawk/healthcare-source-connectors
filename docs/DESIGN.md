@@ -301,6 +301,99 @@ copying, a chain deleted whole, copies deleted from the archive, uncopied entrie
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
 
+Revision 2026-12-14 (je), part AC1 of pipeline accounting (PIPELINE-ACCOUNTING.md §10), after the user's "I would
+like to work on accounting, from AC1 to AC7", built in part. The open questions of §9 answered by the user; Claude's
+choices, for review: each stage counts its own point from its own schema, with no new rights, and an item's period
+comes from its UUIDv7 ID. **Built:** `connector-core`'s `accounting` package: `AccountingPeriod` (UTC days by
+default, a zone and a divisor of a day as settings to come), `SetDigest` (4,096 buckets of count and XOR of
+SHA-256s), `PointCount`, `PointTally`, `AccountingCounts` (`<control schema>.sdh_accounting_count`, also in
+`deploy/reference/postgres-layout.sql` with its grants), `AccountingBalance` (BALANCED, OPEN or UNEXPLAINED, each
+stage's own sum and each adjacent pair's digests), and `SplitAccounting` (point C, in items); `connector-stage`'s
+`StageAccounting` (point D, in records, for convert and transform). What an item's end passed on is now noted with
+it, so a count needs no keys: `split_item.passed` (written in the save that numbers a clean item's completion, or in
+`announced` with a final `item.split`; no added statement) and `stage_item.passed` (in `markCompleted`).
+`LandingAccounting` (point B, after the user's "Yes, do point B"): every item ID the ledger, `landed_items` (the ID
+column only) or `item.abandoned` names, an hour at a time; a ledger row is passed on, and needs its bytes or a done
+purge, else it is unbalanced; bytes with no ledger row are in progress; refusals with no item ID come from the audit
+journal by when. A count gains `refused` (landing only). `OutputAccounting` (point E, after the user's "Yes, do
+point E"), in `connector-stage`, not the transformer repository as first planned, since gold is the transform stage's
+`records` table and its registry, both from shared code here: each place (item, number, generation, line) in gold
+needs a stored registry row, else made without evidence, and each stored row a place in gold, else lost; an item
+whose end transform sent comes into gold as `<item>:<n>`. A count's units may now be checked before what they came
+in as is final (`PointTally`). The commands (after the user's "Yes, do the command"): `accounting-count` (operate,
+an action) and `accounting` (view, a query), `AccountingCommands` over a new `AccountingAdmin` that landing's,
+split's and the record stages' admin contexts implement; routes `POST /accounting/counts` and `GET /accounting`;
+the control API fills `--schema` from `sdh.control.shared-schema` as it fills the export sign-off, never from the
+caller; a new audit field `sdh.period`; `AccountingCounts.table` now refuses a schema that isn't a plain name.
+`SplitAccounting` lost an unused `periods` argument. Buyer's guide: HIPAA-OPERATIONS.md §3.5. The set-version
+check (2026-12-15, after the user's "start set-version test" and their choices: the signer in the version, an
+unsigned set counted apart): `OutputAccounting` reads each gold row's `stage_version` and `ingested_at` and needs
+the version let in by then (`stage_release`, 5 minutes' skew), else the item is unbalanced; `SIGNED_BY`
+(`/signed-`) marks a signed set; `PointCount.unsignedSet` and the table's `unsigned_set` count the rest apart, and
+the balance names them. In `healthcare-data-transformer`, `MappingTransform.withSignedBy` and
+`TransformConfiguration.signedBy` add the signer's key digest to the version, the candidate set's version alike,
+and provenance reuses the same check.
+UPGRADES.md §3.10 says how to take it. Tests: `AccountingPeriodTest`, `SetDigestTest`, `StageAccountingTest` (each
+state counted, an unbalanced item, split against convert balanced and then an item lost between them, on Postgres),
+`LandingAccountingTest` (each kind of arrival, on Iceberg in memory and Postgres), `OutputAccountingTest` (gold
+place by place, a reprocess's second line, balanced with transform's count), `AccountingCommandsTest` (counts
+kept and replaced, the balance read back, periods and wrong options), and the operations, OpenAPI, identity and
+audit-catalogue checks. The transformer repository compiles
+against it unchanged. Tests added for it: `OutputAccountingTest`
+(versions let in, too late, never, within skew, unsigned) and `MappingTransformTest` (a signed set's version).
+The harness scenario `accounting` (2026-12-15, after the user's "Yes, write
+it"; CONTROL-API-DESIGN.md §14) counts and balances through the control API; it passes on Testcontainers and on the sandbox (2026-12-15, the
+table made by the count there), the
+balance open as no harness pipeline has a transform stage. `accounting-count` now makes the table where it is
+missing (`SchemaChanges` skips it where the reference layout made it), as the sandbox's stages make the shared
+schema's tables themselves. **Left for AC1:** moving the load test's verdict onto the commands, on the next AWS run.
+
+**AC2** (2026-12-15, after the user's "AC2 first", under PIPELINE-ACCOUNTING.md §9's answers of that day; §11):
+every stage counts on a schedule, and the period's report is read through the control API. `AccountingSettings`
+(`sdh.accounting.*`: zone, length, interval 15m, deadline 24h, grace, stuck) and `AccountingDuty`, a thread on
+every pod that counts only while the pod holds the stage's duties (`StageDuties.holding()`, new; the landing node
+while it holds its intake's lease): the period under way and each that ended within the deadline, oldest first,
+through the counters `accounting-count` uses. The workers read the shared control schema from
+`sdh.control.shared-schema`, as the control API does; unset, the duty is off with a warning. The landing node and
+the transform stage count from tables loaded afresh, never refreshing those their intake or worker commits
+through. `AccountingCounts.createIfMissing` also makes the schema, looked for first. The reads: `accounting-periods`
+(`GET /accounting/periods`) and `accounting-report` (`GET /accounting/periods/{period}`), with each point's Merkle
+roots over its 4,096 bucket digests (`SetDigest.merkleRoot`, `merklePath`, `verify`). Every reference, AWS and
+sandbox worker settings file sets the schema and the defaults; the sandbox passes `CONTROL_SCHEMA`. The harness
+`accounting` scenario reads the report and the list. Docs: HIPAA-OPERATIONS.md §3.5 (the settings, what each
+means, reading the books, the roots), DEPLOYMENT's settings, INSTALL-AWS, UPGRADES §3.10 step 4, the four kit
+READMEs, CONTROL-API-DESIGN, IDENTITY, AUDIT-EVENTS. Tests: `AccountingDutyTest`, `SetDigestTest` (roots and
+proofs), `AccountingCommandsTest` (periods and report). Passed 2026-12-15: the full suites, the Testcontainers and sandbox harness (`load`, `accounting`), and on the sandbox's harness pipeline each stage (landing, split, convert) counted yesterday's and today's periods on its own a minute after taking its duties, in 3 to 82 ms with no load. **Left for AC2:** its cost at 15 million a day, on the
+next AWS run; the report's versions in force and resend links (§11.2).
+
+**AC3** (2026-12-15, after the user's "Yes, start AC3" and four answers that day, PIPELINE-ACCOUNTING.md §9, §12):
+closing. The landing node closes (`AccountingCloser`, run after each of its scheduled counts through
+`AccountingDuty.closeWith`): a period settles once every point of `sdh.accounting.stages` (new; all five by
+default, `[landing, split, convert]` for a pipeline with no transform) counted it a minute after it ended and
+nothing is in progress, and closes when the counts' fingerprint is the same at two runs; `CLOSED`, or `CLOSED WITH
+EXCEPTIONS` with a failure open or an unexplained line. The report is signed as a compact ES256 JWS by the
+pipeline's accounting key (`sdh.accounting.key`, landing only, loaded by `KeyMaterial.ownSigner` where the message
+signing key is held, probed at start), written with the unsigned JSON to the audit archive under
+`<shared schema>/accounting/` (`AuditArchive.writeObject`; the archive is required with the key), noted in
+`sdh_accounting_period` (`AccountingCloses`; landing writes, every stage reads) and audited
+`accounting.period_closed` with `sdh.report_digest`. Past the deadline: `LATE`, `accounting.period_late` once,
+the gauge `sdh.accounting.late_periods` and the rule `SdhAccountingPeriodLate`; a late period is counted until it
+closes, a closed one never again (`AccountingDuty.due`). Record stages' `RegistryPruner` holds an item's rows while
+its period isn't closed (a UUIDv7 bound, `lowestAt`; nothing pruned while unknown), and a stage refuses
+`retention.after` under the deadline and a day. The reads give each period's standing and the signed report's
+digest and place. Keys: `aws_kms_key.accounting` in the reference keys/ (landing alone signs), the PoC's
+persistent Terraform (`<p>-accounting`, `harness-accounting`; not applied), the sandbox's Vault (`<p>-accounting`)
+and the Testcontainers harness. The harness targets on Testcontainers and the sandbox count one-minute periods every
+15 seconds (`Target.closesPeriods`), and the `accounting` scenario waits for its periods to close. Docs:
+HIPAA-OPERATIONS.md §3.5 (the key, the archive's six years, standings, checking a report, retention), DEPLOYMENT,
+INSTALL-AWS §4.3 (eight aliases, exporting the public half), UPGRADES §3.10 step 5, KEYS, OBSERVABILITY,
+AUDIT-EVENTS §5.4, the kit READMEs. Tests: `AccountingCloserTest`, `RegistryPrunerTest`, `AccountingDutyTest`.
+Passed 2026-12-15: the Testcontainers harness (`load` 21 s, `accounting` 127 s): the landing node closed the
+scenario's period, five items, `CLOSED` with a signed report; the full suites; and the sandbox's harness pipeline,
+images rebuilt (`load` 14 s, `accounting` 134 s, its periods closed by the landing node with the Vault accounting
+key). **Left for AC3:** the AWS run (the PoC's accounting keys applied first), and acknowledgement of a period
+closed with exceptions (AC4).
+
 Revision 2026-12-15 (jd), after the user's "Can we fix the reconciler scan as well?": the third drill A3 on AWS (KNOWN-GAPS.md §5) found the redo after a restore waiting on the reconcilers' search for what was missing, which took 29 minutes a pass at convert. `CommittedRecords.committedBetween` read the stage before's table through Iceberg's generic reader, every data file of the lookback whole, the records' encrypted content too, one after another, on the duties pod. It now plans the span's files from the table's metadata, and reads, 16 at once on virtual threads, only each file's footer and the pages of `item_id`, `record_id`, `chunk_index` and `ingested_at` (`DataFileRows`, the ranged reader a message's rows are read with); a file with deletes against it still goes through Iceberg's reader. Test: `CommittedBetweenTest` (40 files, multi-chunk records, the same answer as a scan). Not yet run on AWS: drill A3 again, in the next session. Also, the same day: **the reconciler counts only what it completed.** Its pass on transform logged `completed=14333` while the registry's completed count didn't move: `StageWorker.completeDue` answered `DONE` for an item that was only progressed, one with a record failed (done, but never complete, by design), and the reconciler counted and audited `stage.item_completion_recovered` for each. `completeDueItems` now says which items it completed, and only those are counted and audited (`RecordStageTest`, the failed-record case). **The PoC's audit archive takes a prefix per database** (`$STATE/audit-prefix`, written by `poc.sh reset` and `harness-up`). **The kits' deployed YAML blocks are checked** (`UpgradeGuideTest.theDeployedBlocksAreKubernetesResourcesOnly`): a settings example fenced plain `yaml` had gone into the landing Deployment on AWS.
 Revision 2026-12-14 (jb), after the user's "Build the reconciler change": the convert and transform stages' redo
 after a restore read by the pool, not the duties pod. Drill A3 again (ja) found split's redo through its pool done in

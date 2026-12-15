@@ -10,6 +10,7 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
@@ -43,6 +44,7 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.FileInfo;
+import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.io.PositionOutputStream;
 import org.apache.iceberg.io.SupportsPrefixOperations;
@@ -760,6 +762,53 @@ public final class AuditArchive implements AutoCloseable
         out.write(JSONObjectUtils.toJSONString(fields)
                 .getBytes(StandardCharsets.UTF_8));
         out.write('\n');
+    }
+
+    /**
+     * Writes an object of the scope's own under its directory, such as a
+     * closed accounting period's signed report, and reads nothing back.
+     *
+     * @param name  its name under the scope's directory: letters, digits,
+     *              {@code -_.:} and {@code /} between parts
+     * @param bytes what it holds
+     * @return where it was written
+     * @throws IllegalArgumentException if the name isn't one
+     * @throws UncheckedIOException     if it can't be written
+     */
+    public String writeObject(String name, byte[] bytes)
+    {
+        if (name == null || name.contains("..")
+                || !name.matches("[A-Za-z0-9_.:-]+(/[A-Za-z0-9_.:-]+)*"))
+        {
+            throw new IllegalArgumentException("Invalid object name");
+        }
+        String location = root + "/" + name;
+        put(location, bytes);
+        return location;
+    }
+
+    /**
+     * Reads an object of the scope's own.
+     *
+     * @param name its name under the scope's directory
+     * @return what it holds; empty if there is none
+     * @throws UncheckedIOException if it can't be read
+     */
+    public Optional<byte[]> readObject(String name)
+    {
+        InputFile file = io.newInputFile(root + "/" + name);
+        if (!file.exists())
+        {
+            return Optional.empty();
+        }
+        try (InputStream in = file.newStream())
+        {
+            return Optional.of(in.readAllBytes());
+        }
+        catch (IOException failed)
+        {
+            throw new UncheckedIOException(failed);
+        }
     }
 
     /**

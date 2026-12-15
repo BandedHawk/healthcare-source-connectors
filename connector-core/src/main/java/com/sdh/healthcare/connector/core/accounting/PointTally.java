@@ -1,0 +1,235 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.core.accounting;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Gathers a stage's count of its point, item by item, as the stage's
+ * counter reads its rows (docs/PIPELINE-ACCOUNTING.md §10.2). The counter
+ * says what each item came in as, passed on, failed and left open; the
+ * tally adds them up, sorts what is open by the item's age, and keeps the
+ * two set digests.
+ *
+ * <p>Not thread-safe.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+public final class PointTally
+{
+    /** The period's name. */
+    private final String period;
+
+    /** The stage counting. */
+    private final String stage;
+
+    /** When the count is made. */
+    private final Instant now;
+
+    /** How long an item may be open before it is late. */
+    private final Duration grace;
+
+    /** How long an item may be open before it is stuck. */
+    private final Duration stuckAfter;
+
+    /** What came in. */
+    private final SetDigest inDigest = new SetDigest();
+
+    /** What was passed on. */
+    private final SetDigest outDigest = new SetDigest();
+
+    /** Some of the items whose rows don't add up. */
+    private final List<UUID> unbalancedItems = new ArrayList<>();
+
+    /** The items counted. */
+    private long items;
+
+    /** The units in. */
+    private long in;
+
+    /** The units passed on. */
+    private long passed;
+
+    /** The units refused or given up. */
+    private long refused;
+
+    /** The records made by a set deployed unsigned. */
+    private long unsignedSet;
+
+    /** The units failed and open. */
+    private long failedOpen;
+
+    /** The units failed and declined. */
+    private long failedDeclined;
+
+    /** The units failed and superseded. */
+    private long failedSuperseded;
+
+    /** The units open, within the grace. */
+    private long inProgress;
+
+    /** The units open, past the grace. */
+    private long late;
+
+    /** The units open, past the stuck time. */
+    private long stuck;
+
+    /** The items whose total isn't final. */
+    private long totalsPending;
+
+    /** The units of items whose rows don't add up. */
+    private long unbalanced;
+
+    /**
+     * Starts a tally.
+     *
+     * @param period     the period's name
+     * @param stage      the stage counting
+     * @param now        when the count is made
+     * @param grace      how long an item may be open before it is late
+     * @param stuckAfter how long before it is stuck
+     */
+    public PointTally(String period, String stage, Instant now,
+            Duration grace, Duration stuckAfter)
+    {
+        this.period = period;
+        this.stage = stage;
+        this.now = now;
+        this.grace = grace;
+        this.stuckAfter = stuckAfter;
+    }
+
+    /**
+     * One item's units, as its stage's rows give them.
+     *
+     * @param itemId     the item
+     * @param in         the units it came in with; null if its total from
+     *                   the stage before isn't final
+     * @param inElement  what it came in as, for the in digest: its item ID,
+     *                   or {@code <item>:<n>}; null if that isn't final,
+     *                   when its units are still counted and checked
+     * @param passed     the units it passed on
+     * @param refused    the units refused or given up at landing
+     * @param outElement what it passed on, for the out digest; null if its
+     *                   end hasn't been sent
+     * @param failedOpen       the units failed and open
+     * @param failedDeclined   the units failed and declined
+     * @param failedSuperseded the units failed and superseded
+     * @param open       the units not yet ended
+     */
+    public record Item(UUID itemId, Long in, String inElement, long passed,
+            long refused, String outElement, long failedOpen,
+            long failedDeclined,
+            long failedSuperseded, long open)
+    {
+    }
+
+    /**
+     * Adds an item. An item whose total is final must add up: what came in
+     * is passed on, failed or open; one that doesn't is unbalanced.
+     *
+     * @param item the item's units
+     */
+    public void add(Item item)
+    {
+        items++;
+        if (item.outElement() != null)
+        {
+            outDigest.add(item.outElement());
+        }
+        if (item.in() == null)
+        {
+            totalsPending++;
+            return;
+        }
+        // Units known, but what it came in as not yet final: counted and
+        // checked, and left out of the in digest until it is.
+        if (item.inElement() == null)
+        {
+            totalsPending++;
+        }
+        else
+        {
+            inDigest.add(item.inElement());
+        }
+        long accounted = item.passed() + item.refused() + item.failedOpen()
+                + item.failedDeclined() + item.failedSuperseded()
+                + item.open();
+        if (accounted != item.in())
+        {
+            unbalanced += Math.abs(item.in() - accounted);
+            if (unbalancedItems.size() < PointCount.MAX_LISTED)
+            {
+                unbalancedItems.add(item.itemId());
+            }
+            in += item.in();
+            return;
+        }
+        in += item.in();
+        passed += item.passed();
+        refused += item.refused();
+        failedOpen += item.failedOpen();
+        failedDeclined += item.failedDeclined();
+        failedSuperseded += item.failedSuperseded();
+        Duration age = Duration.between(AccountingPeriod.landedAt(
+                item.itemId()), now);
+        if (age.compareTo(stuckAfter) >= 0)
+        {
+            stuck += item.open();
+        }
+        else if (age.compareTo(grace) >= 0)
+        {
+            late += item.open();
+        }
+        else
+        {
+            inProgress += item.open();
+        }
+    }
+
+    /**
+     * Adds units that came in and were refused before they were given an
+     * item ID, so belong to no item: a push refused, a table rewrite
+     * passed over. They are in neither digest.
+     *
+     * @param units how many
+     */
+    public void addRefused(long units)
+    {
+        in += units;
+        refused += units;
+    }
+
+    /**
+     * Adds records made by a set deployed unsigned: they balance, and are
+     * counted apart (docs/PIPELINE-ACCOUNTING.md §2.1).
+     *
+     * @param records how many
+     */
+    public void addUnsignedSet(long records)
+    {
+        unsignedSet += records;
+    }
+
+    /**
+     * The count.
+     *
+     * @return the count of the items added
+     */
+    public PointCount count()
+    {
+        return new PointCount(period, stage, now, items, in, passed,
+                refused, failedOpen, failedDeclined, failedSuperseded,
+                inProgress, late, stuck, totalsPending, unbalanced,
+                unsignedSet, unbalancedItems, inDigest, outDigest);
+    }
+}

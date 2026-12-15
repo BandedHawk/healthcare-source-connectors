@@ -139,3 +139,46 @@ GRANT USAGE ON SCHEMA :"control_schema" TO :"landing", :"splitter", :"convert", 
 GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_operator_keys, :"control_schema".sdh_debug_cases,
   :"control_schema".sdh_debug_grants, :"control_schema".sdh_debug_reads, :"control_schema".sdh_debug_roles
   TO :"landing", :"splitter", :"convert", :"fhir";
+-- The stages' accounting counts (docs/PIPELINE-ACCOUNTING.md §10.2): each stage writes its own count of each period,
+-- one row a period and stage, in place of its last; every stage reads them all to balance a period. As
+-- connector-core's AccountingCounts.ddl makes it. Counts, item IDs and digests only: no PHI.
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_count (
+  period            text        NOT NULL,
+  stage             text        NOT NULL,
+  counted_at        timestamptz NOT NULL,
+  items             bigint      NOT NULL,
+  in_units          bigint      NOT NULL,
+  passed            bigint      NOT NULL,
+  refused           bigint      NOT NULL,
+  failed_open       bigint      NOT NULL,
+  failed_declined   bigint      NOT NULL,
+  failed_superseded bigint      NOT NULL,
+  in_progress       bigint      NOT NULL,
+  late              bigint      NOT NULL,
+  stuck             bigint      NOT NULL,
+  totals_pending    bigint      NOT NULL,
+  unbalanced        bigint      NOT NULL,
+  unsigned_set      bigint      NOT NULL,
+  unbalanced_items  uuid[]      NOT NULL,
+  in_digest         bytea       NOT NULL,
+  out_digest        bytea       NOT NULL,
+  PRIMARY KEY (period, stage)
+);
+ALTER TABLE :"control_schema".sdh_accounting_count OWNER TO :"catalog";
+GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_accounting_count
+  TO :"landing", :"splitter", :"convert", :"fhir";
+
+-- Each accounting period's standing once late or closed (docs/PIPELINE-ACCOUNTING.md §12): one row a period, written by
+-- the landing node, which closes periods and signs their reports, and read by every stage, which stops counting a
+-- closed period and holds its registry rows until it closes. As connector-core's AccountingCloses.ddl makes it.
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_period (
+  period    text        NOT NULL PRIMARY KEY,
+  standing  text        NOT NULL,
+  late_at   timestamptz,
+  closed_at timestamptz,
+  digest    text,
+  location  text
+);
+ALTER TABLE :"control_schema".sdh_accounting_period OWNER TO :"catalog";
+GRANT SELECT ON :"control_schema".sdh_accounting_period TO :"landing", :"splitter", :"convert", :"fhir";
+GRANT INSERT, UPDATE ON :"control_schema".sdh_accounting_period TO :"landing";

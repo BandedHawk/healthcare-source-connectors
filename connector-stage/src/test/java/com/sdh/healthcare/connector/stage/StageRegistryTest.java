@@ -481,7 +481,7 @@ class StageRegistryTest
             assertThat(due.progress().complete()).isTrue();
             assertThat(due.progress().nextCompletion()).isEqualTo(1);
         });
-        first.markCompleted(item);
+        first.markCompleted(item, 0L);
         assertThat(first.due(List.of(item))).isEmpty();
 
         // From before the completion, or a repeat of it: stale.
@@ -554,7 +554,7 @@ class StageRegistryTest
                 .satisfies(stored -> assertThat(stored.failure().seq())
                         .isEqualTo(2));
 
-        first.markCompleted(item);
+        first.markCompleted(item, 0L);
         assertThat(first.due(List.of(item, other)))
                 .extracting(StageRegistry.DueItem::progress)
                 .containsExactly(new ItemProgress(other, 0, 0, 0));
@@ -589,7 +589,7 @@ class StageRegistryTest
         assertThat(before.wanted()).isEmpty();
         assertThat(first.ended(item)).isEmpty();
 
-        first.markCompleted(item);
+        first.markCompleted(item, 0L);
         assertThat(first.ended(item)).hasValueSatisfying(ended ->
         {
             assertThat(ended.due().progress()).isEqualTo(
@@ -721,7 +721,7 @@ class StageRegistryTest
         first.claim("r1", item, LONG);
         first.store(List.of(entry("r1", false)));
         assertThat(first.due(List.of(item))).hasSize(1);
-        first.markCompleted(item);
+        first.markCompleted(item, 0L);
         // As an earlier build left them: no numbers.
         try (java.sql.Connection connection =
                 StageTestSupport.database().getConnection();

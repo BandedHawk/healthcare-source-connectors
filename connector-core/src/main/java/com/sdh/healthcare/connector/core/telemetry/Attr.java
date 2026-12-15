@@ -70,6 +70,17 @@ public enum Attr
     RESULT("sdh.result"),
 
     /**
+     * An accounting period, by its start, such as {@code
+     * 2026-12-14T00:00:00Z} (docs/PIPELINE-ACCOUNTING.md §10).
+     */
+    PERIOD("sdh.period"),
+    /**
+     * The SHA-256 of a closed accounting period's signed report, in hex
+     * (PIPELINE-ACCOUNTING.md §12).
+     */
+    REPORT_DIGEST("sdh.report_digest"),
+
+    /**
      * Why something happened, such as an exception's class name: never an
      * exception's message.
      */

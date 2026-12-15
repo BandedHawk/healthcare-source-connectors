@@ -6,6 +6,8 @@
 #   alias/sdh-<pipeline>-fhir                symmetric KEK   transform wraps and unwraps; gold readers unwrap
 #   alias/sdh-<pipeline>-<stage>-signing     ECC_NIST_P256, SIGN_VERIFY, for landing, splitter, convert, transform:
 #                                            that stage alone signs
+#   alias/sdh-<pipeline>-accounting          ECC_NIST_P256, SIGN_VERIFY: the landing node alone signs a closed
+#                                            accounting period's report (PIPELINE-ACCOUNTING.md §4.2, §12)
 #
 # Applied by a key custodian, as the custodians' role (assumed with MFA), after ../platform has made the stages'
 # roles, which each policy names (KMS refuses a principal that doesn't exist). Each policy leaves out the account
@@ -134,4 +136,33 @@ resource "aws_kms_alias" "signing" {
   for_each      = aws_kms_key.signing
   name          = "alias/sdh-${var.pipeline}-${each.key}-signing"
   target_key_id = each.value.key_id
+}
+
+# The pipeline's accounting key (PIPELINE-ACCOUNTING.md §4.2, §12): the landing node, which closes periods, alone signs
+# their reports with it. Kept apart from the landing node's message signing key, so that a report's signature says
+# what signed it, and either can be replaced alone. Its public half is what a buyer or auditor checks a report with.
+resource "aws_kms_key" "accounting" {
+  description              = "sdh-${var.pipeline}: the accounting key, which signs closed periods' reports"
+  key_usage                = "SIGN_VERIFY"
+  customer_master_key_spec = "ECC_NIST_P256"
+  deletion_window_in_days  = 30
+  lifecycle { prevent_destroy = true }
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      local.custodians,
+      {
+        Sid       = "LandingSignsReports"
+        Effect    = "Allow"
+        Principal = { AWS = local.role.landing }
+        Action    = ["kms:Sign", "kms:GetPublicKey"]
+        Resource  = "*"
+      },
+    ]
+  })
+}
+
+resource "aws_kms_alias" "accounting" {
+  name          = "alias/sdh-${var.pipeline}-accounting"
+  target_key_id = aws_kms_key.accounting.key_id
 }

@@ -292,7 +292,7 @@ class ItemCheckpointsTest
         checkpoints.save(archiving.withState(Checkpoint.State.COMPLETED),
                 new Held(1), ItemCheckpoints.Also.ANNOUNCED);
         assertThat(announcedAt(item)).isEqualTo(ended.endedAt());
-        assertThat(checkpoints.announced(item, true)).isOne();
+        assertThat(checkpoints.announced(item, true, 0L)).isOne();
         assertThat(checkpoints.countFinished()).isOne();
     }
 

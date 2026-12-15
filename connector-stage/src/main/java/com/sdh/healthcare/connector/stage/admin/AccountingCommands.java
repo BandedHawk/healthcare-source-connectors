@@ -1,0 +1,877 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.stage.admin;
+
+import com.sdh.healthcare.connector.core.accounting.AccountingBalance;
+import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
+import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
+import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.telemetry.Attr;
+import java.io.PrintStream;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * The accounting commands (docs/PIPELINE-ACCOUNTING.md §10): each stage
+ * counts its own point of a period and keeps the count in the pipeline's
+ * shared control schema ({@code accounting-count}); any stage balances a
+ * period from the counts kept ({@code accounting}). Counts, item IDs and
+ * digests only: no PHI.
+ *
+ * <p>A period is named by its start. Every stage must count it with the
+ * same zone and length, or the counts are of different periods.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+public final class AccountingCommands
+{
+    /** How long an item may be open before it is late, by default. */
+    static final Duration GRACE = Duration.ofHours(1);
+
+    /** How long before it is stuck, by default. */
+    static final Duration STUCK = Duration.ofHours(6);
+
+    /** The options every accounting command takes. */
+    private static final Set<String> PERIOD_OPTIONS =
+            Set.of("period", "zone", "length", "schema");
+
+    /** The period options' usage, shared by the commands. */
+    private static final String PERIOD_USAGE = """
+                --schema is the pipeline's shared control schema
+                (control_<pipeline>, as sdh.control.shared-schema).
+                --period is the period's first day, such as 2026-12-14,
+                or its start, such as 2026-12-14T13:00:00Z; by default
+                the last whole period. --zone (UTC) and --length, in
+                minutes dividing a day (1440), must be the same at every
+                stage.""";
+
+    /** Not instantiated: this class only has static methods. */
+    private AccountingCommands()
+    {
+    }
+
+    /**
+     * The commands.
+     *
+     * @param <C> what they read from
+     * @return {@code accounting-count}, {@code accounting},
+     *         {@code accounting-periods} and {@code accounting-report}
+     */
+    public static <C extends AccountingAdmin>
+            List<AdminCommand<C>> all()
+    {
+        return List.of(new CountCommand<>(), new BalanceCommand<>(),
+                new PeriodsCommand<>(), new ReportCommand<>());
+    }
+
+    /**
+     * Which period, and where the counts are kept.
+     *
+     * @param span   the period
+     * @param schema the pipeline's shared control schema
+     */
+    public record Period(AccountingPeriod.Span span, String schema)
+    {
+    }
+
+    /**
+     * Counts the stage's points of a period and keeps them.
+     *
+     * @param <C> what it reads from
+     */
+    static final class CountCommand<C extends AccountingAdmin>
+            implements CliOperation<C, CountCommand.Request, List<PointCount>>,
+            Answering<List<PointCount>>
+    {
+        /**
+         * What is asked.
+         *
+         * @param period     the period, and where counts are kept
+         * @param grace      how long an item may be open before it is late
+         * @param stuckAfter how long before it is stuck
+         */
+        record Request(Period period, Duration grace, Duration stuckAfter)
+        {
+        }
+
+        /** Creates the command. */
+        CountCommand()
+        {
+        }
+
+        @Override
+        public Permission permission()
+        {
+            return Permission.PIPELINE_OPERATE;
+        }
+
+        @Override
+        public Kind kind()
+        {
+            return Kind.ACTION;
+        }
+
+        @Override
+        public String name()
+        {
+            return "accounting-count";
+        }
+
+        @Override
+        public String usage()
+        {
+            return """
+                    accounting-count --schema <s> [--period <p>]
+                            [--zone <z>] [--length <m>] [--grace <m>]
+                            [--stuck <m>]
+                        Counts this stage's point of a period from its own
+                        stores, in place of its last count, and keeps it
+                        for the balance (accounting). An item open past
+                        --grace minutes (60) is late, past --stuck (360)
+                        stuck, by its age since landing. Reads no record
+                        and changes nothing but its own count.
+                    """ + PERIOD_USAGE.indent(4).stripTrailing();
+        }
+
+        @Override
+        public Set<String> options()
+        {
+            return union(PERIOD_OPTIONS, Set.of("grace", "stuck"));
+        }
+
+        @Override
+        public Set<String> flags()
+        {
+            return Set.of();
+        }
+
+        @Override
+        public Request bind(AdminArgs arguments, C context)
+        {
+            return new Request(period(arguments, Clock.systemUTC()),
+                    arguments.option("grace").map(text -> minutes(text,
+                            "grace")).orElse(GRACE),
+                    arguments.option("stuck").map(text -> minutes(text,
+                            "stuck")).orElse(STUCK));
+        }
+
+        @Override
+        public List<PointCount> run(Request request, C context,
+                Invocation invocation) throws Exception
+        {
+            invocation.audit().add(Attr.STAGE, context.stage());
+            invocation.audit().add(Attr.PERIOD,
+                    request.period().span().name());
+            List<PointCount> counts = context.countPoints(
+                    request.period().span(), Clock.systemUTC(),
+                    request.grace(), request.stuckAfter());
+            AccountingCounts kept = new AccountingCounts(
+                    context.accountingDatabase(), request.period().schema());
+            // Laid out beforehand by the reference layout, when this finds
+            // it there and runs nothing; made here where the stages make
+            // the shared schema's tables themselves, as the sandbox's do.
+            kept.createIfMissing();
+            for (PointCount count : counts)
+            {
+                kept.put(count);
+            }
+            invocation.audit().add(Attr.COUNT, counts.size());
+            return counts;
+        }
+
+        @Override
+        public void print(List<PointCount> counts, PrintStream out)
+        {
+            for (PointCount count : counts)
+            {
+                out.println(line(count));
+            }
+        }
+
+        @Override
+        public Map<String, Object> answer(List<PointCount> counts)
+        {
+            return Answers.object("counts",
+                    Answers.list(counts, AccountingCommands::count));
+        }
+    }
+
+    /**
+     * Balances a period from the counts kept.
+     *
+     * @param <C> what it reads from
+     */
+    static final class BalanceCommand<C extends AccountingAdmin>
+            implements CliOperation<C, Period, AccountingBalance.Verdict>,
+            Answering<AccountingBalance.Verdict>
+    {
+        /** Creates the command. */
+        BalanceCommand()
+        {
+        }
+
+        @Override
+        public Permission permission()
+        {
+            return Permission.PIPELINE_VIEW;
+        }
+
+        @Override
+        public Kind kind()
+        {
+            return Kind.QUERY;
+        }
+
+        @Override
+        public String name()
+        {
+            return "accounting";
+        }
+
+        @Override
+        public String usage()
+        {
+            return """
+                    accounting --schema <s> [--period <p>] [--zone <z>]
+                            [--length <m>]
+                        Balances a period from the stages' counts kept by
+                        accounting-count: BALANCED, OPEN (something in
+                        progress, or a stage hasn't counted it) or
+                        UNEXPLAINED (lost or made without evidence), with
+                        each stage's count and each stage against the next.
+                        Reads only.
+                    """ + PERIOD_USAGE.indent(4).stripTrailing();
+        }
+
+        @Override
+        public Set<String> options()
+        {
+            return PERIOD_OPTIONS;
+        }
+
+        @Override
+        public Set<String> flags()
+        {
+            return Set.of();
+        }
+
+        @Override
+        public Period bind(AdminArgs arguments, C context)
+        {
+            return period(arguments, Clock.systemUTC());
+        }
+
+        @Override
+        public AccountingBalance.Verdict run(Period request, C context,
+                Invocation invocation)
+        {
+            invocation.audit().add(Attr.STAGE, context.stage());
+            invocation.audit().add(Attr.PERIOD, request.span().name());
+            String name = request.span().name();
+            AccountingBalance.Verdict verdict = AccountingBalance.of(name,
+                    AccountingBalance.STAGES, new AccountingCounts(
+                            context.accountingDatabase(), request.schema())
+                            .of(name));
+            invocation.audit().add(Attr.STATE, verdict.state().name());
+            return verdict;
+        }
+
+        @Override
+        public void print(AccountingBalance.Verdict verdict, PrintStream out)
+        {
+            out.println("period " + verdict.period() + ": "
+                    + verdict.state());
+            for (String stage : AccountingBalance.STAGES)
+            {
+                PointCount count = verdict.counts().get(stage);
+                out.println("  " + (count == null ? stage + ": not counted"
+                        : line(count)));
+            }
+            for (AccountingBalance.Link link : verdict.links())
+            {
+                out.println("  " + link.from() + " -> " + link.to() + ": "
+                        + link.passedOn() + " passed on, " + link.takenIn()
+                        + " taken in, " + (link.equal() ? "the same"
+                                : link.differing().size()
+                                        + " buckets differ"));
+            }
+            for (String reason : verdict.reasons())
+            {
+                out.println("  - " + reason);
+            }
+        }
+
+        @Override
+        public Map<String, Object> answer(AccountingBalance.Verdict verdict)
+        {
+            return balance(verdict);
+        }
+    }
+
+    /**
+     * Lists the periods counted, latest first, each with its verdict.
+     *
+     * @param <C> what it reads from
+     */
+    static final class PeriodsCommand<C extends AccountingAdmin>
+            implements CliOperation<C, PeriodsCommand.Request,
+                    List<Standing>>,
+            Answering<List<Standing>>
+    {
+        /** How many periods by default. */
+        static final int LIMIT = 31;
+
+        /**
+         * What is asked.
+         *
+         * @param schema the pipeline's shared control schema
+         * @param limit  how many periods at most
+         */
+        record Request(String schema, int limit)
+        {
+        }
+
+        /** Creates the command. */
+        PeriodsCommand()
+        {
+        }
+
+        @Override
+        public Permission permission()
+        {
+            return Permission.PIPELINE_VIEW;
+        }
+
+        @Override
+        public Kind kind()
+        {
+            return Kind.QUERY;
+        }
+
+        @Override
+        public String name()
+        {
+            return "accounting-periods";
+        }
+
+        @Override
+        public String usage()
+        {
+            return """
+                    accounting-periods --schema <s> [--limit <n>]
+                        Lists the periods counted, latest first (31 by
+                        default), each with its verdict from the counts
+                        kept: BALANCED, OPEN or UNEXPLAINED. Reads only.
+                        --schema is the pipeline's shared control schema.
+                    """;
+        }
+
+        @Override
+        public Set<String> options()
+        {
+            return Set.of("schema", "limit");
+        }
+
+        @Override
+        public Set<String> flags()
+        {
+            return Set.of();
+        }
+
+        @Override
+        public Request bind(AdminArgs arguments, C context)
+        {
+            int limit;
+            try
+            {
+                limit = arguments.option("limit").map(Integer::parseInt)
+                        .orElse(LIMIT);
+            }
+            catch (NumberFormatException wrong)
+            {
+                limit = 0;
+            }
+            if (limit < 1 || limit > 366)
+            {
+                throw new AdminArgs.UsageException(
+                        "--limit must be from 1 to 366");
+            }
+            return new Request(schema(arguments), limit);
+        }
+
+        @Override
+        public List<Standing> run(Request request, C context,
+                Invocation invocation)
+        {
+            invocation.audit().add(Attr.STAGE, context.stage());
+            AccountingCounts kept = new AccountingCounts(
+                    context.accountingDatabase(), request.schema());
+            List<Standing> verdicts = kept.periods(request.limit()).stream()
+                    .map(period -> Standing.of(context, request.schema(),
+                            AccountingBalance.of(period,
+                                    AccountingBalance.STAGES,
+                                    kept.of(period))))
+                    .toList();
+            invocation.audit().add(Attr.COUNT, verdicts.size());
+            return verdicts;
+        }
+
+        @Override
+        public void print(List<Standing> verdicts, PrintStream out)
+        {
+            for (Standing standing : verdicts)
+            {
+                AccountingBalance.Verdict verdict = standing.verdict();
+                out.println(verdict.period() + " " + verdict.state() + " ("
+                        + verdict.counts().size() + " counted)"
+                        + (standing.row() == null ? ""
+                                : ", " + standing.label()));
+            }
+        }
+
+        @Override
+        public Map<String, Object> answer(List<Standing> verdicts)
+        {
+            return Answers.object("periods", Answers.list(verdicts,
+                    standing -> Answers.object("period",
+                            standing.verdict().period(), "standing",
+                            standing.label(), "state",
+                            standing.verdict().state().name(), "countedAt",
+                            countedAt(standing.verdict()), "reasons",
+                            standing.verdict().reasons())));
+        }
+    }
+
+    /**
+     * One period's report (docs/PIPELINE-ACCOUNTING.md §3): its balance from
+     * the counts kept, and each point's Merkle roots.
+     *
+     * @param <C> what it reads from
+     */
+    static final class ReportCommand<C extends AccountingAdmin>
+            implements CliOperation<C, ReportCommand.Request,
+                    Standing>,
+            Answering<Standing>
+    {
+        /**
+         * What is asked.
+         *
+         * @param schema the pipeline's shared control schema
+         * @param period the period's name: its start
+         */
+        record Request(String schema, String period)
+        {
+        }
+
+        /** Creates the command. */
+        ReportCommand()
+        {
+        }
+
+        @Override
+        public Permission permission()
+        {
+            return Permission.PIPELINE_VIEW;
+        }
+
+        @Override
+        public Kind kind()
+        {
+            return Kind.QUERY;
+        }
+
+        @Override
+        public String name()
+        {
+            return "accounting-report";
+        }
+
+        @Override
+        public String usage()
+        {
+            return """
+                    accounting-report --schema <s> --period <start>
+                        One period's report from the counts kept: its
+                        verdict, each point's count and open items, each
+                        stage against the next, and each point's Merkle
+                        roots over what it took in and passed on. The
+                        period is named by its start, as
+                        accounting-periods lists it. Reads only.
+                    """;
+        }
+
+        @Override
+        public Set<String> options()
+        {
+            return Set.of("schema", "period");
+        }
+
+        @Override
+        public Set<String> flags()
+        {
+            return Set.of();
+        }
+
+        @Override
+        public Request bind(AdminArgs arguments, C context)
+        {
+            String period = arguments.option("period").orElseThrow(() ->
+                    new AdminArgs.UsageException("--period is needed"));
+            try
+            {
+                period = Instant.parse(period).toString();
+            }
+            catch (DateTimeParseException wrong)
+            {
+                throw new AdminArgs.UsageException("--period must be a"
+                        + " period's start, such as 2026-12-14T00:00:00Z");
+            }
+            return new Request(schema(arguments), period);
+        }
+
+        @Override
+        public Standing run(Request request, C context,
+                Invocation invocation)
+        {
+            invocation.audit().add(Attr.STAGE, context.stage());
+            invocation.audit().add(Attr.PERIOD, request.period());
+            AccountingBalance.Verdict verdict = AccountingBalance.of(
+                    request.period(), AccountingBalance.STAGES,
+                    new AccountingCounts(context.accountingDatabase(),
+                            request.schema()).of(request.period()));
+            invocation.audit().add(Attr.STATE, verdict.state().name());
+            return Standing.of(context, request.schema(), verdict);
+        }
+
+        @Override
+        public void print(Standing standing, PrintStream out)
+        {
+            AccountingBalance.Verdict verdict = standing.verdict();
+            new BalanceCommand<C>().print(verdict, out);
+            for (PointCount count : verdict.counts().values())
+            {
+                out.println("  " + count.stage() + " roots: in "
+                        + HexFormat.of().formatHex(
+                                count.inDigest().merkleRoot())
+                        + ", out " + HexFormat.of().formatHex(
+                                count.outDigest().merkleRoot()));
+            }
+            out.println("  standing: " + standing.label()
+                    + (standing.row() == null
+                            || standing.row().digest() == null ? ""
+                                    : ", signed report "
+                                            + standing.row().location()
+                                            + " sha256 "
+                                            + standing.row().digest()));
+        }
+
+        @Override
+        public Map<String, Object> answer(Standing standing)
+        {
+            AccountingBalance.Verdict verdict = standing.verdict();
+            Map<String, Object> report = new LinkedHashMap<>(
+                    balance(verdict));
+            report.put("standing", standing.label());
+            AccountingCloses.Row row = standing.row();
+            if (row != null)
+            {
+                report.put("lateAt", row.lateAt() == null ? null
+                        : row.lateAt().toString());
+                report.put("closedAt", row.closedAt() == null ? null
+                        : row.closedAt().toString());
+                report.put("reportSha256", row.digest());
+                report.put("reportLocation", row.location());
+            }
+            report.put("countedAt", countedAt(verdict));
+            report.put("roots", Answers.list(verdict.counts().values(),
+                    count -> Answers.object("stage", count.stage(), "in",
+                            HexFormat.of().formatHex(
+                                    count.inDigest().merkleRoot()),
+                            "out", HexFormat.of().formatHex(
+                                    count.outDigest().merkleRoot()))));
+            return report;
+        }
+    }
+
+    /**
+     * A period's balance and its standing (PIPELINE-ACCOUNTING.md §12):
+     * open, late or closed.
+     *
+     * @param verdict its balance from the counts kept
+     * @param row     its standing's row; null while open and not late
+     */
+    record Standing(AccountingBalance.Verdict verdict,
+            AccountingCloses.Row row)
+    {
+
+        /**
+         * A period's standing, read beside its balance.
+         *
+         * @param context what it reads from
+         * @param schema  the shared control schema
+         * @param verdict its balance
+         * @return it
+         */
+        static Standing of(AccountingAdmin context, String schema,
+                AccountingBalance.Verdict verdict)
+        {
+            AccountingCloses closes = new AccountingCloses(
+                    context.accountingDatabase(), schema);
+            Optional<AccountingCloses.Row> row;
+            try
+            {
+                row = closes.of(verdict.period());
+            }
+            catch (IllegalStateException missing)
+            {
+                // No periods table yet: nothing has closed or been late.
+                row = Optional.empty();
+            }
+            return new Standing(verdict, row.orElse(null));
+        }
+
+        /**
+         * As the report names it.
+         *
+         * @return {@code OPEN}, {@code LATE}, {@code CLOSED} or
+         *         {@code CLOSED WITH EXCEPTIONS}
+         */
+        String label()
+        {
+            return row == null ? "OPEN" : row.standing().label();
+        }
+    }
+
+
+    /**
+     * When a period was last counted: its latest count.
+     *
+     * @param verdict the period's balance
+     * @return the time; null if no stage has counted it
+     */
+    public static String countedAt(AccountingBalance.Verdict verdict)
+    {
+        return verdict.counts().values().stream().map(PointCount::countedAt)
+                .max(Instant::compareTo).map(Instant::toString)
+                .orElse(null);
+    }
+
+    /**
+     * A balance, as the API answers it.
+     *
+     * @param verdict the balance
+     * @return its fields
+     */
+    public static Map<String, Object> balance(
+            AccountingBalance.Verdict verdict)
+    {
+        return Answers.object("period", verdict.period(), "state",
+                verdict.state().name(), "counts", Answers.list(
+                        verdict.counts().values(), AccountingCommands::count),
+                "missing", verdict.missing(), "links", Answers.list(
+                        verdict.links(), link -> Answers.object("from",
+                                link.from(), "to", link.to(), "passedOn",
+                                link.passedOn(), "takenIn", link.takenIn(),
+                                "differingBuckets", link.differing())),
+                "reasons", verdict.reasons());
+    }
+
+    /**
+     * Reads the period options.
+     *
+     * @param arguments the arguments
+     * @param clock     the time, for the default period
+     * @return the period, and where counts are kept
+     * @throws AdminArgs.UsageException if an option is wrong
+     */
+    static Period period(AdminArgs arguments, Clock clock)
+    {
+        String schema = schema(arguments);
+        AccountingPeriod periods;
+        try
+        {
+            periods = new AccountingPeriod(
+                    ZoneId.of(arguments.option("zone").orElse("UTC")),
+                    arguments.option("length")
+                            .map(text -> minutes(text, "length"))
+                            .orElse(AccountingPeriod.DAY));
+        }
+        catch (DateTimeException | IllegalArgumentException wrong)
+        {
+            throw new AdminArgs.UsageException("--zone must be a time zone,"
+                    + " and --length minutes that divide a day");
+        }
+        AccountingPeriod.Span span = arguments.option("period")
+                .map(text -> periods.containing(start(text, periods)))
+                .orElseGet(() -> lastWhole(periods, clock.instant()));
+        return new Period(span, schema);
+    }
+
+    /**
+     * Reads {@code --schema}.
+     *
+     * @param arguments the arguments
+     * @return the pipeline's shared control schema
+     * @throws AdminArgs.UsageException if it is missing or not a plain
+     *                                  SQL name
+     */
+    static String schema(AdminArgs arguments)
+    {
+        String schema = arguments.option("schema").orElseThrow(() ->
+                new AdminArgs.UsageException("The pipeline's shared control"
+                        + " schema is needed: --schema, or, through the"
+                        + " control API, sdh.control.shared-schema"));
+        try
+        {
+            AccountingCounts.table(schema);
+        }
+        catch (IllegalArgumentException wrong)
+        {
+            throw new AdminArgs.UsageException(
+                    "--schema must be a plain SQL name");
+        }
+        return schema;
+    }
+
+    /**
+     * The last period that has ended.
+     *
+     * @param periods the periods
+     * @param now     the time
+     * @return the period
+     */
+    static AccountingPeriod.Span lastWhole(AccountingPeriod periods,
+            Instant now)
+    {
+        AccountingPeriod.Span current = periods.containing(now);
+        return periods.containing(current.start().minusMillis(1));
+    }
+
+    /**
+     * Reads {@code --period}: a day, or an instant.
+     *
+     * @param text    the argument
+     * @param periods the periods, for a day's start in their zone
+     * @return an instant in the period
+     * @throws AdminArgs.UsageException if it is neither
+     */
+    private static Instant start(String text, AccountingPeriod periods)
+    {
+        try
+        {
+            return text.contains("T") ? Instant.parse(text)
+                    : LocalDate.parse(text).atStartOfDay(periods.zone())
+                            .toInstant();
+        }
+        catch (DateTimeParseException wrong)
+        {
+            throw new AdminArgs.UsageException("--period must be a day,"
+                    + " such as 2026-12-14, or an instant, such as"
+                    + " 2026-12-14T13:00:00Z");
+        }
+    }
+
+    /**
+     * Reads a whole number of minutes from 1.
+     *
+     * @param text   the argument
+     * @param option the option's name, for the message
+     * @return the duration
+     * @throws AdminArgs.UsageException if it isn't one
+     */
+    static Duration minutes(String text, String option)
+    {
+        try
+        {
+            long minutes = Long.parseLong(text);
+            if (minutes > 0)
+            {
+                return Duration.ofMinutes(minutes);
+            }
+        }
+        catch (NumberFormatException notNumber)
+        {
+            // Refused below.
+        }
+        throw new AdminArgs.UsageException("--" + option
+                + " must be a whole number of minutes from 1");
+    }
+
+    /**
+     * One count, in a line.
+     *
+     * @param count the count
+     * @return the line
+     */
+    static String line(PointCount count)
+    {
+        return count.stage() + ": " + count.in() + " in, " + count.passed()
+                + " passed on, " + count.refused() + " refused, "
+                + count.failedOpen() + " failed open, "
+                + count.failedDeclined() + " declined, "
+                + count.failedSuperseded() + " superseded, "
+                + count.inProgress() + " in progress, " + count.late()
+                + " late, " + count.stuck() + " stuck, "
+                + count.totalsPending() + " totals to come, "
+                + count.unbalanced() + " unbalanced"
+                + (count.unsignedSet() == 0 ? ""
+                        : ", " + count.unsignedSet()
+                                + " made by an unsigned set")
+                + (count.unbalancedItems().isEmpty() ? ""
+                        : " " + count.unbalancedItems());
+    }
+
+    /**
+     * One count, as the API answers it.
+     *
+     * @param count the count
+     * @return its fields
+     */
+    static Object count(PointCount count)
+    {
+        return Answers.object("stage", count.stage(), "countedAt",
+                count.countedAt().toString(), "items", count.items(), "in",
+                count.in(), "passed", count.passed(), "refused",
+                count.refused(), "failedOpen", count.failedOpen(),
+                "failedDeclined", count.failedDeclined(), "failedSuperseded",
+                count.failedSuperseded(), "inProgress", count.inProgress(),
+                "late", count.late(), "stuck", count.stuck(), "totalsPending",
+                count.totalsPending(), "unbalanced", count.unbalanced(),
+                "unsignedSet", count.unsignedSet(),
+                "unbalancedItems", count.unbalancedItems().stream()
+                        .map(Object::toString).toList(), "sumHolds",
+                count.sumHolds());
+    }
+
+    /**
+     * The union of two sets.
+     *
+     * @param first  one
+     * @param second the other
+     * @return both
+     */
+    private static Set<String> union(Set<String> first, Set<String> second)
+    {
+        Set<String> both = new HashSet<>(first);
+        both.addAll(second);
+        return Set.copyOf(both);
+    }
+}

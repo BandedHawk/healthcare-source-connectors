@@ -461,15 +461,19 @@ setup_vault() {
       for k in $p-landed-items $p-records $p-fhir $(harness_keks "$p"); do
         vault read transit/keys/\$k >/dev/null 2>&1 || vault write -f transit/keys/\$k type=aes256-gcm96
       done
-      for k in $p-landing-signing $p-splitter-signing $p-convert-signing $p-transform-signing; do
+      for k in $p-landing-signing $p-splitter-signing $p-convert-signing $p-transform-signing $p-accounting; do
         vault read transit/keys/\$k >/dev/null 2>&1 || vault write -f transit/keys/\$k type=ecdsa-p256
       done" >/dev/null
     # The harness pipeline's stages may use a second KEK each too, which its keys scenario rotates them to.
     local landed="$p-landed-items" records="$p-records"
     [[ "$p" != "$HARNESS" ]] || { landed+=" $p-landed-items-2"; records+=" $p-records-2"; }
+    # The landing node alone signs with the pipeline's accounting key: it closes accounting periods
+    # (PIPELINE-ACCOUNTING.md §12).
     vault_policy "landing-$p" "$(kek_paths $landed)
       path \"transit/sign/$p-landing-signing/*\" { capabilities = [\"update\"] }
-      path \"transit/keys/$p-landing-signing\" { capabilities = [\"read\"] }"
+      path \"transit/keys/$p-landing-signing\" { capabilities = [\"read\"] }
+      path \"transit/sign/$p-accounting/*\" { capabilities = [\"update\"] }
+      path \"transit/keys/$p-accounting\" { capabilities = [\"read\"] }"
     vault_policy "splitter-$p" "$(kek_paths $landed $records)
       path \"transit/sign/$p-splitter-signing/*\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-splitter-signing\" { capabilities = [\"read\"] }"
@@ -492,6 +496,8 @@ setup_vault() {
     vault_public_key "$p-landing-signing" > "$STATE/keys/$p-landing-signing-public.pem"
     vault_public_key "$p-splitter-signing" > "$STATE/keys/$p-splitter-signing-public.pem"
     vault_public_key "$p-convert-signing" > "$STATE/keys/$p-convert-signing-public.pem"
+    # What a closed period's signed report is checked with.
+    vault_public_key "$p-accounting" > "$STATE/keys/$p-accounting-public.pem"
   done
 }
 
@@ -949,7 +955,11 @@ deploy_pipeline() {
   CONSUMER_SHA256="$(fingerprint "$STATE/keys/$p-consumer-public.pem")"
   local vars='$PIPELINE $ICEBERG_PREFIX $PRODUCER_SUBJECT $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256'
   vars+=' $CONSUMER_SHA256 $PRODUCER_SHA256 $KAFKA_BROKERS $SPLIT_FORMAT $SDH_DATABASE $BRONZE_BUCKET $SILVER_BUCKET'
-  vars+=' $AUDIT_BUCKET'
+  vars+=' $AUDIT_BUCKET $CONTROL_SCHEMA'
+  # The shared control schema, as the control APIs are given it: each stage's duties count its point of every
+  # period there (PIPELINE-ACCOUNTING.md §10.7).
+  export CONTROL_SCHEMA
+  CONTROL_SCHEMA="control_$(prefix "$p")"
   local stage
   for stage in landing splitter convert; do
     envsubst "$vars" < "$DEPLOY/pipeline/$stage-application.yml" > "$work/$stage-application.yml"
@@ -970,6 +980,15 @@ deploy_pipeline() {
       --from-literal=SDH_LANDING_RECONCILE_GRACE=30s --from-literal=SDH_LANDING_RECONCILE_INTERVAL=1m)
     convert_extra=(--from-literal=SDH_MAINTENANCE_INTERVAL=20s --from-literal=SDH_RECONCILE_GRACE=30s
       --from-literal=SDH_RECONCILE_INTERVAL=1m --from-literal=SDH_RECONCILE_BACKLOGQUIET=0s)
+    # Accounting on one-minute periods counted every 15 seconds, so that the landing node closes a period within
+    # the accounting scenario; this pipeline has no transform stage (PIPELINE-ACCOUNTING.md §12).
+    local accounting_extra=(--from-literal=SDH_ACCOUNTING_LENGTH=1m --from-literal=SDH_ACCOUNTING_INTERVAL=15s
+      --from-literal=SDH_ACCOUNTING_DEADLINE=10m --from-literal=SDH_ACCOUNTING_GRACE=2m
+      --from-literal=SDH_ACCOUNTING_STUCK=5m --from-literal=SDH_ACCOUNTING_STAGES_0_=landing
+      --from-literal=SDH_ACCOUNTING_STAGES_1_=split --from-literal=SDH_ACCOUNTING_STAGES_2_=convert)
+    landing_extra+=("${accounting_extra[@]}")
+    splitter_extra+=("${accounting_extra[@]}")
+    convert_extra+=("${accounting_extra[@]}")
   fi
 
   apply_secret "$n" landing-keys --from-file=tls.crt="$STATE/pki/landing-$p.crt" \

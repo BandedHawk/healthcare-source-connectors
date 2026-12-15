@@ -175,7 +175,7 @@ public final class ItemCheckpoints
      */
     private record Row(UUID itemId, long epoch, String checkpoint,
             String state, boolean ended, int generation, String version,
-            Also also)
+            Also also, long records)
     {
     }
 
@@ -312,6 +312,11 @@ public final class ItemCheckpoints
                     + " NOT NULL DEFAULT 1");
             SchemaChanges.apply(statement, "ALTER TABLE " + table
                     + " ADD COLUMN IF NOT EXISTS version text");
+            // Added 2026-12-14 (docs/PIPELINE-ACCOUNTING.md §10.2): the
+            // records the last final item.split passed on, so the stage's
+            // accounting reads them without the checkpoint's keys.
+            SchemaChanges.apply(statement, "ALTER TABLE " + table
+                    + " ADD COLUMN IF NOT EXISTS passed bigint");
             // Added 2026-11-09 (STAGES.md §15.8.10 step 5): when the
             // failures last counted in an end sent were read, so a pod
             // sends the end again once one changes (an operator's decline
@@ -544,7 +549,8 @@ public final class ItemCheckpoints
         lease.checkHeld();
         return new Row(checkpoint.itemId(), lease.epoch(),
                 codec.encode(checkpoint), checkpoint.state().name(), ended,
-                checkpoint.generation(), checkpoint.version(), also);
+                checkpoint.generation(), checkpoint.version(), also,
+                checkpoint.recordCount());
     }
 
     /**
@@ -561,17 +567,19 @@ public final class ItemCheckpoints
                 INSERT INTO %1$s AS s
                        (item_id, epoch, checkpoint, pending, state, ended_at,
                         updated_at, generation, version, completion,
-                        completed, announced_at)
+                        completed, announced_at, passed)
                 SELECT v.item_id, v.epoch, v.checkpoint, NULL, v.state,
                        CASE WHEN v.ended THEN clock_timestamp() END,
                        clock_timestamp(), v.generation, v.version,
                        CASE WHEN v.numbered THEN 1 ELSE 0 END, v.numbered,
-                       CASE WHEN v.announced THEN clock_timestamp() END
+                       CASE WHEN v.announced THEN clock_timestamp() END,
+                       CASE WHEN v.numbered THEN v.records END
                   FROM unnest(?::uuid[], ?::bigint[], ?::text[], ?::text[],
                               ?::boolean[], ?::integer[], ?::text[],
-                              ?::boolean[], ?::boolean[])
+                              ?::boolean[], ?::boolean[], ?::bigint[])
                        AS v(item_id, epoch, checkpoint, state, ended,
-                            generation, version, numbered, announced)
+                            generation, version, numbered, announced,
+                            records)
                  ORDER BY v.item_id
                 ON CONFLICT (item_id) DO UPDATE
                    SET epoch = EXCLUDED.epoch,
@@ -596,6 +604,10 @@ public final class ItemCheckpoints
                            WHEN EXCLUDED.announced_at IS NULL
                                 THEN s.announced_at
                            ELSE GREATEST(s.announced_at, s.ended_at) END,
+                       passed = CASE
+                           WHEN EXCLUDED.generation > s.generation
+                                THEN EXCLUDED.passed
+                           ELSE COALESCE(EXCLUDED.passed, s.passed) END,
                        updated_at = EXCLUDED.updated_at,
                        generation = EXCLUDED.generation,
                        version = EXCLUDED.version
@@ -619,14 +631,16 @@ public final class ItemCheckpoints
         String sql = """
                 INSERT INTO %1$s
                        (item_id, epoch, checkpoint, pending, state,
-                        updated_at, generation, version)
+                        updated_at, generation, version, passed)
                 SELECT v.item_id, v.epoch, v.checkpoint, NULL, v.state,
-                       clock_timestamp(), v.generation, v.version
+                       clock_timestamp(), v.generation, v.version,
+                       CASE WHEN v.numbered THEN v.records END
                   FROM unnest(?::uuid[], ?::bigint[], ?::text[], ?::text[],
                               ?::boolean[], ?::integer[], ?::text[],
-                              ?::boolean[], ?::boolean[])
+                              ?::boolean[], ?::boolean[], ?::bigint[])
                        AS v(item_id, epoch, checkpoint, state, ended,
-                            generation, version, numbered, announced)
+                            generation, version, numbered, announced,
+                            records)
                  ORDER BY v.item_id
                 ON CONFLICT (item_id) DO NOTHING
                 RETURNING item_id, ended_at, completion""".formatted(table);
@@ -676,9 +690,11 @@ public final class ItemCheckpoints
                 statement.setArray(i++, connection.createArrayOf("boolean",
                         rows.stream().map(row -> row.also()
                                 == Also.FIRST_COMPLETION).toArray()));
-                statement.setArray(i, connection.createArrayOf("boolean",
+                statement.setArray(i++, connection.createArrayOf("boolean",
                         rows.stream().map(row -> row.also()
                                 == Also.ANNOUNCED).toArray()));
+                statement.setArray(i, connection.createArrayOf("bigint",
+                        rows.stream().map(Row::records).toArray()));
             }
             Map<UUID, Result> done = new HashMap<>();
             try (ResultSet returned = statement.executeQuery())
@@ -767,7 +783,8 @@ public final class ItemCheckpoints
     {
         lease.checkHeld();
         Row row = new Row(next.itemId(), lease.epoch(), codec.encode(next),
-                null, false, next.generation(), null, Also.NOTHING);
+                null, false, next.generation(), null, Also.NOTHING,
+                next.recordCount());
         if (!prepares.run(row).written())
         {
             throw new LeaseLostException(LeaseLostException.Reason.FENCED);
@@ -920,21 +937,30 @@ public final class ItemCheckpoints
      * number only grows, and an operator's command sends an item's end
      * too.
      *
+     * <p>The records an {@code item.split} passes on are noted with it, for
+     * the stage's accounting (docs/PIPELINE-ACCOUNTING.md §10.2): the
+     * convert stage expects that many.
+     *
      * @param itemId   the item
      * @param complete whether the end is {@code item.split}
+     * @param passed   the records the {@code item.split} passes on; null
+     *                 for an {@code item.progress}, or an interrupted
+     *                 generation's {@code item.split}, whose total isn't
+     *                 final
      * @return for {@code item.split}, the completion's number, from 1; for
      *         {@code item.progress}, the completions sent before it
      * @throws IllegalStateException if the item has no row, or the
      *                               database can't be reached
      */
-    public int announced(UUID itemId, boolean complete)
+    public int announced(UUID itemId, boolean complete, Long passed)
     {
         String sql = """
                 UPDATE %s
                    SET completion = CASE WHEN ? AND NOT completed
                                          THEN completion + 1
                                          ELSE completion END,
-                       completed = ?
+                       completed = ?,
+                       passed = ?
                  WHERE item_id = ?
                 RETURNING completion""".formatted(table);
         try (Connection connection = dataSource.getConnection();
@@ -943,7 +969,8 @@ public final class ItemCheckpoints
             update.setQueryTimeout(queryTimeoutSeconds);
             update.setBoolean(1, complete);
             update.setBoolean(2, complete);
-            update.setObject(3, itemId);
+            update.setObject(3, passed);
+            update.setObject(4, itemId);
             try (ResultSet rows = update.executeQuery())
             {
                 if (!rows.next())

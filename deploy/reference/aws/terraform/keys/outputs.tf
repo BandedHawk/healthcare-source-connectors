@@ -6,3 +6,9 @@ output "kek_arns" {
 output "signing_aliases" {
   value = { for k, a in aws_kms_alias.signing : k => a.name }
 }
+
+# The accounting key's alias, for the landing node's sdh.accounting.key.key-ref and for exporting the public half that
+# closed periods' reports are checked with (PIPELINE-ACCOUNTING.md §12).
+output "accounting_alias" {
+  value = aws_kms_alias.accounting.name
+}

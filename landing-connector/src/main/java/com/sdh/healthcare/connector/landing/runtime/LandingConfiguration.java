@@ -10,6 +10,7 @@ import com.sdh.healthcare.connector.broker.receive.ArtemisReceiveRoute;
 import com.sdh.healthcare.connector.broker.receive.BrokerKind;
 import com.sdh.healthcare.connector.broker.receive.CamelReceiveRoute;
 import com.sdh.healthcare.connector.broker.receive.ReceiveSettings;
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.landing.GivenUpItems;
 import com.sdh.healthcare.connector.core.landing.LandedItems;
@@ -30,8 +31,12 @@ import com.sdh.healthcare.connector.landing.route.RemoteIntakeRoute;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
+import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
 import com.sdh.healthcare.connector.runtime.telemetry.TelemetryConfiguration;
+import com.sdh.healthcare.connector.stage.AccountingCloser;
+import com.sdh.healthcare.connector.stage.AccountingDuty;
+import com.sdh.healthcare.connector.stage.AccountingSettings;
 import com.sdh.healthcare.connector.stage.PurgePass;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.RekeyPass;
@@ -58,6 +63,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.core.env.Environment;
 
 /**
  * The landing node's Spring wiring: the runtime, the intake route, its
@@ -67,10 +73,14 @@ import org.springframework.context.event.ContextClosedEvent;
  * @since 0.1.0
  */
 @Configuration
-@EnableConfigurationProperties(LandingProperties.class)
+@EnableConfigurationProperties({LandingProperties.class,
+        AccountingSettings.class})
 @Import({ComplianceConfiguration.class, TelemetryConfiguration.class})
 public class LandingConfiguration
 {
+
+    /** The shared control schema's setting, also the control API's. */
+    static final String SHARED_SCHEMA = "sdh.control.shared-schema";
 
     /** Logs when the route starts. */
     private static final Logger LOG =
@@ -377,5 +387,93 @@ public class LandingConfiguration
             }
             LOG.info("intake.started");
         };
+    }
+
+    /**
+     * Counts the stage's point of each period on a schedule, while the node
+     * holds its intake's lease (docs/PIPELINE-ACCOUNTING.md §10.7), into the
+     * shared control schema the stage's control API is given,
+     * {@code sdh.control.shared-schema}.
+     *
+     * @param runtime     the runtime
+     * @param accounting  how to count, {@code sdh.accounting.*}
+     * @param environment the settings, for the shared control schema
+     * @param properties  the node's settings, for the closer
+     * @return the duty, started with the node
+     * @throws Exception if the closer's key or store can't be opened
+     */
+    @Bean(initMethod = "start", destroyMethod = "close")
+    AccountingDuty accountingDuty(LandingRuntime runtime,
+            AccountingSettings accounting, Environment environment,
+            LandingProperties properties) throws Exception
+    {
+        String schema = environment.getProperty(SHARED_SCHEMA);
+        AccountingDuty duty = runtime.accounting(accounting, schema);
+        try
+        {
+            closer(duty, accounting, schema, properties);
+        }
+        catch (Exception | Error failure)
+        {
+            duty.close();
+            throw failure;
+        }
+        return duty;
+    }
+
+    /**
+     * Gives the landing node's duty the closer (PIPELINE-ACCOUNTING.md
+     * §12), where the accounting key is set: it signs with that key and
+     * keeps the reports in the audit archive, which must be set too. With
+     * no key, periods are counted but never closed, and a warning says so.
+     *
+     * @param duty       the duty
+     * @param accounting the settings, with the key
+     * @param schema     the shared control schema; null if unset
+     * @param properties the node's settings: the archive and the pipeline
+     * @throws Exception if the key or the archive can't be opened
+     */
+    private static void closer(AccountingDuty duty,
+            AccountingSettings accounting, String schema,
+            LandingProperties properties) throws Exception
+    {
+        if (duty.closes() == null || !accounting.scheduled())
+        {
+            return;
+        }
+        if (accounting.key() == null)
+        {
+            LOG.warn("accounting.no_key: without sdh.accounting.key periods"
+                    + " are counted but never closed");
+            return;
+        }
+        CommonSettings.Archive archiveSettings = properties.telemetry()
+                .journal().archive();
+        if (archiveSettings == null || archiveSettings.location() == null
+                || archiveSettings.location().isBlank())
+        {
+            throw new IllegalStateException("sdh.accounting.key is set but"
+                    + " the audit archive isn't"
+                    + " (sdh.telemetry.journal.archive.location): a closed"
+                    + " period's report is kept there");
+        }
+        KeyMaterial.OwnSigner key = KeyMaterial.ownSigner(properties.crypto(),
+                accounting.key(), "sdh.accounting.key",
+                KeyMaterial.Providers.DEFAULT);
+        duty.own(key);
+        AuditArchive archive = AuditArchive.open(archiveSettings.location(),
+                archiveSettings.properties(), schema);
+        duty.own(archive);
+        AccountingCloser closer = new AccountingCloser(
+                duty.counts(), duty.closes(),
+                archive, key.signer(), key.kid(), key.fingerprint(),
+                properties.telemetry().pipeline(), accounting,
+                Clock.systemUTC());
+        duty.closeWith(closer::run);
+        Telemetry.get().gauge("sdh.accounting.late_periods", "{period}",
+                "Accounting periods past their deadline and not closed",
+                closer::late);
+        LOG.info("accounting.closer key={} sha256={}", key.kid(),
+                key.fingerprint());
     }
 }

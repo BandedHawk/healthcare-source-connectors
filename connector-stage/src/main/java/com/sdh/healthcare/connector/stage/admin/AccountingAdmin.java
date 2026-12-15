@@ -1,0 +1,56 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.stage.admin;
+
+import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.PointCount;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import javax.sql.DataSource;
+
+/**
+ * What a stage gives the accounting commands (docs/PIPELINE-ACCOUNTING.md
+ * §10): its own count of its point, or points, for a period, from its own
+ * stores, and the database holding the pipeline's shared control schema,
+ * where the counts are kept.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+public interface AccountingAdmin
+{
+    /**
+     * The stage, as the accounting names it.
+     *
+     * @return the stage, such as {@code split}
+     */
+    String stage();
+
+    /**
+     * Counts the stage's points for a period: one for most stages; the
+     * transform stage counts its own and gold's.
+     *
+     * @param span       the period
+     * @param clock      the time
+     * @param grace      how long an item may be open before it is late
+     * @param stuckAfter how long before it is stuck
+     * @return the counts
+     * @throws Exception if the stage's stores can't be read
+     */
+    List<PointCount> countPoints(AccountingPeriod.Span span, Clock clock,
+            Duration grace, Duration stuckAfter) throws Exception;
+
+    /**
+     * The database holding the pipeline's shared control schema, to keep
+     * and read the counts in: the stage's own, which the reference layout
+     * grants their use (deploy/reference/postgres-layout.sql).
+     *
+     * @return the database
+     */
+    DataSource accountingDatabase();
+}

@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -78,7 +79,20 @@ class RegistryPrunerTest
      */
     UUID item(Instant completed, int records) throws SQLException
     {
-        UUID id = UUID.randomUUID();
+        return item(UUID.randomUUID(), completed, records);
+    }
+
+    /**
+     * Adds an item with records, by its ID.
+     *
+     * @param id        the item
+     * @param completed when it was completed; null if not
+     * @param records   how many records
+     * @return the item
+     * @throws SQLException if it can't be added
+     */
+    UUID item(UUID id, Instant completed, int records) throws SQLException
+    {
         try (Connection connection =
                 StageTestSupport.database().getConnection())
         {
@@ -158,6 +172,50 @@ class RegistryPrunerTest
                 return result.getLong(1);
             }
         }
+    }
+
+    /**
+     * Where the pipeline is accounted, an item finished long ago is kept
+     * while its period hasn't closed, by the time in its UUIDv7 ID; and
+     * nothing goes while which periods closed is unknown.
+     *
+     * @throws SQLException if the database fails
+     */
+    @Test
+    void holdsAnItemUntilItsPeriodCloses() throws SQLException
+    {
+        Instant closedUntil = NOW.minus(Duration.ofDays(40));
+        UUID before = item(v7(closedUntil.minusSeconds(1)),
+                NOW.minus(Duration.ofDays(35)), 1);
+        UUID after = item(v7(closedUntil.plusSeconds(1)),
+                NOW.minus(Duration.ofDays(35)), 1);
+        RegistryPruner pruner = pruner();
+        pruner.holdUntilClosed(() ->
+        {
+            throw new IllegalStateException("unreadable");
+        });
+        pruner.prune();
+        assertThat(rows("stage_item", before)).isEqualTo(1);
+        pruner = pruner();
+        pruner.holdUntilClosed(() -> Optional.of(closedUntil));
+        pruner.prune();
+        assertThat(rows("stage_item", before)).isZero();
+        assertThat(rows("stage_item", after)).isEqualTo(1);
+        assertThat(RegistryPruner.lowestAt(closedUntil))
+                .isLessThan(after);
+    }
+
+    /**
+     * A UUIDv7 of a time, its random bits all set, so that it is the
+     * highest of its millisecond.
+     *
+     * @param at the time
+     * @return the ID
+     */
+    static UUID v7(Instant at)
+    {
+        return new UUID((at.toEpochMilli() << 16) | 0x7FFFL,
+                0xBFFF_FFFF_FFFF_FFFFL);
     }
 
     /**

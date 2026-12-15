@@ -52,11 +52,14 @@ data "aws_route_tables" "default" { vpc_id = data.aws_vpc.default.id }
 # it doesn't use.
 locals {
   harness_keks     = ["harness-landed-items", "harness-records", "harness-landed-items-2", "harness-records-2"]
-  harness_signings = ["harness-landing-signing", "harness-splitter-signing", "harness-convert-signing"]
+  # Each pipeline's accounting key, which the landing node alone signs closed periods' reports with
+  # (PIPELINE-ACCOUNTING.md §12), with the signing keys: the same kind of key, and the same grant to landing.
+  harness_signings = ["harness-landing-signing", "harness-splitter-signing", "harness-convert-signing",
+  "harness-accounting"]
   keks = concat(flatten([for p in var.pipelines : [for k in ["landed-items", "records", "fhir"] : "${p}-${k}"]]),
   local.harness_keks)
   signings = concat(flatten([for p in var.pipelines : [for s in ["landing", "splitter", "convert", "transform"] :
-  "${p}-${s}-signing"]]), local.harness_signings)
+  "${p}-${s}-signing"]]), [for p in var.pipelines : "${p}-accounting"], local.harness_signings)
 }
 
 resource "aws_kms_key" "kek" {

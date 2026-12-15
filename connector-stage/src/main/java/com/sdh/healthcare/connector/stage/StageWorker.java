@@ -1554,7 +1554,7 @@ public final class StageWorker<O> implements BatchHandler,
             {
                 runStep(() -> processor.itemCompleted(progress));
             }
-            registry.markCompleted(progress.itemId());
+            registry.markCompleted(progress.itemId(), progress.passed());
             completed.add(progress.itemId());
             resentWhole(progress);
             // The same event as the split stage's, so one query over the

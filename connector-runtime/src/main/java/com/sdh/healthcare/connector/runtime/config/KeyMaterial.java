@@ -594,6 +594,114 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
     }
 
     /**
+     * An ES256 key of its own, beside the message signing key, such as the
+     * pipeline's accounting key (docs/PIPELINE-ACCOUNTING.md §4.2).
+     *
+     * @param signer    signs with it
+     * @param kid       its key ID
+     * @param publicKey its public half
+     * @param resources what to close with it
+     */
+    public record OwnSigner(JWSSigner signer, String kid,
+            ECPublicKey publicKey, List<AutoCloseable> resources)
+            implements AutoCloseable
+    {
+
+        /**
+         * The public half's fingerprint, as keys are pinned.
+         *
+         * @return the SHA-256 of its SubjectPublicKeyInfo, in hex
+         */
+        public String fingerprint()
+        {
+            try
+            {
+                return KeyMaterial.fingerprint(publicKey);
+            }
+            catch (GeneralSecurityException missing)
+            {
+                // Every Java platform has SHA-256.
+                throw new IllegalStateException(missing);
+            }
+        }
+
+        @Override
+        public void close()
+        {
+            closeAll(resources);
+        }
+    }
+
+    /**
+     * Loads an ES256 key of its own, held where the message signing key is
+     * ({@code sdh.crypto.sign-provider}): for {@code local}, an encrypted
+     * PEM with its pinned public half; for a KMS, its reference. It is
+     * probed with a signature.
+     *
+     * @param crypto    the key settings, for the provider
+     * @param key       the key's settings
+     * @param setting   the settings' name, for messages
+     * @param providers builds KMS providers
+     * @return the key, to close
+     * @throws IOException              if a key file can't be read
+     * @throws GeneralSecurityException if the key is wrong or unusable
+     * @throws JOSEException            if the probe fails
+     */
+    public static OwnSigner ownSigner(CommonSettings.Crypto crypto,
+            CommonSettings.Signing key, String setting, Providers providers)
+            throws IOException, GeneralSecurityException, JOSEException
+    {
+        List<AutoCloseable> resources = new ArrayList<>();
+        try
+        {
+            JWSSigner signer;
+            ECPublicKey publicKey;
+            if ("local".equals(crypto.signProvider()))
+            {
+                Path pem = require(key.pem(), setting + ".pem");
+                checkPrivate(pem);
+                PrivateKey loaded = Pem.encryptedPrivateKey(pem,
+                        require(key.passphrase(), setting + ".passphrase")
+                                .toCharArray());
+                if (!(loaded instanceof ECPrivateKey ec)
+                        || !isP256(ec.getParams()))
+                {
+                    throw new GeneralSecurityException(setting
+                            + " must be EC P-256 (ES256)");
+                }
+                signer = JoseCrypto.apply(new ECDSASigner(ec));
+                publicKey = ecPublic(pinnedKey(new CommonSettings.Recipient(
+                        key.kid(), require(key.publicPem(),
+                                setting + ".public-pem"), key.sha256()),
+                        setting + ".public"), setting);
+            }
+            else
+            {
+                KeyProvider kms = track(providers.create(
+                        crypto.signProvider(), crypto), resources);
+                String keyRef = require(key.keyRef(), setting + ".key-ref");
+                if (!(kms.publicKey(keyRef) instanceof ECPublicKey ec)
+                        || !isP256(ec.getParams()))
+                {
+                    throw new GeneralSecurityException(setting + " "
+                            + keyRef + " must be EC P-256 (ES256)");
+                }
+                signer = new KmsJwsSigner(kms, keyRef);
+                publicKey = ec;
+            }
+            probeSigner(signer, publicKey);
+            return new OwnSigner(signer, key.kid(), publicKey,
+                    List.copyOf(resources));
+        }
+        catch (IOException | GeneralSecurityException | JOSEException
+                | RuntimeException | Error failure)
+        {
+            closeAll(resources);
+            throw failure;
+        }
+    }
+
+    /**
      * The public half of the stage's signing key alone, without loading
      * the KEKs or the private key: to check the stage's audit seals
      * (HIPAA.md §3.1). From the KMS, or for a local key from its pinned

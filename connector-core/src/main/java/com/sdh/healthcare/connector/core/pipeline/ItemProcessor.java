@@ -1306,8 +1306,16 @@ public final class ItemProcessor
         started = timed("correction_rows", started);
         // Numbered before it is sent (STAGES.md §15.6e).
         // An interrupted generation's end is a completion of its own.
-        int completion = pipeline.announced(itemId, counts.open() == 0
-                || checkpoint.state() == Checkpoint.State.INTERRUPTED);
+        boolean interrupted =
+                checkpoint.state() == Checkpoint.State.INTERRUPTED;
+        // What a final item.split passes on, as SplitMessages.itemEnd
+        // counts it, noted for the accounting (PIPELINE-ACCOUNTING §10.2).
+        Long passed = counts.open() == 0 && !interrupted
+                ? checkpoint.recordCount() + corrected.added()
+                        - (failed.size() - corrected.pieces())
+                : null;
+        int completion = pipeline.announced(itemId,
+                counts.open() == 0 || interrupted, passed);
         ConnectorMessage message = SplitMessages.itemEnd(checkpoint, intake,
                 failed.size(), counts, landing.digest(), landing.refs(),
                 endedAt, pipeline.clock().instant(), corrected, completion);

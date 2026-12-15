@@ -356,11 +356,13 @@ public final class IngestPipeline implements AutoCloseable
      *
      * @param itemId   the item
      * @param complete whether the end is {@code item.split}
+     * @param passed   the records a final {@code item.split} passes on;
+     *                 null otherwise
      * @return the completion's number, or the completions before
      */
-    int announced(UUID itemId, boolean complete)
+    int announced(UUID itemId, boolean complete, Long passed)
     {
-        return checkpoints.announced(itemId, complete);
+        return checkpoints.announced(itemId, complete, passed);
     }
 
     /**

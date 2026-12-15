@@ -321,6 +321,46 @@ Going back to the release before (§4) leaves the archive as it is: the older re
 `audit-verify --archive` after a later upgrade reports `UNARCHIVED_TAIL` for the gap until the new release copies
 it. Under the `hipaa` profile, the release before starts without the archive, since it has no such check.
 
+### 3.10 Taking the release that counts the pipeline's accounting
+
+From this release (docs/PIPELINE-ACCOUNTING.md §10, part AC1), each stage counts its own point of each accounting
+period, and keeps the count in `control_<p>.sdh_accounting_count`, in the pipeline's shared control schema. The split
+stage and the record stages also note, with each item's end, how many records it passed on (a `passed` column on
+`split_item` and `stage_item`, added by the stages themselves at startup).
+
+1. **Lay the database out again** before the upgrade: run `deploy/reference/postgres-relayout.sql` with
+   `-v pipeline=<p>`, as for §3.8. It makes the table, owned by the catalog role, and grants every stage's role its
+   use. It changes nothing else.
+2. **Upgrade as §3.**
+3. **Account from the first whole period after the upgrade.** Items whose end was sent before it carry no passed
+   count, so a period they belong to can't balance and would show them as unexplained. Count only periods that
+   start after the upgrade.
+4. **Give every stage's workers the shared control schema,** `sdh.control.shared-schema: control_<p>`, as each
+   stage's control API already has it, and the `sdh.accounting.*` settings, the same at every stage (the reference
+   `*-application.yml` show both, at their defaults). The stages then count every 15 minutes (PIPELINE-ACCOUNTING.md
+   §11; HIPAA-OPERATIONS.md §3.5). The first periods counted after the upgrade include the one under way and the one
+   before it, which step 3 says can't balance: read from the first whole period after.
+
+5. **Closing periods (AC3, PIPELINE-ACCOUNTING.md §12).** Run the relayout of step 1 again from this release: it
+   also makes `control_<p>.sdh_accounting_period`, which every stage reads and the landing node alone writes. Have
+   the key custodians make the accounting key (`aws_kms_key.accounting` in `deploy/reference/aws/terraform/keys`,
+   INSTALL-AWS.md §4.3; elsewhere an EC P-256 signing key the landing node alone may sign with), and give the
+   landing node `sdh.accounting.key` (`kid`, `key-ref`). The audit archive must be set at the landing node, its
+   lock retention at least six years: with the key and no archive, the landing node refuses to start. Without the
+   key, nothing changes: periods are counted but never closed. Where a record stage's registry is pruned, its
+   `sdh.stage.retention.after` must now be at least `sdh.accounting.deadline` and a day (25 hours by default), or
+   it refuses to start; and its items' rows are kept until their period closes. Pipelines with no transform stage
+   set `sdh.accounting.stages: [landing, split, convert]` at every stage, or their periods never close. The
+   periods counted from before step 3's first whole period will close `CLOSED WITH EXCEPTIONS`, for want of the
+   passed counts: note them as such in the pipeline's records.
+
+With set signing on, the transform stage's version also names its set's signer from this release
+(PIPELINE-ACCOUNTING.md §10.6). The build is part of every version, so an upgrade changes the version anyway, and
+the drain check of §3 treats it as it would any upgrade.
+
+Going back to the release before (§4) leaves the table and columns as they are; the older release neither reads nor
+writes them.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

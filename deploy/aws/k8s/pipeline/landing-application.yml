@@ -12,6 +12,20 @@ sdh:
   # SASL_SSL with this stage's SCRAM login (SDH_KAFKA_JAAS, from its env secret), Postgres (through PgBouncer) with
   # verify-full, both servers' CA at /run/secrets. So a run measures what a production deployment would do.
   compliance: { profile: hipaa }
+  # Each period's books counted every 15 minutes by the stage's duties pod, into the pipeline's shared control
+  # schema, the one its control API is given (PIPELINE-ACCOUNTING.md §10.7; HIPAA-OPERATIONS.md §3.5). Zone and
+  # length must be the same at every stage of the pipeline; interval 0s turns counting on a schedule off.
+  control: { shared-schema: "control_${PIPELINE}" }
+  accounting:
+    zone: UTC
+    length: 1d
+    interval: 15m
+    deadline: 24h
+    grace: 1h
+    stuck: 6h
+    # The pipeline's accounting key: the landing node closes each accounting period and signs its report with it
+    # (PIPELINE-ACCOUNTING.md §12, HIPAA-OPERATIONS.md §3.5). Only the landing node is given it.
+    key: { kid: "accounting-${PIPELINE}", key-ref: "alias/sdh-poc-${PIPELINE}-accounting" }
   connector-id: landing-${PIPELINE}
   # Metrics for measuring the pipeline (docs/PERFORMANCE.md §10); the collector drops traces and logs.
   telemetry:

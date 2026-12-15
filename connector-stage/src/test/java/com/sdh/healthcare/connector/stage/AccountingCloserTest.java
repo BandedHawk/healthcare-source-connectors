@@ -1,0 +1,269 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.stage;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
+import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
+import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.PointTally;
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.ECPrivateKey;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.apache.iceberg.inmemory.InMemoryFileIO;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Tests {@link AccountingCloser} on Postgres and an in-memory store: a
+ * period closes once settled and unchanged across two runs, signed, kept
+ * and noted once; one with an open failure closes with exceptions; one not
+ * settled by its deadline is noted late, once, and closes later.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+class AccountingCloserTest
+{
+    /** The period closed. */
+    private static final String DAY = "2026-12-14T00:00:00Z";
+
+    /** After the period's end and settling time. */
+    private static final Instant AFTER = Instant.parse("2026-12-15T00:10:00Z");
+
+    /** The test database. */
+    private final DataSource database = StageTestSupport.database();
+
+    /** The shared schema. */
+    private String schema;
+
+    /** The counts kept. */
+    private AccountingCounts counts;
+
+    /** The periods' standing. */
+    private AccountingCloses closes;
+
+    /** The store. */
+    private AuditArchive archive;
+
+    /** The accounting key. */
+    private KeyPair key;
+
+    /** An item landed in the period. */
+    private final UUID item = new UUID(
+            (Instant.parse("2026-12-14T09:00:00Z").toEpochMilli() << 16)
+                    | 0x7123L, 0x8123_4567_89AB_CDEFL);
+
+    /** Creates the tests; JUnit runs each test on a new instance. */
+    AccountingCloserTest()
+    {
+    }
+
+    /**
+     * A fresh schema, store and key.
+     *
+     * @throws Exception if one can't be made
+     */
+    @BeforeEach
+    void setUp() throws Exception
+    {
+        schema = StageTestSupport.freshSchema();
+        counts = new AccountingCounts(database, schema);
+        counts.createIfMissing();
+        closes = new AccountingCloses(database, schema);
+        archive = new AuditArchive(new InMemoryFileIO(), "mem://archive",
+                schema);
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        key = generator.generateKeyPair();
+    }
+
+    /**
+     * Keeps one stage's count of the period: one item, in and passed on,
+     * or failed and open.
+     *
+     * @param stage     the stage
+     * @param at        when counted
+     * @param open      units still in progress
+     * @param failed    units failed and open
+     */
+    private void count(String stage, Instant at, long open, long failed)
+    {
+        PointTally tally = new PointTally(DAY, stage, at, Duration.ofHours(1),
+                Duration.ofHours(6));
+        long passed = 1 - open - failed;
+        tally.add(new PointTally.Item(item, 1L, item.toString(), passed, 0,
+                passed == 1 ? item.toString() : null, failed, 0, 0, open));
+        counts.put(tally.count());
+    }
+
+    /**
+     * Keeps every stage's count.
+     *
+     * @param at     when counted
+     * @param open   units in progress at gold
+     * @param failed units failed and open at gold
+     */
+    private void countAll(Instant at, long open, long failed)
+    {
+        for (String stage : List.of("landing", "split", "convert",
+                "transform"))
+        {
+            count(stage, at, 0, 0);
+        }
+        count("gold", at, open, failed);
+    }
+
+    /**
+     * A closer at a time.
+     *
+     * @param now the time
+     * @return it
+     * @throws Exception if the key can't sign
+     */
+    private AccountingCloser closer(Instant now) throws Exception
+    {
+        return new AccountingCloser(counts, closes, archive,
+                new ECDSASigner((ECPrivateKey) key.getPrivate()),
+                "accounting-test", "ab".repeat(32), "test",
+                AccountingSettings.DEFAULTS,
+                Clock.fixed(now, ZoneOffset.UTC));
+    }
+
+    /**
+     * A settled, balanced period closes on the second run that finds it
+     * unchanged: its report signed with the accounting key, kept, and its
+     * standing noted; a third run leaves it.
+     *
+     * @throws Exception if a run fails
+     */
+    @Test
+    void closesASettledPeriodOnceSignedAndKept() throws Exception
+    {
+        countAll(AFTER, 0, 0);
+        AccountingCloser closer = closer(AFTER);
+        assertThat(closer.run()).isZero();
+        assertThat(closer.run()).isEqualTo(1);
+        assertThat(closer.run()).isZero();
+        AccountingCloses.Row row = closes.of(DAY).orElseThrow();
+        assertThat(row.standing())
+                .isEqualTo(AccountingCloses.Standing.CLOSED);
+        assertThat(row.digest()).hasSize(64);
+        byte[] jws = archive.readObject("accounting/"
+                + DAY.replace(':', '-') + ".jws").orElseThrow();
+        JWSObject signed = JWSObject.parse(new String(jws,
+                StandardCharsets.US_ASCII));
+        assertThat(signed.verify(new ECDSAVerifier(
+                (ECPublicKey) key.getPublic()))).isTrue();
+        Map<String, Object> report = signed.getPayload().toJSONObject();
+        assertThat(report).containsEntry("standing", "CLOSED")
+                .containsEntry("period", DAY)
+                .containsEntry("pipeline", "test");
+        assertThat(closes.unclosed()).isEmpty();
+        assertThat(closes.oldestUnclosed(AccountingPeriod.utcDays()))
+                .isEmpty();
+        // A period counted by hand with another length never closes, and
+        // holds no registry.
+        PointTally fives = new PointTally("2026-12-14T00:05:00Z", "landing",
+                AFTER, Duration.ofHours(1), Duration.ofHours(6));
+        counts.put(fives.count());
+        assertThat(closes.unclosed()).containsExactly("2026-12-14T00:05:00Z");
+        assertThat(closes.oldestUnclosed(AccountingPeriod.utcDays()))
+                .isEmpty();
+    }
+
+    /**
+     * A period whose counts change between runs, or were made before it
+     * had settled, waits.
+     *
+     * @throws Exception if a run fails
+     */
+    @Test
+    void waitsWhileThePeriodChangesOrIsCountedTooSoon() throws Exception
+    {
+        countAll(Instant.parse("2026-12-15T00:00:30Z"), 0, 0);
+        AccountingCloser closer = closer(AFTER);
+        closer.run();
+        assertThat(closer.run()).isZero();
+        countAll(AFTER, 1, 0);
+        closer.run();
+        countAll(AFTER.plusSeconds(60), 0, 0);
+        assertThat(closer.run()).isZero();
+        assertThat(closer.run()).isEqualTo(1);
+    }
+
+    /**
+     * A settled period with a failure open closes with exceptions.
+     *
+     * @throws Exception if a run fails
+     */
+    @Test
+    void closesWithExceptionsWhereAFailureIsOpen() throws Exception
+    {
+        countAll(AFTER, 0, 1);
+        AccountingCloser closer = closer(AFTER);
+        closer.run();
+        assertThat(closer.run()).isEqualTo(1);
+        assertThat(closes.of(DAY).orElseThrow().standing()).isEqualTo(
+                AccountingCloses.Standing.CLOSED_WITH_EXCEPTIONS);
+    }
+
+    /**
+     * A period not settled by its deadline is noted late, once, and stays
+     * among those counted; once settled it closes.
+     *
+     * @throws Exception if a run fails
+     */
+    @Test
+    void notesALatePeriodOnceThenClosesIt() throws Exception
+    {
+        Instant late = Instant.parse("2026-12-16T01:00:00Z");
+        countAll(late, 1, 0);
+        AccountingCloser closer = closer(late);
+        closer.run();
+        closer.run();
+        assertThat(closer.late()).isEqualTo(1);
+        AccountingCloses.Row row = closes.of(DAY).orElseThrow();
+        assertThat(row.standing()).isEqualTo(AccountingCloses.Standing.LATE);
+        assertThat(closes.markLate(DAY, late)).isFalse();
+        assertThat(closes.unclosed()).containsExactly(DAY);
+        assertThat(AccountingDuty.due(AccountingPeriod.utcDays(),
+                late.plus(Duration.ofDays(5)), Duration.ofHours(24),
+                closes.unclosed(), List.of()))
+                .extracting(AccountingPeriod.Span::name).first()
+                .isEqualTo(DAY);
+        countAll(late.plusSeconds(60), 0, 0);
+        closer.run();
+        assertThat(closer.run()).isEqualTo(1);
+        assertThat(closer.late()).isZero();
+        row = closes.of(DAY).orElseThrow();
+        assertThat(row.standing())
+                .isEqualTo(AccountingCloses.Standing.CLOSED);
+        assertThat(row.lateAt()).isEqualTo(late);
+        assertThat(AccountingDuty.due(AccountingPeriod.utcDays(),
+                Instant.parse("2026-12-15T06:00:00Z"), Duration.ofHours(24),
+                closes.unclosed(), closes.closedOf(List.of(DAY))))
+                .extracting(AccountingPeriod.Span::name)
+                .containsExactly("2026-12-15T00:00:00Z");
+    }
+}

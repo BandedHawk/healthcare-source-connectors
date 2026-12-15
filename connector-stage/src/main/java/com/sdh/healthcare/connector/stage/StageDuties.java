@@ -166,6 +166,9 @@ public final class StageDuties implements AutoCloseable
     private volatile StageProperties.Duties placement =
             StageProperties.Duties.ANY;
 
+    /** The lease while it is held here; null when it isn't. */
+    private volatile LeaseKeeper held;
+
     /** The duties' thread, once started. */
     private Thread thread;
 
@@ -259,6 +262,17 @@ public final class StageDuties implements AutoCloseable
         return placement;
     }
 
+    /**
+     * Whether this pod holds the duties now.
+     *
+     * @return true while the lease is held here
+     */
+    public boolean holding()
+    {
+        LeaseKeeper lease = held;
+        return lease != null && lease.isHeld();
+    }
+
     /** Starts waiting for the lease, on a thread of its own. */
     public synchronized void start()
     {
@@ -312,6 +326,7 @@ public final class StageDuties implements AutoCloseable
                 : takeAsStandby(onLost);
         long handBackAt = duties.fallback()
                 ? System.nanoTime() + duties.handBackAfter().toNanos() : 0;
+        held = lease;
         try (lease)
         {
             LOG.info("stage.duties_taken stage={} fallback={}", stage,
@@ -366,6 +381,10 @@ public final class StageDuties implements AutoCloseable
                     }
                 }
             }
+        }
+        finally
+        {
+            held = null;
         }
     }
 

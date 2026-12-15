@@ -1058,7 +1058,7 @@ the settings that change output:
   settings (`SplitConfig`, the limits): `0.1.0@<build time>/ccda/1/<digest>`;
 - **convert:** as built (§6): the converter's mapping and the format options and `max-bytes`;
 - **transform:** the WSTL set's name and digest, and its settings (defined here, built in
-  `healthcare-data-transformer`).
+  `healthcare-data-transformer`), and, with set signing on, its signer's key (PIPELINE-ACCOUNTING.md §10.6).
 
 A rebuild stays a new version (the build is what an operator rolls back to), but it no longer costs anything on its
 own, since nothing is processed again for it (§14.3).
@@ -3001,7 +3001,7 @@ needed the user are decided in §17.10.10; the rest is proposed.
 | | |
 |---|---|
 | Stage name, messages | `transform`; takes `record.stored` and `item.converted`, makes `record.transformed` and `item.transformed` (built in step 1) |
-| Version (§14.2) | `<build>/<set name>@<set version>/<set digest, 12 hex>/<settings digest>` |
+| Version (§14.2) | `<build>/<set name>@<set version>/<set digest, 12 hex>/<settings digest>`, and with set signing on, `/signed-<signer key SHA-256, 12 hex>` (PIPELINE-ACCOUNTING.md §10.6) |
 | `versions()` | that one version: a stage runs one set |
 | Output | the bundle's bytes, `Representation("application/fhir+json", "<makes.mapping>")` |
 | As it came | the silver JSON, with its own representation (`application/json`, its input mapping) |

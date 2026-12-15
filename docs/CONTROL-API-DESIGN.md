@@ -157,6 +157,9 @@ travel only in request bodies.
 | `pipeline.view` | `GET /status` | duties lease, items by state, longest untouched | query | `status` |
 | | `GET /items/{itemId}/status` | one item's progress | query | `status --item` |
 | | `GET /stuck?idle=` | items not complete that nothing is working on | query | `stuck` |
+| | `GET /accounting?period=&zone=&length=` | an accounting period's balance across the stages, from the counts kept in the shared control schema (PIPELINE-ACCOUNTING.md §10.5) | query | `accounting` |
+| | `GET /accounting/periods?limit=` | the periods counted, latest first, each with its verdict (PIPELINE-ACCOUNTING.md §11.2) | query | `accounting-periods` |
+| | `GET /accounting/periods/{period}` | one period's report from the counts kept, with each point's Merkle roots (§11.2) | query | `accounting-report` |
 | | `GET /drain` | what is still claimed or in flight | query | `drain-check` |
 | | `GET /version` | the stage's version, and any awaiting acceptance | query | `version` |
 | | `GET /health` | each dependency reached or not: database, broker, store, KMS, collector | query | new (P5) |
@@ -173,6 +176,7 @@ travel only in request bodies.
 | | `GET /openapi.yaml` | the contract | query | |
 | `pipeline.operate` | `POST /pause`, `POST /resume` | pause or resume the stage or one intake | action | new (P2) |
 | | `POST /drain` | pause, then wait until nothing is claimed | long | new (P2) |
+| | `POST /accounting/counts` | count the stage's point of an accounting period (the transform stage's and gold's) and keep it in the shared control schema, in place of its last (PIPELINE-ACCOUNTING.md §10.5) | action | `accounting-count` |
 | | `POST /reprocess-runs` | start a reprocess run (`dryRun` allowed) | long | `reprocess` |
 | | `DELETE /reprocess-runs/{id}` | cancel it | action | `reprocess --cancel` |
 | | `POST /failures/{itemId}/{seq}/retry` | retry a failure | action | `failures retry` |
@@ -532,6 +536,9 @@ depends on neither of the others.
   |---|---|---|
   | `status`, `items/{itemId}/status` | `status` | |
   | `stuck` | `stuck` | `idle` |
+  | `accounting` | `accounting` (`schema` from `sdh.control.shared-schema`) | `period`, `zone`, `length` |
+  | `accounting/periods` | `accounting-periods` (the same) | `limit` |
+  | `accounting/periods/{period}` | `accounting-report` (the same) | `period` |
   | `drain` | `drain-check` | |
   | `version` | `version` (the listing only) | |
   | `failures` | `failures` | `itemId`, `all`, `state`, `category` |
@@ -1002,6 +1009,14 @@ depends on neither of the others.
     erase, the audit, retention and keys.
   - `load`: three items, four documents; each complete once at split and convert (expected = done, none failed);
     none stuck.
+  - `accounting` (since 2026-12-15, PIPELINE-ACCOUNTING.md §10.5): two items, three documents, complete at convert;
+    a viewer refused a count; landing, split and convert each count the five-minute periods they landed in
+    (`POST /accounting/counts`), each its own point only, its own sum holding and no item of the scenario
+    unbalanced; the balance (`GET /accounting`, by a viewer) never unexplained, landing against split and split
+    against convert the same item by item; the period's report (`GET /accounting/periods/{period}`, by a viewer
+    at convert) with Merkle roots for each stage, and the period listed (`GET /accounting/periods`, at landing)
+    with the verdict its report gives (since AC2, §11.2). No harness pipeline has a transform stage, so the period
+    stays open for want of transform's and gold's counts.
   - `failures`: a batch with an unconvertible document settles with one failure open and isn't complete; the
     failure is listed without its content, refused for export without `phi.export`, exported sealed to the
     exporter's key and opened; a dry retry run by its code chooses it, and it is declined for its producer,

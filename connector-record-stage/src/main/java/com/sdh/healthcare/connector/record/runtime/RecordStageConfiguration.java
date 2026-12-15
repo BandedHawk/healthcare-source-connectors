@@ -12,13 +12,17 @@ import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.runtime.telemetry.TelemetryConfiguration;
+import com.sdh.healthcare.connector.stage.AccountingDuty;
+import com.sdh.healthcare.connector.stage.AccountingSettings;
 import org.apache.camel.CamelContext;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 
 /**
  * A record stage's Spring wiring (STAGES.md §17.3): the runtime, and
@@ -32,9 +36,13 @@ import org.springframework.context.annotation.Import;
  */
 @AutoConfiguration
 @ConditionalOnBean(RecordTransform.class)
+@EnableConfigurationProperties(AccountingSettings.class)
 @Import({ComplianceConfiguration.class, TelemetryConfiguration.class})
 public class RecordStageConfiguration
 {
+
+    /** The shared control schema's setting, also the control API's. */
+    static final String SHARED_SCHEMA = "sdh.control.shared-schema";
 
     /** Created by Spring. */
     public RecordStageConfiguration()
@@ -78,20 +86,42 @@ public class RecordStageConfiguration
      * {@code sdh.stage.autostart} is false: for tests that hand messages
      * to the worker themselves.
      *
-     * @param settings the stage's settings
-     * @param runtime  the runtime
+     * @param settings   the stage's settings
+     * @param runtime    the runtime
+     * @param accounting the stage's counting on a schedule, started with
+     *                   it
      * @return the startup step
      */
     @Bean
     ApplicationRunner startRecordStage(RecordStageSettings settings,
-            RecordStageRuntime runtime)
+            RecordStageRuntime runtime, AccountingDuty accounting)
     {
         return arguments ->
         {
             if (settings.stage().autostart())
             {
                 runtime.start();
+                accounting.start();
             }
         };
+    }
+
+    /**
+     * Counts the stage's point of each period on a schedule, on the pod
+     * that holds its duties (docs/PIPELINE-ACCOUNTING.md §10.7), into the
+     * shared control schema the stage's control API is given,
+     * {@code sdh.control.shared-schema}.
+     *
+     * @param runtime     the runtime
+     * @param accounting  how to count, {@code sdh.accounting.*}
+     * @param environment the settings, for the shared control schema
+     * @return the duty, started with the duties
+     */
+    @Bean(destroyMethod = "close")
+    AccountingDuty accountingDuty(RecordStageRuntime runtime,
+            AccountingSettings accounting, Environment environment)
+    {
+        return runtime.accounting(accounting,
+                environment.getProperty(SHARED_SCHEMA));
     }
 }

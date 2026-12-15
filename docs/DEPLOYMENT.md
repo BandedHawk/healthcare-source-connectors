@@ -444,6 +444,14 @@ supported when there is commercial demand for them, and buyers are told so (each
 
 | Setting | Default | What it does |
 |---|---|---|
+| `sdh.accounting.zone` | `UTC` | The time zone whose days the accounting periods divide; **the same at every stage** ([PIPELINE-ACCOUNTING.md](PIPELINE-ACCOUNTING.md) §11.1, [HIPAA-OPERATIONS.md](HIPAA-OPERATIONS.md) §3.5) |
+| `sdh.accounting.length` | `1d` | How long a period is: a day, or minutes that divide one, such as `60m`; **the same at every stage** |
+| `sdh.accounting.interval` | `15m` | How often the stage's duties pod counts its point of each period; `0s` turns counting on a schedule off |
+| `sdh.accounting.deadline` | `24h` | How long after a period ends it has to close before it is late and alerted; it is counted until then, and a late period until it closes ([PIPELINE-ACCOUNTING.md](PIPELINE-ACCOUNTING.md) §12). Where the registry is pruned, `sdh.stage.retention.after` must be at least this and a day |
+| `sdh.accounting.grace`, `.stuck` | `1h`, `6h` | How long a document may be in progress, since it landed, before it is counted late, or stuck |
+| `sdh.accounting.stages` | all five | The points a period is balanced across: `[landing, split, convert]` for a pipeline with no transform stage, the same at every stage |
+| `sdh.accounting.key` | unset | **Landing node only.** The pipeline's accounting key, which signs each closed period's report: `kid` and `key-ref` for a KMS, or `pem`, `passphrase`, `public-pem` and `sha256` for a local key, held where the message signing key is. Needs the audit archive (`sdh.telemetry.journal.archive.location`). Unset, periods are counted but never closed |
+| `sdh.control.shared-schema` | none | The pipeline's shared control schema, `control_<pipeline>`: on the control APIs, for keys, debug cases and accounting reads; on the workers, where their counts are kept. Unset on the workers, nothing is counted on a schedule |
 | `sdh.crypto.jose.provider` | `jdk` | Who does message sealing's elliptic-curve work: `jdk`, `accp` (Amazon Corretto Crypto Provider, native, Linux x86_64 and arm64; for AWS) or `conscrypt` (native, the same platforms; for Google Cloud and Azure). A native one that can't load stops the stage at startup. None is a FIPS 140 validated build ("FIPS 140" above) |
 | `sdh.crypto.jose.agreement-messages` | `10000` | The most messages sealed under one key agreement (one ephemeral key) to the next stage's key; 1 for one a message (docs/PERFORMANCE.md §13) |
 | `sdh.crypto.jose.agreement-lifetime` | `60s` | The longest one key agreement is used |

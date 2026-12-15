@@ -1,0 +1,257 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.stage;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
+import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.accounting.PointTally;
+import com.sdh.healthcare.connector.stage.admin.AccountingAdmin;
+import com.sdh.healthcare.connector.stage.admin.AccountingCommands;
+import com.sdh.healthcare.connector.stage.admin.AdminArgs;
+import com.sdh.healthcare.connector.stage.admin.AdminCommand;
+import com.sdh.healthcare.connector.stage.admin.AuditRecord;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Tests the accounting commands (docs/PIPELINE-ACCOUNTING.md §10): each
+ * stage keeps its own count of a period in the shared control schema, a
+ * count again replaces it, and the balance reads them all back.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+class AccountingCommandsTest
+{
+    /** The period counted. */
+    private static final String DAY = "2026-12-14";
+
+    /** The database. */
+    private final DataSource database = StageTestSupport.database();
+
+    /** The shared control schema. */
+    private String schema;
+
+    /** Two items landed in the period, each split into three records. */
+    private final List<UUID> items = List.of(
+            UUID.fromString("019b1c2e-0000-7000-8000-000000000001"),
+            UUID.fromString("019b1c2e-0000-7000-8000-000000000002"));
+
+    /** Makes the shared table, as the reference layout does. */
+    @BeforeEach
+    void table()
+    {
+        schema = StageTestSupport.freshSchema();
+        StageTestSupport.registry(schema, "pod-a");
+        new AccountingCounts(database, schema).createIfMissing();
+    }
+
+    /**
+     * Landing and split keep their counts; the balance shows both, names
+     * the stages not counted, and so leaves the period open; counting
+     * again replaces a stage's count rather than adding one.
+     *
+     * @throws Exception if a command fails
+     */
+    @Test
+    void keepsEachStagesCountAndBalancesThePeriod() throws Exception
+    {
+        Stage landing = new Stage("landing");
+        Stage split = new Stage("split");
+
+        String counted = run("accounting-count", landing, "--period", DAY);
+        run("accounting-count", split, "--period", DAY);
+        run("accounting-count", split, "--period", DAY);
+
+        assertThat(counted).startsWith("landing: 2 in, 2 passed on");
+        assertThat(new AccountingCounts(database, schema)
+                .of("2026-12-14T00:00:00Z")).hasSize(2);
+        String balance = run("accounting", landing, "--period", DAY);
+        assertThat(balance)
+                .startsWith("period 2026-12-14T00:00:00Z: OPEN")
+                .contains("landing: 2 in", "split: 2 in",
+                        "convert: not counted",
+                        "landing -> split: 2 passed on, 2 taken in, the"
+                                + " same");
+        assertThat(landing.spans).singleElement().satisfies(span ->
+                assertThat(span.name()).isEqualTo("2026-12-14T00:00:00Z"));
+    }
+
+    /**
+     * With no {@code --period}, the last whole period is counted; a
+     * period may be named by any instant in it; and wrong options are
+     * refused before anything is read.
+     *
+     * @throws Exception if a command fails
+     */
+    @Test
+    void readsThePeriodAndRefusesWrongOptions() throws Exception
+    {
+        Stage landing = new Stage("landing");
+        AccountingPeriod days = AccountingPeriod.utcDays();
+        String yesterday = days.containing(days.containing(Instant.now())
+                .start().minusMillis(1)).name();
+
+        run("accounting-count", landing);
+        run("accounting-count", landing, "--period", "2026-12-14T13:05:00Z",
+                "--length", "60");
+
+        assertThat(landing.spans).extracting(AccountingPeriod.Span::name)
+                .containsExactly(yesterday, "2026-12-14T13:00:00Z");
+        assertThatThrownBy(() -> run("accounting", landing, "--period",
+                "14/12/2026")).isInstanceOf(AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> run("accounting", landing, "--length",
+                "7")).isInstanceOf(AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> run("accounting", landing, "--zone",
+                "Mars/Olympus")).isInstanceOf(
+                        AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> new AccountingCommandsTest().runIn(
+                "x; DROP TABLE y", "accounting", landing))
+                .isInstanceOf(AdminArgs.UsageException.class);
+    }
+
+    /**
+     * Runs a command against the test's schema.
+     *
+     * @param name    the command
+     * @param context the stage it runs at
+     * @param options its options
+     * @return what it printed
+     * @throws Exception if it fails
+     */
+    /**
+     * Lists the periods counted latest first, and reports one with each
+     * point's Merkle roots, as kept; a period not named by its start, or
+     * a limit below one, is refused.
+     *
+     * @throws Exception if a command fails
+     */
+    @Test
+    void listsThePeriodsCountedAndReportsOne() throws Exception
+    {
+        Stage landing = new Stage("landing");
+        run("accounting-count", landing, "--period", "2026-12-13");
+        run("accounting-count", landing, "--period", DAY);
+
+        String periods = run("accounting-periods", landing);
+        String report = run("accounting-report", landing, "--period",
+                "2026-12-14T00:00:00Z");
+
+        assertThat(periods.lines()).containsExactly(
+                "2026-12-14T00:00:00Z OPEN (1 counted)",
+                "2026-12-13T00:00:00Z OPEN (1 counted)");
+        assertThat(run("accounting-periods", landing, "--limit", "1")
+                .lines()).hasSize(1);
+        PointCount kept = new AccountingCounts(database, schema)
+                .of("2026-12-14T00:00:00Z").getFirst();
+        assertThat(report).startsWith("period 2026-12-14T00:00:00Z: OPEN")
+                .contains("landing roots: in " + HexFormat.of().formatHex(
+                        kept.inDigest().merkleRoot()) + ", out "
+                        + HexFormat.of().formatHex(
+                                kept.outDigest().merkleRoot()));
+        assertThatThrownBy(() -> run("accounting-report", landing,
+                "--period", DAY)).isInstanceOf(
+                        AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> run("accounting-periods", landing,
+                "--limit", "0")).isInstanceOf(
+                        AdminArgs.UsageException.class);
+    }
+
+    private String run(String name, Stage context, String... options)
+            throws Exception
+    {
+        return runIn(schema, name, context, options);
+    }
+
+    /**
+     * Runs a command.
+     *
+     * @param in      the shared control schema
+     * @param name    the command
+     * @param context the stage it runs at
+     * @param options its options
+     * @return what it printed
+     * @throws Exception if it fails
+     */
+    private String runIn(String in, String name, Stage context,
+            String... options) throws Exception
+    {
+        AdminCommand<Stage> command = AccountingCommands.<Stage>all()
+                .stream().filter(each -> each.name().equals(name))
+                .findFirst().orElseThrow();
+        List<String> all = new ArrayList<>(List.of(name, "--schema", in));
+        all.addAll(List.of(options));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        command.run(AdminArgs.parse(all, command.flags()), context,
+                new AuditRecord("alice"), new PrintStream(out, true, UTF_8));
+        return out.toString(UTF_8);
+    }
+
+    /** A stage that counts the two items as all passed on. */
+    private final class Stage implements AccountingAdmin
+    {
+        /** The stage's name. */
+        private final String name;
+
+        /** The periods it was asked to count. */
+        private final List<AccountingPeriod.Span> spans = new ArrayList<>();
+
+        /**
+         * Creates it.
+         *
+         * @param name the stage's name
+         */
+        Stage(String name)
+        {
+            this.name = name;
+        }
+
+        @Override
+        public String stage()
+        {
+            return name;
+        }
+
+        @Override
+        public List<PointCount> countPoints(AccountingPeriod.Span span,
+                Clock clock, Duration grace, Duration stuckAfter)
+        {
+            spans.add(span);
+            PointTally tally = new PointTally(span.name(), name,
+                    clock.instant(), grace, stuckAfter);
+            for (UUID item : items)
+            {
+                String in = item.toString();
+                String out = name.equals("landing") ? in : in + ":3";
+                tally.add(new PointTally.Item(item, 1L, in, 1, 0, out, 0, 0,
+                        0, 0));
+            }
+            return List.of(tally.count());
+        }
+
+        @Override
+        public DataSource accountingDatabase()
+        {
+            return database;
+        }
+    }
+}

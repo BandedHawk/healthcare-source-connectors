@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.file.admin;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.pipeline.ItemProcessor;
 import com.sdh.healthcare.connector.file.config.ConnectorProperties;
+import com.sdh.healthcare.connector.stage.admin.AccountingCommands;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AuditTarget;
@@ -80,6 +81,7 @@ public final class SplitAdmin
                         new VersionCommand<SplitAdminContext>(),
                         new LineageCommand<SplitAdminContext>()));
         commands.addAll(FailureCommands.<SplitAdminContext>all());
+        commands.addAll(AccountingCommands.<SplitAdminContext>all());
         commands.addAll(KeyCommands.<SplitAdminContext>all());
         commands.addAll(DataCommands.<SplitAdminContext>all());
         commands.addAll(RestoreCommands.<SplitAdminContext>all());

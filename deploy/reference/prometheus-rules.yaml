@@ -120,6 +120,25 @@ groups:
             {{ $labels.job }} of {{ $labels.service_namespace }}: the oldest
             audit entry not yet archived is {{ $value | humanizeDuration }}
             old. Look for audit.archive_failed in its logs.
+      - alert: SdhAccountingPeriodLate
+        # PIPELINE-ACCOUNTING.md §4.1, §12: a period not closed by its
+        # deadline (24 hours after it ends, by default) still has documents
+        # in progress, or a stage that hasn't counted it. The landing node
+        # audits accounting.period_late once, naming the period; the
+        # period's report names what holds it, by stage and count.
+        expr: >
+          max by (service_namespace)
+            (sdh_accounting_late_periods) > 0
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "An accounting period is past its deadline"
+          description: >
+            {{ $labels.service_namespace }}: {{ $value }} accounting
+            period(s) past their deadline and not closed. List them with
+            GET /accounting/periods (standing LATE) and read each one's
+            report for what holds it (HIPAA-OPERATIONS.md §3.5).
 
   - name: sdh-failures
     rules:

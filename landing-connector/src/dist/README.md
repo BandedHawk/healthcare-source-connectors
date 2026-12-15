@@ -154,6 +154,32 @@ Its identity may write and read there, never delete. The `audit-verify --archive
 against it, `audit-find` gives the events about some items or records, and the gauge `sdh.audit.archive_lag`
 says how far behind it is (alert `SdhAuditArchiveBehind`).
 
+**Accounting.** Every 15 minutes the node counts its point of each accounting period, while it holds its intake's lease, into the
+pipeline's shared control schema, the one its control API is given (HIPAA-OPERATIONS.md §3.5). It reads no
+record. Give it the schema, and the period's zone and length **the same at every stage of the pipeline**:
+
+```yaml settings
+sdh:
+  control: { shared-schema: control_<pipeline> }
+  accounting:
+    zone: UTC
+    length: 1d
+    interval: 15m
+    deadline: 24h
+    key: { kid: accounting-<pipeline>, key-ref: alias/sdh-<pipeline>-accounting }
+```
+
+Without the schema it counts nothing on its schedule; `interval: 0s` turns the schedule off. The periods and each
+period's report are read through any stage's control API (`GET /api/v1/accounting/periods`).
+
+The node also **closes** each period once nothing of it is in progress at any stage: it signs the period's report
+with the pipeline's accounting key (`key`, held where `sdh.crypto.sign-provider` holds the signing key; only this
+node's role may sign with it) and keeps it in the audit archive, which must then be set
+(`sdh.telemetry.journal.archive.location`), its lock retention at least six years. Without `key`, periods are
+counted but never closed. A period not closed by its deadline is audited `accounting.period_late` and kept in the
+gauge `sdh.accounting.late_periods`, for the alert. A pipeline with no transform stage sets
+`stages: [landing, split, convert]` at every stage.
+
 Any setting can also be given as an environment variable (`sdh.lease.jdbc.url` becomes `SDH_LEASE_JDBC_URL`) or as
 an argument (`--sdh.lease.jdbc.url=…`).
 

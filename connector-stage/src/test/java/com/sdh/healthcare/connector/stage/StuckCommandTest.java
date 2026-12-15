@@ -96,7 +96,7 @@ class StuckCommandTest
         b.claim("w1", working, Duration.ofMinutes(5));
         a.expect(complete, 1);
         store(a, complete, "c1");
-        a.markCompleted(complete);
+        a.markCompleted(complete, 0L);
         Thread.sleep(50);
     }
 

@@ -458,6 +458,18 @@ public final class SandboxTarget implements Target
         workers.kill(stage);
     }
 
+    /**
+     * The sandbox's harness pipeline counts one-minute periods every 15
+     * seconds, and its landing node closes them (scripts/sandbox.sh).
+     *
+     * @return true
+     */
+    @Override
+    public boolean closesPeriods()
+    {
+        return true;
+    }
+
     @Override
     public boolean restores()
     {

@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.landing.admin;
 
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.landing.config.LandingProperties;
+import com.sdh.healthcare.connector.stage.admin.AccountingCommands;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AuditTarget;
@@ -59,7 +60,8 @@ public final class LandingAdmin
     }
 
     /**
-     * The node's commands: {@code resubmit}, and the key commands.
+     * The node's commands: {@code resubmit}, the key commands, and the
+     * accounting commands.
      *
      * @return them
      */
@@ -70,6 +72,7 @@ public final class LandingAdmin
         commands.addAll(KeyCommands.<LandingAdminContext>all());
         commands.addAll(DataCommands.<LandingAdminContext>all());
         commands.addAll(RestoreCommands.<LandingAdminContext>all());
+        commands.addAll(AccountingCommands.<LandingAdminContext>all());
         return List.copyOf(commands);
     }
 

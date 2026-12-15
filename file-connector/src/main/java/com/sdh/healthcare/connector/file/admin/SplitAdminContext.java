@@ -9,6 +9,9 @@ package com.sdh.healthcare.connector.file.admin;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef;
 import com.sdh.healthcare.connector.contract.message.Lineage;
+import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.accounting.SplitAccounting;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
 import com.sdh.healthcare.connector.core.checkpoint.Checkpoint;
@@ -44,6 +47,7 @@ import com.sdh.healthcare.connector.stage.ReprocessStore;
 import com.sdh.healthcare.connector.stage.RetentionPolicy;
 import com.sdh.healthcare.connector.stage.StageKeys;
 import com.sdh.healthcare.connector.stage.StageReleases;
+import com.sdh.healthcare.connector.stage.admin.AccountingAdmin;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
@@ -53,6 +57,7 @@ import com.sdh.healthcare.connector.stage.admin.DrainAdmin;
 import com.sdh.healthcare.connector.stage.admin.FailedDocument;
 import com.sdh.healthcare.connector.stage.admin.LineageAdmin;
 import com.sdh.healthcare.connector.stage.admin.ProducerSeal;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -85,7 +90,7 @@ import org.apache.iceberg.exceptions.NoSuchTableException;
  * @since 0.1.0
  */
 final class SplitAdminContext implements DrainAdmin, DataAdmin,
-        LineageAdmin, AutoCloseable
+        LineageAdmin, AccountingAdmin, AutoCloseable
 {
 
     /** The stage's settings. */
@@ -289,6 +294,21 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
     public String stage()
     {
         return ItemProcessor.STAGE;
+    }
+
+    @Override
+    public List<PointCount> countPoints(AccountingPeriod.Span span,
+            Clock clock, Duration grace, Duration stuckAfter)
+    {
+        return List.of(new SplitAccounting(database.dataSource(),
+                properties.stage().registrySchema(), ItemProcessor.STAGE,
+                clock, grace, stuckAfter).count(span));
+    }
+
+    @Override
+    public DataSource accountingDatabase()
+    {
+        return writing.dataSource();
     }
 
     /**

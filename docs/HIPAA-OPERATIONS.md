@@ -544,6 +544,145 @@ Wire a SIEM consumer anyway (§2.7): the archive is the evidence, the SIEM is th
   raise alerts the same day, and where they are read next to the Kubernetes and cloud audit logs.
 - The SIEM's retention can be shorter than counsel's period if the archive keeps it, where counsel agrees.
 
+### 3.5 Pipeline accounting: every document accounted for (§ 164.312(c)(1))
+
+Pipeline accounting shows, for a span of landing time called a period, that every document that arrived is
+accounted for at every stage: passed on, refused, failed (open, declined or superseded) or still in progress, with
+nothing lost and nothing made without evidence ([PIPELINE-ACCOUNTING.md](PIPELINE-ACCOUNTING.md) §2). It reads
+counts, the product's own item IDs and digests of them, and never a record, so it needs no PHI permission.
+
+**What is built so far, and what isn't.** Every 15 minutes each stage counts its own point of the period under
+way and of each period that ended within the last 24 hours, and keeps the count. Anyone with `pipeline.view` reads
+the periods counted and each period's report, balanced from those counts, so a report is the same whoever asks.
+Once nothing of a period is in progress anywhere, the landing node **closes** it: it signs the period's report with
+the pipeline's accounting key and keeps it, unchangeable, in the audit archive. A period not closed within 24 hours
+of its end is **late**, alerted, and counted until it closes. These parts are not built yet:
+
+- amending a closed period, and acknowledging one closed with exceptions;
+- the producer's control totals: a manifest or count a producer sends with a batch;
+- the buyer's delivery receipts from its FHIR server.
+
+Until they are built, **no producer needs to send anything.**
+
+**Before the first count**, the platform administrator:
+
+- applies the reference layout's accounting table (`postgres-relayout.sql`,
+  [security/UPGRADES.md](security/UPGRADES.md) §3.10);
+- sets `sdh.control.shared-schema` for every stage's control API, as `control-application.yml` does, **and for
+  every stage's workers**, as the reference `*-application.yml` do. Without it on a stage's workers, that stage
+  counts nothing on its schedule (its log says `accounting.no_shared_schema`), and every period stays `OPEN`
+  with that stage not counted;
+- has the key custodians make the pipeline's **accounting key** (`alias/sdh-<pipeline>-accounting` in the reference
+  key layout, an ECC P-256 signing key that only the landing node's role may sign with), and sets it at the landing
+  node as `sdh.accounting.key` (`kid` and `key-ref`, as the reference `landing-application.yml` does). Without it,
+  periods are counted but never closed (the landing node's log says `accounting.no_key`). Keep its public half
+  (`aws kms get-public-key`) with the pipeline's records: it is what a closed period's report is checked with;
+- makes sure the **audit archive** is set at the landing node (§3.4) and its bucket's Object Lock retention is
+  **at least six years**, or the buyer's longer rule: closed periods' reports are kept there. With the key set and
+  no archive, the landing node refuses to start.
+
+Accounting starts with the first whole period after the upgrade. A period from before it can't balance, because
+the stages didn't yet note what they passed on.
+
+**The settings**, on every stage's workers (`sdh.accounting.*`). The reference settings set them to the defaults:
+
+| Setting | Default | Means | If changed |
+|---|---|---|---|
+| `zone` | `UTC` | The time zone whose days the periods divide | **The same at every stage**, or the stages count different periods and nothing balances. A zone with daylight saving has 23- and 25-hour days. |
+| `length` | `1d` | How long a period is: a day, or minutes that divide one, such as `60m` | **The same at every stage.** Shorter periods show a loss sooner, for more counting. |
+| `interval` | `15m` | How often each stage counts | Longer costs less and shows a loss later; `0s` turns counting on a schedule off, leaving only the commands below. |
+| `deadline` | `24h` | How long after a period ends it has to close before it is late and alerted; it is counted until then, and a late period until it closes | Longer waits longer for slow documents before alerting. Registry retention (`sdh.stage.retention.after`), where set, must be at least the deadline and a day, or a record stage refuses to start; keep it a day under the stored data's retentions (seven days at the least). |
+| `grace` | `1h` | How long a document may be in progress, since it landed, before it is late | |
+| `stuck` | `6h` | How long before it is stuck | At least `grace`. |
+| `stages` | all five | The points a period is balanced across, in order | Only for a pipeline without a transform stage: `[landing, split, convert]`, the same at every stage. Otherwise its periods never close. |
+| `key` | unset | At the landing node only: the accounting key, `kid` and `key-ref` (or `pem`, `passphrase`, `public-pem` and `sha256` for a local key), held where the message signing key is (`sdh.crypto.sign-provider`) | Unset, periods are never closed. |
+
+Each count reads the period's rows of the stage's registry, never a record. On a large feed (15 million documents a
+day) that is a scan of the day's rows at each stage every 15 minutes; the first AWS run of it measures what it
+costs ([PIPELINE-ACCOUNTING.md](PIPELINE-ACCOUNTING.md) §7). Only the pod holding a stage's duties counts.
+
+**Periods.** A period is named by its start, such as `2026-12-14T00:00:00Z`. An item belongs to the period it
+landed in, read from the time in its item ID, so every stage puts it in the same period.
+
+**Reading the books**, with `pipeline.view`, at any stage:
+
+- `GET /api/v1/accounting/periods` lists the periods counted, latest first (31 by default, `?limit=` up to 366),
+  each with its **standing**, its verdict, when it was last counted and why it isn't balanced. CLI:
+  `accounting-periods --schema control_<pipeline>`.
+- `GET /api/v1/accounting/periods/2026-12-14T00:00:00Z` is that period's report: its standing, its verdict, each
+  stage's count and open documents, each stage set against the next, and each stage's **Merkle roots**; once
+  closed, when it closed and the signed report's SHA-256 and place. CLI:
+  `accounting-report --schema control_<pipeline> --period 2026-12-14T00:00:00Z`.
+
+**A period's standing:**
+
+| Standing | Means | What to do |
+|---|---|---|
+| `OPEN` | Not yet closed, within its deadline. | Nothing. |
+| `LATE` | Past its deadline and not closed: documents of it are still in progress, or a stage hasn't counted it. Alerted (`SdhAccountingPeriodLate`) and audited `accounting.period_late`, once. It is still counted every 15 minutes, and closes on its own once settled. | Read its report for what holds it, by stage and count, and act on that stage as for `OPEN` below: count a missing stage, or run `stuck`. |
+| `CLOSED` | Every document of it is accounted for: delivered or refused, nothing in progress, no failure open, and balanced. Its report was signed and kept, and audited `accounting.period_closed` with the report's digest. | Nothing. It is never counted again. |
+| `CLOSED WITH EXCEPTIONS` | Settled, but with a failure open, or an unexplained line. Signed and kept the same way. | Work its open failures (§7) and, for an unexplained line, as for `UNEXPLAINED` below. Acknowledging it, with a ticket, comes with a later part. |
+
+A period closes once every stage has counted it at least a minute after it ended, nothing of it is in progress,
+and two counts 15 minutes apart are the same, so a document between stages isn't taken for a loss: on a quiet
+feed, about half an hour after the period ends.
+
+**Checking a closed period's report.** The report is in the audit archive at
+`<archive location>/control_<pipeline>/accounting/<period>.jws` (a JWS, ES256, signed by the accounting key; its
+`kid` names the key), beside the same report unsigned as `.json`. Check that the `.jws`'s SHA-256 is the
+`sdh.report_digest` of its `accounting.period_closed` audit event, and its signature against the accounting key's
+public half. The store's lock keeps both for its retention: nobody, the product included, can change or remove
+them.
+
+**The Merkle roots** are a fingerprint of the set of documents each stage took in and passed on in the period. Keep
+them with the period's records: a later count with the same roots counted the same documents, and one document's
+presence can be shown from the 1-in-4,096 share of the period's item IDs in its bucket, without listing the rest.
+They hold no PHI.
+
+**To count and balance a period by hand**, for instance after counting on a schedule was off, or to count a period
+again after its deadline:
+
+1. **Count each stage**, with `pipeline.operate`, at landing, split, convert and transform. Through the control
+   API, at each stage:
+
+   ```
+   POST /api/v1/accounting/counts   {"reason": "daily accounting", "period": "2026-12-14"}
+   ```
+
+   Or through the CLI, in the stage's pod: `accounting-count --schema control_<pipeline> --period 2026-12-14`.
+   The transform stage counts its own point and gold's. A count again replaces the stage's last count of the
+   period.
+2. **Balance the period**, with `pipeline.view`, at any stage: `GET /api/v1/accounting?period=2026-12-14`, or
+   `accounting --schema control_<pipeline> --period 2026-12-14`.
+
+Without `--period`, both use the last whole period. An item open longer than `--grace` minutes (60) since it
+landed is counted as late, and one open longer than `--stuck` minutes (360) as stuck. **Give the same `--zone` and
+`--length` as the stages' settings**, or the count is of another period than the scheduled ones.
+
+**The verdict**, with each stage's count, and each stage set against the next:
+
+| Verdict | Means | What to do |
+|---|---|---|
+| `BALANCED` | Every document is accounted for at every stage, and what each stage passed on is what the next took in, document by document. | Nothing. Keep the answer with the period's records. |
+| `OPEN` | A stage hasn't counted the period, or documents are still in progress, late or stuck, or a total is still to come. | Count the missing stages. For late or stuck documents, run `stuck` at that stage (§7.1 if the stage is paused). Count again later. |
+| `UNEXPLAINED` | A stage's own count doesn't add up, or what one stage passed on differs from what the next took in while nothing is open: a document lost, or one made without evidence, including a gold record made by a mapping-set version the transform stage hadn't been deployed with at the time. | Treat it as a possible security incident (§6): the answer names up to 100 items by item ID, and the buckets where two stages differ. Run `lineage` or `status --item` on them, and open a debug case if the cause isn't clear ([DATA-FAULT-RUNBOOK.md](DATA-FAULT-RUNBOOK.md)). |
+
+**Signed mapping sets.** With set signing on (`sdh.transform.wstl-signers` and `sdh.transform.wstl-signature`,
+[WSTL-SET-KIT.md](WSTL-SET-KIT.md)), each gold record shows, in the clear, that the set that made it was signed. With
+signing off, the period still balances, but the balance says how many gold records were made by an unsigned set:
+nothing then proves which set made them beyond its digest. **Turn signing on before real PHI,** so a set changed
+outside the release process can't start.
+
+Each count, balance, list and report asked for is audited (`sdh.audit.admin.accounting_count`, `.accounting`,
+`.accounting_periods` and `.accounting_report`, or `sdh.audit.control.*` through the API), with the stage, the
+period and, for a balance or report, its verdict. A count on the schedule is not audited, since it reads no record
+and changes nothing but the count: it is logged (`accounting.counted`, or `accounting.count_failed`). A period found
+late, or closed, is audited (`accounting.period_late`, `accounting.period_closed`).
+
+**Registry retention waits for the close.** Where a record stage's registry is pruned (`sdh.stage.retention.after`),
+an item's rows are kept until its period has closed, whatever their age: they are what the period is counted
+from. A period left late keeps its items' rows until it closes.
+
 ## 4. Requests from individuals (Privacy Rule)
 
 ### 4.1 Finding a patient's records (§§ 164.524, 164.526, 164.528)

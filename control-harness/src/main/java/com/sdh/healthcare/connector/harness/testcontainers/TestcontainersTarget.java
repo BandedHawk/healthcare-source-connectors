@@ -85,6 +85,9 @@ public final class TestcontainersTarget implements Target
     /** The audit archive's bucket. */
     static final String AUDIT = "sdh-audit";
 
+    /** The pipeline's accounting key, in Vault's transit engine. */
+    static final String ACCOUNTING_KEY = PIPELINE + "-accounting";
+
     /** The producer the intake lists. */
     static final String PRODUCER = "CN=harness-producer,O=Example";
 
@@ -220,6 +223,7 @@ public final class TestcontainersTarget implements Target
         {
             services.transitKey(signingKey(stage), "ecdsa-p256");
         }
+        services.transitKey(ACCOUNTING_KEY, "ecdsa-p256");
         pushPort = freePort();
         configure();
         // In the pipeline's order: each stage makes the tables it writes
@@ -315,6 +319,10 @@ public final class TestcontainersTarget implements Target
                 transitKek("landed-items"));
         landing.put("sdh.crypto.keys.signing.kid", LANDING + "-" + PIPELINE);
         landing.put("sdh.crypto.keys.signing.key-ref", signingKey(LANDING));
+        // The pipeline's accounting key: the landing node closes periods
+        // and signs their reports (PIPELINE-ACCOUNTING.md §12).
+        landing.put("sdh.accounting.key.kid", ACCOUNTING_KEY);
+        landing.put("sdh.accounting.key.key-ref", ACCOUNTING_KEY);
         landing.put("sdh.crypto.keys.recipient.kid", "split-inbox");
         landing.put("sdh.crypto.keys.recipient.pem",
                 splitInboxPem.resolveSibling("split-inbox-public.pem")
@@ -509,6 +517,19 @@ public final class TestcontainersTarget implements Target
                 each.put(archive + "properties[" + name + "]", value);
             }
         });
+        // Accounting on one-minute periods, counted every 15 seconds, so a
+        // period closes within a scenario; this pipeline has no transform
+        // stage (PIPELINE-ACCOUNTING.md §12).
+        each.put("sdh.accounting.length", "1m");
+        each.put("sdh.accounting.interval", "15s");
+        each.put("sdh.accounting.deadline", "10m");
+        each.put("sdh.accounting.grace", "2m");
+        each.put("sdh.accounting.stuck", "5m");
+        List<String> stages = List.of("landing", "split", "convert");
+        for (int i = 0; i < stages.size(); i++)
+        {
+            each.put("sdh.accounting.stages[" + i + "]", stages.get(i));
+        }
         // Maintenance carries out re-keys, purges and retention.
         each.put("sdh.maintenance.interval", "20s");
         each.put("logging.level.root", "WARN");
@@ -770,6 +791,12 @@ public final class TestcontainersTarget implements Target
         {
             throw new IllegalStateException(stage + " didn't start again");
         }
+    }
+
+    @Override
+    public boolean closesPeriods()
+    {
+        return true;
     }
 
     @Override

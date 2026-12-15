@@ -17,6 +17,7 @@ import com.sdh.healthcare.connector.broker.send.QueueType;
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.crypto.RecordCrypto;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
+import com.sdh.healthcare.connector.core.accounting.LandingAccounting;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
@@ -63,6 +64,8 @@ import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
+import com.sdh.healthcare.connector.stage.AccountingDuty;
+import com.sdh.healthcare.connector.stage.AccountingSettings;
 import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.KekWatch;
@@ -80,6 +83,7 @@ import org.apache.camel.CamelContext;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -190,10 +194,14 @@ public final class LandingRuntime implements AutoCloseable
      *                    asked for (CONTROL-API-DESIGN.md §11)
      * @param keys        unwraps and wraps the tables' data keys
      * @param database    the lease database's pool
+     * @param auditSchema the schema beside the lease table, where the
+     *                    audit journal and control state are kept
+     * @param namespace   the tables' namespace
      */
     public record Tables(FencedCommitter committer, Table landedItems,
             Table ledger, ItemLander lander, RecordIds ids,
-            ControlState control, KeyProvider keys, DataSource database)
+            ControlState control, KeyProvider keys, DataSource database,
+            String auditSchema, String namespace)
     {
     }
 
@@ -516,7 +524,8 @@ public final class LandingRuntime implements AutoCloseable
                     publisher, results, keys, source, intakeSource, service,
                     pushService, queue,
                     new Tables(committer, items, ledgerTable, lander,
-                            ids, control, keys.wrap(), dataSource),
+                            ids, control, keys.wrap(), dataSource,
+                            controlSchema, storageSettings.namespace()),
                     resubmitter, journal, new Pause(route, pause, kekWatch));
         }
         catch (Exception | Error failure)
@@ -768,6 +777,36 @@ public final class LandingRuntime implements AutoCloseable
         {
             route.start();
         }
+    }
+
+    /**
+     * The landing node's counting on a schedule, not yet started: while it
+     * holds its intake's lease, into the pipeline's shared control schema
+     * (docs/PIPELINE-ACCOUNTING.md §10.7).
+     *
+     * @param settings     how to count
+     * @param sharedSchema the shared control schema; null if unset, when
+     *                     nothing is counted on a schedule
+     * @return the duty
+     */
+    public AccountingDuty accounting(AccountingSettings settings,
+            String sharedSchema)
+    {
+        return AccountingDuty.of(LandingAccounting.STAGE,
+                // Tables of its own, so counting never refreshes those the
+                // intake commits through.
+                (span, clock, grace, stuckAfter) -> List.of(
+                        new LandingAccounting(
+                                catalog.loadTable(TableIdentifier.of(
+                                        tables.namespace(),
+                                        LandingTables.LEDGER)),
+                                catalog.loadTable(TableIdentifier.of(
+                                        tables.namespace(),
+                                        LandingTables.LANDED_ITEMS)),
+                                dataSource, tables.auditSchema(), clock,
+                                grace, stuckAfter).count(span)),
+                dataSource, sharedSchema, settings, lease::isHeld,
+                Clock.systemUTC());
     }
 
     /** Stops the route, then closes everything in reverse order. */

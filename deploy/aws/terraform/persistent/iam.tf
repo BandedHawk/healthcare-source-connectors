@@ -28,7 +28,8 @@ locals {
       rw_buckets = ["intake", "bronze"], ro_buckets = []
       keks = concat([for p in var.pipelines : "${p}-landed-items"],
       ["harness-landed-items", "harness-landed-items-2"])
-      signing = concat([for p in var.pipelines : "${p}-landing-signing"], ["harness-landing-signing"])
+      signing = concat([for p in var.pipelines : "${p}-landing-signing"], ["harness-landing-signing"],
+      [for p in var.pipelines : "${p}-accounting"], ["harness-accounting"])
     }
     splitter = {
       rw_buckets = ["silver"], ro_buckets = ["bronze"]

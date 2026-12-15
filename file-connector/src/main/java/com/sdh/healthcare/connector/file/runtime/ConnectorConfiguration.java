@@ -11,6 +11,8 @@ import com.sdh.healthcare.connector.file.config.ConnectorProperties;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.runtime.telemetry.TelemetryConfiguration;
+import com.sdh.healthcare.connector.stage.AccountingDuty;
+import com.sdh.healthcare.connector.stage.AccountingSettings;
 import org.apache.camel.CamelContext;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -19,6 +21,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 
 /**
  * The split stage's Spring wiring: the runtime, and starting its duties
@@ -28,10 +31,14 @@ import org.springframework.context.annotation.Import;
  * @since 0.1.0
  */
 @Configuration
-@EnableConfigurationProperties(ConnectorProperties.class)
+@EnableConfigurationProperties({ConnectorProperties.class,
+        AccountingSettings.class})
 @Import({ComplianceConfiguration.class, TelemetryConfiguration.class})
 public class ConnectorConfiguration
 {
+
+    /** The shared control schema's setting, also the control API's. */
+    static final String SHARED_SCHEMA = "sdh.control.shared-schema";
 
     /** Created by Spring. */
     public ConnectorConfiguration()
@@ -74,14 +81,40 @@ public class ConnectorConfiguration
      * {@code sdh.split.autostart} is false: for tests that hand messages
      * to the split handler themselves.
      *
-     * @param runtime the runtime
+     * @param runtime    the runtime
+     * @param accounting the stage's counting on a schedule, started with
+     *                   it
      * @return the startup step
      */
     @Bean
     @ConditionalOnProperty(name = "sdh.split.autostart", havingValue = "true",
             matchIfMissing = true)
-    ApplicationRunner startSplit(ConnectorRuntime runtime)
+    ApplicationRunner startSplit(ConnectorRuntime runtime,
+            AccountingDuty accounting)
     {
-        return arguments -> runtime.start();
+        return arguments ->
+        {
+            runtime.start();
+            accounting.start();
+        };
+    }
+
+    /**
+     * Counts the stage's point of each period on a schedule, on the pod
+     * that holds its duties (docs/PIPELINE-ACCOUNTING.md §10.7), into the
+     * shared control schema the stage's control API is given,
+     * {@code sdh.control.shared-schema}.
+     *
+     * @param runtime     the runtime
+     * @param accounting  how to count, {@code sdh.accounting.*}
+     * @param environment the settings, for the shared control schema
+     * @return the duty, started with the duties
+     */
+    @Bean(destroyMethod = "close")
+    AccountingDuty accountingDuty(ConnectorRuntime runtime,
+            AccountingSettings accounting, Environment environment)
+    {
+        return runtime.accounting(accounting,
+                environment.getProperty(SHARED_SCHEMA));
     }
 }

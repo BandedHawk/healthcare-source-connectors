@@ -561,6 +561,121 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
+  /accounting:
+    get:
+      operationId: accounting
+      summary: A period's balance across the stages, from the counts kept
+      description: >-
+        Balances an accounting period from each stage's count, kept by
+        `POST /accounting/counts` at each stage: `BALANCED`, `OPEN`
+        (something in progress, or a stage hasn't counted the period) or
+        `UNEXPLAINED` (an item lost, or made without evidence), with each
+        stage's count, each stage against the next and the reasons.
+        Counts, item IDs and digests only. The counts are read from the
+        pipeline's shared control schema, `sdh.control.shared-schema`;
+        refused if it is unset. Permission `pipeline.view`.
+      parameters:
+        - name: period
+          in: query
+          description: The period's first day, such as `2026-12-14`, or an
+            instant in it; the last whole period if not given.
+          schema: {type: string}
+        - name: zone
+          in: query
+          description: The periods' time zone (`UTC`), as every stage
+            counts them.
+          schema: {type: string}
+        - name: length
+          in: query
+          description: The periods' length in minutes, dividing a day
+            (`1440`), as every stage counts them.
+          schema: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /accounting/periods:
+    get:
+      operationId: accountingPeriods
+      summary: The periods counted, latest first, each with its verdict
+      description: >-
+        Lists the accounting periods the stages have counted, latest first,
+        each with its verdict from the counts kept (`BALANCED`, `OPEN` or
+        `UNEXPLAINED`), when it was last counted and the reasons. The
+        stages count on a schedule (`sdh.accounting.interval`, every 15
+        minutes by default), so the list is the same whoever asks. Read
+        from the pipeline's shared control schema,
+        `sdh.control.shared-schema`; refused if it is unset. Permission
+        `pipeline.view`.
+      parameters:
+        - name: limit
+          in: query
+          description: How many periods at most, from 1 to 366 (31).
+          schema: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /accounting/periods/{period}:
+    get:
+      operationId: accountingReport
+      summary: One period's report, from the counts kept
+      description: >-
+        A period's report: its verdict, each point's count and open items,
+        each stage against the next, when it was last counted, and each
+        point's Merkle roots over what it took in and passed on, as hex.
+        Counts, item IDs and digests only. Read from the pipeline's shared
+        control schema; refused if `sdh.control.shared-schema` is unset.
+        Permission `pipeline.view`.
+      parameters:
+        - name: period
+          in: path
+          required: true
+          description: The period's start, as `/accounting/periods` lists
+            it, such as `2026-12-14T00:00:00Z`.
+          schema: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /accounting/counts:
+    post:
+      operationId: accountingCount
+      summary: Counts this stage's point of a period, and keeps the count
+      description: >-
+        Counts the stage's point of an accounting period from its own
+        stores, never reading a record, and keeps the count in the
+        pipeline's shared control schema (`sdh.control.shared-schema`;
+        refused if unset) in place of its last. The transform stage counts
+        its own point and gold's. Permission `pipeline.operate`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  properties:
+                    period:
+                      type: string
+                      description: >-
+                        The period's first day, or an instant in it; the last
+                        whole period if not given.
+                    zone: {type: string, description: "The periods' zone (UTC)."}
+                    length:
+                      type: string
+                      description: The periods' length in minutes (1440).
+                    grace:
+                      type: string
+                      description: >-
+                        Minutes an item may be open, from its landing, before
+                        it is late (60).
+                    stuck:
+                      type: string
+                      description: Minutes before it is stuck (360).
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
   /failures/waiting:
     get:
       operationId: waiting
