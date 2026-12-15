@@ -743,6 +743,13 @@ what was written after it (below, "The audit journal goes back to T", says how t
 entry older than about a minute: `audit-export` can't read them then, but the archive can, with the
 stages' public signing keys (§3.4, "Reading it without the pipeline").
 
+**Take base backups often enough for a restore to fit.** A point-in-time restore replays every WAL segment
+since the base backup before T, and those segments have to be stored beside the database's data while it does.
+After a heavy load the WAL can be as large as the data: the PoC's drill of 2026-12-15 couldn't restore to the
+middle of a load from a backup taken before an earlier one (4.8 GB of WAL beside 4.8 GB of data on a 10 GB volume).
+Take a base backup daily, and before and after any large load or reprocess; managed services (RDS, Cloud SQL,
+Azure) do this for you and replay from their own storage.
+
 ### Protecting the backups
 
 The backups are a second copy of the PHI and of what protects it: the object store's versions hold every

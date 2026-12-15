@@ -300,6 +300,8 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+
+Revision 2026-12-15 (jd), after the user's "Can we fix the reconciler scan as well?": the third drill A3 on AWS (KNOWN-GAPS.md §5) found the redo after a restore waiting on the reconcilers' search for what was missing, which took 29 minutes a pass at convert. `CommittedRecords.committedBetween` read the stage before's table through Iceberg's generic reader, every data file of the lookback whole, the records' encrypted content too, one after another, on the duties pod. It now plans the span's files from the table's metadata, and reads, 16 at once on virtual threads, only each file's footer and the pages of `item_id`, `record_id`, `chunk_index` and `ingested_at` (`DataFileRows`, the ranged reader a message's rows are read with); a file with deletes against it still goes through Iceberg's reader. Test: `CommittedBetweenTest` (40 files, multi-chunk records, the same answer as a scan). Not yet run on AWS: drill A3 again, in the next session.
 Revision 2026-12-14 (jb), after the user's "Build the reconciler change": the convert and transform stages' redo
 after a restore read by the pool, not the duties pod. Drill A3 again (ja) found split's redo through its pool done in
 under 20 minutes, but convert's and transform's about 20 items a minute: their reconcilers read every missing record's

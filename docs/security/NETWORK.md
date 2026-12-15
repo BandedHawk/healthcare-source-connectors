@@ -242,9 +242,15 @@ or a producer. It records:
 
 ## 9. Findings
 
-- **§4's policies have run only on the sandbox,** on its harness pipeline (§4), not on a cloud deployment: the
-  private endpoints, Pod Identity and the broker's TLS listener rules are untried, and the sandbox's other pipelines
-  still run under their own policies (`deploy/sandbox/*/namespace.yaml`).
+- **§4's policies have run on the sandbox,** on its harness pipeline (§4), **and on the AWS PoC's pipeline**
+  (`deploy/aws/k8s/pipeline/network-check.sh`, 2026-12-14 and 15): from probe pods in the pipeline's two
+  namespaces and an unlisted one, 29 probes as expected: the database, PgBouncer, Kafka's SASL_SSL listener and STS
+  reached; Kafka's other port, port 80 outside, the instance metadata, the Kubernetes API, another node's kubelet and
+  another pipeline namespace's pods blocked; an unlisted namespace reaching none of the pipeline's services. The
+  script's own control (a listener reached from its own pod) failed in two of three runs, a fault of the check not
+  the policies; it now refuses to probe through a pod that isn't ready and waits longer for the listener, untried.
+  The private endpoints and the broker's TLS rules of the reference architecture are still untried, and the
+  sandbox's other pipelines still run under their own policies (`deploy/sandbox/*/namespace.yaml`).
 - **The AWS PoC is not this architecture:** it runs in the default VPC's public subnets, reaches the KMS by its
   public endpoint, and lets the stages reach 443 on every public address (AWS-POC.md; HIPAA.md §8.5). It holds no
   PHI and needs none of it until it does.

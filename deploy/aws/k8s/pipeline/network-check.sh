@@ -82,18 +82,23 @@ kubectl create namespace sdh-netcheck >/dev/null 2>&1 || true
 kubectl label namespace sdh-netcheck --overwrite pod-security.kubernetes.io/enforce=restricted >/dev/null
 pod "$N" netcheck-listen "nc -lk -p 8080"
 for ns in "$N" sdh-fhir sdh-netcheck; do pod "$ns" netcheck "sleep 900"; done
-for ns in "$N" sdh-fhir sdh-netcheck; do
-  kubectl -n "$ns" wait --for=condition=Ready pod/netcheck --timeout=180s >/dev/null
+# A probe pod not ready, Pending for want of room on a busy cluster say, is reported as that: a probe through it
+# would read as blocked, or the listener as not listening, which is the network's fault (2026-12-15).
+for p in "$N/netcheck" "sdh-fhir/netcheck" "sdh-netcheck/netcheck" "$N/netcheck-listen"; do
+  if ! kubectl -n "${p%/*}" wait --for=condition=Ready "pod/${p#*/}" --timeout=180s >/dev/null 2>&1; then
+    printf 'network-check: probe pod %s not ready after 3 minutes (%s); nothing probed\n' "$p" \
+      "$(kubectl -n "${p%/*}" get pod "${p#*/}" -o jsonpath='{.status.phase} {.status.conditions[?(@.type=="PodScheduled")].message}' 2>/dev/null)" >&2
+    exit 2
+  fi
 done
-kubectl -n "$N" wait --for=condition=Ready pod/netcheck-listen --timeout=180s >/dev/null
 listen="$(kubectl -n "$N" get pod netcheck-listen -o jsonpath='{.status.podIP}')"
 kafka="$(kubectl -n sdh-infra get pod kafka-0 -o jsonpath='{.status.podIP}')"
 api="$(kubectl -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}')"
 sts="sts.$REGION.amazonaws.com"
 
 say "Probes (reached: opened or refused by the far end; blocked: timed out)"
-# The listener is up once nc listens, a moment after its pod is ready: tried for up to 20 s.
-kubectl -n "$N" exec netcheck-listen -- sh -c "for i in 1 2 3 4 5 6 7 8 9 10; do
+# The listener is up once nc listens, a moment after its pod is ready: tried for up to 40 s.
+kubectl -n "$N" exec netcheck-listen -- sh -c "for i in \$(seq 1 20); do
     nc -w 2 127.0.0.1 8080 </dev/null && exit 0; sleep 2; done; exit 1" >/dev/null 2>&1 \
   && printf '  ok   %-12s %-44s %s\n' "$N" "the listener, from its own pod (control)" reached \
   || { printf '  FAIL %-12s %-44s %s\n' "$N" "the listener, from its own pod (control)" "not listening"
