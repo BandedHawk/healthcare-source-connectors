@@ -513,6 +513,10 @@ class RecordStageTest
         assertThat(registry.failureStore().failures(item)).singleElement()
                 .satisfies(stored -> assertThat(stored.failure().errorCode())
                         .isEqualTo("CONVERT_CSV_MALFORMED"));
+        // A reconciler asking to complete it is told it wasn't: its records
+        // are all done, but one failed (2026-12-15).
+        assertThat(worker.completeDueItems(List.of(item))).isEmpty();
+        assertThat(registry.completed(List.of(item))).isEmpty();
         assertThat(resultsSent()).singleElement().satisfies(result ->
         {
             assertThat(result.status()).isEqualTo(ItemResult.INCOMPLETE);

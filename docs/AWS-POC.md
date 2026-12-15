@@ -75,7 +75,8 @@
     consumer group, the bronze, silver and gold buckets and the intake prefixes are deleted, then the pipeline is
     deployed again. The keys, the state directory and the tools bucket are kept, and so is the audit archive's
     bucket, which its lock (GOVERNANCE, a day) keeps from being emptied: a reset database beside it reads its older
-    chains as deleted until the PoC gives each database its own prefix there (KNOWN-GAPS.md §5).
+    chains as deleted, so each database archives under a prefix of its own, written by `reset` (`$STATE/audit-prefix`;
+    the harness's `$STATE/audit-prefix-harness`, by `harness-up`) and read by `k8s/pipeline/apply.sh`.
 - **Run on AWS, 2026-11-13** (`poc.sh reset`, then `load-test.sh 5 2`: 160 objects, 26 MB; report
   `load/load-20261113T030404Z`):
   - **Landing failover:** the holder was deleted at 30% landed; the standby took the lease **2 s** later (was 84 s).

@@ -163,6 +163,65 @@ class UpgradeGuideTest
     }
 
     /**
+     * Every block fenced plain {@code yaml} or {@code yaml control} in the
+     * kits' READMEs is Kubernetes resources only: the sandbox's and the AWS
+     * PoC's scripts build the stages' Deployments from those blocks
+     * ({@code readme_yaml}, {@code readme_control_yaml}), so a settings
+     * example fenced so went into a Deployment and failed a deploy (the
+     * landing node's, on AWS, 2026-12-15). Settings examples are fenced
+     * {@code yaml settings}.
+     *
+     * @throws IOException if a README can't be read
+     */
+    @Test
+    void theDeployedBlocksAreKubernetesResourcesOnly() throws IOException
+    {
+        Pattern deployed = Pattern.compile(
+                "^```yaml(?: control)?\\n(.*?)^```$",
+                Pattern.DOTALL | Pattern.MULTILINE);
+        List<Path> kits = new ArrayList<>(STAGE_KITS);
+        kits.add(ROOT.resolve("landing-connector/src/dist/README.md"));
+        List<String> checked = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        for (Path kit : kits)
+        {
+            if (!Files.isRegularFile(kit))
+            {
+                continue;
+            }
+            Matcher block = deployed.matcher(Files.readString(kit));
+            while (block.find())
+            {
+                for (Object document : new Yaml().loadAll(block.group(1)))
+                {
+                    if (document == null)
+                    {
+                        continue;
+                    }
+                    if (document instanceof Map<?, ?> resource
+                            && resource.get("apiVersion") != null
+                            && resource.get("kind") != null)
+                    {
+                        checked.add(kit.getFileName() + ": "
+                                + resource.get("kind"));
+                    }
+                    else
+                    {
+                        problems.add(kit + ": a block that isn't a "
+                                + "Kubernetes resource, starting "
+                                + block.group(1).lines().findFirst()
+                                        .orElse(""));
+                    }
+                }
+            }
+        }
+        assertThat(checked).as("the kits' deployed resources")
+                .hasSizeGreaterThanOrEqualTo(4);
+        assertThat(problems).as("blocks the deploy scripts would apply")
+                .isEmpty();
+    }
+
+    /**
      * No stage's main code drops, renames or retypes a table or column, or
      * truncates one: a release only adds to its tables.
      *

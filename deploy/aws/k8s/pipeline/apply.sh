@@ -69,7 +69,17 @@ done
 export KAFKA_BROKERS="kafka-0.kafka.sdh-infra.svc:9094"   # SASL_SSL, the only listener on the network
 export INTAKE_BUCKET="sdh-poc-intake-$ACCOUNT" BRONZE_BUCKET="sdh-poc-bronze-$ACCOUNT"
 export SILVER_BUCKET="sdh-poc-silver-$ACCOUNT" GOLD_BUCKET="sdh-poc-gold-$ACCOUNT"
-export AUDIT_BUCKET="sdh-poc-audit-$ACCOUNT"   # the audit journal's archive, Object Lock on (DESIGN.md (jc))
+# The audit journal's archive (DESIGN.md (jc)): its bucket has Object Lock, so it can't be emptied, and each
+# database the PoC makes archives under a prefix of its own, or verify would read the chains a dropped database
+# left there as deleted. poc.sh writes the prefix when it makes the database: reset for the pipelines'
+# ($STATE/audit-prefix), harness-up for the harness's ($STATE/audit-prefix-harness). A restore keeps it, as a
+# buyer's would: what was copied after T then reads as ARCHIVE_AHEAD (HIPAA-OPERATIONS.md §7).
+audit_prefix() {
+  local f="$STATE/audit-prefix${1:+-$1}"
+  [[ -s "$f" ]] || date -u +db-%Y%m%dT%H%M%SZ > "$f"
+  cat "$f"
+}
+export AUDIT_BUCKET="sdh-poc-audit-$ACCOUNT/$(audit_prefix)"
 
 say() { printf '>> %s\n' "$*"; }
 die() { printf 'apply.sh: %s\n' "$*" >&2; exit 1; }

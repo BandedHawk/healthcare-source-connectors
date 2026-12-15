@@ -850,10 +850,18 @@ public final class RecordReconciler
         {
             return;
         }
-        if (worker.completeDue(List.of(itemId)) != BatchHandler.Outcome.DONE)
+        Set<UUID> completed = worker.completeDueItems(List.of(itemId));
+        if (completed == null)
         {
             throw new IllegalStateException(
                     "The worker couldn't complete a reconciled item");
+        }
+        if (!completed.contains(itemId))
+        {
+            // Its total not settled, or a record not yet stored: only its
+            // progress was noted, so it isn't counted or audited as
+            // completed (the AWS drill of 2026-12-15 counted 14,333 so).
+            return;
         }
         Telemetry.get().auditWarn("stage.item_completion_recovered",
                 Fields.of(Attr.STAGE, messages.stage())

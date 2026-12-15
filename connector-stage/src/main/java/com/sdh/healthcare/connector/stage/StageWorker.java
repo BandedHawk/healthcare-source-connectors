@@ -969,17 +969,34 @@ public final class StageWorker<O> implements BatchHandler,
     public Outcome completeDue(Collection<UUID> itemIds)
             throws InterruptedException
     {
+        return completeDueItems(itemIds) == null ? Outcome.RETRY
+                : Outcome.DONE;
+    }
+
+    /**
+     * As {@link #completeDue}, saying which of the items it completed: an
+     * item whose total isn't settled, or with records not yet stored, only
+     * has its progress noted, and isn't among them. A reconciler counts
+     * and audits only those (2026-12-15: it had counted every item it
+     * asked about).
+     *
+     * @param itemIds the items
+     * @return the items completed; null if they should be tried again later
+     * @throws InterruptedException if interrupted
+     */
+    public Set<UUID> completeDueItems(Collection<UUID> itemIds)
+            throws InterruptedException
+    {
         try
         {
-            completeItems(new LinkedHashSet<>(itemIds));
-            return Outcome.DONE;
+            return completeItems(new LinkedHashSet<>(itemIds));
         }
         catch (RuntimeException | ExecutionException | TimeoutException failure)
         {
             Telemetry.get().auditWarn("stage.batch_failed",
                     stageFields(ErrorCode.STAGE_BATCH_FAILED)
                             .failure(failure));
-            return Outcome.RETRY;
+            return null;
         }
     }
 
@@ -1483,15 +1500,18 @@ public final class StageWorker<O> implements BatchHandler,
      * it; the message's id is fixed, so the repeat is dropped.
      *
      * @param items the items the batch touched
+     * @return the items completed here: those not yet due only had
+     *         their progress noted
      * @throws InterruptedException if interrupted
      * @throws ExecutionException   if the broker refused a message, or the
      *                              processor's step failed
      * @throws TimeoutException     if the broker didn't take one in time
      */
-    private void completeItems(Set<UUID> items)
+    private Set<UUID> completeItems(Set<UUID> items)
             throws InterruptedException, ExecutionException,
             TimeoutException
     {
+        Set<UUID> completed = new LinkedHashSet<>();
         for (StageRegistry.DueItem due : registry.due(items))
         {
             ItemProgress progress = due.progress().withTotal(total(due));
@@ -1535,6 +1555,7 @@ public final class StageWorker<O> implements BatchHandler,
                 runStep(() -> processor.itemCompleted(progress));
             }
             registry.markCompleted(progress.itemId());
+            completed.add(progress.itemId());
             resentWhole(progress);
             // The same event as the split stage's, so one query over the
             // stages finds an item lost between two (STAGES.md §13.2).
@@ -1545,6 +1566,7 @@ public final class StageWorker<O> implements BatchHandler,
                             .with(Attr.COUNT, progress.done())
                             .with(Attr.FAILED_COUNT, progress.unresolved()));
         }
+        return completed;
     }
 
     /**

@@ -52,6 +52,7 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -804,8 +805,8 @@ class FailureCommandsTest
     @Test
     void makesTheProducersFailureReportSealedToTheirKey() throws Exception
     {
-        String from = LocalDate.now().minusDays(1).toString();
-        String to = LocalDate.now().plusDays(1).toString();
+        String from = LocalDate.now(ZoneOffset.UTC).minusDays(1).toString();
+        String to = LocalDate.now(ZoneOffset.UTC).plusDays(1).toString();
         Result none = admin("", "producer-report", "--from", from, "--to",
                 to);
         assertThat(none.status()).isEqualTo(1);

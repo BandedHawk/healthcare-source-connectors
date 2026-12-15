@@ -35,6 +35,8 @@ source "$HARNESS_DIR/../pipeline/apply.sh"
 SANDBOX_HARNESS="$ROOT/deploy/sandbox/harness"
 P=harness
 H="$STATE/harness"
+# The harness's database is made afresh each run (poc.sh harness-up), and archives under its own prefix.
+export AUDIT_BUCKET="sdh-poc-audit-$ACCOUNT/$(audit_prefix harness)"
 mkdir -p "$H/pki"; chmod 700 "$H"
 
 # reference_settings <file>: a reference stage's settings, filled in for the harness pipeline, the PoC's key aliases

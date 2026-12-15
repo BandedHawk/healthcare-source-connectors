@@ -808,6 +808,8 @@ SQL
 CREATE TABLE sdh_poc_marker (made_at timestamptz NOT NULL DEFAULT now(), note text NOT NULL);
 INSERT INTO sdh_poc_marker (note) VALUES ('made by poc.sh reset');
 SQL
+  # A new database archives its audit journal under a prefix of its own (k8s/pipeline/apply.sh, audit_prefix).
+  date -u +db-%Y%m%dT%H%M%SZ > "$STATE/audit-prefix"
 
   say "S3: emptying bronze, silver and gold, and the intake prefixes"
   for b in "${buckets[@]}"; do aws s3 rm "s3://$b" --recursive --only-show-errors; done
@@ -894,6 +896,8 @@ harness_sql() {  # <sql> [database]
 # each stage's schema, the landing node's too.
 harness_database() {
   local x role sql=""
+  # A new database archives its audit journal under a prefix of its own (k8s/pipeline/apply.sh, audit_prefix).
+  date -u +db-%Y%m%dT%H%M%SZ > "$STATE/audit-prefix-harness"
   x="$(prefix "$HARNESS")"
   # On psql's input in the pod, where its \ir of postgres-layout.sql would find nothing: that file in its place.
   awk -v layout="$REFERENCE/postgres-layout.sql" \
