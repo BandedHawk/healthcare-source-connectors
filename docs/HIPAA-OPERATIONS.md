@@ -76,6 +76,12 @@ journal turned off, storage without authentication, or a JVM that may dump memor
   `sdh.compliance.waive.<check>: <one-line reason>`. Each waiver is audited at every start
   (`compliance.waived`), which is the documentation § 164.306(d)(3) asks for. The security official approves each
   one and files it with the risk analysis.
+- **Ontario custodians (PHIPA s. 10.1, enacted, awaiting proclamation):** the profile does not yet give the access
+  log s. 10.1 asks for, naming the individual each access was about (HIPAA.md §8.6). Until the access log release
+  (ACCESS-LOG.md), answer a request for one patient with `patients` to find their records and `audit-find` for the
+  events about them, sealed to the requester. It can't reach records gold no longer holds, or records that failed
+  before transform: say so in your privacy impact assessment. When the access log ships, set
+  `sdh.compliance.jurisdictions: ontario-phipa` and its checks refuse a stage that can't keep it.
 
 ### 2.2 The audit journal and export
 

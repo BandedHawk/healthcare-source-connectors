@@ -26,7 +26,9 @@ from the comparison of the Smile CDR pipeline with this one (outside the reposit
 Two rules ask for an access log that names the patient each access was about.
 
 - **Ontario, PHIPA s. 10.1:** enacted in 2020 and **not yet proclaimed** (e-Laws, current to 2026-11-27). Its
-  regulations haven't been made.
+  regulations haven't been made. It waits only on a proclamation, which can fix a date at short notice, so the
+  access log is to be built ahead of it (user, 2026-12-16). e-Laws is checked at each release and quarterly, for the
+  proclamation and for regulations under s. 10.1(4)(e), which could add to what the log must hold (HIPAA.md §8.6).
 - **The EU, EHDS Annex II point 3.2:** the log an EHR system's European logging component keeps. It applies from
   2029 or 2031, by the category of data (Art. 105). Whether this pipeline is an EHR system turns on its intended
   use (the comparison's §5b).

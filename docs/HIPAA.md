@@ -786,6 +786,32 @@ the product must prove its capabilities:
   is what real PHI needs;
 - KMS rotation, which is off.
 
+### 8.6 Ontario buyers: PHIPA s. 10.1, awaiting proclamation
+
+This isn't HIPAA either. **Status:** enacted in 2020, **not yet in force**: it waits only on a proclamation, and its
+regulations haven't been made (e-Laws, current to 2026-11-27). A proclamation can fix a date at short notice, so it is
+planned as a duty to meet before it starts, not one to wait for. **This is an engineering reading, not legal
+advice:** counsel's questions are in ACCESS-LOG.md §9.
+
+- **What it asks of a custodian** that uses electronic means for PHI: to keep, audit and monitor an electronic log of
+  every instance a record is viewed, handled, modified or otherwise dealt with, naming the type of information, the
+  date and time, every person involved and **the individual the PHI is about**, and to give it to the IPC on request
+  (s. 10.1(1)–(4)).
+- **Where the product stands:** the audit journal records every instance, tamper-evident and archived, but by design
+  names no patient (AUDIT-EVENTS.md §1). `patients` plus `audit-find` reach one patient's events only while gold
+  holds the records, and not for records failed before transform. **So the product does not yet meet s. 10.1(4)(d).**
+- **What is planned:** the access log in [ACCESS-LOG.md](ACCESS-LOG.md) (DESIGN.md (jf)): a sealed subject register
+  at split and transform, a sealed log view per patient or per span in a PHIPA form and IHE BALP, and the
+  `ontario-phipa` jurisdiction setting that refuses to start a stage without it. Steps AL1–AL6, not built
+  (KNOWN-GAPS.md §5).
+- **What an Ontario buyer does until then:** answer an individual's or the IPC's request with `patients` and
+  `audit-find` (HIPAA-OPERATIONS.md §2.1), record the gaps above in its privacy impact assessment, and keep it
+  reviewed by its privacy officer. A buyer whose go-live may fall after the proclamation should plan on the access
+  log release.
+- **What we watch:** e-Laws for the proclamation and for regulations made under s. 10.1(4)(e) (anything prescribed
+  that the log must add), checked at each release and quarterly. Either one moves AL1–AL6 ahead of other product
+  work; prescribed content is added to the log's form.
+
 ## 9. Sources, and what could not be checked
 
 The official sources listed for this review were used where they could be reached, on 2026-11-17:
