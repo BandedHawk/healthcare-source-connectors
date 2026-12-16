@@ -23,6 +23,7 @@ import java.time.format.DateTimeParseException;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,11 +51,11 @@ public final class AccountingCommands
     static final Duration STUCK = Duration.ofHours(6);
 
     /** The options every accounting command takes. */
-    private static final Set<String> PERIOD_OPTIONS =
+    static final Set<String> PERIOD_OPTIONS =
             Set.of("period", "zone", "length", "schema");
 
     /** The period options' usage, shared by the commands. */
-    private static final String PERIOD_USAGE = """
+    static final String PERIOD_USAGE = """
                 --schema is the pipeline's shared control schema
                 (control_<pipeline>, as sdh.control.shared-schema).
                 --period is the period's first day, such as 2026-12-14,
@@ -73,13 +74,18 @@ public final class AccountingCommands
      *
      * @param <C> what they read from
      * @return {@code accounting-count}, {@code accounting},
-     *         {@code accounting-periods} and {@code accounting-report}
+     *         {@code accounting-periods}, {@code accounting-report}, and
+     *         {@link DrillCommands}' {@code accounting-bucket} and
+     *         {@code accounting-drill}
      */
     public static <C extends AccountingAdmin>
             List<AdminCommand<C>> all()
     {
-        return List.of(new CountCommand<>(), new BalanceCommand<>(),
-                new PeriodsCommand<>(), new ReportCommand<>());
+        List<AdminCommand<C>> all = new ArrayList<>(List.of(
+                new CountCommand<>(), new BalanceCommand<>(),
+                new PeriodsCommand<>(), new ReportCommand<>()));
+        all.addAll(DrillCommands.<C>all());
+        return List.copyOf(all);
     }
 
     /**

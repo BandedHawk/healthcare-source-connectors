@@ -15,6 +15,7 @@ import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.accounting.PointTally;
+import com.sdh.healthcare.connector.core.accounting.SetDigest;
 import com.sdh.healthcare.connector.stage.admin.AccountingAdmin;
 import com.sdh.healthcare.connector.stage.admin.AccountingCommands;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
@@ -97,6 +98,54 @@ class AccountingCommandsTest
                                 + " same");
         assertThat(landing.spans).singleElement().satisfies(span ->
                 assertThat(span.name()).isEqualTo("2026-12-14T00:00:00Z"));
+    }
+
+    /**
+     * A drill leaves one item out of split's count and catches it lost
+     * between landing and split, in the bucket the item falls in, keeping
+     * nothing (the balance stays OPEN: the later stages haven't
+     * counted); that bucket, listed at landing, names the item; and a
+     * drill of an item the stage doesn't hold, or without a ticket, is
+     * refused.
+     *
+     * @throws Exception if a command fails
+     */
+    @Test
+    void drillsALostItemAndNamesItsBucket() throws Exception
+    {
+        Stage landing = new Stage("landing");
+        Stage split = new Stage("split");
+        run("accounting-count", landing, "--period", DAY);
+        run("accounting-count", split, "--period", DAY);
+        String lost = items.get(0).toString();
+        int bucket = SetDigest.bucket(lost);
+
+        String drill = run("accounting-drill", split, "--period", DAY,
+                "--item", lost, "--ticket", "DRILL-1");
+        String listed = run("accounting-bucket", landing, "--period", DAY,
+                "--bucket", String.valueOf(bucket));
+
+        assertThat(drill).startsWith("drill DRILL-1: item " + lost
+                        + " left out at split, period"
+                        + " 2026-12-14T00:00:00Z: CAUGHT (balance OPEN)")
+                .containsPattern("expected to differ in buckets \\[.*\\b"
+                        + bucket + "\\b")
+                .containsPattern("landing -> split: buckets \\[.*\\b"
+                        + bucket + "\\b");
+        assertThat(new AccountingCounts(database, schema)
+                .of("2026-12-14T00:00:00Z"))
+                .allSatisfy(count -> assertThat(count.in()).isEqualTo(2));
+        assertThat(listed).contains("landing in " + lost,
+                "landing out " + lost);
+        assertThatThrownBy(() -> run("accounting-drill", split, "--period",
+                DAY, "--item", "019b1c2e-0000-7000-8000-0000000000ff",
+                "--ticket", "DRILL-2"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("holds no such item");
+        assertThatThrownBy(() -> run("accounting-drill", split, "--period",
+                DAY, "--item", lost))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("--ticket");
     }
 
     /**

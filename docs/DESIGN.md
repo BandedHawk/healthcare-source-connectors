@@ -470,6 +470,23 @@ denied gold's list, the loader refused at convert); and the sandbox's harness pi
 `accounting` 298 s). Harness pipelines have no transform stage, so point F's count runs only in the unit tests until
 an AWS run.
 
+**AC7** (2026-12-15, after the user's "Yes, start AC7" and three answers that day, PIPELINE-ACCOUNTING.md §9,
+§16): the buyer runbook, docs/ACCOUNTING-RUNBOOK.md (who does what, the operations lead's daily review, each
+exception with who acts, finding an unexplained item, sign-off, the privacy official's weekly review, the
+quarterly drill, what to keep), linked from HIPAA-OPERATIONS §3.5. Two commands on every stage
+(`DrillCommands`, through `AccountingCommands.all()`): `accounting-bucket` (`GET
+/accounting/periods/{period}/buckets/{bucket}`, `pipeline.view`) lists one bucket's identifiers at each point, the
+naming of an unexplained item §10.3 meant and that wasn't built; `accounting-drill` (`POST
+/accounting/periods/{period}/drill`, `pipeline.operate`, `itemId`, `ticket`) recounts a period leaving one item
+out and balances that against the kept counts, `CAUGHT` where a link newly differs in the item's bucket, keeping
+and signing nothing. Both use `CountProbe`, a `ScopedValue` every `PointTally` reports to. Fixed on the way: the
+buyer guide sent failures to HIPAA-OPERATIONS §7 (backups); now STAGES.md §15. Docs: PIPELINE-ACCOUNTING §9 and
+§16, HIPAA-OPERATIONS §3.5, IDENTITY, AUDIT-EVENTS, CONTROL-API-DESIGN, the OpenAPI contract, KNOWN-GAPS. Tests:
+`AccountingCommandsTest`, `OperationsTest`, the harness's `accounting` scenario. Passed 2026-12-15: the full
+suites of every changed module (1,095 tests); the Testcontainers harness (`load` 17 s, `accounting` 252 s: a viewer
+denied the drill, the drill at split `CAUGHT`, the bucket at landing naming the item); and the sandbox's harness
+pipeline, images rebuilt (`load` 15 s, `accounting` 283 s).
+
 Revision 2026-12-15 (jd), after the user's "Can we fix the reconciler scan as well?": the third drill A3 on AWS (KNOWN-GAPS.md §5) found the redo after a restore waiting on the reconcilers' search for what was missing, which took 29 minutes a pass at convert. `CommittedRecords.committedBetween` read the stage before's table through Iceberg's generic reader, every data file of the lookback whole, the records' encrypted content too, one after another, on the duties pod. It now plans the span's files from the table's metadata, and reads, 16 at once on virtual threads, only each file's footer and the pages of `item_id`, `record_id`, `chunk_index` and `ingested_at` (`DataFileRows`, the ranged reader a message's rows are read with); a file with deletes against it still goes through Iceberg's reader. Test: `CommittedBetweenTest` (40 files, multi-chunk records, the same answer as a scan). Not yet run on AWS: drill A3 again, in the next session. Also, the same day: **the reconciler counts only what it completed.** Its pass on transform logged `completed=14333` while the registry's completed count didn't move: `StageWorker.completeDue` answered `DONE` for an item that was only progressed, one with a record failed (done, but never complete, by design), and the reconciler counted and audited `stage.item_completion_recovered` for each. `completeDueItems` now says which items it completed, and only those are counted and audited (`RecordStageTest`, the failed-record case). **The PoC's audit archive takes a prefix per database** (`$STATE/audit-prefix`, written by `poc.sh reset` and `harness-up`). **The kits' deployed YAML blocks are checked** (`UpgradeGuideTest.theDeployedBlocksAreKubernetesResourcesOnly`): a settings example fenced plain `yaml` had gone into the landing Deployment on AWS.
 Revision 2026-12-14 (jb), after the user's "Build the reconciler change": the convert and transform stages' redo
 after a restore read by the pool, not the duties pod. Drill A3 again (ja) found split's redo through its pool done in

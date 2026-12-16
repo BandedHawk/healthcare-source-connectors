@@ -693,7 +693,7 @@ landed in, read from the time in its item ID, so every stage puts it in the same
 | `OPEN` | Not yet closed, within its deadline. | Nothing. |
 | `LATE` | Past its deadline and not closed: documents of it are still in progress, or a stage hasn't counted it. Alerted (`SdhAccountingPeriodLate`) and audited `accounting.period_late`, once. It is still counted every 15 minutes, and closes on its own once settled. | Read its report for what holds it, by stage and count, and act on that stage as for `OPEN` below: count a missing stage, or run `stuck`. |
 | `CLOSED` | Every document of it is accounted for: delivered or refused, nothing in progress, no failure open, and balanced. Its report was signed and kept, and audited `accounting.period_closed` with the report's digest. | Nothing. It is never counted again. |
-| `CLOSED WITH EXCEPTIONS` | Settled, but with a failure open, or an unexplained line. Signed and kept the same way. As its failures are resolved it is amended (below), and once none is open, with no unexplained line, it becomes `CLOSED`. | Work its open failures (§7) and, for an unexplained line, as for `UNEXPLAINED` below; then acknowledge it (below). Alerted (`SdhAccountingPeriodUnacknowledged`) if it is neither acknowledged nor back to `CLOSED` within `acknowledge-within`. |
+| `CLOSED WITH EXCEPTIONS` | Settled, but with a failure open, or an unexplained line. Signed and kept the same way. As its failures are resolved it is amended (below), and once none is open, with no unexplained line, it becomes `CLOSED`. | Work its open failures ([STAGES.md](STAGES.md) §15) and, for an unexplained line, as for `UNEXPLAINED` below; then acknowledge it (below). Alerted (`SdhAccountingPeriodUnacknowledged`) if it is neither acknowledged nor back to `CLOSED` within `acknowledge-within`. |
 
 A period closes once every stage has counted it at least a minute after it ended, nothing of it is in progress,
 and two counts 15 minutes apart are the same, so a document between stages isn't taken for a loss: on a quiet
@@ -761,7 +761,7 @@ landed is counted as late, and one open longer than `--stuck` minutes (360) as s
 |---|---|---|
 | `BALANCED` | Every document is accounted for at every stage, and what each stage passed on is what the next took in, document by document. | Nothing. Keep the answer with the period's records. |
 | `OPEN` | A stage hasn't counted the period, or documents are still in progress, late or stuck, or a total is still to come. | Count the missing stages. For late or stuck documents, run `stuck` at that stage (§7.1 if the stage is paused). Count again later. |
-| `UNEXPLAINED` | A stage's own count doesn't add up, or what one stage passed on differs from what the next took in while nothing is open: a document lost, or one made without evidence, including a gold record made by a mapping-set version the transform stage hadn't been deployed with at the time. | Treat it as a possible security incident (§6): the answer names up to 100 items by item ID, and the buckets where two stages differ. Run `lineage` or `status --item` on them, and open a debug case if the cause isn't clear ([DATA-FAULT-RUNBOOK.md](DATA-FAULT-RUNBOOK.md)). |
+| `UNEXPLAINED` | A stage's own count doesn't add up, or what one stage passed on differs from what the next took in while nothing is open: a document lost, or one made without evidence, including a gold record made by a mapping-set version the transform stage hadn't been deployed with at the time. | Treat it as a possible security incident (§6): the answer names up to 100 items by item ID, and the buckets where two stages differ; `accounting-bucket` at both stages names what differs ([ACCOUNTING-RUNBOOK.md](ACCOUNTING-RUNBOOK.md) §4). Run `lineage` or `status --item` on them, and open a debug case if the cause isn't clear ([DATA-FAULT-RUNBOOK.md](DATA-FAULT-RUNBOOK.md)). |
 
 **Signed mapping sets.** With set signing on (`sdh.transform.wstl-signers` and `sdh.transform.wstl-signature`,
 [WSTL-SET-KIT.md](WSTL-SET-KIT.md)), each gold record shows, in the clear, that the set that made it was signed. With
@@ -774,6 +774,10 @@ Each count, balance, list and report asked for is audited (`sdh.audit.admin.acco
 period and, for a balance or report, its verdict. A count on the schedule is not audited, since it reads no record
 and changes nothing but the count: it is logged (`accounting.counted`, or `accounting.count_failed`). A period found
 late, or closed, is audited (`accounting.period_late`, `accounting.period_closed`).
+
+**The daily review, sign-off and drill.** Who reads the periods each day, what each exception means and who acts
+on it, the privacy official's weekly review, and the quarterly drill that shows the report would catch a lost
+document are in [ACCOUNTING-RUNBOOK.md](ACCOUNTING-RUNBOOK.md).
 
 **Registry retention waits for the close.** Where a record stage's registry is pruned (`sdh.stage.retention.after`),
 an item's rows are kept until its period has closed, whatever their age: they are what the period is counted

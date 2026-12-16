@@ -96,7 +96,9 @@ class OperationsTest
                 Map.entry("accounting", "pipeline.view QUERY"),
                 Map.entry("accounting-periods", "pipeline.view QUERY"),
                 Map.entry("accounting-report", "pipeline.view QUERY"),
-                Map.entry("accounting-count", "pipeline.operate ACTION")));
+                Map.entry("accounting-count", "pipeline.operate ACTION"),
+                Map.entry("accounting-bucket", "pipeline.view QUERY"),
+                Map.entry("accounting-drill", "pipeline.operate ACTION")));
         AuditCommands.Prune prune = new AuditCommands.Prune();
         assertThat(prune.approval(new AuditCommands.Prune.Request(null)))
                 .isEqualTo(Operation.Approval.FOUR_EYES);

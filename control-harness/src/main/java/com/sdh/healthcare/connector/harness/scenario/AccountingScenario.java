@@ -147,8 +147,53 @@ public final class AccountingScenario implements Scenario
                 closed.add(period + " " + closed(harness, period, "CLOSED"));
             }
             harness.note("closed", closed);
+            Map.Entry<String, List<String>> first = periods.entrySet()
+                    .iterator().next();
+            drill(harness, first.getKey(), first.getValue().get(0));
             exceptions(harness);
         }
+    }
+
+    /**
+     * A drill (PIPELINE-ACCOUNTING.md §16): an item of a closed period is
+     * left out of split's recount, and the drill catches it lost between
+     * landing and split; a viewer can't run one; and the bucket it falls
+     * in, listed at landing, names the item.
+     *
+     * @param harness the harness
+     * @param period  a closed period
+     * @param item    an item of it
+     * @throws Exception if a step fails
+     */
+    private static void drill(Harness harness, String period, String item)
+            throws Exception
+    {
+        String path = "/accounting/periods/" + period + "/drill";
+        Map<String, Object> body = Steps.body("harness drill", "itemId",
+                item, "ticket", "DRILL-1", "length", String.valueOf(LENGTH));
+        HarnessFailure.check(harness.stage(Target.SPLIT).action(VIEWER,
+                "POST", path, body).status() == 403,
+                "A viewer could run a drill");
+        Map<String, Object> drill = harness.stage(Target.SPLIT).action(
+                OPERATOR, "POST", path, body).expect(200).json();
+        HarnessFailure.check("CAUGHT".equals(drill.get("outcome")),
+                "The drill missed the item left out: " + drill);
+        long bucket = -1;
+        for (Map<String, Object> left : maps(drill.get("left")))
+        {
+            if ("in".equals(left.get("side")))
+            {
+                bucket = Steps.number(left, "bucket");
+            }
+        }
+        Map<String, Object> listed = harness.stage(Target.LANDING).get(
+                VIEWER, "/accounting/periods/" + period + "/buckets/"
+                        + bucket + "?length=" + LENGTH).expect(200).json();
+        HarnessFailure.check(maps(listed.get("found")).stream().anyMatch(
+                found -> item.equals(found.get("element"))),
+                "The drill's bucket didn't name the item at landing");
+        harness.note("drill", period + " " + item + " CAUGHT, bucket "
+                + bucket);
     }
 
     /**

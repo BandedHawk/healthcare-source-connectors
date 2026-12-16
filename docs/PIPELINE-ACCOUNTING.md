@@ -2,7 +2,7 @@
 
 Design, written 2026-12-14 after the user's question: how a buyer reconciles what went into the pipeline against
 what was processed or stopped at a failure, in time, so that nothing is lost and nothing appears without supporting
-evidence. **AC1 built (§10), its load-test verdict left for the next AWS run; AC2 built (§11); AC3 built (§12); AC4 to AC7 not built.** It builds on what is: the landing ledger, each stage's
+evidence. **AC1 built (§10), its load-test verdict left for the next AWS run; AC2 to AC6 built (§11 to §15); AC7 being built (§16).** It builds on what is: the landing ledger, each stage's
 registry and fail store, gold's provenance and lineage (DEBUG-ACCESS.md DA6, TRANSFORM-PROVENANCE.md), the
 producer's failure report and resend handling (STAGES.md §15.9, UPSTREAM-CORRECTIONS.md), and the load test's
 "exactly once" verdict, which already balances a run this way for testing (`deploy/aws/k8s/pipeline/load-test.sh`).
@@ -264,6 +264,18 @@ AC6, answered by the user on 2026-12-15:
 - **Closing:** a setting, `sdh.accounting.receipts`: `optional` (the default) closes without receipts, F shown as
   not reported; `required` waits for them until the deadline. Either way a record rejected, or one not reported
   where receipts were sent, is an exception, and receipts after the close come in as amendments.
+
+AC7, answered by the user on 2026-12-15:
+
+- **The drill:** a drill count, safe on any pipeline. `accounting-drill` recounts a past period at one stage
+  leaving out one item the operator names, keeps nothing, signs nothing, and balances the result against the other
+  stages' kept counts, to show the report would catch that item lost. Nothing is deleted. Closing and the alerts
+  are shown by the tests and the harness.
+- **The review:** the operations lead reads the periods each working day and acts on exceptions; the privacy
+  official reviews the week's closed periods and acknowledgements, and decides on any unexplained line as a
+  possible breach.
+- **How often to drill:** every quarter, and after any upgrade that changes the accounting, each under a ticket,
+  its result kept as evidence.
 
 Chosen by Claude the same day, within those answers: a stage's workers read the shared control schema from the
 same setting as its control API (`sdh.control.shared-schema`), so a buyer sets one name on both; and the duty runs
@@ -754,3 +766,52 @@ balance's reasons; gold listed a page at a time; and receipts after a close turn
 period then amendable. `DeliveryCommandsTest`: the receipts' lines. The harness's `accounting` scenario checks that
 a viewer can't list gold and that the loader is refused at a stage without it; harness pipelines have no transform
 stage, so the count itself runs on AWS, with the load test.
+
+## 16. AC7, as built (2026-12-15)
+
+The buyer runbook and the drill, after the user's "Yes, start AC7" and the three answers of §9.
+
+### 16.1 The runbook
+
+[ACCOUNTING-RUNBOOK.md](ACCOUNTING-RUNBOOK.md): who does what; the operations lead's daily review; each line a
+report can show, what it means, who acts and what to do; finding the document behind an unexplained line; signing
+off a period; the privacy official's weekly review; the quarterly drill; what to keep. HIPAA-OPERATIONS.md §3.5
+points to it.
+
+### 16.2 Naming an unexplained item: `accounting-bucket`
+
+The balance named only the buckets where two stages differ (§10.3 meant the stages to be asked for those buckets'
+identifiers, and that wasn't built). `accounting-bucket` (`GET /accounting/periods/{period}/buckets/{bucket}`,
+`pipeline.view`, any stage) counts the stage's points of the period afresh and lists, for one bucket, each
+identifier coming in and passed on: item IDs, or `<item>:<n>` from split on. Asked at both stages of a link, what
+one has and the other hasn't is the item. Nothing is kept.
+
+### 16.3 The drill: `accounting-drill`
+
+`accounting-drill` (`POST /accounting/periods/{period}/drill`, `pipeline.operate`, any stage, with `itemId` and a
+`ticket`) recounts the period at the stage leaving the item out, as if lost there, and balances that against the
+other stages' kept counts in place of the stage's own. `CAUGHT` where a link newly differs (against the balance of
+the kept counts alone) in a bucket of one of the item's identifiers; `MISSED` otherwise. The balance is
+`UNEXPLAINED` for a closed period, `OPEN` while something in it is open, since a link differing then may be a
+document in flight (§10.4). Refused if the stage holds no such item in the period. It deletes nothing and keeps
+and signs nothing, so it is safe on a pipeline holding PHI; it is audited (`accounting-drill`: stage, period, item,
+ticket, `caught` or `missed`).
+
+Both work through `CountProbe`, bound to the counting thread with a `ScopedValue` for one count: every
+`PointTally` started under it reports each item it adds, and leaves out the drill's item. The counters themselves
+are unchanged.
+
+What the drill doesn't show, the tests and the harness do: that periods close, are signed and amended, and raise
+their alerts (`AccountingCloserTest`, `AccountingDutyTest`, the harness's `accounting` scenario).
+
+Known limit: the read commands (`accounting`, `accounting-periods`, `accounting-report`) and the drill balance over
+every stage, while the closer balances over `sdh.accounting.stages`. In a pipeline without a transform stage they
+show `OPEN` where the closer closes the period; the drill still judges by the bucket.
+
+### 16.4 Tests
+
+`AccountingCommandsTest.drillsALostItemAndNamesItsBucket`: a drill at split catches the item lost between landing
+and split in its bucket and keeps nothing, landing's bucket names the item, and a drill of an item split doesn't
+hold, or without a ticket, is refused. `OperationsTest`: both commands' permissions and kinds. The harness's
+`accounting` scenario: a viewer can't drill; a drill at split of a closed period's item is `CAUGHT`; and its bucket,
+listed at landing, names the item.

@@ -162,6 +162,7 @@ travel only in request bodies.
 | | `GET /accounting?period=&zone=&length=` | an accounting period's balance across the stages, from the counts kept in the shared control schema (PIPELINE-ACCOUNTING.md §10.5) | query | `accounting` |
 | | `GET /accounting/periods?limit=` | the periods counted, latest first, each with its verdict (PIPELINE-ACCOUNTING.md §11.2) | query | `accounting-periods` |
 | | `GET /accounting/periods/{period}` | one period's report from the counts kept, with each point's Merkle roots (§11.2) | query | `accounting-report` |
+| | `GET /accounting/periods/{period}/buckets/{bucket}` | what the stage counted in one bucket of a period's set digests, item IDs only, to name an unexplained item; counted afresh, kept nowhere (PIPELINE-ACCOUNTING.md §16) | query | `accounting-bucket` |
 | | `GET /drain` | what is still claimed or in flight | query | `drain-check` |
 | | `GET /version` | the stage's version, and any awaiting acceptance | query | `version` |
 | | `GET /health` | each dependency reached or not: database, broker, store, KMS, collector | query | new (P5) |
@@ -179,6 +180,7 @@ travel only in request bodies.
 | `pipeline.operate` | `POST /pause`, `POST /resume` | pause or resume the stage or one intake | action | new (P2) |
 | | `POST /drain` | pause, then wait until nothing is claimed | long | new (P2) |
 | | `POST /accounting/counts` | count the stage's point of an accounting period (the transform stage's and gold's) and keep it in the shared control schema, in place of its last (PIPELINE-ACCOUNTING.md §10.5) | action | `accounting-count` |
+| | `POST /accounting/periods/{period}/drill` | a drill: recount a past period leaving one item out (`itemId`, `ticket`) and say whether the balance caught it; deletes, keeps and signs nothing (PIPELINE-ACCOUNTING.md §16) | action | `accounting-drill` |
 | | `POST /reprocess-runs` | start a reprocess run (`dryRun` allowed) | long | `reprocess` |
 | | `DELETE /reprocess-runs/{id}` | cancel it | action | `reprocess --cancel` |
 | | `POST /failures/{itemId}/{seq}/retry` | retry a failure | action | `failures retry` |
@@ -1019,7 +1021,9 @@ depends on neither of the others.
     unbalanced; the balance (`GET /accounting`, by a viewer) never unexplained, landing against split and split
     against convert the same item by item; the period's report (`GET /accounting/periods/{period}`, by a viewer
     at convert) with Merkle roots for each stage, and the period listed (`GET /accounting/periods`, at landing)
-    with the verdict its report gives (since AC2, §11.2). No harness pipeline has a transform stage, so the period
+    with the verdict its report gives (since AC2, §11.2). Once its periods close (AC7, §16): a viewer refused a drill, a
+    drill at split of a closed period's item `CAUGHT`, and the item's bucket, listed at landing, naming it; and the
+    loader refused gold's list at convert (AC6). No harness pipeline has a transform stage, so the period
     stays open for want of transform's and gold's counts. Where the target closes periods (since AC3, §12; one-minute
     periods, balanced across landing, split and convert), each closes `CLOSED` with a signed report; then (since AC4,
     §13) an unconvertible document fails at convert, its period closes `CLOSED WITH EXCEPTIONS`, a viewer is refused

@@ -411,6 +411,8 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `accounting` | all | | `stage`, `period`, `state` (the period's verdict) |
 | `accounting-periods` | all | | `stage`, `count` (the periods listed) |
 | `accounting-report` | all | | `stage`, `period`, `state` (the period's verdict) |
+| `accounting-bucket` | all | | `stage`, `period`, `count` (the identifiers found) |
+| `accounting-drill` | all | | `stage`, `period`, `item_id` (the item left out), `ticket`, `state` (`caught` or `missed`). **Review:** each against its drill ticket; a `missed` is a fault to report to the vendor |
 | `accounting-gold` | transform | | `stage`, `period`, `count` (the records listed) |
 | `accounting-delivered` | transform | | `stage`, `period`, `count` (the receipts that changed a record's outcome) |
 | `accounting-acknowledge` | landing | yes, where the period had an unexplained line | `stage`, `period`, `ticket`, `state` (`acknowledged`, or `unchanged` if it already was); `approved_by` with four eyes. **Review:** each against its ticket; one with an unexplained line must have the privacy official's breach assessment (HIPAA-OPERATIONS §3.5) |

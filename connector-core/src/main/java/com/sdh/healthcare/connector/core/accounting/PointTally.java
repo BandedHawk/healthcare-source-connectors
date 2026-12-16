@@ -28,6 +28,8 @@ public final class PointTally
 {
     /** The period's name. */
     private final String period;
+    /** The probe watching the count, if an operator's look is under way. */
+    private final CountProbe probe = CountProbe.current();
 
     /** The stage counting. */
     private final String stage;
@@ -147,6 +149,11 @@ public final class PointTally
      */
     public void add(Item item)
     {
+        if (probe != null && probe.look(stage, item))
+        {
+            // A drill's item, left out as if lost here; never kept.
+            return;
+        }
         items++;
         if (item.outElement() != null)
         {

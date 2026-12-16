@@ -635,6 +635,85 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
+  /accounting/periods/{period}/buckets/{bucket}:
+    get:
+      operationId: accountingBucket
+      summary: What this stage counted in one bucket of a period's digests
+      description: >-
+        Names what the stage counted in one bucket of a period's set
+        digests, coming in and passed on, at each of its points: item IDs,
+        or `<item>:<n>` from split on, never content. Ask both stages of a
+        link whose bucket differs, as the report's `differingBuckets` lists
+        it: what one has and the other hasn't is the unexplained item.
+        Counts afresh and keeps nothing. Permission `pipeline.view`.
+      parameters:
+        - name: period
+          in: path
+          required: true
+          description: The period's start, such as `2026-12-14T00:00:00Z`.
+          schema: {type: string}
+        - name: bucket
+          in: path
+          required: true
+          description: The bucket, 0 to 4095.
+          schema: {type: string}
+        - name: zone
+          in: query
+          description: The periods' time zone, as `sdh.accounting.zone` (UTC).
+          schema: {type: string}
+        - name: length
+          in: query
+          description: The periods' length, as `sdh.accounting.length` (1d).
+          schema: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
+  /accounting/periods/{period}/drill:
+    post:
+      operationId: accountingDrill
+      summary: A drill, showing the report would catch an item lost here
+      description: >-
+        Recounts a past period at this stage leaving one item out, as if it
+        were lost here, and balances that against the other stages' kept
+        counts. `outcome` is `CAUGHT` where a stage against the next newly
+        differs in the item's bucket, `MISSED` otherwise, a fault to report.
+        Choose a closed period, so the balance shows `UNEXPLAINED`. Deletes
+        nothing, keeps and signs nothing; refused if the stage holds no
+        such item in the period. Permission `pipeline.operate`.
+      parameters:
+        - name: period
+          in: path
+          required: true
+          description: The period's start, such as `2026-12-14T00:00:00Z`.
+          schema: {type: string}
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [itemId, ticket]
+                  properties:
+                    itemId:
+                      type: string
+                      format: uuid
+                      description: An item this stage holds in the period.
+                    ticket:
+                      type: string
+                      description: The drill's ticket.
+                      pattern: "^[A-Za-z0-9._:/-]{1,64}$"
+                    zone:
+                      type: string
+                      description: The periods' time zone (UTC).
+                    length:
+                      type: string
+                      description: The periods' length (1d).
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
   /accounting/periods/{period}/gold:
     get:
       operationId: accountingGold
