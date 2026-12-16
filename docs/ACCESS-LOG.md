@@ -1,0 +1,315 @@
+# The access log: PHIPA s. 10.1 and EHDS Annex II from the audit journal
+
+Status: **Proposed 2026-12-16, not built; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
+(DESIGN.md (jf)). Written after the user's "Design the view". It follows
+from the comparison of the Smile CDR pipeline with this one (outside the repository,
+`~/Projects/smile-cdr-pipeline-comparison.md`, §5a and §5b).
+
+**This is an engineering design, not legal advice:** counsel decides the readings in
+§2 and §9.
+
+## Contents
+
+1. [Why](#1-why)
+2. [What the rules ask](#2-what-the-rules-ask)
+3. [Decisions proposed](#3-decisions-proposed)
+4. [What counts as an instance](#4-what-counts-as-an-instance)
+5. [The subject register](#5-the-subject-register)
+6. [Producing the log](#6-producing-the-log)
+7. [Retention, purge and erasure](#7-retention-purge-and-erasure)
+8. [Turning it on: the jurisdiction setting](#8-turning-it-on-the-jurisdiction-setting)
+9. [Limits and open questions](#9-limits-and-open-questions)
+10. [Order of building and tests](#10-order-of-building-and-tests)
+
+## 1. Why
+
+Two rules ask for an access log that names the patient each access was about.
+
+- **Ontario, PHIPA s. 10.1:** enacted in 2020 and **not yet proclaimed** (e-Laws, current to 2026-11-27). Its
+  regulations haven't been made.
+- **The EU, EHDS Annex II point 3.2:** the log an EHR system's European logging component keeps. It applies from
+  2029 or 2031, by the category of data (Art. 105). Whether this pipeline is an EHR system turns on its intended
+  use (the comparison's §5b).
+
+What the pipeline has today, and where it stops:
+
+- **The audit journal** (DESIGN.md §12.3) is hash-chained, sealed, archived to locked storage (jc) and checked by
+  `audit-verify`. It holds **no PHI**, so no event names a patient, by design (AUDIT-EVENTS.md §1).
+- **`patients`** finds a patient's records through the transform stage's patient index (ha). **`audit-find`** gives
+  every journal event naming those items and records, sealed (jc). Together they are already an audit report for one
+  individual (ONC § 170.315(d)(3)).
+- **They stop in five places:**
+  - **The patient is known only through gold.** Once retention removes gold's records and their index rows, the
+    events about them can no longer be tied to anyone. The journal and its archive are kept longer: six years in
+    the reference.
+  - **Records that fail at split or convert never reach gold,** so nothing says whose they were.
+  - **Events carry no category of data:** only an item's format, on some events.
+  - **There is no log over a span,** the form the IPC asks for under s. 10.1(2). There is no review tool that
+    meets Annex II point 3.3. The output isn't in a standard format (IHE BALP, which is FHIR AuditEvent).
+  - **The stages' own handling is attributed to a workload identity, not a person.** Whether that is enough is a
+    reading for counsel (§9).
+
+## 2. What the rules ask
+
+| | PHIPA s. 10.1(4) (custodian's log) | EHDS Annex II 3.2 (logging component) | Where the view gets it |
+|---|---|---|---|
+| When | every instance a record of PHI accessible by electronic means is "viewed, handled, modified or otherwise dealt with" | every access event or group of events | journal events naming an item or record (§4) |
+| What | (a) the type of information | (c) the categories of data accessed | the subject register's categories (§5.3) |
+| When it happened | (b) date and time | (d) time and date | the event's `at` |
+| Who | (c) the identity of all persons | (a) the provider or other individuals; (b) the specific natural person | the event's principal; for a stage's own handling, the stage and the accountable role (§5.4) |
+| Whose | (d) the individual the PHI relates to | (implied: the person whose data was accessed; Art. 9 gives it to them) | the subject register (§5) |
+| Origin | | (e) the origin of the data | the item's intake, source reference hash and format (§5.3) |
+| More | (e) anything prescribed | 3.3 review tools, or support for external ones; 3.4 retention and access rights by origin and category | §6.4, §7, §8 |
+| Given to | the IPC, on request, even with PHI in it (s. 10.1(2)–(3)) | the health data access service, so a person can see it for at least 3 years (Art. 9) | the sealed view (§6) |
+
+Xt-EHR D8.2 (2026-05-19, §5.1.8–§5.1.13) proposes the tests:
+
+- IHE ATNA audit events;
+- an Audit Record Repository with Retrieve Audit Message, for review;
+- IHE BALP as the log's format, a SHOULD;
+- retention as a checklist item.
+
+## 3. Decisions proposed
+
+Items 1 to 3 were decided by the user on 2026-12-16 ("Confirm all three"). Items 4 to 6 are Claude's choices, for
+review.
+
+1. **A subject register**, not resolution on demand alone (§5). For each record, the patient's identifiers are
+   kept encrypted under a key-encryption key (KEK) of their own, for as long as the audit journal is kept. That is
+   new PHI. But the log then stays complete after gold's retention, which a log meant for an IPC request years
+   later needs.
+2. **Read at each stage that can** (§5.2). The split stage reads the patient from the source form, so a record that
+   fails at convert or transform still has its subject. The transform stage adds what the FHIR output names, from
+   the pass the patient index already makes. A format with no reader gives `unresolved`.
+3. **A jurisdiction setting**, `sdh.compliance.jurisdictions: [ontario-phipa, eu-ehds]`, beside the `hipaa`
+   profile (§8). It turns the register on and adds compliance checks. Neither is on by default.
+4. **The journal stays free of PHI.** The log is a view joined from the journal and the register when asked for,
+   sealed to the caller and itself audited. Counsel must say whether a view made on demand meets s. 10.1(1)(a),
+   which asks the custodian to "maintain" the log (§9).
+5. **Two output forms** from one join: JSON lines in this document's schema (§6.2), and a FHIR Bundle of IHE BALP
+   AuditEvents.
+6. **Who may ask:**
+   - **One patient:** `phi.export`, as `patients` and `audit-find` already need.
+   - **A span** (the IPC's copy): `phi.export`, a ticket and **four eyes**, since it names every patient in the
+     span.
+
+## 4. What counts as an instance
+
+Every journal event that names an item or a record is an instance about whoever that item or record concerns. An
+item-level event, such as `stage.item_completed`, is a "group of events" (Annex II) that covers each of the item's
+records, so it expands to their subjects. Events by kind:
+
+| Kind | Events (AUDIT-EVENTS.md) | Who |
+|---|---|---|
+| **Handled** by the pipeline | `item.landed`, `item.split`, `batch.committed`, `stage.item_completed`, `record.failed`, `record.duplicate`, `stage.reprocessed`, `stage.records_recovered`, `failure.*` changes | the stage (§5.4); the operator for a `failure.*` change made by hand |
+| **Viewed** by a person | `reader.record_read`, `admin.patients`, `admin.restore`, `control.*` sealed exports (`failures export`, `lineage`, `replay`, `shape`, `coverage`, `find-items`, `audit-find`, this view) | the principal or reader named, with `purpose` where the event has one |
+| **Modified or removed** | `data.purged`, `stage.reprocess_queued`, an erasure (`control.erase`) | the requester and approver |
+| **Disclosed** | `reader.record_read`, with the reader's purpose of use | the reader |
+
+Events that name no item or record (leases, keys, settings, compliance) concern no individual and stay out of the
+view. A sealed export that names many patients, such as `patients` with no identifiers or this view over a span, is
+one instance for each subject it returned. Its event doesn't list them, so the view expands it from the run's own
+register lookup (§6.3).
+
+## 5. The subject register
+
+### 5.1 What it holds
+
+A table at each stage that reads subjects: split and transform (§5.2). The table is `<stage>_access_subjects`,
+beside the stage's tables. Each row covers one record of one generation:
+
+| Column | Holds |
+|---|---|
+| `item_id`, `seq`, `record_id`, `generation` | the record, as the journal names it |
+| `stage` | `split` or `transform` |
+| `subject_key` | an HMAC of each identifier (system and value; value alone), with the pipeline's ID key under the label `access-subject`, as the patient index's keys are (DESIGN.md §7.3). One row per identifier, so a lookup by patient is a key match |
+| `subject` | the identifiers in full, with the patient's name and birth date where the form has them, **sealed under the register's own KEK** (`access-subjects-kek`), as stored records are (DESIGN.md §7.2) |
+| `categories` | the type of information, not PHI: for C-CDA, the document's LOINC type and its sections' codes; for FHIR, the resource types; for CSV, the configured category; mapped to EHDS priority categories by a settings table (§5.3) |
+| `intake`, `source_ref`, `format`, `landed_at` | the origin, as the landing ledger keys it; no PHI |
+| `at` | when the row was written |
+
+It is written with the batch it describes, committed before the batch's records, as the patient index is (ha). A
+committed record therefore always has its row. A batch that fails after leaves rows for records that don't exist;
+the view keeps them, because the record was handled even though it wasn't stored.
+
+The rows are partitioned by day, sorted by `subject_key`, with a bloom filter on it.
+
+### 5.2 Who reads the subject
+
+| Stage | Reads | From |
+|---|---|---|
+| split | C-CDA `recordTarget/patientRole/id` (root and extension), `patient/name`, `patient/birthTime`; FHIR `Patient.identifier`, name and birth date in a Bundle (`PatientIdentifiers`); CSV the columns named by `sdh.stage.subject-columns`; X12 837 the subscriber's and patient's `NM1*IL` / `NM1*QC` `NM109` | the source form, with a streaming reader that stops after the header (C-CDA) or the subject's loops (X12), so the record isn't read twice whole |
+| transform | every `Patient` identifier in the FHIR output, from the pass the patient index already makes | gold's form |
+
+As `DocumentIdentity` (is) does, reading never fails a record. A subject that can't be read gives a row with no
+`subject_key`, marked `unresolved`. Convert writes no rows: its records are split's records, same item and seq.
+Where split and transform disagree (a mapping that adds an identifier), the view shows both.
+
+### 5.3 Categories and origin
+
+- **Type of information** (s. 10.1(4)(a); Annex II (c)). A table in settings maps the type each form gives to the
+  EHDS priority categories of Art. 14(1). Defaults, for review:
+
+  | Form's type | Category |
+  |---|---|
+  | LOINC 60591-5 (patient summary), 34133-9 (summary of episode note) | `patient-summary` |
+  | 18842-5 (discharge summary) | `discharge-report` |
+  | 11502-2 (laboratory report) | `medical-test-results` |
+  | 18748-4 (diagnostic imaging study) | `medical-imaging` |
+  | FHIR `MedicationRequest`, `MedicationDispense` | `e-prescription`, `e-dispensation` |
+  | anything else | `other`, with the type itself |
+
+  The unmapped type is kept as well, since PHIPA asks for the type, not the EHDS category.
+- **Origin** (Annex II (e)): the intake's name, the item's source reference hash, its format and when it landed.
+  The same values are in the landing ledger, so an origin always resolves to an arrival.
+
+### 5.4 Persons, for the stages' own handling
+
+A stage's handling is recorded under its workload identity (`split/<id>`, as the journal's chain names it). The
+view adds the role the buyer names as accountable for the pipeline: `sdh.access-log.accountable`, such as an
+organisation and role, never a person's name in settings. Whether PHIPA's "all persons" needs a named individual
+for automated handling is for counsel (§9).
+
+## 6. Producing the log
+
+### 6.1 The operations
+
+| | CLI (`sdh-admin`) | Control API | Permission |
+|---|---|---|---|
+| One patient | `access-log --patient [--from T --to T] [--archive] [--form phipa\|balp]`, with the key and identifiers on standard input, as `patients` takes them | `POST /access-log/patient` | `phi.export` |
+| A span | `access-log --from T --to T --ticket <ref> [--archive] [--form …]` | `POST /access-log/span`, with a ticket; **four eyes** | `phi.export` |
+
+The **transform stage's control API** answers for the whole pipeline. It gets read-only grants on the other stages'
+audit tables (`sdh_audit_event`, `sdh_audit_chain`) and on split's register. That means two new grant lines in
+`deploy/reference/postgres.sql`, and an update to IDENTITY.md §2.3. Stages already read across schemas: each reads
+the next stage's registry, to resend lost item ends. This keeps one sealed answer and one audit event for one request,
+where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
+
+### 6.2 The join
+
+1. **Subjects:**
+   - For a patient: the identifiers' keys are matched in both registers, giving the patient's items and records.
+   - For a span: every event in the span that names an item or record. Then that item's or record's register rows.
+2. **Events:** `AuditTrail.find` for those items and records in each stage's journal (the existing `audit-find`),
+   and with `--archive`, the archive's copies of events the journal no longer holds, 31 days a pass, as today.
+3. **Rows:** one per instance per subject, in the JSON lines form:
+
+   ```
+   {"at":"…","stage":"convert","event":"stage.item_completed","kind":"handled",
+    "persons":[{"type":"stage","id":"convert/<id>"},{"type":"accountable","id":"<setting>"}],
+    "subject":{"identifiers":[…],"name":"…","birthDate":"…"} | "unresolved",
+    "categories":[…],"origin":{"intake":"…","sourceRef":"…","format":"ccda","landedAt":"…"},
+    "item":"…","seq":3,"record":"…","chain":"…","eventSeq":42,"hash":"…"}
+   ```
+
+   Each row carries the event's chain, number and hash, so it can be checked against the journal or its archive
+   with `audit-verify`.
+
+   The BALP form gives one AuditEvent per row:
+
+   - `entity` for the patient and the data;
+   - `agent` for each person or system;
+   - `source` for the stage;
+   - `purposeOfEvent` from the event's purpose;
+   - the origin as an `entity` with a role of source.
+4. **Sealing:** parts of up to 4 MiB, sealed to the caller's key, as `patients` does (`ExportSealer`), with
+   `sdh_part` and `sdh_last`.
+
+### 6.3 Its own audit
+
+Each run emits `access_log.produced`, with:
+
+- `mode` (`patient` or `span`) and `outcome`;
+- `count` (rows) and `rows` (distinct subjects);
+- `recipient_key`, plus `ticket`, `requested_by` and `approved_by` for a span.
+
+It names no patient, as every event. The subjects a run returned are written to the register under the run's
+`operation_id`, so a later view shows "the privacy official viewed this patient's access log", which is itself an
+instance about them.
+
+### 6.4 Review (s. 10.1(1)(b); Annex II 3.3)
+
+The regulation will set how often. Until then, HIPAA-OPERATIONS.md §3 gains a quarterly review, the cadence a
+vendor guide on s. 10.1 suggests. `access-log --review --from T --to T` runs it: a sealed summary of what a
+reviewer looks for, counts only, no patient:
+
+- principals who viewed more than N distinct subjects in a day;
+- views with no purpose or an unexpected one;
+- viewing outside a debug case's grant;
+- break-glass and plaintext restores.
+
+Each finding names the events, so the reviewer can follow one with `access-log --patient`. Anything wider goes to
+the buyer's SIEM: Annex II allows "external software for the same purposes", and the journal's OTLP export already
+feeds one.
+
+## 7. Retention, purge and erasure
+
+- **Retention.**
+  - The register is kept as long as the audit journal and its archive: `sdh.access-log.retention`. Under the
+    jurisdiction setting it must be at least the journal's (check `access-log-retention`).
+  - Rows are deleted by day, in the stage's table maintenance, only once the archive's retention has passed for
+    that day.
+  - Annex II 3.4 asks for retention by origin and category. The setting may give a period per category, the
+    longest of which must still cover the journal.
+- **Item purge** (RETENTION.md §2.4). A purge removes an item's data. By default it **keeps** the item's register
+  rows under `ontario-phipa`, since the log must still say whose data was handled, purge included. Under
+  `eu-ehds` alone it follows the buyer's erasure policy (`sdh.access-log.purge: keep | remove`). Either way it is
+  audited.
+- **Erasure at the end of a contract** (RETENTION.md §6). `access-subjects-kek` is destroyed with the rest, after
+  the buyer has taken its last copy of the log. The erasure certificate names it.
+- **Re-key and rotation:** as every KEK (KEYS.md §5).
+
+## 8. Turning it on: the jurisdiction setting
+
+`sdh.compliance.jurisdictions` lists the rules a pipeline answers to beside its profile. It is empty by default.
+`ontario-phipa` and `eu-ehds` each add the checks below (CONFIGURATION.md §1). A check that fails stops the stage at
+start, as the profile's checks do.
+
+| Check | Fails when |
+|---|---|
+| `access-log-register` | split or transform has no subject register, or its KEK can't be reached |
+| `access-log-retention` | the register's retention is shorter than the journal's |
+| `access-log-accountable` | `sdh.access-log.accountable` isn't set |
+| `audit-archive` | as under `hipaa` (jc): no locked archive |
+| `access-log-subject-columns` | a CSV intake with no `sdh.stage.subject-columns` (`waive` with a reason when the rows hold no patient) |
+
+The list can grow to GDPR (a record of processing, Art. 30) and others without another profile.
+
+## 9. Limits and open questions
+
+**For counsel:**
+
+1. Does a view made on demand meet "maintain" in s. 10.1(1)(a), or must the standing log name the patient? If the
+   latter, the journal would hold PHI, needing its own key, and the archive would too.
+2. Is a stage's automated handling an instance that needs "all persons", and is the accountable role enough?
+3. Does PHIPA's "handled" reach a pipeline that never shows the data to anyone (landing, split), or only access by
+   people? The view includes it. Leaving it out is a filter.
+4. Is the pipeline an EHR system under EHDS at all, for the buyers it is sold to (the comparison's §5b)? If not,
+   `eu-ehds` is still useful as good practice, but isn't owed.
+
+**Limits:**
+
+- **An item that fails as a whole before split cuts records** (`item.failed` at split, or one given up at landing)
+  has no record. Its events show `unresolved`, and a privacy official resolves it through `restore` (break-glass
+  rules apply).
+- **No patient matching.** The same person under two identifiers (a different MRN at two sources) shows as two
+  subjects. Matching is an MPI's job, not the pipeline's.
+- **Formats with no subject reader** (EDIFACT, delimited, XML, Parquet, HL7 v2 when it comes) give `unresolved`
+  until a reader is added.
+- **The IPC's copy contains PHI.** s. 10.1(3) allows that, but it is sealed to a person, who then holds it.
+  HIPAA-OPERATIONS.md gains the handling step.
+- **Patients' own view** (EHDS Art. 9) is the health data access service's, not the pipeline's. The BALP output is
+  what such a service would take.
+
+## 10. Order of building and tests
+
+| Step | Builds | Tests |
+|---|---|---|
+| AL1 | `SubjectReader` in connector-core (C-CDA, FHIR, CSV, X12), as `DocumentIdentity` | each form; damaged or absent subject gives `unresolved`, never a failure |
+| AL2 | the register table, written by split and transform with each batch; `access-subjects-kek`; categories map | written before records; batch failure leaves rows; sealed, keyed; retention by day |
+| AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants | the harness's `audit` scenario extended: a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient |
+| AL4 | `--from/--to` span with four eyes; `access_log.produced`; the run's subjects recorded | span covers every event naming an item; a view of a view appears |
+| AL5 | BALP form | validated against IHE BALP with the HL7 validator |
+| AL6 | jurisdiction setting and its checks; review summary; HIPAA-OPERATIONS.md, CONFIGURATION.md, AUDIT-EVENTS.md, RETENTION.md and KEYS.md updated | `ComplianceRulesTest` per check; sandbox run with `ontario-phipa` on |
+
+The sandbox measures what split's extra header read costs per item. Size on AWS comes with the next AWS session.

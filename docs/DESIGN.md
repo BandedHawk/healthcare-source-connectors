@@ -300,6 +300,26 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-16 (jf), **proposed, not built**, after the user's "Design the view": **the access log**
+([ACCESS-LOG.md](ACCESS-LOG.md)). It is for Ontario's PHIPA s. 10.1 (enacted, not proclaimed) and the EHDS logging
+component (Annex II point 3.2, from 2029 or 2031): a log that names, for every instance PHI is dealt with, the
+type of information, when, who, whose, and (EHDS) its origin.
+
+- **The journal stays free of PHI.** The log is a sealed view joined on request from the journal (and its archive)
+  and a new **subject register**. The register is written by split (from the source form) and transform (from the
+  FHIR output) with each batch, beside the patient index. For each record it holds:
+  - keyed hashes of the patient's identifiers;
+  - the identifiers themselves, sealed under a KEK of their own;
+  - categories mapped to EHDS's priority categories;
+  - the origin.
+- **The register is kept as long as the journal,** so the log outlives gold's retention.
+- **Who may ask:** one patient under `phi.export`; a span, the IPC's copy, with a ticket and four eyes.
+- **Output:** JSON lines or IHE BALP AuditEvents. The transform stage's control API answers for the pipeline.
+- **Turned on** by a new `sdh.compliance.jurisdictions` (`ontario-phipa`, `eu-ehds`) with its own checks.
+- **Decided by the user the same day** ("Confirm all three"): a register rather than looking patients up on
+  demand, a reader at each stage, a jurisdiction setting. Counsel's questions are in its §9.
+- **Build steps** AL1–AL6.
+
 
 Revision 2026-12-14 (je), part AC1 of pipeline accounting (PIPELINE-ACCOUNTING.md §10), after the user's "I would
 like to work on accounting, from AC1 to AC7", built in part. The open questions of §9 answered by the user; Claude's
