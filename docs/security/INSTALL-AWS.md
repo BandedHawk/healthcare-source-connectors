@@ -1264,13 +1264,38 @@ and the control APIs, which require `amr` `mfa`, took the token.
 `control.compliance` and one refused `control.unauthenticated`. The first temporary password went unused and was
 sent again (`admin-create-user --message-action RESEND`, which voids the first).
 
+### 5.5 Accounting, before real documents
+
+The pipeline accounts for every document by period on its own once the settings of §5.1 and the key of §4.3 are
+in place (HIPAA-OPERATIONS.md §3.5). Before real documents, the buyer also decides and sets up:
+
+1. **The reviewers.** Put the operations lead and the privacy official, or a named delegate, in
+   `sdh-accounting-reviewers` (§4.2): at least two people, or a period with an unexplained line can never be signed
+   off. Write down who does the daily review, and who stands in for them.
+2. **The producers.** For each intake, agree with its producer what it declares (a manifest beside files, batch
+   headers on pushes, attributes on queue messages; HIPAA-OPERATIONS.md §3.5) and set `sdh.landing.declarations` on
+   the landing node: `allowed` (the default) or `required`. Record each agreement with the intake.
+3. **The loader.** If the buyer's FHIR loader will report what its server accepted, give it a service identity of
+   its own: a client certificate, on the transform stage's mTLS control Deployment (CONTROL-API-DEPLOYMENT.md
+   §2.3), since a Cognito token without a person's MFA is refused. Map it to `sdh-fhir-loader`
+   (`accounting.deliver` only) in that Deployment's `control-application.yml`, and set `sdh.accounting.receipts` on
+   the transform stage: `optional` until it reports, then `required`.
+4. **The alerts.** Route `SdhAccountingPeriodLate` and `SdhAccountingPeriodUnacknowledged` (§6) to the operations
+   lead, and record who.
+5. **The duties.** Put the daily and weekly reviews and the quarterly drill in the buyer's calendar
+   (HIPAA-OPERATIONS.md §1.1, ACCOUNTING-RUNBOOK.md).
+6. **Proof, after §7's load:** a period of the load closes `CLOSED` within about half an hour of its end
+   (`GET /api/v1/accounting/periods`), its signed report is in the audit bucket under `accounting/`, and the first
+   drill (ACCOUNTING-RUNBOOK.md §7) on that period answers `CAUGHT`. Keep the answers with the install record.
+
 ## 6. Observability and the audit trail
 
 As D17 §6 and OBSERVABILITY.md: the collector of §3.4 with its three pipelines, the audit events to a store the
 pipeline's staff can't change, `prometheus-rules.yaml`'s alerts (or their equivalent in the SIEM), and the weekly
 `audit-verify --archive` (HIPAA-OPERATIONS.md §3.2). The audit archive (§3.1's `audit` bucket) is the locked copy
 of the journal the stages make themselves; the SIEM stays the daily watch. Route `SdhAuditArchiveBehind` (a page:
-the archive more than 10 minutes behind) to the people the security official names, and record who. On AWS, the control plane's, RDS's, MSK's, the firewall's and the VPC's logs are already in
+the archive more than 10 minutes behind) to the people the security official names, and the accounting alerts as
+§5.5 says, and record who. On AWS, the control plane's, RDS's, MSK's, the firewall's and the VPC's logs are already in
 CloudWatch (§1.5); the SIEM takes those too. An export to a collector over `https://` with a private CA is untried
 (KNOWN-GAPS.md §6).
 

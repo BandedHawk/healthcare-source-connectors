@@ -101,6 +101,41 @@ class AccountingCommandsTest
     }
 
     /**
+     * With {@code --stages}, as a pipeline without transform sets
+     * {@code sdh.accounting.stages}, the balance and the drill are over
+     * those stages only: landing and split counted balance the period,
+     * and the stages left out aren't named; stages out of order are
+     * refused.
+     *
+     * @throws Exception if a command fails
+     */
+    @Test
+    void balancesOnlyThePipelinesStages() throws Exception
+    {
+        Stage landing = new Stage("landing");
+        Stage split = new Stage("split");
+        run("accounting-count", landing, "--period", DAY);
+        run("accounting-count", split, "--period", DAY);
+
+        String balance = run("accounting", landing, "--period", DAY,
+                "--stages", "landing,split");
+        String periods = run("accounting-periods", landing, "--stages",
+                "landing, split");
+        String drill = run("accounting-drill", split, "--period", DAY,
+                "--item", items.get(0).toString(), "--ticket", "DRILL-3",
+                "--stages", "landing,split");
+
+        assertThat(balance).startsWith("period 2026-12-14T00:00:00Z:"
+                + " BALANCED").doesNotContain("convert");
+        assertThat(periods).startsWith("2026-12-14T00:00:00Z BALANCED");
+        assertThat(drill).contains("CAUGHT (balance UNEXPLAINED)");
+        assertThatThrownBy(() -> run("accounting", landing, "--period", DAY,
+                "--stages", "split,landing"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("--stages must start with landing");
+    }
+
+    /**
      * A drill leaves one item out of split's count and catches it lost
      * between landing and split, in the bucket the item falls in, keeping
      * nothing (the balance stays OPEN: the later stages haven't

@@ -112,6 +112,31 @@ public final class AccountingBalance
     }
 
     /**
+     * Checks a pipeline's stages to balance across, as
+     * {@code sdh.accounting.stages} names them.
+     *
+     * @param stages the stages; null or empty for all of {@link #STAGES}
+     * @return them, checked
+     * @throws IllegalArgumentException if they don't start with landing and
+     *                                  name points of {@link #STAGES} in
+     *                                  that order, once each
+     */
+    public static List<String> stages(List<String> stages)
+    {
+        List<String> checked = stages == null || stages.isEmpty() ? STAGES
+                : List.copyOf(stages);
+        if (!checked.get(0).equals("landing")
+                || !checked.equals(STAGES.stream()
+                        .filter(checked::contains).toList()))
+        {
+            throw new IllegalArgumentException("The stages must start"
+                    + " with landing and name points of " + STAGES
+                    + " in that order, once each");
+        }
+        return checked;
+    }
+
+    /**
      * Balances a period.
      *
      * @param period the period's name

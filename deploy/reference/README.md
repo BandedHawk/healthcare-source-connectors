@@ -89,6 +89,16 @@ Neither is part of a buyer's deployment, and neither is open source as a whole: 
 License 1.1, and `grafana/otel-lgtm` bundles Grafana, Loki and Tempo under the AGPL-3.0. Review their terms before
 using either anywhere else.
 
+## Accounting
+
+Every stage's settings here count each period's documents into the pipeline's shared control schema
+(`sdh.control.shared-schema`, `sdh.accounting.*`); the landing node closes and signs each period with the accounting
+key (`alias/sdh-${PIPELINE}-accounting`, in `aws/terraform/keys/` on AWS), kept in the audit archive's locked store, whose retention
+must be at least six years. `control-application.yml` maps `accounting.acknowledge` to `sdh-accounting-reviewers` and
+`accounting.deliver` to `sdh-fhir-loader`; `prometheus-rules.yaml` holds the accounting alerts. What the buyer, its
+producers and its loader must provide, and the people's duties: docs/HIPAA-OPERATIONS.md §1.1 and §3.5,
+docs/ACCOUNTING-RUNBOOK.md, and for AWS docs/security/INSTALL-AWS.md §5.5.
+
 ## Deploying
 
 `k8s/` deploys one pipeline into its own namespace, `sdh-${PIPELINE}`, from these settings and the Deployments in

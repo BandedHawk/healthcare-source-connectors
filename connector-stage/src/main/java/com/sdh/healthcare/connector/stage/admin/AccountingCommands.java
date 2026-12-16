@@ -52,7 +52,7 @@ public final class AccountingCommands
 
     /** The options every accounting command takes. */
     static final Set<String> PERIOD_OPTIONS =
-            Set.of("period", "zone", "length", "schema");
+            Set.of("period", "zone", "length", "schema", "stages");
 
     /** The period options' usage, shared by the commands. */
     static final String PERIOD_USAGE = """
@@ -62,7 +62,9 @@ public final class AccountingCommands
                 or its start, such as 2026-12-14T13:00:00Z; by default
                 the last whole period. --zone (UTC) and --length, in
                 minutes dividing a day (1440), must be the same at every
-                stage.""";
+                stage. --stages, as sdh.accounting.stages, names the
+                points balanced, such as landing,split,convert for a
+                pipeline without transform; all by default.""";
 
     /** Not instantiated: this class only has static methods. */
     private AccountingCommands()
@@ -102,12 +104,14 @@ public final class AccountingCommands
     }
 
     /**
-     * Which period, and where the counts are kept.
+     * Which period, where the counts are kept, and what is balanced.
      *
      * @param span   the period
      * @param schema the pipeline's shared control schema
+     * @param stages the stages balanced, as {@code sdh.accounting.stages}
      */
-    public record Period(AccountingPeriod.Span span, String schema)
+    public record Period(AccountingPeriod.Span span, String schema,
+            List<String> stages)
     {
     }
 
@@ -307,7 +311,7 @@ public final class AccountingCommands
             invocation.audit().add(Attr.PERIOD, request.span().name());
             String name = request.span().name();
             AccountingBalance.Verdict verdict = AccountingBalance.of(name,
-                    AccountingBalance.STAGES, new AccountingCounts(
+                    request.stages(), new AccountingCounts(
                             context.accountingDatabase(), request.schema())
                             .of(name));
             invocation.audit().add(Attr.STATE, verdict.state().name());
@@ -322,6 +326,11 @@ public final class AccountingCommands
             for (String stage : AccountingBalance.STAGES)
             {
                 PointCount count = verdict.counts().get(stage);
+                if (count == null && !verdict.missing().contains(stage))
+                {
+                    // Not one of the pipeline's stages.
+                    continue;
+                }
                 out.println("  " + (count == null ? stage + ": not counted"
                         : line(count)));
             }
@@ -364,8 +373,9 @@ public final class AccountingCommands
          *
          * @param schema the pipeline's shared control schema
          * @param limit  how many periods at most
+         * @param stages the stages balanced
          */
-        record Request(String schema, int limit)
+        record Request(String schema, int limit, List<String> stages)
         {
         }
 
@@ -397,17 +407,20 @@ public final class AccountingCommands
         {
             return """
                     accounting-periods --schema <s> [--limit <n>]
+                            [--stages <a,b,..>]
                         Lists the periods counted, latest first (31 by
                         default), each with its verdict from the counts
                         kept: BALANCED, OPEN or UNEXPLAINED. Reads only.
-                        --schema is the pipeline's shared control schema.
+                        --schema is the pipeline's shared control schema;
+                        --stages, as sdh.accounting.stages, the points
+                        balanced (all by default).
                     """;
         }
 
         @Override
         public Set<String> options()
         {
-            return Set.of("schema", "limit");
+            return Set.of("schema", "limit", "stages");
         }
 
         @Override
@@ -434,7 +447,8 @@ public final class AccountingCommands
                 throw new AdminArgs.UsageException(
                         "--limit must be from 1 to 366");
             }
-            return new Request(schema(arguments), limit);
+            return new Request(schema(arguments), limit,
+                    stages(arguments));
         }
 
         @Override
@@ -447,8 +461,7 @@ public final class AccountingCommands
             List<Standing> verdicts = kept.periods(request.limit()).stream()
                     .map(period -> Standing.of(context, request.schema(),
                             AccountingBalance.of(period,
-                                    AccountingBalance.STAGES,
-                                    kept.of(period))))
+                                    request.stages(), kept.of(period))))
                     .toList();
             invocation.audit().add(Attr.COUNT, verdicts.size());
             return verdicts;
@@ -496,8 +509,9 @@ public final class AccountingCommands
          *
          * @param schema the pipeline's shared control schema
          * @param period the period's name: its start
+         * @param stages the stages balanced
          */
-        record Request(String schema, String period)
+        record Request(String schema, String period, List<String> stages)
         {
         }
 
@@ -529,19 +543,22 @@ public final class AccountingCommands
         {
             return """
                     accounting-report --schema <s> --period <start>
+                            [--stages <a,b,..>]
                         One period's report from the counts kept: its
                         verdict, each point's count and open items, each
                         stage against the next, and each point's Merkle
                         roots over what it took in and passed on. The
                         period is named by its start, as
-                        accounting-periods lists it. Reads only.
+                        accounting-periods lists it. --stages, as
+                        sdh.accounting.stages, names the points balanced
+                        (all by default). Reads only.
                     """;
         }
 
         @Override
         public Set<String> options()
         {
-            return Set.of("schema", "period");
+            return Set.of("schema", "period", "stages");
         }
 
         @Override
@@ -564,7 +581,8 @@ public final class AccountingCommands
                 throw new AdminArgs.UsageException("--period must be a"
                         + " period's start, such as 2026-12-14T00:00:00Z");
             }
-            return new Request(schema(arguments), period);
+            return new Request(schema(arguments), period,
+                    stages(arguments));
         }
 
         @Override
@@ -574,7 +592,7 @@ public final class AccountingCommands
             invocation.audit().add(Attr.STAGE, context.stage());
             invocation.audit().add(Attr.PERIOD, request.period());
             AccountingBalance.Verdict verdict = AccountingBalance.of(
-                    request.period(), AccountingBalance.STAGES,
+                    request.period(), request.stages(),
                     new AccountingCounts(context.accountingDatabase(),
                             request.schema()).of(request.period()));
             invocation.audit().add(Attr.STATE, verdict.state().name());
@@ -936,7 +954,33 @@ public final class AccountingCommands
         AccountingPeriod.Span span = arguments.option("period")
                 .map(text -> periods.containing(start(text, periods)))
                 .orElseGet(() -> lastWhole(periods, clock.instant()));
-        return new Period(span, schema);
+        return new Period(span, schema, stages(arguments));
+    }
+
+    /**
+     * Reads {@code --stages}: the points balanced, as the pipeline's
+     * {@code sdh.accounting.stages}, comma-separated. The control API gives
+     * the stage's own setting.
+     *
+     * @param arguments the arguments
+     * @return the stages; all by default
+     * @throws AdminArgs.UsageException if they aren't a pipeline's stages
+     */
+    static List<String> stages(AdminArgs arguments)
+    {
+        try
+        {
+            return AccountingBalance.stages(arguments.option("stages")
+                    .map(text -> List.of(text.split(",")).stream()
+                            .map(String::strip).toList())
+                    .orElse(null));
+        }
+        catch (IllegalArgumentException wrong)
+        {
+            throw new AdminArgs.UsageException("--stages must start with"
+                    + " landing and name points of "
+                    + AccountingBalance.STAGES + " in that order, once each");
+        }
     }
 
     /**

@@ -30,6 +30,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.http.converter.autoconfigure.HttpMessageConvertersAutoConfiguration;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
 import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
@@ -239,10 +241,16 @@ public class ControlConfiguration
             ControlJournal journal, ControlStore store, OperatorKeys keys,
             ControlResults results, DebugCases cases)
     {
-        return new ControlService(commands.cli(),
+        ControlService service = new ControlService(commands.cli(),
                 stageSettings(commands, context), control, store, keys,
                 results, cases, ComplianceConfiguration.settings(
                         (ConfigurableEnvironment) context.getEnvironment()));
+        // The stages the closer balances across, so a report read here
+        // agrees with the period's close (PIPELINE-ACCOUNTING.md §16).
+        service.accountingStages(Binder.get(context.getEnvironment())
+                .bind("sdh.accounting.stages",
+                        Bindable.listOf(String.class)).orElse(null));
+        return service;
     }
 
     /**

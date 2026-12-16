@@ -36,7 +36,7 @@ legal advice. Your privacy and security officials decide how the rules apply to 
 | **Privacy official**, or a named delegate | The weekly review (§6). Assesses every unexplained line as a possible breach, and approves the sign-off of a period that had one (four eyes) | `pipeline.view`, `accounting.acknowledge` |
 | **Operators** | Count a period by hand when asked, run `stuck`, retries and resends, look up an unexplained document (§4), run the drill (§7) | `pipeline.view`, `pipeline.operate` |
 | **Producer contact**, the person who deals with each producer | Asks the producer what was sent when a batch is not as declared, and agrees the fix | none in the pipeline |
-| **Loader team**, who run the job that loads gold into your FHIR server | Reports each record's outcome (HIPAA-OPERATIONS.md §3.5), and loads again what was rejected or not delivered | `accounting.deliver`, on the loader's service identity only |
+| **Loader team**, who run the job that loads gold into your FHIR server | Reports each record's outcome (HIPAA-OPERATIONS.md §3.5), and loads again what was rejected or not delivered | `accounting.deliver`, on the loader's service identity only: a client certificate on the transform stage's mTLS control API (CONTROL-API-DEPLOYMENT.md §2.3), since a token without a person's MFA is refused |
 | **Platform administrator** | The settings, the accounting key, the alerts | the deployment |
 
 Fill `sdh-accounting-reviewers` with at least two people, the operations lead and the privacy official or their
@@ -217,5 +217,6 @@ are signed and raise their alerts is shown by the product's own tests and its re
 | Sign off a period | `POST /api/v1/accounting/periods/<period>/acknowledge`, landing | `accounting-acknowledge --period <period> --ticket <ref>` | `accounting.acknowledge` |
 | Run the drill | `POST /api/v1/accounting/periods/<period>/drill`, the stage drilled | `accounting-drill --period <period> --item <id> --ticket <ref>` | `pipeline.operate` |
 
-Every CLI command also takes `--schema control_<pipeline>`, and `--zone` and `--length` where your periods aren't
-UTC days. Every call through the API takes a `reason`.
+Every CLI command also takes `--schema control_<pipeline>`, `--zone` and `--length` where your periods aren't UTC
+days, and `--stages` (as `sdh.accounting.stages`) where your pipeline has no transform stage. The control API fills
+in the schema and the stages from the stage's own settings. Every call through the API takes a `reason`.

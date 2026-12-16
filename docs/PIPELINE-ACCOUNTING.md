@@ -804,9 +804,11 @@ are unchanged.
 What the drill doesn't show, the tests and the harness do: that periods close, are signed and amended, and raise
 their alerts (`AccountingCloserTest`, `AccountingDutyTest`, the harness's `accounting` scenario).
 
-Known limit: the read commands (`accounting`, `accounting-periods`, `accounting-report`) and the drill balance over
-every stage, while the closer balances over `sdh.accounting.stages`. In a pipeline without a transform stage they
-show `OPEN` where the closer closes the period; the drill still judges by the bucket.
+The stages balanced, fixed the same day at the user's "Fix it now": the read commands (`accounting`,
+`accounting-periods`, `accounting-report`) and the drill balanced over every stage, while the closer balanced over
+`sdh.accounting.stages`, so in a pipeline without a transform stage a closed period read `OPEN`. They now take
+`--stages` (checked by `AccountingBalance.stages`, as the setting is), and the control API gives them the stage's
+own `sdh.accounting.stages`, never the caller's, as it gives `--schema`. The CLI takes `--stages` by hand.
 
 ### 16.4 Tests
 

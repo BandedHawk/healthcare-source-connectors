@@ -146,12 +146,11 @@ public record AccountingSettings(@DefaultValue("UTC") String zone,
                     + " positive and stuck no shorter than grace");
         }
         periods(zone, length);
-        stages = stages == null || stages.isEmpty()
-                ? AccountingBalance.STAGES : List.copyOf(stages);
-        if (!stages.get(0).equals("landing")
-                || !AccountingBalance.STAGES.containsAll(stages)
-                || !stages.equals(AccountingBalance.STAGES.stream()
-                        .filter(stages::contains).toList()))
+        try
+        {
+            stages = AccountingBalance.stages(stages);
+        }
+        catch (IllegalArgumentException wrong)
         {
             throw new IllegalArgumentException(PREFIX + ".stages must start"
                     + " with landing and name points of "

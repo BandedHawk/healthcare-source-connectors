@@ -30,12 +30,34 @@ in writing (§ 164.308(a)(2), (a)(3)).
 | **Key custodian** | Holds the KMS keys: rotation, grants, destruction at end of contract. Two people, so no one can destroy alone. | KMS key administration, not use. |
 | **Security analyst** | Reviews audit events in the SIEM, runs `audit-verify`, raises incidents. | The SIEM; `audit-verify` and `audit-export` (read-only). |
 | **Data consumer owner** | Owns each application that reads gold with `connector-queue-reader`; sets its reader name and purpose. | The `gold-reader` grant for that application only. |
+| **Operations lead** | Reviews the pipeline's accounting each working day, works or hands on each exception, and signs off periods closed with exceptions ([ACCOUNTING-RUNBOOK.md](ACCOUNTING-RUNBOOK.md)). | `pipeline.view`, `accounting.acknowledge` (`sdh-accounting-reviewers`, with the privacy official or a delegate: at least two people). |
+| **FHIR loader team** | Runs the job that loads gold into the buyer's FHIR server, and, if receipts are used, reports each record's outcome (§3.5). | The loader's service identity only: `accounting.deliver`, and the `gold-reader` grant. |
+| **Producer contact** | Agrees with each producer what it declares (§3.5) and how it resends what failed ([UPSTREAM-CORRECTIONS.md](UPSTREAM-CORRECTIONS.md)); asks what was sent when a batch isn't as declared. | None in the pipeline; an operator makes the producer's report. |
 
 **Reasons and tickets.** Every action through the control API or the CLI takes a reason, and some a ticket. Both
 are kept in plain in the control tables and the audit journal, so that reviewers can read them without a key
 (docs/security/DATA-FLOWS.md §3). The API takes only letters, digits, spaces and a few marks, so a document's text
 can't be pasted in, but nothing stops a name or a record number being typed. **Never put PHI in a reason or a
 ticket:** refer to the item by its ID and to the request by the ticket system's reference.
+
+### 1.1 The recurring duties
+
+What each role does on a schedule, with where each is described. Record each in the operations log or a ticket:
+the records are the evidence an auditor asks for (§ 164.316(b)).
+
+| When | Duty | Who | Where |
+|---|---|---|---|
+| Each working day | Review the SIEM's audit alerts and events | Security analyst | §3.1 |
+| Each working day | Review the accounting: alerts, the periods, each exception, sign-offs | Operations lead | ACCOUNTING-RUNBOOK.md §2 to §5 |
+| Each day | A base backup of the database (or the managed service's own) | Platform administrator | §7 |
+| As alerted | `SdhAuditArchiveBehind` (the audit archive behind), `SdhAccountingPeriodLate`, `SdhAccountingPeriodUnacknowledged` | Whoever the security official names for each | §3, §3.5, ACCOUNTING-RUNBOOK.md §2 |
+| Each week | `audit-verify --archive` on every stage | Security analyst | §3.2 |
+| Each week | Review the week's closed periods, sign-offs and any unexplained line, as a possible breach | Privacy official | ACCOUNTING-RUNBOOK.md §6 |
+| Each week | Failures waiting for a producer's resend (`waiting --days 14`), and each producer's failure report | Operator, producer contact | UPSTREAM-CORRECTIONS.md §7 |
+| Each week | Capacity: the pipeline's queues, stores and database against their limits | Platform administrator | §7 |
+| Each quarter | The accounting drill, at a stage in turn | Operator, watched by the operations lead | ACCOUNTING-RUNBOOK.md §7 |
+| Each year | A restore test, and the contingency plan rehearsed | Platform administrator, security official | §7 |
+| After each upgrade | The upgrade's steps; a restore test if it changes a table or the registries; the accounting drill at every stage if it changes the accounting | Platform administrator, operator | security/UPGRADES.md, §7, ACCOUNTING-RUNBOOK.md §7 |
 
 ## 2. Configuration before real PHI
 
@@ -645,7 +667,8 @@ and is finished with at the source like a landed file.
 **What the buyer's loader reports** (point F, delivery to your FHIR server, [PIPELINE-ACCOUNTING.md](PIPELINE-ACCOUNTING.md)
 §15). Gold is the pipeline's end; loading it into your FHIR server is yours. Without receipts, the report shows
 every gold record made, but not that your server took it. To close that gap, your loader, under a service identity
-holding `accounting.deliver` and nothing else (`sdh-fhir-loader` in the reference role mappings), does this at the
+holding `accounting.deliver` and nothing else (`sdh-fhir-loader` in the reference role mappings; a client
+certificate on the transform stage's mTLS control API, since a token needs a person's MFA), does this at the
 transform stage's control API for each period:
 
 1. `GET /api/v1/accounting/periods/{period}/gold` lists the period's gold records by record ID, a page at a time:
@@ -751,7 +774,9 @@ again after its deadline:
 2. **Balance the period**, with `pipeline.view`, at any stage: `GET /api/v1/accounting?period=2026-12-14`, or
    `accounting --schema control_<pipeline> --period 2026-12-14`.
 
-Without `--period`, both use the last whole period. An item open longer than `--grace` minutes (60) since it
+Without `--period`, both use the last whole period. Where the pipeline has no transform stage, give the CLI
+`--stages` as the stages' `sdh.accounting.stages` (such as `landing,split,convert`); the control API uses the
+stage's own setting. An item open longer than `--grace` minutes (60) since it
 landed is counted as late, and one open longer than `--stuck` minutes (360) as stuck. **Give the same `--zone` and
 `--length` as the stages' settings**, or the count is of another period than the scheduled ones.
 

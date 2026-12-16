@@ -385,7 +385,7 @@ public final class DrillCommands
                     context.accountingDatabase(), request.period().schema())
                     .of(name);
             AccountingBalance.Verdict before = AccountingBalance.of(name,
-                    AccountingBalance.STAGES, kept);
+                    request.period().stages(), kept);
             Map<String, PointCount> mixed = new LinkedHashMap<>();
             for (PointCount count : kept)
             {
@@ -396,7 +396,7 @@ public final class DrillCommands
                 mixed.put(count.stage(), count);
             }
             AccountingBalance.Verdict after = AccountingBalance.of(name,
-                    AccountingBalance.STAGES, new ArrayList<>(
+                    request.period().stages(), new ArrayList<>(
                             mixed.values()));
             Set<Integer> expected = new TreeSet<>();
             for (CountProbe.Element element : probe.left())

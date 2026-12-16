@@ -145,6 +145,14 @@ public final class AccountingScenario implements Scenario
             for (String period : periods.keySet())
             {
                 closed.add(period + " " + closed(harness, period, "CLOSED"));
+                // Read over the stages the period was closed across
+                // (sdh.accounting.stages), its report agrees with its close.
+                Map<String, Object> report = harness.stage(Target.CONVERT)
+                        .get(VIEWER, "/accounting/periods/" + period)
+                        .expect(200).json();
+                HarnessFailure.check("BALANCED".equals(report.get("state")),
+                        "Period " + period + " closed but reads "
+                                + report.get("state") + ": " + report);
             }
             harness.note("closed", closed);
             Map.Entry<String, List<String>> first = periods.entrySet()

@@ -217,6 +217,12 @@ public final class ControlService implements AutoCloseable
      */
     private final String sharedSchema;
 
+    /**
+     * The stages balanced, as the stage's {@code sdh.accounting.stages},
+     * comma-separated; null for all.
+     */
+    private volatile String accountingStages;
+
     /** Runs approved operations; null until started. */
     private volatile ControlRunner runner;
 
@@ -339,6 +345,48 @@ public final class ControlService implements AutoCloseable
         return answer == null || answer.location() == null ? answer
                 : new Answer(answer.status(), answer.type(), answer.body(),
                         reached(answer.location()));
+    }
+
+    /**
+     * Sets the stages the accounting commands balance across, the stage's
+     * {@code sdh.accounting.stages}, before {@link #start}.
+     *
+     * @param stages the stages; null or empty for all
+     */
+    public void accountingStages(List<String> stages)
+    {
+        accountingStages = stages == null || stages.isEmpty() ? null
+                : String.join(",", stages);
+    }
+
+    /**
+     * Gives an accounting command the stage's own settings, never the
+     * caller's: the pipeline's shared control schema, and the stages it
+     * balances where it takes them.
+     *
+     * @param route     the route asked
+     * @param command   its command
+     * @param arguments the arguments as asked
+     * @return the arguments to bind
+     */
+    private AdminArgs accounting(ControlRoute route,
+            CliOperation<Object, Object, Object> command, AdminArgs arguments)
+    {
+        if (!route.operation().startsWith(ACCOUNTING))
+        {
+            return arguments;
+        }
+        AdminArgs given = arguments;
+        if (sharedSchema != null)
+        {
+            given = given.withOption("schema", sharedSchema);
+        }
+        String stages = accountingStages;
+        if (stages != null && command.options().contains("stages"))
+        {
+            given = given.withOption("stages", stages);
+        }
+        return given;
     }
 
     /**
@@ -604,13 +652,7 @@ public final class ControlService implements AutoCloseable
                     arguments = arguments.withOption("sign-off",
                             exportSignOff);
                 }
-                if (route.operation().startsWith(ACCOUNTING)
-                        && sharedSchema != null)
-                {
-                    // The schema is the stage's, never the caller's.
-                    arguments = arguments.withOption("schema",
-                            sharedSchema);
-                }
+                arguments = accounting(route, operation, arguments);
                 request = operation.bind(route.toCaller()
                         ? arguments.withOutputToCaller() : arguments,
                         target);
@@ -1239,14 +1281,9 @@ public final class ControlService implements AutoCloseable
             {
                 AdminArgs arguments = arguments(route, variables, fields)
                         .withInput(new ByteArrayInputStream(new byte[0]));
-                if (route.operation().startsWith(ACCOUNTING)
-                        && sharedSchema != null)
-                {
-                    // As when it was asked: the stage's schema, never the
-                    // caller's (an acknowledgement with a second person).
-                    arguments = arguments.withOption("schema",
-                            sharedSchema);
-                }
+                // As when it was asked (an acknowledgement with a second
+                // person).
+                arguments = accounting(route, command, arguments);
                 Object request = command.bind(route.toCaller()
                         ? arguments.withOutputToCaller() : arguments,
                         target);

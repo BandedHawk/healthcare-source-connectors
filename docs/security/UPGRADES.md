@@ -383,6 +383,12 @@ stage and the record stages also note, with each item's end, how many records it
    delivery point; from the first count after it, the transform stage counts one for every period it counts. From
    this release the landing node amends any closed period with changes pending, not only those closed with
    exceptions.
+9. **The people and the schedule (AC7).** Put at least two people in `sdh-accounting-reviewers`, route the
+   accounting alerts, and add the daily review, the privacy official's weekly review and the quarterly drill to the
+   buyer's calendar (HIPAA-OPERATIONS.md §1.1, [ACCOUNTING-RUNBOOK.md](../ACCOUNTING-RUNBOOK.md); on AWS,
+   INSTALL-AWS.md §5.5). Once the first period after the upgrade closes, run the drill at every stage on it
+   (ACCOUNTING-RUNBOOK.md §7) and keep the answers with the upgrade's record. The drill and `accounting-bucket` need
+   no new permission or table.
 
 With set signing on, the transform stage's version also names its set's signer from this release
 (PIPELINE-ACCOUNTING.md §10.6). The build is part of every version, so an upgrade changes the version anyway, and
