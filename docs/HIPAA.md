@@ -525,14 +525,27 @@ The outstanding work is restated, with what's decided since, in §11.
    said so in each distribution's README ("Cryptography and FIPS 140") and in DEPLOYMENT.md ("FIPS 140"), for US
    government buyers, who need it.
    - The native providers added for message sealing (`sdh.crypto.jose.provider`: `accp`, `conscrypt`;
-     PERFORMANCE.md §13) are their standard builds, not validated ones. ACCP has a separate FIPS build (on
-     AWS-LC's validated module), the likeliest path for AWS, untested here.
+     PERFORMANCE.md §13) are their standard builds, not validated ones. ACCP's separate FIPS build was
+     considered and ruled out (2026-12-17): see the estimate below.
    - HIPAA's breach guidance doesn't require it for data at rest (§5). Federal buyers, however, are bound to
      validated modules (FIPS 140-3, under FISMA), and many state buyers follow them.
    - The code asks for its ciphers through standard JCA names with no provider named (`RecordCrypto`), so a
      validated provider can be installed in the JVM.
    - Untested: the JOSE library, the HKDF code, the AWS SDK and the Iceberg clients under a FIPS-only provider.
    - The KMS and S3 FIPS endpoints can already be set (`sdh.crypto.aws.endpoint`, the catalog's client settings).
+   - **Effort estimated 2026-12-17 (not started):** about 4–6 weeks of engineering plus one AWS run. The algorithms
+     are already FIPS-approved (AES-256-GCM, ECDH-ES+A256KW on P-256/384/521, RSA-OAEP-256, ES256, SHA-256,
+     HKDF), so the work is the provider, not the design: (a) BC-FIPS with BCJSSE for TLS and bcpkix-fips for PEM,
+     BCFKS keystores in place of PKCS12, provider order set per image, about a week; (b) the libraries under
+     approved-only mode (the AWS, Azure and Google SDKs' MD5 and checksums, Kafka, the Postgres driver, Tomcat and
+     Netty TLS, Iceberg, Camel components, the JOSE library), one to two weeks and the main risk; (c) ACCP and
+     Conscrypt off in the FIPS mode, and message sealing measured again, since BC-FIPS is pure Java; (d) a FIPS
+     image, a `fips` profile check, the harness on a FIPS-enabled host and the docs, about a week. **BC-FIPS is the
+     path (decided 2026-12-17):** buyers deploy where their corporate mandates say, on AWS, GCP, Azure or their own
+     hosts, so the FIPS mode can't depend on one cloud's module; ACCP-FIPS is ruled out, and BC-FIPS runs anywhere
+     a JVM does. Check first which JVMs BC-FIPS's current certificate lists: Java 25 may not
+     be among its tested environments. The buyer's side is in §10 (FIPS row): a FIPS-enabled host and FIPS builds
+     around the pipeline.
    - **Supported when there is commercial demand,** with signed outputs (item 16), which would rely on it; the
      READMEs and DEPLOYMENT.md tell buyers so (2026-12-05).
 6. **Secure by default: built 2026-11-17** (DESIGN §7.6, revision (dr)).
@@ -861,6 +874,7 @@ the customer's staff does what, with which commands and settings; the roles and 
 | Emergency access (a)(2)(ii) R | `restore`, sealed by default; `status` and the audit commands without the KMS | Security official approves; pipeline operator runs it under a ticket (§5) |
 | Automatic logoff (a)(2)(iii) A | No sessions in the product | Platform administrator: console, `kubectl` and SSO timeouts (§2.4) |
 | Encryption (a)(2)(iv) A | Envelope encryption, a KEK per table, SSE-KMS beneath; the profile refuses local keys | Key custodian: KMS keys, rotation on (§2.6) |
+| FIPS 140-validated cryptography (federal and many state buyers; not HIPAA itself, §8.1 item 5). **Not supported yet: planned** | When the FIPS mode ships: every stage's Java cryptography and TLS through a FIPS 140-3 validated module in approved-only mode, its keystores in that module's format, refusing to start under the profile if the module isn't the only provider or the host isn't in FIPS mode; FIPS endpoints for KMS and S3 set in the reference settings; a FIPS image of each stage | Platform administrator: Kubernetes nodes on a **FIPS-enabled host** (kernel and OS in FIPS mode, e.g. a FIPS node image from the cloud or a FIPS-enabled RHEL), so the host's own crypto, the container runtime and node TLS are validated too; a control plane, ingress or gateway, service mesh and CNI in FIPS mode or FIPS builds; Postgres, Kafka and the object store's endpoints configured for FIPS ciphers; KMS keys in a validated HSM (AWS KMS is). Key custodian: FIPS endpoints only. The buyer's security official records which modules and certificates are in use |
 | Audit controls (b) | Audit events, the durable journal, `audit-verify`/`-export`/`-prune`, reader audit | Security analyst: SIEM, weekly verify (§3); counsel: log retention |
 | Integrity (c) | GCM, signed messages, fencing, nothing replaced; the WSTL set pinned or signed | Security official: keeps the assessment that outputs aren't signed for recipients (§8.1 item 16) |
 | Authentication (d) | OAuth2 or mTLS push, signed messages, workload identity | Platform administrator: Kafka SASL and ACLs, Postgres TLS, MFA for people (§2.6) |
