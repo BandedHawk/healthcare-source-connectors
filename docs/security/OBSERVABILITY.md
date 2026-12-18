@@ -322,6 +322,22 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
   the file is read and refused when bad; no export to a real collector with a private CA has been tried.
 - **Only Prometheus's OTLP receiver and Grafana LGTM have been run.** The other back ends of §5 are untested.
 
+### 9.1 Further work (noted 2026-12-18, not scheduled)
+
+The user asked for this to be noted and sized, to choose what fits the credits of the week of 2026-12-21. Sizes
+are estimates, not measured.
+
+| Step | What | Size | Where it runs |
+|---|---|---|---|
+| O1 | Spans in the convert and transform stages, as split has: a root span per item (`sdh.item_id`, `sdh.result`, `sdh.error_code`) with batch, mapping and storage-commit spans beneath, no PHI in any attribute | 2–3 days | suites, harness, sandbox |
+| O2 | Traces joined across stages: W3C trace context carried on `item.landed` and the stages' queue messages, so landing to gold is one trace; a batch of many items links to each item's trace (span links), not one parent | 3–4 days | suites, sandbox; AWS to see it at load |
+| O3 | The shipped alert rules and dashboard loaded into a running Prometheus and Grafana on the sandbox, each alert made to fire once, `SdhAuditArchiveBehind` through `promtool` | 1–2 days | sandbox (the AWS half is INSTALL-AWS §7 step 8) |
+| O4 | Export to a collector with a private CA's certificate (`trusted-cas`) | about 1 day | sandbox |
+| O5 | One other back end of §5 tried (a managed one the buyers name first) | 1–2 days each | its trial |
+
+O1 and O3 are the cheapest return: O1 closes the stages with no spans, O3 shows the alerts buyers are given
+actually fire. O2 is what makes a document's path one trace, and is the largest.
+
 ## Sources
 
 | Statement | Source |
