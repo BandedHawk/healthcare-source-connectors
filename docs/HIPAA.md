@@ -620,6 +620,12 @@ The outstanding work is restated, with what's decided since, in §11.
       inferred from clinical codes, so a document that isn't segmented by its sender gets only its confidentiality
       code; separating such data still rests on the sender's markings and the pipeline (§4.5). Only the
       confidentiality code is in plain on the row: handling codes stay inside the encrypted Bundle.
+    - **Gap, noted 2026-12-18 (KNOWN-GAPS.md §5): no enforced feed- or facility-level tagging.** A buyer knows which
+      feeds come from a Part 2 program or a specialty source (behavioural health, HIV, sexual health), but can't
+      tell the pipeline so: if that sender doesn't segment its documents, its records reach gold with only their
+      confidentiality code, and nothing stops them being disclosed as ordinary records. Planned last, after the
+      other work, unless a buyer goes live with such a source sooner. **Downstream, a security labeling service
+      (SLS) that infers labels from clinical content is the buyer's or a later project's, not this one's.**
 11. **Support bundle:** built 2026-11-21 (P5, CONTROL-API-DESIGN.md §15.9).
 12. **Backup and restore as a whole: built 2026-11-24** (P7, DESIGN.md §18, revision (fc)); the AWS drill at size
     not yet run.
