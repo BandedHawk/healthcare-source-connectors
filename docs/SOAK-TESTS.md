@@ -57,27 +57,42 @@ What it needs, still to build or check before it starts:
 
 ## 4. Features to finish before CI/CD, and so before the PoC soak
 
-Proposed 2026-12-20 for the user to confirm; item 5 added the same day. Each comes from KNOWN-GAPS.md §5 or a design not yet built:
+Confirmed by the user 2026-12-20, in this order. Each phase starts when the one before it is done.
 
-1. **The access log naming the patient** (PHIPA s. 10.1, EHDS): designed, choices confirmed (DESIGN.md (jf),
+**Phase 0, the AWS session already planned** (the next-session plan): unchanged, before any of this.
+
+**Phase 1, the smaller gaps** from KNOWN-GAPS.md §5:
+
+1. the Iceberg catalog's rows writable by any stage (a REST catalog with grants, or row security);
+2. revocation lists read from a file, not fetched from their distribution point, and OCSP with no cache;
+3. data checks' warnings not kept for records that map.
+
+The fourth smaller gap, restricted records not recognised in CSV, X12 and the other formats, moves into phase 2's
+DS4P tagging: a feed's or facility's enforced label is how a format with no labels of its own gets one.
+
+**Phase 2, the security and privacy features.** These add operations, events and refusals that operators will
+need to see, so observability waits for them:
+
+4. **PHIPA's lockbox, examined:** what the product must do for an individual's express instruction, compliant
+   in the US too. It comes first because what it finds may change the access log (a withheld record's access
+   is logged) and the tagging (a lockbox may be carried as a label).
+5. **The access log naming the patient** (PHIPA s. 10.1): designed, choices confirmed (DESIGN.md (jf),
    AL1–AL6), not built.
-2. **Observability of the record stages:** spans for convert and transform, traces joined across stages, alert
-   rules seen to fire (O1–O5, sized 2026-12-18).
-3. **PHIPA's lockbox:** examined first, then whatever the examination finds the product must do, compliant in
-   the US and EU too.
-4. **FIPS 140 mode on BC-FIPS and BCFKS:** estimated 2026-12-17; in or out is the user's decision.
-5. **The data boundary** (DATA-BOUNDARY.md, B1–B8): a boundary setting and its compliance check, recovery
-   inside it, and access origin audited. Found 2026-12-20; a soak with it on measures the start-up and health
-   checks' location lookups.
-6. **Enforced feed- and facility-level DS4P tagging:** noted 2026-12-19 to come after everything else; it is
-   last in this list.
+6. **PHIPA's lockbox, built:** whatever item 4 finds.
+7. **The data boundary** (DATA-BOUNDARY.md, B1–B8): a boundary setting and its compliance check, recovery
+   inside it, and access origin audited.
+8. **FIPS 140 mode on BC-FIPS and BCFKS:** estimated 2026-12-17, if the user decides it's in.
+9. **Enforced feed- and facility-level DS4P tagging,** with restricted records recognised in every format.
 
-Smaller gaps from KNOWN-GAPS.md §5 that could be built now, also for the user to choose:
+**Phase 3, observability,** sized again once phase 2 is done, since phase 2 changes its scope:
 
-- the Iceberg catalog's rows writable by any stage (a REST catalog with grants, or row security);
-- revocation lists read from a file, not fetched from their distribution point, and OCSP with no cache;
-- data checks' warnings not kept for records that map;
-- restricted records not recognised in CSV, X12 and the other formats at tier 0 and lineage.
+10. O1–O5 (OBSERVABILITY.md §9.1): spans for convert and transform, traces joined across stages, alert rules
+    seen to fire, a collector with a private CA, a second back end.
+11. O6–O13 (OBSERVABILITY.md §9.1, added 2026-12-20): telemetry for the phase 1 and phase 2 work, alert
+    delivery, and the metrics the local soak reads.
+
+**Then the local soak (§3), then the PoC soak.** Phase 3 comes before the local soak because the soak's sampler
+reads the same metrics (O13).
 
 Out, as future projects (KNOWN-GAPS.md §5): X12 and HL7 v2 mapping, claims joined to payments, grouping CSV rows,
 moving a pipeline's tables, a database per stage, Multi-Region Access Point repair, signing outputs for

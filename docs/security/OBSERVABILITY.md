@@ -335,6 +335,20 @@ are estimates, not measured.
 | O4 | Export to a collector with a private CA's certificate (`trusted-cas`) | about 1 day | sandbox |
 | O5 | One other back end of §5 tried (a managed one the buyers name first) | 1–2 days each | its trial |
 
+Added 2026-12-20, when the user put observability after the security and privacy work (SOAK-TESTS.md §4,
+phase 3). Each covers work that changes what operators must see. Sizes are to be made when phase 2 is done:
+
+| Step | What | Comes from |
+|---|---|---|
+| O6 | The access log: writes, failures and lag as metrics; an alert when a write fails or falls behind, since PHIPA s. 10.1 needs the log whole; a check that no patient name or identifier reaches a span, metric or log line | AL1–AL6 |
+| O7 | The lockbox: counts of records withheld and refused by reason, instructions added and withdrawn, an alert when the instructions can't be read (a stage must stop rather than disclose) | the lockbox |
+| O8 | DS4P tagging: labels applied by feed, facility and source (sender's own or enforced), and an alert when a feed marked as a specialty or Part 2 source delivers a record with no label | DS4P tagging |
+| O9 | The data boundary: the `data-boundary` check's result as a gauge, each named crossing at start, an alert on a destination's location changing or a call from outside `allowed-networks`; the collector and back end are themselves destinations inside the boundary or named crossings | DATA-BOUNDARY.md B2–B5 |
+| O10 | FIPS mode: the provider, whether it runs in approved mode, and its self-test result, in `health` and as a metric | BC-FIPS, if built |
+| O11 | Phase 1: warnings kept, by code and set; catalog refusals by principal; the revocation lists' age and fetch failures, with an alert before a list's next update passes | the smaller gaps |
+| O12 | Alerts delivered, not just firing: a receiver for each shipped rule in the reference Alertmanager configuration, the scheduled site check's alarm given a subscriber, and the crawl-error mailbox | open since 2026-12-07 |
+| O13 | What the soak reads (SOAK-TESTS.md §3): per-pod memory and restarts, Postgres size, dead tuples and WAL, Kafka disk, bucket bytes and commit timings as metrics or recording rules, and a dashboard for a run of days | the local soak |
+
 O1 and O3 are the cheapest return: O1 closes the stages with no spans, O3 shows the alerts buyers are given
 actually fire. O2 is what makes a document's path one trace, and is the largest.
 
