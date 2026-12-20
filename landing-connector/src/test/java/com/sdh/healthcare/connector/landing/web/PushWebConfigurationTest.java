@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.landing.web;
 
+import com.sdh.healthcare.connector.stage.RevocationChecker;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sdh.healthcare.connector.landing.config.HttpSettings;
@@ -43,7 +44,7 @@ class PushWebConfigurationTest
     {
         return new HttpSettings(0, HttpSettings.Auth.OAUTH2, null, null, null,
                 ISSUER, null, "sdh-landing", "sdh.push", subject, null,
-                Set.of(), null, Duration.ofMinutes(1), false, 0,
+                Set.of(), RevocationChecker.Settings.none(), 0,
                 Duration.ofSeconds(1), Duration.ofSeconds(1),
                 Duration.ofSeconds(1), null, 100, 20, 0);
     }
@@ -83,7 +84,7 @@ class PushWebConfigurationTest
 
         HttpSettings mtls = new HttpSettings(0, HttpSettings.Auth.MTLS, null,
                 null, null, null, null, null, null, null, null,
-                Set.of("cn=a", "cn=b"), null, Duration.ofMinutes(1), false,
+                Set.of("cn=a", "cn=b"), RevocationChecker.Settings.none(),
                 0, Duration.ofSeconds(1),
                 Duration.ofSeconds(1), Duration.ofSeconds(1), null, 100, 20,
                 0);

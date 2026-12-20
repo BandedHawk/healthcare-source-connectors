@@ -37,9 +37,13 @@ The intake is `POST https://<host>:8443/intakes/<intake>/items` behind the push 
 2. **The subject.** Add the certificate's subject, exactly, to `sdh.landing.http.mtls.subjects`. With producer
    results (step 5), an intake admits one subject only: a second producer is a second intake.
 3. **Revocation.** Add the CA's revocation list to the file `sdh.landing.http.mtls.crl` names, and keep it
-   current (the node reloads it each `crl-reload`), or set `ocsp: true` and let the node reach the responder
-   (NETWORK.md §3). The `hipaa` profile refuses `mtls` with neither (`push-revocation`). A list past its next
-   update refuses every certificate of that CA.
+   current (the node reloads it each `crl-reload`); or name the list's address in `crl-urls`, or set `crl-fetch:
+   true` for the address each certificate names, and the node fetches it every `crl-refresh` (1 hour); or set
+   `ocsp: true` (with `ocsp-responder` if the certificates name none). Let the node reach the addresses and the
+   responder (NETWORK.md §3). The `hipaa` profile refuses `mtls` with none of these (`push-revocation`). A list
+   past its next update isn't used, and a certificate whose status can't be had is refused (fail closed; DESIGN.md
+   (jm)): the producer's pushes fail until the CA publishes again. The settings are the control API's
+   (CONTROL-API-DEPLOYMENT.md §3.2), under `sdh.landing.http.mtls`.
 4. **The perimeter.** Allow the producer's address ranges at the load balancer or WAF in front of the intake, for
    this intake's path only (NETWORK.md §1). The node limits each sender to `pushes-per-minute` (600).
 

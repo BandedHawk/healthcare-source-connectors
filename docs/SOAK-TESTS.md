@@ -67,6 +67,15 @@ Confirmed by the user 2026-12-20, in this order. Each phase starts when the one 
 2. revocation lists read from a file, not fetched from their distribution point, and OCSP with no cache;
 3. data checks' warnings not kept for records that map.
 
+Decided with the user on 2026-12-20, after the AWS session (DESIGN.md (jh)): phase 1 also takes the two
+performance findings of that session, and goes in this order: gold's count made incremental; the reconcilers' tail
+after a restore; the catalog's rows kept to their stage by Postgres row security on the catalog's tables, by
+namespace (not a REST catalog); revocation lists fetched from their distribution points on a schedule, OCSP answers
+cached until their next update, and a caller refused when neither can be had and the last list has expired (fail
+closed, a soft fail only as a named waiver); and a mapped record's warnings given to the producer in the producer
+report, opt-in per report (`--warnings`), as rule ID, severity, line and column, never values. The period-close fix
+found in the same session is done (DESIGN.md (ji)).
+
 The fourth smaller gap, restricted records not recognised in CSV, X12 and the other formats, moves into phase 2's
 DS4P tagging: a feed's or facility's enforced label is how a format with no labels of its own gets one.
 

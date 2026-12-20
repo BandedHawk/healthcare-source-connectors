@@ -300,6 +300,88 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-20 (jn), phase 1 of SOAK-TESTS.md, the user's choice ("In the producer report"): **a mapped
+record's warnings reach the producer.** `producer-report --warnings` (and `GET /failures/report?warnings=true`)
+adds to the sealed report each record the stage stored in the span with warnings: the pipeline's name for it
+(`<item>:<seq>`), when it was stored, and each warning by severity, rule ID, line and column, as the stage keeps
+them on the stored row (`issues`, (in)); never a value or a message's text. Opt-in, since warnings may be many; the
+first 1,000 records, with `warningsTruncated`, and totals by rule. With `--csv` they come as a second CSV,
+`warningsCsv`, a line per warning. `WarnedRecords` reads the stage's sink's plain columns in the span (`ingested_at`,
+first chunk, issues kept, no error), the latest row of each document; convert and transform keep warnings, so only
+they list any (`FailureAdmin.warned`, empty by default). Audited with `sdh.warned_count`. Tested by
+`FailureCommandsTest.makesTheProducersFailureReportSealedToTheirKey` and `WarnedRecordsTest`. Not run on the
+sandbox or AWS. Not done: warnings on the producer results queue as records map (the user chose the report only).
+
+Revision 2026-12-20 (jm), phase 1 of SOAK-TESTS.md, the user's choice ("Fetch CRLs, cache OCSP, fail closed"):
+**client certificates' revocation, fetched and cached.** Tomcat's own checks read the lists from a mounted file and
+asked a certificate's OCSP responder on every handshake, with no cache. Now, with any check on, `ClientRevocation`
+sets each TLS host's trust manager to the listener's `RevokingTrustManager` (`Control`, `Push`; Tomcat makes it by
+class name, so each finds its trusted CAs and checker in a registry put there before the connector starts), which
+validates the client's chain to the host's trusted CAs (PKIX, no revocation, client-auth purpose) and asks a
+`RevocationChecker` about each certificate but the anchor. **Lists first:** the issuer's newest list that is
+current (before its next update) and verifies with its key, from the file (`crl`, looked at every `crl-reload`),
+from the addresses set (`crl-urls`, fetched every `crl-refresh`, 1 h), or with `crl-fetch` from the distribution
+points the certificate names (fetched at first need, then on the schedule); a fetch that fails keeps the last list
+until it lapses, and is tried again a minute later. **Then OCSP** (`ocsp`): the responder `ocsp-responder` names,
+or the certificate's; the answer must be signed by the issuer or by a responder certificate the issuer gave the
+OCSP signing purpose, current, and about the certificate; it is cached until its next update, at most
+`ocsp-cache-max` (24 h), 5 minutes without a next update. Requests and lists are fetched over HTTP with
+`revocation-timeout` (5 s), no redirects. **Fail closed:** a certificate whose status can't be had either way is
+refused, unless `soft-fail` is set, which lets it in and audits it; the hipaa profile's new check
+`revocation-soft-fail` refuses that unless waived by name (`sdh.compliance.waive.revocation-soft-fail`), and
+counts `crl-urls` and `crl-fetch` as revocation checks for `control-revocation` and `push-revocation`. The
+lists' and responder's addresses may be plain HTTP (signed by the CA, no PHI; RFC 5280 §4.2.1.13, RFC 6960),
+so `transport-plaintext` passes them. **Seen:** `sdh.tls.revocation_checks` (by listener, result `good`,
+`revoked`, `unavailable_refused`, `unavailable_allowed`, and source `crl`, `ocsp`, `ocsp_cache`, `none`),
+`sdh.tls.crl_fetches` (by result), and the audit events `tls.certificate_revoked` and
+`tls.revocation_unavailable`, at most one a minute for each listener and result, with the count since; nothing of a
+certificate's subject. BouncyCastle's `bcpkix` becomes a compile dependency of connector-stage (it was the
+landing node's already). The settings are under `sdh.control.auth.mtls.*` and `sdh.landing.http.mtls.*`: `crl-urls`,
+`crl-fetch`, `crl-refresh`, `ocsp-responder`, `ocsp-cache-max`, `revocation-timeout`, `soft-fail`. **Changed for
+a deployment that had OCSP:** a good answer is now reused until its next update, so a certificate revoked since is
+let in until then (as OCSP's validity allows); set `ocsp-cache-max` shorter to see a revocation sooner. Tested by
+`RevocationCheckerTest` (a list fetched and fetched again, a distribution point, a lapsed list refused and soft
+fail let in, the responder set and its cache), `ControlServerTest` (the cache through Tomcat, and a certificate
+with no answer refused once the responder is gone), `PushMtlsApplicationTest`, `ComplianceRulesTest`. Not done:
+delta lists, indirect lists, a nonce; not tried against a real CA's responder; not run on the sandbox or AWS.
+
+Revision 2026-12-20 (jl), phase 1 of SOAK-TESTS.md, the user's choice ("Postgres row security"): **each stage may
+change only its own rows of the Iceberg catalog.** A JDBC catalog keeps every namespace's tables in the same rows,
+so any stage's login could repoint another stage's table at other metadata (IDENTITY.md §2.3). `postgres-layout.sql`
+now turns on row-level security on `iceberg_tables` and `iceberg_namespace_properties`: every role may read every
+row, as before; the landing role may add, change or remove rows of its namespace (`<p>_landing`), split only its
+`split_records` and convert only its `records` in `<p>`, transform only its gold namespace's (`sdh-gold`,
+`<p>_fhir`); split and convert may add `<p>`'s namespace properties, nobody else's, and change none. The names are
+the reference settings'; a pipeline that sets others gives them as psql variables. A change that would make a row
+another's is refused (`WITH CHECK`); another's rows aren't there for it to change. `postgres.sql`,
+`postgres-stage-roles.sql` and `postgres-relayout.sql` all include the layout, so a database laid out before takes
+it from `postgres-relayout.sql` (UPGRADES.md). The catalog role, which owns the tables, isn't held to it. The
+sandbox's and PoC's main pipelines still share one catalog role, so it applies to the reference layout: buyers'
+databases and the harness's. Tested by `StageRolesIT.eachStageChangesOnlyItsOwnCatalogRows` (7/7 with the upgrade
+scripts). Not run on the sandbox or AWS. Not done: a REST catalog with grants per principal.
+
+Revision 2026-12-20 (jk), phase 1 of SOAK-TESTS.md, "performance first": **the ends a restore lost are sent again
+in minutes, not reconcile cycles.** The drill A3 (jh) showed split's duties sending lost item ends at about 16 a
+minute: each read landing's `landed_items` table alone (a refresh and a scan for one item, about 3.7 s), and the
+resender ran only after the reconciler, every 15 minutes, so each link of a chain of lost ends waited a pass.
+`ItemEndResender.Resend.prepare` now reads what a run needs for all its items first: split's
+`ItemSplitter.prepareEnds` reads the items' summaries in a few scans (`LandedItems.summaries`, 200 items a scan) and
+`resendEnd` uses them, falling back to its own read for one missed. The resenders run beside the claim sweep, every
+minute (`ItemEndResender.INTERVAL`, or the sweep's interval where it is set), not after the reconciler. A run that
+finds nothing wanted is one indexed query. Tested by `ItemEndResenderTest.preparesTheRunOnceBeforeSending` and
+`ItemLanderTest.readsSeveralItemsSummariesInOneScan`; the stage suites pass. To be timed on the next AWS drill.
+
+Revision 2026-12-20 (jj), phase 1 of SOAK-TESTS.md, "performance first": **transform's count of gold reads only the
+files a slice can hold.** Its count read gold with a scan per hourly slice, filtered by `item_id`, which Iceberg
+plans against every data file of the table (90 s for a day of 35,000 items, 7.8 s for an empty day on AWS, about
+10 hours for a 15M day). `GoldFiles` plans the period once: files of partitions from an hour before the period on
+(`ingested_at`), with their column statistics, keeping each file's `item_id` bounds (UUIDv7 IDs, the top bit clear,
+handled as apache/iceberg#14216 needs); a slice then reads only the files whose bounds overlap its range, 16 at a
+time, projected to the columns it counts, through `DataFileRows`, and keeps the rows in range (first chunk, no
+error). A table with delete files is read by a scan, as before. The loader's page listing (`records`) uses it too.
+Tested by `GoldFilesTest` and `OutputAccountingTest`; not yet measured at size. Not done: counting only the
+snapshots since the last count.
+
 Revision 2026-12-20 (ji), after the user's "Fix it now": **a period with an open failure at transform couldn't
 close** (found in (jh)). Gold counted an item's total as still to come until the transform stage sent its end, and
 transform doesn't end an item while a record of it has an open failure, so `AccountingBalance` kept the period open

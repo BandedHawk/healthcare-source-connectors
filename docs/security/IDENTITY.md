@@ -75,16 +75,17 @@ stage logs in as its own role (`deploy/reference/postgres.sql`, since DESIGN.md 
 |---|---|
 | Its own tables: registry, leases, checkpoints, failures, control state, audit journal | it owns its schema (`landing_<p>`, `split_<p>`, `convert_<p>`, `transform_<p>`) and makes them there at startup |
 | The pipeline's shared control schema `control_<p>`: the operators' sealing keys and the debug cases, which every stage's control API keeps there (`sdh.control.shared-schema`; DEBUG-ACCESS.md §13.8) | `USAGE` on the schema and `SELECT`, `INSERT`, `UPDATE` on its five tables, from `postgres.sql`, which makes them, owned by the catalog role; no `DELETE`, and nothing may be created there |
-| The Iceberg JDBC catalog's two tables in `public` | `SELECT`, `INSERT`, `UPDATE`, `DELETE`; they are made by `postgres.sql` and owned by the catalog role, which no one logs in as |
+| The Iceberg JDBC catalog's two tables in `public` | `SELECT` on every row; `INSERT`, `UPDATE`, `DELETE` on its own tables' rows alone, by row-level security (DESIGN.md (jl)); they are made by `postgres.sql` and owned by the catalog role, which no one logs in as |
 | The next stage's `stage_item`, read only (split reads convert's, convert reads transform's), and of its `stage_record` the columns `stage`, `item_id`, `record_id` and `state`, which say what it took up of a file compaction replaced (DESIGN.md (hk), (hz)) | `USAGE` on that schema from `postgres.sql`; the next stage grants `SELECT` on that table and those columns alone when it makes them (`SchemaReaders`) |
 | The landing node's `sdh_control_purges`, read only, for the pipeline's purges (every stage after it) | `USAGE` on its schema from `postgres.sql`; the landing node grants `SELECT` on that table alone (`SchemaReaders`) |
 | Nothing else | no right to create a schema, or anything in `public`; nothing of the other stages' schemas |
 
 So a stage that is taken over can't read or change another stage's registry, failures (which hold PHI) or audit
-journal (StageRolesIT, file-connector). What it still can change is the catalog: a JDBC catalog keeps every
-namespace in the same tables, so any stage may repoint another's Iceberg table at other metadata. It can't read
-that table's data, which is under the other stage's keys and in buckets its cloud role can't reach (§2.1), but
-the change isn't prevented. A REST catalog with grants per principal would separate that too (§9). A database laid out before is changed by
+journal (StageRolesIT, file-connector). A JDBC catalog keeps every namespace in the same tables; since 2026-12-20
+(DESIGN.md (jl)) row-level security on them lets each stage change only its own tables' rows (the landing node its
+namespace's, split its `split_records`, convert its `records`, transform its gold namespace's) though it reads all,
+so a stage taken over can't repoint another's Iceberg table at other metadata (StageRolesIT). A REST catalog with
+grants per principal would do it without the names in the layout (§9). A database laid out before is changed by
 `deploy/reference/postgres-stage-roles.sql` (UPGRADES.md §3.6).
 
 ## 3. People
@@ -101,8 +102,9 @@ The control API is the way people act on a pipeline; deploying it and connecting
   caller is the `principal-claim` (`sub` by default); its roles are the `roles-claim` (`groups` by default).
 - **`mtls` (for automation):** a client certificate from `trusted-ca`; the caller is its subject, and its roles
   come from `sdh.control.auth.mtls.roles`, since a certificate carries none. A certificate a CA's revocation list
-  (`mtls.crl`) revokes, or its CA's OCSP responder (`mtls.ocsp`) says is revoked, is refused in the handshake; the
-  profile requires one or the other (`control-revocation`, CONTROL-API-DEPLOYMENT.md §3.2).
+  (`mtls.crl`, or fetched: `crl-urls`, `crl-fetch`) revokes, or an OCSP responder (`mtls.ocsp`) says is revoked,
+  is refused in the handshake, and so is one whose status can't be had (fail closed, DESIGN.md (jm)); the profile
+  requires one way or another (`control-revocation`, CONTROL-API-DEPLOYMENT.md §3.2).
 
 There is no anonymous access: every path needs a credential, even the API's description and health; Kubernetes'
 probes have a port of their own that serves nothing else. A refusal is audited (`control.unauthenticated` with its
@@ -292,8 +294,8 @@ On the day a person leaves or changes role:
   tokens and Okta's custom authorization servers need extra steps to carry it (IDENTITY-PROVIDER.md §8).
 - **Fixed 2026-11-28** (DESIGN.md revision (fq)): within a pipeline, the stages shared the database's catalog
   role, so one stage's identity could change another's registry and audit journal. Each now has a role of its
-  own (§2.3). **Still open:** every stage may write the Iceberg JDBC catalog's rows, any table's; a REST catalog
-  with grants per principal, or row security on the catalog's tables by namespace, would separate them.
+  own (§2.3). **Fixed 2026-12-20** (DESIGN.md (jl)): every stage could write the Iceberg JDBC catalog's rows, any
+  table's; row-level security on the catalog's tables now lets each change only its own.
 - **The CLI checks no permissions** (§3.2). Since 2026-11-28 (revision (fp)), under the profile, it runs only what
   views a stage's state unless a break-glass is declared and audited; but anyone who may `exec` can declare one.
   Permissions in the CLI would need an identity it could check, which `exec` doesn't give.

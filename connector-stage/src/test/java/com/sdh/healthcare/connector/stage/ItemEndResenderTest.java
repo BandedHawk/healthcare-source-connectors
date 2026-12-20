@@ -108,6 +108,53 @@ class ItemEndResenderTest
     }
 
     /**
+     * What sending the ends needs is prepared once for the whole run,
+     * before any is sent, with every wanted item; a preparation that fails
+     * is logged and the ends are still sent, each read as it goes.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void preparesTheRunOnceBeforeSending() throws Exception
+    {
+        UUID first = wanting();
+        UUID second = wanting();
+        List<String> calls = new ArrayList<>();
+        boolean[] failPrepare = {false};
+        ItemEndResender.Resend resend = new ItemEndResender.Resend()
+        {
+            @Override
+            public boolean resend(UUID itemId)
+            {
+                calls.add("send " + itemId);
+                return true;
+            }
+
+            @Override
+            public void prepare(List<UUID> itemIds)
+            {
+                calls.add("prepare " + itemIds);
+                if (failPrepare[0])
+                {
+                    throw new IllegalStateException("landing unreadable");
+                }
+            }
+        };
+        ItemEndResender resender = ItemEndResender.of(
+                StageTestSupport.database(), schema, "split", resend, LONG);
+
+        assertThat(resender.resend()).isEqualTo(2);
+        assertThat(calls).containsExactly(
+                "prepare " + List.of(first, second),
+                "send " + first, "send " + second);
+
+        calls.clear();
+        failPrepare[0] = true;
+        assertThat(resender.resend()).isEqualTo(2);
+        assertThat(calls).hasSize(3);
+    }
+
+    /**
      * There is no resender without the next stage's schema; a stage with
      * no record stage after it can't have one; one whose next stage hasn't
      * made its registry yet finds nothing wanted; the name must be plain.

@@ -2470,6 +2470,11 @@ results on or off; the operator gets it on a line starting `sdh-producer-report:
 the KNOWN-GAPS plan: the producer's own reference (it isn't in the stages' tables), a configured list of error codes
 always the producer's (the operator declines each), and an issue's path. Sending it is the operator's: the results
 queue doesn't carry it.
+**Warnings (2026-12-20, DESIGN.md (jn)).** `--warnings` (`&warnings=true`) adds the records the stage stored in the
+span with warnings: `<item>:<seq>`, when stored, and each warning by severity, rule ID, line and column, from the
+`issues` the stage kept on the stored row, never text; the first 1,000 (`warningsTruncated`), totals by rule; with
+`--csv`, `warningsCsv`, a line per warning. Read by `WarnedRecords` from the sink's plain columns. The convert and
+transform stages keep warnings; the split stage lists none.
 **Decided with the user 2026-12-13:**
 
 1. **A whole-item `Replaces`** (no sequence number) supersedes the old item's failures at a stage only once the new

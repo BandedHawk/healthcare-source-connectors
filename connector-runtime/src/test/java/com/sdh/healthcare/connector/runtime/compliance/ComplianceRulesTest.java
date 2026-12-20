@@ -343,6 +343,32 @@ class ComplianceRulesTest
         settings.remove("sdh.landing.http.mtls.ocsp");
         settings.put("sdh.landing.http.mtls.crl", "/run/push/cas.crl");
         assertThat(refused(settings)).isEmpty();
+        settings.remove("sdh.landing.http.mtls.crl");
+        settings.put("sdh.landing.http.mtls.crl-urls[0]",
+                "http://ca.example/ca.crl");
+        assertThat(refused(settings)).isEmpty();
+        settings.remove("sdh.landing.http.mtls.crl-urls[0]");
+        settings.put("sdh.landing.http.mtls.crl-fetch", "true");
+        assertThat(refused(settings)).isEmpty();
+    }
+
+    /**
+     * Letting a client certificate in when its revocation status can't be
+     * had is a finding of its own, at the push intake and the control API
+     * alike, passed only as its named waiver (DESIGN.md (jm)).
+     */
+    @Test
+    void softFailIsANamedWaiver()
+    {
+        Map<String, String> settings = passing();
+        settings.put("sdh.landing.http.auth", "mtls");
+        settings.put("sdh.landing.http.mtls.ocsp", "true");
+        settings.put("sdh.landing.http.mtls.soft-fail", "true");
+        assertThat(refused(settings)).containsExactly(new Finding(
+                ComplianceCheck.REVOCATION_SOFT_FAIL,
+                "sdh.landing.http.mtls.soft-fail"));
+        settings.put("sdh.landing.http.mtls.soft-fail", "false");
+        assertThat(refused(settings)).isEmpty();
     }
 
     /**

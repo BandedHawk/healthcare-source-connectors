@@ -118,6 +118,9 @@ class FailureCommandsTest
     static final Map<String, FailedDocument> DOCUMENTS =
             new ConcurrentHashMap<>();
 
+    /** The records the stage says it stored with warnings. */
+    static List<FailureAdmin.Warned> WARNED = List.of();
+
     /** The items the stage was told had changed. */
     static final List<UUID> CHANGED = new CopyOnWriteArrayList<>();
 
@@ -292,6 +295,14 @@ class FailureCommandsTest
         public Optional<FailedDocument> failedDocument(UUID itemId, long seq)
         {
             return Optional.ofNullable(DOCUMENTS.get(itemId + ":" + seq));
+        }
+
+        /** A record stored with a warning, for {@code --warnings}. */
+        @Override
+        public List<FailureAdmin.Warned> warned(java.time.Instant from,
+                java.time.Instant to, int limit)
+        {
+            return WARNED;
         }
 
         @Override
@@ -514,6 +525,7 @@ class FailureCommandsTest
         stageKey = null;
         rerun = false;
         DOCUMENTS.clear();
+        WARNED = List.of();
     }
 
     /**
@@ -885,6 +897,32 @@ class FailureCommandsTest
         assertThat(lines.get(1)).startsWith(item + ":2," + item + ",2,"
                 + "convert,").contains(",ccda,2.16.840.1.113883.19.5|set-77,")
                 .endsWith(",warning,DATE-1,6,2");
+        assertThat(rendered).doesNotContainKey("warningsCsv");
+
+        // With --warnings, the records stored with warnings too.
+        WARNED = List.of(new FailureAdmin.Warned(item, 5,
+                Instant.parse("2026-12-01T10:05:00Z"),
+                List.of(new RecordIssue(RecordIssue.Severity.WARNING,
+                        "DATE-1", new SourcePosition(40, 7)))));
+        assertThat(report).doesNotContainKey("warnings");
+        Result warned = admin("", "producer-report", "--from", from, "--to",
+                to, "--warnings");
+        assertThat(warned.out()).contains("1 records stored with warnings");
+        Map<String, Object> withWarnings = open(warned.out());
+        assertThat((List<?>) withWarnings.get("warnings")).singleElement()
+                .asString().contains("ref=" + item + ":5")
+                .contains("rule=DATE-1").contains("line=40");
+        assertThat(withWarnings.get("totals").toString())
+                .contains("warnedRecords=1").contains("warnings=1");
+        assertThat(audit.all("admin.producer_report").getLast())
+                .containsEntry("sdh.warned_count", 1L);
+        List<String> warningLines = ((String) open(admin("",
+                "producer-report", "--from", from, "--to", to, "--csv",
+                "--warnings").out()).get("warningsCsv")).lines().toList();
+        assertThat(warningLines).containsExactly(String.join(",",
+                ProducerReportCommand.WARNING_CSV_COLUMNS),
+                item + ":5," + item + ",5,convert,2026-12-01T10:05:00Z,"
+                        + "warning,DATE-1,40,7");
 
         assertThat(admin(REASON, "reopen", "--item-id", item.toString(),
                 "--seq", "2").status()).isZero();

@@ -284,14 +284,20 @@ README). If the results queue is down, landing waits; nothing is lost. An HTTP p
 just one sender: set `sdh.landing.http.oauth2.subject`, or list one `mtls.subjects` entry.
 
 **Revoked producer certificates.** With `mtls`, a producer certificate is checked for revocation in the TLS
-handshake, as the control API's are: `sdh.landing.http.mtls.crl` names a file of revocation lists, one for each CA
-in the producer's chain (the issuing CA's, and the root's for an intermediate), PEM lists concatenated, looked at
-every `crl-reload` (1 minute) and taken up without a restart; `sdh.landing.http.mtls.ocsp: true` asks the OCSP
-responder each certificate names, on each new connection, falling back to the lists. A certificate a list or the
-responder says is revoked is refused, and so is every one once a list is past its next update, or, with OCSP and
-no lists, while the responder can't be reached: the producer's pushes fail until it is back. Under the `hipaa`
-profile one or the other is required with `mtls` (`push-revocation`). The node reaches the responder, usually
-plain HTTP on port 80 (NETWORK.md §3). Events: `landing.push.crl_reloaded`, `landing.push.crl_unreadable`.
+handshake, as the control API's are (CONTROL-API-DEPLOYMENT.md §3.2; DESIGN.md (jm)). Revocation lists, one for
+each CA in the producer's chain (the issuing CA's, and the root's for an intermediate), come from a file
+(`sdh.landing.http.mtls.crl`, PEM lists concatenated, looked at every `crl-reload`, 1 minute), from addresses
+(`crl-urls`, fetched every `crl-refresh`, 1 hour), or from each certificate's distribution point (`crl-fetch:
+true`); a list is used only while current and only if its CA signed it. Where no list says, `ocsp: true` asks an
+OCSP responder (`ocsp-responder`, or the one the certificate names), its answers cached until their next update, at
+most `ocsp-cache-max` (24 hours). A certificate a list or the responder says is revoked is refused, and so is one
+whose status can't be had (fail closed): the producer's pushes fail until the CA's list or responder is back.
+`soft-fail: true` lets those in instead, audited; the `hipaa` profile refuses it unless waived by name
+(`revocation-soft-fail`). Under the profile a list, `crl-urls`, `crl-fetch` or OCSP is required with `mtls`
+(`push-revocation`). The node reaches the lists' addresses and the responder, usually plain HTTP on port 80
+(NETWORK.md §3). Events: `landing.push.crl_reloaded`, `landing.push.crl_unreadable`,
+`landing.push.crl_fetch_failed`; audit `tls.certificate_revoked`, `tls.revocation_unavailable`; metric
+`sdh.tls.revocation_checks`.
 
 **Resubmissions.** A producer that sends a corrected file can say what it replaces: a `Replaces` header on a
 push, or, on a directory, SFTP, SMB or bucket intake, a file `<name>.sdh-replaces` beside `<name>`, put there

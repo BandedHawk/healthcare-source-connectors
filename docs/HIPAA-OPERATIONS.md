@@ -50,10 +50,10 @@ the records are the evidence an auditor asks for (§ 164.316(b)).
 | Each working day | Review the SIEM's audit alerts and events | Security analyst | §3.1 |
 | Each working day | Review the accounting: alerts, the periods, each exception, sign-offs | Operations lead | ACCOUNTING-RUNBOOK.md §2 to §5 |
 | Each day | A base backup of the database (or the managed service's own) | Platform administrator | §7 |
-| As alerted | `SdhAuditArchiveBehind` (the audit archive behind), `SdhAccountingPeriodLate`, `SdhAccountingPeriodUnacknowledged` | Whoever the security official names for each | §3, §3.5, ACCOUNTING-RUNBOOK.md §2 |
+| As alerted | `SdhAuditArchiveBehind` (the audit archive behind), `SdhAccountingPeriodLate`, `SdhAccountingPeriodUnacknowledged`, `SdhClientRevocationUnavailable` and `SdhCrlFetchFailing` (clients' revocation can't be checked, so they are refused, or let in under the `revocation-soft-fail` waiver) | Whoever the security official names for each | §3, §3.5, ACCOUNTING-RUNBOOK.md §2, CONTROL-API-DEPLOYMENT.md §3.2 |
 | Each week | `audit-verify --archive` on every stage | Security analyst | §3.2 |
 | Each week | Review the week's closed periods, sign-offs and any unexplained line, as a possible breach | Privacy official | ACCOUNTING-RUNBOOK.md §6 |
-| Each week | Failures waiting for a producer's resend (`waiting --days 14`), and each producer's failure report | Operator, producer contact | UPSTREAM-CORRECTIONS.md §7 |
+| Each week | Failures waiting for a producer's resend (`waiting --days 14`), and each producer's failure report, with `--warnings` where the producer has agreed to hear of data left out of mapped records | Operator, producer contact | UPSTREAM-CORRECTIONS.md §7 |
 | Each week | Capacity: the pipeline's queues, stores and database against their limits | Platform administrator | §7 |
 | Each quarter | The accounting drill, at a stage in turn | Operator, watched by the operations lead | ACCOUNTING-RUNBOOK.md §7 |
 | Each year | A restore test, and the contingency plan rehearsed | Platform administrator, security official | §7 |

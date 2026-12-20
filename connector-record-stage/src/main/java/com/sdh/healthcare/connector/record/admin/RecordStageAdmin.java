@@ -63,6 +63,7 @@ import com.sdh.healthcare.connector.stage.admin.DrainCheckCommand;
 import com.sdh.healthcare.connector.stage.admin.DrainCommand;
 import com.sdh.healthcare.connector.stage.admin.FailedDocument;
 import com.sdh.healthcare.connector.stage.admin.FailureAdmin;
+import com.sdh.healthcare.connector.stage.admin.WarnedRecords;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.FindItemsCommand;
 import com.sdh.healthcare.connector.stage.admin.KeyCommands;
@@ -1209,6 +1210,20 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 settings.stage().identityColumn()));
     }
 
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The sink's rows stored in the span with warnings ({@link
+     * WarnedRecords}; DESIGN.md (jn)).
+     */
+    @Override
+    public List<Warned> warned(Instant from, Instant to, int limit)
+            throws Exception
+    {
+        return WarnedRecords.read(tables().existingSink().table(), from, to,
+                limit);
+    }
 
     /**
      * {@inheritDoc}

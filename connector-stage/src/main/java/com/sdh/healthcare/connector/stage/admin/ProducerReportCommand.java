@@ -39,6 +39,13 @@ import java.util.UUID;
  * all are listed, not only those before the first error; elsewhere they
  * are those the stage kept. Never another value, or a message's text.
  * <p>
+ * With {@code --warnings} (DESIGN.md (jn)) it also lists each record the
+ * stage mapped and stored in the span with warnings, such as a date the
+ * set couldn't read and left out: the pipeline's name for it, when it was
+ * stored, and each warning by rule ID, line and column, as the stage kept
+ * them on the stored row. Only the stages that keep warnings on what they
+ * store (convert and transform) list any.
+ * <p>
  * The report is signed with the stage's key and sealed (JWS in JWE) to the
  * producer's own public key, which the stage's settings pin
  * ({@code sdh.results.recipient}), so the operator who makes it can't read
@@ -72,6 +79,11 @@ public final class ProducerReportCommand<C extends FailureAdmin>
     /** Between a document identity's parts in the CSV rendering. */
     public static final String IDENTITY_SEPARATOR = "|";
 
+    /** The CSV rendering of the warnings' columns, one line per warning. */
+    public static final List<String> WARNING_CSV_COLUMNS = List.of("ref",
+            "item_id", "seq", "stage", "stored_at", "issue_severity",
+            "issue_rule", "issue_line", "issue_column");
+
     /** The CSV rendering's columns, one line per issue. */
     public static final List<String> CSV_COLUMNS = List.of("ref", "item_id",
             "seq", "stage", "failed_at", "declined_at", "error_code", "rule",
@@ -87,8 +99,10 @@ public final class ProducerReportCommand<C extends FailureAdmin>
      * @param from the span's start, inclusive
      * @param to   its end, exclusive
      * @param csv  whether the report is rendered as CSV, inside the seal
+     * @param warnings whether records stored with warnings are listed too
      */
-    public record Request(Instant from, Instant to, boolean csv)
+    public record Request(Instant from, Instant to, boolean csv,
+            boolean warnings)
     {
     }
 
@@ -101,11 +115,13 @@ public final class ProducerReportCommand<C extends FailureAdmin>
      * @param documents    how many failed documents it lists
      * @param issues       how many issues it lists
      * @param truncated    whether more failed in the span than it lists
+     * @param warned       how many records stored with warnings it lists;
+     *                     -1 if not asked
      * @param recipientKey the SHA-256 of the key it is sealed to
      * @param sealed       the report, signed and sealed (a compact JWE)
      */
     public record Result(String stage, Instant from, Instant to,
-            int documents, int issues, boolean truncated,
+            int documents, int issues, boolean truncated, int warned,
             String recipientKey, String sealed)
     {
     }
@@ -154,7 +170,7 @@ public final class ProducerReportCommand<C extends FailureAdmin>
     {
         return """
                 producer-report --from <date|instant> --to <date|instant>
-                                [--csv]
+                                [--csv] [--warnings]
                     Makes the producer's failure report (STAGES.md §15.9):
                     each document that failed here in the span (at most 31
                     days, the first %d) and was declined for the producer
@@ -171,9 +187,12 @@ public final class ProducerReportCommand<C extends FailureAdmin>
                     sdh.results.recipient pins, so only they can read it;
                     printed on a line starting "sdh-producer-report: " for
                     the operator to hand over. JSON, or with --csv a line
-                    per issue. Made at each stage. Audited with the key's
-                    SHA-256 and the count."""
-                .formatted(MAX_DOCUMENTS);
+                    per issue. With --warnings, also each record stored
+                    in the span with warnings (the first %d), by rule ID,
+                    line and column: convert and transform keep them.
+                    Made at each stage. Audited with the key's SHA-256 and
+                    the counts."""
+                .formatted(MAX_DOCUMENTS, MAX_DOCUMENTS);
     }
 
     @Override
@@ -185,7 +204,7 @@ public final class ProducerReportCommand<C extends FailureAdmin>
     @Override
     public Set<String> flags()
     {
-        return Set.of("csv");
+        return Set.of("csv", "warnings");
     }
 
     @Override
@@ -194,7 +213,8 @@ public final class ProducerReportCommand<C extends FailureAdmin>
         Instant from = AuditCommands.time("from", arguments.required("from"));
         Instant to = AuditCommands.time("to", arguments.required("to"));
         ShapeCommand.span(from, to);
-        return new Request(from, to, arguments.flag("csv"));
+        return new Request(from, to, arguments.flag("csv"),
+                arguments.flag("warnings"));
     }
 
     @Override
@@ -239,9 +259,25 @@ public final class ProducerReportCommand<C extends FailureAdmin>
                 run.close();
             }
         }
+        List<FailureAdmin.Warned> warned = null;
+        boolean warnedTruncated = false;
+        if (request.warnings())
+        {
+            warned = context.warned(request.from(), request.to(),
+                    MAX_DOCUMENTS + 1);
+            warnedTruncated = warned.size() > MAX_DOCUMENTS;
+            if (warnedTruncated)
+            {
+                warned = warned.subList(0, MAX_DOCUMENTS);
+            }
+        }
         Instant madeAt = Instant.now();
         Map<String, Object> report = report(context.stage(), request,
                 madeAt, listed, truncated);
+        if (warned != null)
+        {
+            warnings(report, context.stage(), warned, warnedTruncated);
+        }
         Map<String, Object> payload = request.csv()
                 ? csvPayload(report, listed, context.stage())
                 : report;
@@ -249,8 +285,13 @@ public final class ProducerReportCommand<C extends FailureAdmin>
         int issues = listed.stream().mapToInt(each -> each.issues().size())
                 .sum();
         audit.add(Attr.COUNT, listed.size());
+        if (warned != null)
+        {
+            audit.add(Attr.WARNED_COUNT, warned.size());
+        }
         return new Result(context.stage(), request.from(), request.to(),
-                listed.size(), issues, truncated, fingerprint, sealed);
+                listed.size(), issues, truncated,
+                warned == null ? -1 : warned.size(), fingerprint, sealed);
     }
 
     /**
@@ -375,6 +416,50 @@ public final class ProducerReportCommand<C extends FailureAdmin>
     }
 
     /**
+     * Adds the records stored with warnings to the JSON report: a list of
+     * them, each with its warnings, and their counts in the totals.
+     *
+     * @param report    the JSON report
+     * @param stage     the stage
+     * @param warned    the records
+     * @param truncated whether more were stored with warnings in the span
+     */
+    @SuppressWarnings("unchecked")
+    static void warnings(Map<String, Object> report, String stage,
+            List<FailureAdmin.Warned> warned, boolean truncated)
+    {
+        Map<String, Long> byRule = new TreeMap<>();
+        long count = 0;
+        for (FailureAdmin.Warned each : warned)
+        {
+            for (RecordIssue issue : each.issues())
+            {
+                byRule.merge(issue.rule(), 1L, Long::sum);
+            }
+            count += each.issues().size();
+        }
+        Map<String, Object> totals = (Map<String, Object>) report.get(
+                "totals");
+        totals.put("warnedRecords", warned.size());
+        totals.put("warnings", count);
+        totals.put("warningsByRule", new LinkedHashMap<>(byRule));
+        report.put("warningsTruncated", truncated);
+        report.put("warnings", Answers.list(warned, each -> Answers.object(
+                "ref", ref(each.itemId(), each.seq()),
+                "itemId", each.itemId(),
+                "seq", each.seq(),
+                "stage", stage,
+                "storedAt", each.storedAt(),
+                "issues", Answers.list(each.issues(), issue ->
+                        Answers.object("severity", issue.severity().label(),
+                                "rule", issue.rule(),
+                                "line", issue.at() == null ? null
+                                        : issue.at().line(),
+                                "column", issue.at() == null ? null
+                                        : issue.at().column())))));
+    }
+
+    /**
      * The report rendered as CSV, a line per issue, a document with none
      * on a line of its own, in the sealed payload with the JSON report's
      * totals.
@@ -405,7 +490,44 @@ public final class ProducerReportCommand<C extends FailureAdmin>
         payload.remove("failures");
         payload.put("format", "csv");
         payload.put("csv", csv.toString());
+        if (payload.remove("warnings") instanceof List<?> warned)
+        {
+            payload.put("warningsCsv", warningsCsv(warned));
+        }
         return payload;
+    }
+
+    /**
+     * The records stored with warnings, as CSV: a line per warning.
+     *
+     * @param warned the JSON report's list of them
+     * @return the rendering
+     */
+    @SuppressWarnings("unchecked")
+    private static String warningsCsv(List<?> warned)
+    {
+        StringBuilder csv = new StringBuilder(String.join(",",
+                WARNING_CSV_COLUMNS)).append("\r\n");
+        for (Object each : warned)
+        {
+            Map<String, Object> record = (Map<String, Object>) each;
+            List<String> columns = List.of(text(record.get("ref")),
+                    text(record.get("itemId")), text(record.get("seq")),
+                    text(record.get("stage")), text(record.get("storedAt")));
+            for (Object issue : (List<Object>) record.get("issues"))
+            {
+                Map<String, Object> warning = (Map<String, Object>) issue;
+                List<String> line = new ArrayList<>(columns);
+                line.add(text(warning.get("severity")));
+                line.add(text(warning.get("rule")));
+                line.add(text(warning.get("line")));
+                line.add(text(warning.get("column")));
+                csv.append(String.join(",", line.stream()
+                        .map(ProducerReportCommand::quote).toList()))
+                        .append("\r\n");
+            }
+        }
+        return csv.toString();
     }
 
     /**
@@ -542,6 +664,10 @@ public final class ProducerReportCommand<C extends FailureAdmin>
                         : "")
                 + "; sealed to the producer's key "
                 + result.recipientKey());
+        if (result.warned() >= 0)
+        {
+            out.println(result.warned() + " records stored with warnings");
+        }
         out.println(LINE_PREFIX + result.sealed());
     }
 
@@ -557,6 +683,7 @@ public final class ProducerReportCommand<C extends FailureAdmin>
         return Answers.object("stage", result.stage(), "from", result.from(),
                 "to", result.to(), "documents", result.documents(),
                 "issues", result.issues(), "truncated", result.truncated(),
+                "warned", result.warned() < 0 ? null : result.warned(),
                 "recipientKey", result.recipientKey(), "report",
                 result.sealed());
     }

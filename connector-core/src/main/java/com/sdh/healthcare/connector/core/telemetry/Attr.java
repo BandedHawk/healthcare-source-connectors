@@ -124,6 +124,12 @@ public enum Attr
     COUNT("sdh.count"),
 
     /**
+     * How many records a producer's report lists as stored with warnings
+     * (DESIGN.md (jn)).
+     */
+    WARNED_COUNT("sdh.warned_count"),
+
+    /**
      * Whose a declined failure is to fix ({@code producer}, {@code set},
      * {@code pipeline}, {@code other}; STAGES.md §15.9): a party, never
      * the data.
@@ -512,7 +518,20 @@ public enum Attr
      * 0x export form, as the buyer's records file it (DEBUG-ACCESS.md
      * §5.2): a record number, never the signed form.
      */
-    SIGN_OFF("sdh.sign_off");
+    SIGN_OFF("sdh.sign_off"),
+
+    /**
+     * The TLS listener a client certificate was checked at: {@code
+     * control} for the control API, {@code landing.push} for an HTTP push
+     * intake (DESIGN.md (jm)).
+     */
+    LISTENER("sdh.listener"),
+
+    /**
+     * Where a certificate's revocation status came from: {@code crl},
+     * {@code ocsp}, {@code ocsp_cache} or {@code none} (DESIGN.md (jm)).
+     */
+    REVOCATION_SOURCE("sdh.revocation_source");
 
     /**
      * The keys telemetry may carry: those of the attributes above, and

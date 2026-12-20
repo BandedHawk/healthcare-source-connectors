@@ -32,7 +32,12 @@ import org.slf4j.LoggerFactory;
  * each item's end again, under the id it first sent it with, so the stage
  * after takes it once whether or not the first arrives too. An item
  * this stage hasn't ended yet is left: its end is sent when it ends. Runs
- * on the pod that holds the duties lease, after the reconciler.
+ * on the pod that holds the duties lease, beside the claim sweep, every
+ * minute or as often as the sweep ({@link #INTERVAL}). What
+ * sending the ends needs is read for the whole run first ({@link
+ * Resend#prepare}): split read landing's table once an item, about 3.7 s
+ * each, which after a restore on AWS left the last items' ends trickling
+ * out at about 16 a minute (DESIGN.md (jk)).
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -42,6 +47,15 @@ public final class ItemEndResender
 
     /** The most items sent again in a run. */
     static final int LIMIT = 1_000;
+
+    /**
+     * How often the duties send again the ends the stage after has marked
+     * missing, where no claim sweep sets the pace: a run that finds none
+     * is one indexed query. They ran only after the reconciler, every 15
+     * minutes, which after a restore on AWS made each step of a chain of
+     * lost ends wait a pass (DESIGN.md (jk)).
+     */
+    public static final Duration INTERVAL = Duration.ofMinutes(1);
 
     /** A plain identifier, for a schema name. */
     private static final Pattern IDENTIFIER =
@@ -72,6 +86,20 @@ public final class ItemEndResender
          * @throws Exception            if the store or the broker fails
          */
         boolean resend(UUID itemId) throws Exception;
+
+        /**
+         * Reads ahead what sending a run's ends needs, for them all at
+         * once, so that each {@link #resend} needn't read it alone (DESIGN.md
+         * (jk)). Nothing by default.
+         *
+         * @param itemIds the items a run will send the ends of
+         * @throws InterruptedException if interrupted
+         * @throws Exception            if the store can't be read; each end
+         *                              is then read as it is sent
+         */
+        default void prepare(List<UUID> itemIds) throws Exception
+        {
+        }
     }
 
     /** Connections to the database both registries are in. */
@@ -166,6 +194,23 @@ public final class ItemEndResender
         int sent = 0;
         int failed = 0;
         List<UUID> wanted = wanted();
+        if (!wanted.isEmpty())
+        {
+            try
+            {
+                resend.prepare(wanted);
+            }
+            catch (InterruptedException interrupted)
+            {
+                throw interrupted;
+            }
+            catch (Exception failure)
+            {
+                LOG.warn("stage.item_ends_prepare_failed stage={} items={}"
+                        + " error={}", stage, wanted.size(),
+                        failure.getClass().getSimpleName());
+            }
+        }
         for (UUID itemId : wanted)
         {
             try

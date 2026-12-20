@@ -160,6 +160,49 @@ groups:
             person and the privacy official's breach assessment
             (HIPAA-OPERATIONS.md §3.5).
 
+  - name: sdh-tls
+    rules:
+      - alert: SdhClientRevocationUnavailable
+        # DESIGN.md (jm): client certificates whose revocation status
+        # couldn't be had, by a current list or an OCSP answer, at the
+        # control API or a push intake: refused (fail closed), or let in
+        # under the revocation-soft-fail waiver. The CA's lists or responder
+        # are out of reach, or its list has lapsed.
+        expr: >
+          sum by (service_namespace, job, sdh_listener) (increase(
+            sdh_tls_revocation_checks_total{sdh_result=~"unavailable_.*"}[15m]))
+          > 0
+        labels:
+          severity: warn
+        annotations:
+          summary: "Client certificates' revocation status can't be had"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}
+            ({{ $labels.sdh_listener }}): client certificates were checked
+            with no current revocation list or OCSP answer. Check the CA's
+            list and responder can be reached (NETWORK.md §3) and that its
+            list is current (CONTROL-API-DEPLOYMENT.md §3.2).
+
+      - alert: SdhCrlFetchFailing
+        # DESIGN.md (jm): fetches of the CAs' lists failing for an hour; the
+        # last list fetched is used until its next update, then clients are
+        # refused.
+        expr: >
+          sum by (service_namespace, job, sdh_listener) (increase(
+            sdh_tls_crl_fetches_total{sdh_result="failed"}[1h])) > 0
+          unless sum by (service_namespace, job, sdh_listener) (increase(
+            sdh_tls_crl_fetches_total{sdh_result="ok"}[1h])) > 0
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "The CAs' revocation lists can't be fetched"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}
+            ({{ $labels.sdh_listener }}): no revocation list fetched in an
+            hour. Once the last one passes its next update, every client
+            certificate of that CA is refused.
+
   - name: sdh-failures
     rules:
       - alert: SdhFailuresOpen

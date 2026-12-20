@@ -174,6 +174,19 @@ public enum ComplianceCheck
                     + " checking their revocation"),
 
     /**
+     * A control API or HTTP push intake whose client certificates' checks
+     * let one in when its revocation status can't be had ({@code
+     * sdh.control.auth.mtls.soft-fail}, {@code
+     * sdh.landing.http.mtls.soft-fail}): while the CA's list and responder
+     * can't be reached, a revoked certificate is let in, though audited
+     * (DESIGN.md (jm); 45 CFR 164.312(d)). Allowed only as this named
+     * waiver, with its reason.
+     */
+    REVOCATION_SOFT_FAIL("revocation-soft-fail",
+            "client certificates let in when their revocation status"
+                    + " can't be had"),
+
+    /**
      * No longest retention ({@code sdh.maintenance.retention-bounds.maximum}
      * unset), or maintenance, which applies retention, off: PHI the
      * customer's records policy says to remove would be kept for ever

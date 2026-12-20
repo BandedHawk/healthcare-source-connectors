@@ -281,6 +281,35 @@ class ItemLanderTest
                 .isEqualTo(sha256);
     }
 
+    /**
+     * Several items' summary rows are read at once, an item asked for
+     * twice once, and one never landed left out.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void readsSeveralItemsSummariesInOneScan() throws Exception
+    {
+        byte[] bytes = data(30);
+        List<UUID> landed = new ArrayList<>();
+        for (int i = 0; i < 3; i++)
+        {
+            landed.add(lander().land(fileItem(bytes, "f" + i),
+                    opener(bytes)).itemId());
+        }
+        UUID never = UUID.randomUUID();
+
+        Map<UUID, Record> summaries = LandedItems.summaries(table,
+                List.of(landed.get(0), landed.get(2), never, landed.get(0)));
+
+        assertThat(summaries).containsOnlyKeys(landed.get(0), landed.get(2));
+        assertThat(summaries.get(landed.get(2))
+                .getField(LandingTables.ITEM_DIGEST))
+                .isEqualTo(LandedItems.summary(table, landed.get(2))
+                        .orElseThrow().getField(LandingTables.ITEM_DIGEST));
+        assertThat(LandedItems.summaries(table, List.of())).isEmpty();
+    }
+
     /** No name or path appears in the table's clear columns. */
     /**
      * A message batch keeps its message index on the summary row; the keys

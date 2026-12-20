@@ -271,7 +271,12 @@ the producer confirms, and always with a ticket:
 2. **Make the report** at each stage with such failures:
    `sdh-admin producer-report --from 2026-12-01 --to 2026-12-08` (or `GET /failures/report?from=&to=`;
    `pipeline.operate`). Add `--csv` if the producer wants a spreadsheet. At most 31 days and 1,000 documents per
-   report; `truncated: true` in the answer means make another for a shorter span.
+   report; `truncated: true` in the answer means make another for a shorter span. Add `--warnings` (or
+   `&warnings=true`) at the convert and transform stages where the producer has agreed to hear of data a mapped
+   record left out (a date the set couldn't read): the report then also lists each record stored in the span with
+   warnings, by rule ID, line and column, never a value, at most 1,000 (`warningsTruncated`); with `--csv`, a second
+   CSV, `warningsCsv`. Nothing is to be resent for a warning: the producer fixes their next documents
+   (DESIGN.md (jn)).
 3. **Send it** to the producer by the agreed route, with the WSTL set's rule catalogue if they don't have it.
    Record it in the ticket (the report's audit event, `admin.producer_report` from the command line or
    `control.producer_report` through the control API, holds the span, the producer's key's SHA-256 and the count).

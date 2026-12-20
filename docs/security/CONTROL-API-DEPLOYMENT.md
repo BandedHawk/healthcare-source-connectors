@@ -209,14 +209,29 @@ Register the control API with the identity provider as an API, or resource serve
   next update: publish a new list before then. The file is looked at every `crl-reload` (1 minute) and a changed
   list taken up without a restart; one that can't be read is logged (`control.crl_unreadable`) and the lists in
   force kept. A file that can't be read at startup keeps the API from starting.
-- `sdh.control.auth.mtls.ocsp: true`: each certificate of the chain is checked with the OCSP responder its
-  certificate names (its authority information access), on each new connection, with no cache. With lists too,
-  OCSP is asked first and the lists used when the responder can't answer; without lists, a certificate whose
-  status can't be had is refused (hard fail), so every client is refused while the responder is unreachable. Let
-  the control pods reach the responder (NETWORK.md §3), usually plain HTTP on port 80; a slow responder holds the
-  handshake up to the JDK's `com.sun.security.ocsp.timeout` (15 s by default; set it in `JAVA_TOOL_OPTIONS`, in
-  seconds). A certificate without a responder can't be checked this way. Under the profile, the lists or OCSP, or
-  both, are required with client certificates (`control-revocation`).
+- `sdh.control.auth.mtls.crl-urls` and `crl-fetch: true` (DESIGN.md (jm)): lists fetched rather than mounted.
+  `crl-urls` names the lists' addresses (http or https), fetched at start and every `crl-refresh` (1 hour);
+  `crl-fetch` also fetches the list each certificate's CRL distribution point names, at the first handshake that
+  needs it and then on the same schedule. A fetch that fails is logged (`control.crl_fetch_failed`), counted
+  (`sdh.tls.crl_fetches{sdh.result="failed"}`) and tried again a minute later; the last list fetched is used until
+  its next update. Set `crl-refresh` well inside the CA's list lifetime. Each list is used only while current and
+  only if it verifies with its CA's key; the file, if set too, is used beside them, the newest current list of a
+  CA winning.
+- `sdh.control.auth.mtls.ocsp: true`: where no current list says, each certificate of the chain is checked with an
+  OCSP responder: the one `ocsp-responder` names, or else the one the certificate names (its authority information
+  access). The answer must be signed by the CA, or by a responder certificate the CA issued for OCSP signing, and
+  is cached until its next update, at most `ocsp-cache-max` (24 hours), so a certificate revoked since is let in
+  until then: set it shorter to see revocations sooner, at the cost of more requests. A request may take
+  `revocation-timeout` (5 s). Let the control pods reach the responder and the lists' addresses (NETWORK.md §3),
+  usually plain HTTP on port 80: lists and answers are signed by the CA and hold no PHI, so the profile allows
+  HTTP for these settings alone.
+- **Fail closed.** A certificate whose status can't be had by a current list or an OCSP answer is refused, and
+  audited (`tls.revocation_unavailable`, at most once a minute, with the count since); a revoked one is refused and
+  audited (`tls.certificate_revoked`). `sdh.control.auth.mtls.soft-fail: true` lets the first in instead, still
+  audited and counted (`sdh.tls.revocation_checks{sdh.result="unavailable_allowed"}`); under the profile it is
+  refused (`revocation-soft-fail`) unless waived by name with a reason (`sdh.compliance.waive.revocation-soft-fail`),
+  for a CA whose responder the buyer accepts may be down. Under the profile, a lists' file, `crl-urls`,
+  `crl-fetch` or OCSP is required with client certificates (`control-revocation`).
 - To take a certificate's access away, revoke it at the CA. Removing its subject from `roles` and restarting the
   Deployment refuses every certificate of that subject. Issue client certificates for short periods.
 
@@ -251,8 +266,15 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.auth.mtls.trusted-ca` | — | required in `mtls` mode |
 | `sdh.control.auth.mtls.roles` | — | subjects and their roles, §3.2 |
 | `sdh.control.auth.mtls.crl` | — | the revocation lists, PEM or DER, one for each CA in a client's chain; a revoked certificate is refused. This or `ocsp` required by the profile in `mtls` mode (`control-revocation`), §3.2 |
-| `sdh.control.auth.mtls.ocsp` | `false` | check each certificate of a client's chain with its CA's OCSP responder; hard fail, falling back to the lists, §3.2 |
+| `sdh.control.auth.mtls.ocsp` | `false` | check each certificate of a client's chain with an OCSP responder where no current list says; answers cached; fail closed, §3.2 |
 | `sdh.control.auth.mtls.crl-reload` | `1m` | how often the list's file is looked at for a new list |
+| `sdh.control.auth.mtls.crl-urls` | — | the revocation lists' addresses, http or https, fetched every `crl-refresh`, §3.2 |
+| `sdh.control.auth.mtls.crl-fetch` | `false` | also fetch the list each certificate's distribution point names, §3.2 |
+| `sdh.control.auth.mtls.crl-refresh` | `1h` | how often the lists' addresses are fetched again |
+| `sdh.control.auth.mtls.ocsp-responder` | — | the OCSP responder asked for every CA, in place of the one each certificate names |
+| `sdh.control.auth.mtls.ocsp-cache-max` | `24h` | the longest an OCSP answer is reused, short of its next update |
+| `sdh.control.auth.mtls.revocation-timeout` | `5s` | how long a list's fetch or an OCSP request may take |
+| `sdh.control.auth.mtls.soft-fail` | `false` | let in a certificate whose status can't be had, audited; refused by the profile unless waived (`revocation-soft-fail`), §3.2 |
 | `sdh.control.permissions` | none | each permission and the roles granted it, §5 |
 | `sdh.control.approval.ttl` | `24h` | a four-eyes request not decided within this expires |
 | `sdh.control.approval.break-glass-ttl` | `1h` | the same for a plaintext break-glass restore, and how long its result is held; no longer than `ttl` |

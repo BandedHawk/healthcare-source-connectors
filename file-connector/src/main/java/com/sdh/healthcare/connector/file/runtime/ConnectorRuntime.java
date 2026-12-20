@@ -527,7 +527,7 @@ public final class ConnectorRuntime implements AutoCloseable
                     : null;
             // Ends the convert stage never received, sent again (§13.2).
             ItemEndResender resender = ItemEndResender.of(dataSource,
-                    stage.nextRegistrySchema(), "split", splitter::resendEnd,
+                    stage.nextRegistrySchema(), "split", splitter.endResender(),
                     Duration.ofSeconds(10));
             HikariDataSource database = dataSource;
             // The files compaction replaces, held until the convert stage
@@ -538,10 +538,13 @@ public final class ConnectorRuntime implements AutoCloseable
                     maintenance.replaced(), Duration.ofSeconds(10));
             StageDuties duties = new StageDuties(leases, "split",
                     properties.connectorId(), leaseSettings,
-                    StageDuties.Reconciler.both(
-                            reconciler == null ? null : reconciler::reconcile,
-                            resender == null ? null : resender::resend),
+                    reconciler == null ? null : reconciler::reconcile,
                     reconcile.interval(),
+                    // The ends the convert stage has marked missing, sent
+                    // again within a minute, not only after the reconciler
+                    // (DESIGN.md (jk)).
+                    resender == null ? null : resender::resend,
+                    ItemEndResender.INTERVAL,
                     (committer, dutiesFatal) -> new MaintenanceScheduler(
                             committer, maintenanceSettings,
                             maintenance.toSchedule(),

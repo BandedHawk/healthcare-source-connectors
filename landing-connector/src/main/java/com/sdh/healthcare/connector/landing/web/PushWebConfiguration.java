@@ -9,6 +9,8 @@ package com.sdh.healthcare.connector.landing.web;
 import com.sdh.healthcare.connector.landing.config.HttpSettings;
 import com.sdh.healthcare.connector.landing.config.LandingProperties;
 import com.sdh.healthcare.connector.stage.ClientRevocation;
+import com.sdh.healthcare.connector.stage.RevocationChecker;
+import com.sdh.healthcare.connector.stage.RevokingTrustManager;
 import jakarta.servlet.DispatcherType;
 import java.util.List;
 import java.util.Set;
@@ -127,9 +129,9 @@ public class PushWebConfiguration
     ClientRevocation pushRevocation(HttpSettings settings)
     {
         boolean mtls = settings.auth() == HttpSettings.Auth.MTLS;
-        return new ClientRevocation("landing.push",
-                mtls ? settings.crl() : null, settings.crlReload(),
-                mtls && settings.ocsp());
+        return new ClientRevocation(RevokingTrustManager.Push.LISTENER,
+                mtls ? settings.revocation()
+                        : RevocationChecker.Settings.none());
     }
 
     /**

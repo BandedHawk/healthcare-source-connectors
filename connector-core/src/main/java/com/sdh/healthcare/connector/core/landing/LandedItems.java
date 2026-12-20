@@ -23,9 +23,11 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,6 +53,12 @@ public final class LandedItems
 
     /** How many chunks are read from the table at a time. */
     private static final int WINDOW = 8;
+
+    /**
+     * The most items one scan of {@link #summaries} asks for: within the
+     * values Iceberg still prunes files by, for an {@code in} filter.
+     */
+    static final int ITEMS_A_SCAN = 200;
 
     /** The longest original name that is decrypted: 64 KiB. */
     private static final int MAX_NAME_BYTES = 64 << 10;
@@ -165,6 +173,42 @@ public final class LandedItems
                 Expressions.equal(ITEM_ID, itemId),
                 Expressions.equal(CHUNK_INDEX, SUMMARY_ROW)))
                 .stream().findFirst();
+    }
+
+    /**
+     * Several items' summary rows, read {@value #ITEMS_A_SCAN} items a
+     * scan rather than a scan an item: a split pod sending many lost item
+     * ends again read landing's table once for each, about 3.7 s an item on
+     * AWS after a restore (PERFORMANCE.md §16, DESIGN.md (jk)).
+     *
+     * @param table   the {@value LandingTables#LANDED_ITEMS} table,
+     *                refreshed
+     * @param itemIds the items
+     * @return each item's summary row, by item; an item not fully landed
+     *         is left out
+     * @throws IOException if the table can't be read
+     */
+    public static Map<UUID, Record> summaries(Table table,
+            Collection<UUID> itemIds) throws IOException
+    {
+        Map<UUID, Record> found = new HashMap<>();
+        if (table.currentSnapshot() == null || itemIds.isEmpty())
+        {
+            return found;
+        }
+        List<UUID> ids = new ArrayList<>(new LinkedHashSet<>(itemIds));
+        for (int from = 0; from < ids.size(); from += ITEMS_A_SCAN)
+        {
+            List<UUID> some = ids.subList(from,
+                    Math.min(ids.size(), from + ITEMS_A_SCAN));
+            for (Record row : rows(table, Expressions.and(
+                    Expressions.in(ITEM_ID, some.toArray()),
+                    Expressions.equal(CHUNK_INDEX, SUMMARY_ROW))))
+            {
+                found.putIfAbsent((UUID) row.getField(ITEM_ID), row);
+            }
+        }
+        return found;
     }
 
     /**

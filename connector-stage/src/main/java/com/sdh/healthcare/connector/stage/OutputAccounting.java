@@ -12,8 +12,6 @@ import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.accounting.PointTally;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -38,11 +36,7 @@ import java.util.regex.Pattern;
 import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.apache.iceberg.Table;
-import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.Record;
-import org.apache.iceberg.expressions.Expression;
-import org.apache.iceberg.expressions.Expressions;
-import org.apache.iceberg.io.CloseableIterable;
 
 /**
  * A record stage's output table checked against its own registry, record
@@ -244,6 +238,7 @@ public final class OutputAccounting
         // when receipts for records gold lacks are counted.
         LongStream.Builder matched = LongStream.builder();
         output.refresh();
+        GoldFiles files = new GoldFiles(output, span);
         Map<String, Instant> letIn = firstLetIn();
         for (Instant start = span.start(); start.isBefore(span.end());
                 start = start.plus(SLICE))
@@ -253,8 +248,8 @@ public final class OutputAccounting
             UUID[] ids = AccountingPeriod.idRange(
                     new AccountingPeriod.Span(start, end));
             Map<UUID, Map<Place, String>> recordIds = new HashMap<>();
-            Map<UUID, Map<Place, Made>> inOutput = outputPlaces(ids, letIn,
-                    recordIds);
+            Map<UUID, Map<Place, Made>> inOutput = outputPlaces(files, ids,
+                    letIn, recordIds);
             if (reporting)
             {
                 delivered(span.name(), latest(recordIds), delivery,
@@ -327,6 +322,7 @@ public final class OutputAccounting
             UUID after, int limit)
     {
         gold.refresh();
+        GoldFiles files = new GoldFiles(gold, span);
         List<GoldRecord> found = new ArrayList<>();
         Instant from = after == null ? span.start()
                 : AccountingPeriod.landedAt(after);
@@ -345,47 +341,26 @@ public final class OutputAccounting
                     new AccountingPeriod.Span(start, end));
             TreeMap<UUID, Map<Place, GoldRecord>> items =
                     new TreeMap<>(OutputAccounting::compare);
-            Expression filter = Expressions.and(
-                    Expressions.greaterThan(RecordsTable.ITEM_ID, new UUID(
-                            ids[0].getMostSignificantBits() - 1, 0L)),
-                    Expressions.lessThan(RecordsTable.ITEM_ID, new UUID(
-                            ids[1].getMostSignificantBits() + 1, 0L)),
-                    Expressions.equal(RecordsTable.CHUNK_INDEX, 0),
-                    Expressions.isNull(RecordsTable.ERROR_CODE));
-            try (CloseableIterable<Record> rows = IcebergGenerics.read(gold)
-                    .select(RecordsTable.ITEM_ID, RecordsTable.RECORD_ID,
-                            RecordsTable.SEQ, RecordsTable.GENERATION,
-                            RecordsTable.LINE, RecordsTable.CHUNK_INDEX,
-                            RecordsTable.ERROR_CODE)
-                    .where(filter).build())
+            for (Record row : files.rows(ids, List.of(RecordsTable.RECORD_ID,
+                    RecordsTable.SEQ, RecordsTable.GENERATION,
+                    RecordsTable.LINE)))
             {
-                for (Record row : rows)
+                UUID itemId = (UUID) row.getField(RecordsTable.ITEM_ID);
+                if (after != null && compare(itemId, after) <= 0)
                 {
-                    UUID itemId = (UUID) row.getField(RecordsTable.ITEM_ID);
-                    if (!within(itemId, ids)
-                            || (after != null && compare(itemId, after) <= 0)
-                            || (Integer) row.getField(
-                                    RecordsTable.CHUNK_INDEX) != 0
-                            || row.getField(RecordsTable.ERROR_CODE) != null)
-                    {
-                        continue;
-                    }
-                    Integer generation = (Integer) row.getField(
-                            RecordsTable.GENERATION);
-                    long seq = (Long) row.getField(RecordsTable.SEQ);
-                    items.computeIfAbsent(itemId, key -> new HashMap<>())
-                            .put(place(seq, generation == null ? 1
-                                    : generation, Lineage.parseLine(
-                                            (String) row.getField(
-                                                    RecordsTable.LINE))),
-                                    new GoldRecord(itemId, seq,
-                                            (String) row.getField(
-                                                    RecordsTable.RECORD_ID)));
+                    continue;
                 }
-            }
-            catch (IOException failure)
-            {
-                throw new UncheckedIOException(failure);
+                Integer generation = (Integer) row.getField(
+                        RecordsTable.GENERATION);
+                long seq = (Long) row.getField(RecordsTable.SEQ);
+                items.computeIfAbsent(itemId, key -> new HashMap<>())
+                        .put(place(seq, generation == null ? 1
+                                : generation, Lineage.parseLine(
+                                        (String) row.getField(
+                                                RecordsTable.LINE))),
+                                new GoldRecord(itemId, seq,
+                                        (String) row.getField(
+                                                RecordsTable.RECORD_ID)));
             }
             for (Map.Entry<UUID, Map<Place, GoldRecord>> item
                     : items.entrySet())
@@ -598,65 +573,37 @@ public final class OutputAccounting
      * The places of a slice's records in the output: each record's first
      * chunk, of a record that passed, with how it was made.
      *
+     * @param files     the period's files
      * @param ids       the slice's lowest and highest item IDs
      * @param letIn     when each version was first let in
      * @param recordIds each place's record ID, by item, added to
      * @return the places, by item
      */
-    private Map<UUID, Map<Place, Made>> outputPlaces(UUID[] ids,
-            Map<String, Instant> letIn,
+    private static Map<UUID, Map<Place, Made>> outputPlaces(GoldFiles files,
+            UUID[] ids, Map<String, Instant> letIn,
             Map<UUID, Map<Place, String>> recordIds)
     {
-        // Bounds one beyond the range in their high half, whose top bit is
-        // clear, so files are pruned alike whether Iceberg compares UUIDs
-        // signed or unsigned; the rows are checked exactly below.
-        Expression filter = Expressions.and(
-                Expressions.greaterThan(RecordsTable.ITEM_ID, new UUID(
-                        ids[0].getMostSignificantBits() - 1, 0L)),
-                Expressions.lessThan(RecordsTable.ITEM_ID, new UUID(
-                        ids[1].getMostSignificantBits() + 1, 0L)),
-                Expressions.equal(RecordsTable.CHUNK_INDEX, 0),
-                Expressions.isNull(RecordsTable.ERROR_CODE));
         Map<UUID, Map<Place, Made>> places = new HashMap<>();
-        try (CloseableIterable<Record> rows = IcebergGenerics.read(output)
-                .select(RecordsTable.ITEM_ID, RecordsTable.RECORD_ID,
-                        RecordsTable.SEQ,
-                        RecordsTable.GENERATION, RecordsTable.LINE,
-                        RecordsTable.CHUNK_INDEX, RecordsTable.ERROR_CODE,
-                        RecordsTable.STAGE_VERSION, RecordsTable.INGESTED_AT)
-                .where(filter).build())
+        for (Record row : files.rows(ids, List.of(RecordsTable.RECORD_ID,
+                RecordsTable.SEQ, RecordsTable.GENERATION, RecordsTable.LINE,
+                RecordsTable.STAGE_VERSION, RecordsTable.INGESTED_AT)))
         {
-            for (Record row : rows)
-            {
-                UUID itemId = (UUID) row.getField(RecordsTable.ITEM_ID);
-                Integer chunk = (Integer) row.getField(
-                        RecordsTable.CHUNK_INDEX);
-                if (!within(itemId, ids) || chunk != 0
-                        || row.getField(RecordsTable.ERROR_CODE) != null)
-                {
-                    continue;
-                }
-                Integer generation = (Integer) row.getField(
-                        RecordsTable.GENERATION);
-                Place at = place((Long) row.getField(RecordsTable.SEQ),
-                        generation == null ? 1 : generation,
-                        Lineage.parseLine((String) row.getField(
-                                RecordsTable.LINE)));
-                recordIds.computeIfAbsent(itemId, key -> new HashMap<>())
-                        .put(at, (String) row.getField(
-                                RecordsTable.RECORD_ID));
-                places.computeIfAbsent(itemId, key -> new HashMap<>())
-                        .merge(at,
-                                made((String) row.getField(
-                                        RecordsTable.STAGE_VERSION),
-                                        (OffsetDateTime) row.getField(
-                                                RecordsTable.INGESTED_AT),
-                                        letIn), Made::and);
-            }
-        }
-        catch (IOException failure)
-        {
-            throw new UncheckedIOException(failure);
+            UUID itemId = (UUID) row.getField(RecordsTable.ITEM_ID);
+            Integer generation = (Integer) row.getField(
+                    RecordsTable.GENERATION);
+            Place at = place((Long) row.getField(RecordsTable.SEQ),
+                    generation == null ? 1 : generation,
+                    Lineage.parseLine((String) row.getField(
+                            RecordsTable.LINE)));
+            recordIds.computeIfAbsent(itemId, key -> new HashMap<>())
+                    .put(at, (String) row.getField(RecordsTable.RECORD_ID));
+            places.computeIfAbsent(itemId, key -> new HashMap<>())
+                    .merge(at,
+                            made((String) row.getField(
+                                    RecordsTable.STAGE_VERSION),
+                                    (OffsetDateTime) row.getField(
+                                            RecordsTable.INGESTED_AT),
+                                    letIn), Made::and);
         }
         return places;
     }
@@ -791,19 +738,6 @@ public final class OutputAccounting
     {
         return new Place(seq, generation,
                 Lineage.of(generation, line).lineText());
-    }
-
-    /**
-     * Whether an item ID is in a range, compared byte by byte, as the
-     * ranges are made.
-     *
-     * @param itemId the ID
-     * @param ids    the lowest and highest
-     * @return true if it is within them
-     */
-    private static boolean within(UUID itemId, UUID[] ids)
-    {
-        return compare(itemId, ids[0]) >= 0 && compare(itemId, ids[1]) <= 0;
     }
 
     /**

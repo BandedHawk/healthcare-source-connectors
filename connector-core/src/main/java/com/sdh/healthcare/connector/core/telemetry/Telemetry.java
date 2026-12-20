@@ -156,6 +156,12 @@ public final class Telemetry
     /** HTTP pushes, by intake and result. */
     private final LongCounter pushRequests;
 
+    /** Client certificates' revocation checks, by listener, result, source. */
+    private final LongCounter revocationChecks;
+
+    /** Fetches of revocation lists, by listener and result. */
+    private final LongCounter crlFetches;
+
     /** How long a push waits for the intake, in seconds, by intake. */
     private final DoubleHistogram pushWait;
 
@@ -278,6 +284,16 @@ public final class Telemetry
         pushRequests = meter.counterBuilder("sdh.push.requests")
                 .setUnit("{request}")
                 .setDescription("HTTP pushes, by intake and result").build();
+        revocationChecks = meter.counterBuilder(
+                "sdh.tls.revocation_checks").setUnit("{certificate}")
+                .setDescription("Client certificates' revocation checks, by"
+                        + " listener, result and where the status came from")
+                .build();
+        crlFetches = meter.counterBuilder("sdh.tls.crl_fetches")
+                .setUnit("{fetch}")
+                .setDescription("Fetches of revocation lists from their"
+                        + " distribution points, by listener and result")
+                .build();
         pushWait = meter.histogramBuilder("sdh.push.wait_duration")
                 .setUnit("s")
                 .setDescription("How long a push waits for the intake, by"
@@ -734,6 +750,35 @@ public final class Telemetry
         Fields fields = Fields.of(Attr.INTAKE, intake);
         pushRequests.add(1, fields.with(Attr.RESULT, result).toAttributes());
         pushWait.record(waitNanos / NANOS_PER_SECOND, fields.toAttributes());
+    }
+
+    /**
+     * Counts a client certificate's revocation check (DESIGN.md (jm)).
+     *
+     * @param listener where it was checked, such as {@code control}
+     * @param result   {@code good}, {@code revoked}, {@code
+     *                 unavailable_refused} or {@code unavailable_allowed}
+     * @param source   where the status came from: {@code crl}, {@code
+     *                 ocsp}, {@code ocsp_cache} or {@code none}
+     */
+    public void revocationChecked(String listener, String result,
+            String source)
+    {
+        revocationChecks.add(1, Fields.of(Attr.LISTENER, listener)
+                .with(Attr.RESULT, result)
+                .with(Attr.REVOCATION_SOURCE, source).toAttributes());
+    }
+
+    /**
+     * Counts a fetch of a revocation list (DESIGN.md (jm)).
+     *
+     * @param listener where the list is used, such as {@code control}
+     * @param result   {@code ok} or {@code failed}
+     */
+    public void crlFetched(String listener, String result)
+    {
+        crlFetches.add(1, Fields.of(Attr.LISTENER, listener)
+                .with(Attr.RESULT, result).toAttributes());
     }
 
     /** Counts a file processed to the end. */

@@ -105,6 +105,15 @@ public final class ComplianceRules
     /** Whether client certificates are checked by OCSP, for mTLS. */
     static final String CONTROL_OCSP = "sdh.control.auth.mtls.ocsp";
 
+    /** The control API's revocation lists' addresses (DESIGN.md (jm)). */
+    static final String CONTROL_CRL_URLS = "sdh.control.auth.mtls.crl-urls";
+
+    /** Whether the control API fetches certificates' distribution points. */
+    static final String CONTROL_CRL_FETCH = "sdh.control.auth.mtls.crl-fetch";
+
+    /** Whether the control API lets a client in without a status. */
+    static final String CONTROL_SOFT_FAIL = "sdh.control.auth.mtls.soft-fail";
+
     /** How an HTTP push intake's producers are authenticated. */
     static final String PUSH_AUTH = "sdh.landing.http.auth";
 
@@ -113,6 +122,15 @@ public final class ComplianceRules
 
     /** Whether producer certificates are checked by OCSP. */
     static final String PUSH_OCSP = "sdh.landing.http.mtls.ocsp";
+
+    /** The push intake's revocation lists' addresses (DESIGN.md (jm)). */
+    static final String PUSH_CRL_URLS = "sdh.landing.http.mtls.crl-urls";
+
+    /** Whether the push intake fetches certificates' distribution points. */
+    static final String PUSH_CRL_FETCH = "sdh.landing.http.mtls.crl-fetch";
+
+    /** Whether the push intake lets a producer in without a status. */
+    static final String PUSH_SOFT_FAIL = "sdh.landing.http.mtls.soft-fail";
 
     /** The host's swap areas, one a line after a heading. */
     static final String PROC_SWAPS = "/proc/swaps";
@@ -146,7 +164,9 @@ public final class ComplianceRules
                 CONTROL_AUTH_MODE, CONTROL_MFA_ACR, CONTROL_MFA_AMR,
                 CONTROL_CRL, CONTROL_OCSP, MAINTENANCE_ENABLED,
                 RETENTION_MAXIMUM, WSTL, WSTL_DIGEST, WSTL_SIGNERS,
-                PROVENANCE_ENABLED, PUSH_AUTH, PUSH_CRL, PUSH_OCSP));
+                PROVENANCE_ENABLED, PUSH_AUTH, PUSH_CRL, PUSH_OCSP,
+                CONTROL_CRL_URLS, CONTROL_CRL_FETCH, CONTROL_SOFT_FAIL,
+                PUSH_CRL_URLS, PUSH_CRL_FETCH, PUSH_SOFT_FAIL));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -455,14 +475,18 @@ public final class ComplianceRules
             control(settings, findings);
         }
         retention(settings, findings);
-        if (settings.getOrDefault(PUSH_AUTH, "").strip()
-                .equalsIgnoreCase("mtls")
-                && settings.getOrDefault(PUSH_CRL, "").isBlank()
-                && !Boolean.parseBoolean(
-                        settings.getOrDefault(PUSH_OCSP, "false").strip()))
+        boolean pushMtls = settings.getOrDefault(PUSH_AUTH, "").strip()
+                .equalsIgnoreCase("mtls");
+        if (pushMtls && !revocation(settings, PUSH_CRL, PUSH_CRL_URLS,
+                PUSH_CRL_FETCH, PUSH_OCSP))
         {
             findings.add(new Finding(ComplianceCheck.PUSH_REVOCATION,
                     PUSH_CRL));
+        }
+        if (pushMtls && on(settings, PUSH_SOFT_FAIL))
+        {
+            findings.add(new Finding(ComplianceCheck.REVOCATION_SOFT_FAIL,
+                    PUSH_SOFT_FAIL));
         }
         if (!settings.getOrDefault(WSTL, "").isBlank()
                 && settings.getOrDefault(WSTL_DIGEST, "").isBlank()
@@ -628,13 +652,70 @@ public final class ComplianceRules
             findings.add(new Finding(ComplianceCheck.CONTROL_MFA,
                     "sdh.control.auth.jwt.mfa"));
         }
-        if (!tokens && settings.getOrDefault(CONTROL_CRL, "").isBlank()
-                && !Boolean.parseBoolean(
-                        settings.getOrDefault(CONTROL_OCSP, "false").strip()))
+        if (!tokens && !revocation(settings, CONTROL_CRL, CONTROL_CRL_URLS,
+                CONTROL_CRL_FETCH, CONTROL_OCSP))
         {
             findings.add(new Finding(ComplianceCheck.CONTROL_REVOCATION,
                     CONTROL_CRL));
         }
+        if (!tokens && on(settings, CONTROL_SOFT_FAIL))
+        {
+            findings.add(new Finding(ComplianceCheck.REVOCATION_SOFT_FAIL,
+                    CONTROL_SOFT_FAIL));
+        }
+    }
+
+    /**
+     * Whether client certificates are checked for revocation some way: a
+     * lists' file, lists' addresses, distribution points, or OCSP.
+     *
+     * @param settings the settings
+     * @param crl      the file's setting
+     * @param urls     the addresses' setting
+     * @param fetch    the distribution points' setting
+     * @param ocsp     the OCSP setting
+     * @return true if one is set
+     */
+    private static boolean revocation(Map<String, String> settings,
+            String crl, String urls, String fetch, String ocsp)
+    {
+        return !settings.getOrDefault(crl, "").isBlank()
+                || listed(settings, urls) || on(settings, fetch)
+                || on(settings, ocsp);
+    }
+
+    /**
+     * Whether a boolean setting is true.
+     *
+     * @param settings the settings
+     * @param name     its name
+     * @return true if it is
+     */
+    private static boolean on(Map<String, String> settings, String name)
+    {
+        return Boolean.parseBoolean(settings.getOrDefault(name, "false")
+                .strip());
+    }
+
+    /**
+     * Whether a setting is a revocation list's or OCSP responder's
+     * address, of the control API or a push intake.
+     *
+     * @param name the setting's name
+     * @return true if it is
+     */
+    static boolean revocationAddress(String name)
+    {
+        for (String prefix : List.of("sdh.control.auth.mtls.",
+                "sdh.landing.http.mtls."))
+        {
+            if (name.startsWith(prefix + "crl-urls")
+                    || name.equals(prefix + "ocsp-responder"))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -675,8 +756,12 @@ public final class ComplianceRules
         if (lower.startsWith("http://") || lower.startsWith("ws://"))
         {
             // The audit export holds no PHI by construction (design §12),
-            // so a collector beside the node may be plain HTTP.
-            return name.equals(OTLP_ENDPOINT) ? Optional.empty()
+            // so a collector beside the node may be plain HTTP. Revocation
+            // lists and OCSP answers are signed by the CA and hold no PHI,
+            // and are served over plain HTTP as RFC 5280 §4.2.1.13 and RFC
+            // 6960 advise (DESIGN.md (jm)).
+            return name.equals(OTLP_ENDPOINT) || revocationAddress(name)
+                    ? Optional.empty()
                     : Optional.of(ComplianceCheck.TRANSPORT_PLAINTEXT);
         }
         if (lower.startsWith("amqp://"))

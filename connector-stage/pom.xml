@@ -69,11 +69,11 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- The control API's tests: a server certificate, and a client's. -->
+    <!-- OCSP requests and answers for client certificates' revocation checks (DESIGN.md (jm)); the tests also make
+         certificates with it. -->
     <dependency>
       <groupId>org.bouncycastle</groupId>
       <artifactId>bcpkix-jdk18on</artifactId>
-      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>io.opentelemetry</groupId>

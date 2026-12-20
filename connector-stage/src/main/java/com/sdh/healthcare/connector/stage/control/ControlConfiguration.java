@@ -12,6 +12,8 @@ import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.stage.ClientRevocation;
+import com.sdh.healthcare.connector.stage.RevocationChecker;
+import com.sdh.healthcare.connector.stage.RevokingTrustManager;
 import com.sdh.healthcare.connector.stage.ListenAddress;
 import com.sdh.healthcare.connector.stage.admin.AuditTarget;
 import com.zaxxer.hikari.HikariDataSource;
@@ -200,9 +202,9 @@ public class ControlConfiguration
         ControlSettings.Mtls mtls = settings.auth().mtls();
         boolean checked = settings.auth().mode()
                 == ControlSettings.Mode.MTLS && settings.tls().enabled();
-        return new ClientRevocation("control",
-                checked ? mtls.crl() : null, mtls.crlReload(),
-                checked && mtls.ocsp());
+        return new ClientRevocation(RevokingTrustManager.Control.LISTENER,
+                checked ? mtls.revocation()
+                        : RevocationChecker.Settings.none());
     }
 
     /**

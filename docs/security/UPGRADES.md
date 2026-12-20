@@ -398,6 +398,25 @@ Going back to the release before (§4) leaves the tables and columns as they are
 writes them (one before AC4 reads only the period table's first six columns). One before AC5 lands a manifest as any
 other file, and ignores the batch headers.
 
+### 3.11 Taking the release that limits the catalog and checks revocation anew
+
+From this release (DESIGN.md (jl), (jm)):
+
+1. **The catalog's row security.** Run `deploy/reference/postgres-relayout.sql` with `-v pipeline=<p>`, as for
+   §3.8, before or after the upgrade; it may run with the stages up. It turns on row-level security on the Iceberg
+   catalog's two tables, so each stage may change only its own tables' rows. A pipeline whose catalog names,
+   namespaces or table names differ from the reference settings gives its own as psql variables (`catalog_name`,
+   `gold_catalog_name`, `landing_namespace`, `records_namespace`, `gold_namespace`, `split_table`,
+   `records_table`), or a stage's commits are refused. Going back: `ALTER TABLE public.iceberg_tables DISABLE ROW
+   LEVEL SECURITY` and the same for `iceberg_namespace_properties`, as the administrator.
+2. **Revocation of client certificates.** Nothing to do for a control API or push intake with a lists' file, OCSP,
+   or both: they work as before, through the stage's own trust manager now. Two changes show: a good OCSP answer is
+   reused until its next update (at most `ocsp-cache-max`, 24 h), so the responder is asked far less and a
+   certificate revoked since is let in until then; and the reloads log `<listener>.crl_reloaded` as before but are
+   no longer a Tomcat reload. To use what is new, set `crl-urls`, `crl-fetch`, `ocsp-responder` (CONTROL-API-
+   DEPLOYMENT.md §3.2; NETWORK.md §3 for the connections). `soft-fail` is refused under the `hipaa` profile unless
+   waived by name.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

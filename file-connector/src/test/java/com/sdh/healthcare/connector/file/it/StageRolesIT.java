@@ -205,6 +205,122 @@ class StageRolesIT
     }
 
     /**
+     * Each stage may add, change and remove only its own tables' rows of
+     * the Iceberg catalog, though it reads every row (DESIGN.md (jl)): a
+     * row another's is refused it, and another's it can't see to change.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void eachStageChangesOnlyItsOwnCatalogRows() throws Exception
+    {
+        startStages(PIPELINE);
+        String insert = "INSERT INTO public.iceberg_tables (catalog_name,"
+                + " table_namespace, table_name, metadata_location)"
+                + " VALUES ('%s', '%s', '%s', 's3://bucket/m.json')";
+        try (HikariDataSource landing = pool("landing", PIPELINE);
+                HikariDataSource split = pool("split", PIPELINE);
+                HikariDataSource convert = pool("convert", PIPELINE);
+                HikariDataSource transform = pool("transform", PIPELINE))
+        {
+            execute(landing, insert.formatted("sdh", "alpha_landing",
+                    "rls_landed"));
+            execute(split, insert.formatted("sdh", "alpha", "split_records"));
+            execute(convert, insert.formatted("sdh", "alpha", "records"));
+            execute(transform, insert.formatted("sdh-gold", "alpha_fhir",
+                    "rls_gold"));
+
+            assertRefused(split, insert.formatted("sdh", "alpha_landing",
+                    "x"));
+            assertRefused(split, insert.formatted("sdh", "alpha", "records"));
+            assertRefused(convert, insert.formatted("sdh", "alpha",
+                    "split_records"));
+            assertRefused(landing, insert.formatted("sdh-gold", "alpha_fhir",
+                    "x"));
+            assertRefused(transform, insert.formatted("sdh", "alpha_landing",
+                    "x"));
+            // Its own row may not be moved to be another's.
+            assertRefused(convert, "UPDATE public.iceberg_tables SET"
+                    + " table_name = 'split_records' WHERE table_name ="
+                    + " 'records'");
+
+            String mine = "SELECT count(*) FROM public.iceberg_tables WHERE"
+                    + " table_name IN ('rls_landed', 'split_records',"
+                    + " 'records', 'rls_gold')";
+            for (HikariDataSource stage : List.of(landing, split, convert,
+                    transform))
+            {
+                assertThat(longValue(stage, mine)).isEqualTo(4);
+            }
+            // Another's rows aren't there for it to change or remove.
+            assertThat(updated(convert, "UPDATE public.iceberg_tables SET"
+                    + " metadata_location = 's3://elsewhere/m.json'"))
+                    .isOne();
+            assertThat(updated(split, "DELETE FROM public.iceberg_tables"
+                    + " WHERE table_name <> 'split_records'")).isZero();
+            assertThat(longValue(landing, "SELECT count(*) FROM"
+                    + " public.iceberg_tables WHERE metadata_location ="
+                    + " 's3://elsewhere/m.json'")).isOne();
+
+            assertThat(updated(split, "INSERT INTO"
+                    + " public.iceberg_namespace_properties VALUES ('sdh',"
+                    + " 'alpha', 'rls', 'x')")).isOne();
+            assertThat(updated(convert, "UPDATE"
+                    + " public.iceberg_namespace_properties SET"
+                    + " property_value = 'y'")).isZero();
+            assertRefused(split, "INSERT INTO"
+                    + " public.iceberg_namespace_properties VALUES ('sdh',"
+                    + " 'alpha_landing', 'rls', 'x')");
+
+            for (HikariDataSource stage : List.of(landing, split, convert,
+                    transform))
+            {
+                assertThat(updated(stage, "DELETE FROM public.iceberg_tables"
+                        + " WHERE table_name IN ('rls_landed',"
+                        + " 'split_records', 'records', 'rls_gold')"))
+                        .isOne();
+            }
+        }
+    }
+
+    /**
+     * Runs an insert, update or delete.
+     *
+     * @param pool the stage's connections
+     * @param sql  the statement
+     * @return the rows it touched
+     * @throws SQLException if it is refused
+     */
+    static int updated(HikariDataSource pool, String sql) throws SQLException
+    {
+        try (Connection connection = pool.getConnection();
+                Statement statement = connection.createStatement())
+        {
+            return statement.executeUpdate(sql);
+        }
+    }
+
+    /**
+     * A query's one number.
+     *
+     * @param pool the stage's connections
+     * @param sql  the query
+     * @return its first column of its first row
+     * @throws SQLException if it is refused
+     */
+    static long longValue(HikariDataSource pool, String sql)
+            throws SQLException
+    {
+        try (Connection connection = pool.getConnection();
+                Statement statement = connection.createStatement();
+                java.sql.ResultSet result = statement.executeQuery(sql))
+        {
+            result.next();
+            return result.getLong(1);
+        }
+    }
+
+    /**
      * A purge asked for at the landing node is taken up by every stage
      * after it, each as its own role, which may read the landing node's
      * purges and nothing else of its schema, nor change them.

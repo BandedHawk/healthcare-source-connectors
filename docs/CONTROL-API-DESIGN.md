@@ -170,7 +170,7 @@ travel only in request bodies.
 | | `GET /compliance` | the profile's outcome: passed, refused, waived | query | new (P5) |
 | | `GET /support-bundle` | all of the above, plus recent operations and the stage's status, as one JSON document (§15.9); no PHI | query | new (P5) |
 | | `GET /failures?state=&category=&code=&from=&to=` | failures: IDs, codes, the failing rule, states, a decline's category (STAGES.md §15.9), times; no content | query | `failures list` |
-| | `GET /failures/report?from=&to=&csv=` | the producer's failure report for a span (at most 31 days, the first 1,000 documents): each document failed at the stage and still standing, its `<item>:<seq>`, item SHA-256, landing time, places, queue message, error, rule and every issue by rule ID and place (at transform, from the set in report mode), signed with the stage's key and sealed to the producer's key pinned in `sdh.results.recipient`; the answer gives the counts, the key's SHA-256 and the sealed report (STAGES.md §15.9, 4e) | query | `producer-report` |
+| | `GET /failures/report?from=&to=&csv=&warnings=` | the producer's failure report for a span (at most 31 days, the first 1,000 documents): each document failed at the stage and still standing, its `<item>:<seq>`, item SHA-256, landing time, places, queue message, error, rule and every issue by rule ID and place (at transform, from the set in report mode), signed with the stage's key and sealed to the producer's key pinned in `sdh.results.recipient`; the answer gives the counts, the key's SHA-256 and the sealed report (STAGES.md §15.9, 4e) | query | `producer-report` |
 | | `GET /failures/waiting?days=` | failures declined for the producer and not superseded after `days` (14 by default), each with up to 5 later documents of the same document-identity digest as `<item>:<seq>` and what became of each; never content or an identifier (STAGES.md §15.9, 4d) | query | `waiting` |
 | | `GET /reprocess-runs`, `GET /reprocess-runs/{id}` | reprocess runs and their progress | query | `reprocess --status` |
 | | `GET /operations`, `GET /operations/{id}` | long operations and requests awaiting approval (§8) | query | new |
@@ -549,7 +549,7 @@ depends on neither of the others.
   | `version` | `version` (the listing only) | |
   | `failures` | `failures` | `itemId`, `all`, `state`, `category` |
   | `failures/waiting` | `waiting` | `days` |
-  | `failures/report` | `producer-report` | `from`, `to`, `csv` |
+  | `failures/report` | `producer-report` | `from`, `to`, `csv`, `warnings` |
   | `reprocess-runs/{runId}` | `reprocess --status` | |
   | `audit/verify` | `audit-verify` | `from`, `to`, `stale` |
   | `audit/events` | `audit-export`, as JSON lines ending `{"end": true, "rows": n}` | `from`, `to` |

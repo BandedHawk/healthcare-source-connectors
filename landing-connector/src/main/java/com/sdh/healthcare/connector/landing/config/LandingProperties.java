@@ -21,6 +21,7 @@ import com.sdh.healthcare.connector.runtime.config.CommonSettings.Retry;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings.Telemetry;
 import com.sdh.healthcare.connector.runtime.config.ConnectorSettings;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -246,11 +247,29 @@ public record LandingProperties(
      *                   lists
      * @param ocsp       whether each certificate of a producer's chain is
      *                   checked with its CA's OCSP responder, named in the
-     *                   certificate; hard fail, falling back to the lists
+     *                   certificate, when no current list says; hard fail
+     * @param crlUrls    addresses of revocation lists, fetched every
+     *                   {@code crlRefresh} (DESIGN.md (jm))
+     * @param crlFetch   whether the lists' distribution points named in
+     *                   the certificates are fetched too
+     * @param crlRefresh how often the lists' addresses are fetched again
+     * @param ocspResponder the OCSP responder asked for every CA; null for
+     *                   the one each certificate names
+     * @param ocspCacheMax the longest an OCSP answer is kept, short of its
+     *                   next update
+     * @param revocationTimeout how long a fetch or OCSP request may take
+     * @param softFail   whether a producer certificate whose status can't
+     *                   be had is let in, audited; the hipaa profile's
+     *                   {@code revocation-soft-fail} waiver
      */
     public record Mtls(Path trustedCas, List<String> subjects, Path crl,
             @DefaultValue("1m") Duration crlReload,
-            @DefaultValue("false") boolean ocsp)
+            @DefaultValue("false") boolean ocsp, List<URI> crlUrls,
+            @DefaultValue("false") boolean crlFetch,
+            @DefaultValue("1h") Duration crlRefresh, URI ocspResponder,
+            @DefaultValue("24h") Duration ocspCacheMax,
+            @DefaultValue("5s") Duration revocationTimeout,
+            @DefaultValue("false") boolean softFail)
     {
     }
 

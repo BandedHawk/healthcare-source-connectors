@@ -7,8 +7,10 @@
 package com.sdh.healthcare.connector.stage.control;
 
 import com.sdh.healthcare.connector.stage.ClientRevocation;
+import com.sdh.healthcare.connector.stage.RevocationChecker;
 import com.sdh.healthcare.connector.stage.admin.Permission;
 import com.sdh.healthcare.connector.stage.shape.ExportForm;
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import com.sdh.healthcare.connector.stage.ListenAddress;
@@ -276,14 +278,43 @@ public record ControlSettings(@DefaultValue("8443") int port,
      *                  list
      * @param ocsp      whether each certificate in a client's chain is
      *                  checked with its CA's OCSP responder, named in the
-     *                  certificate; a certificate whose status can't be
-     *                  had is refused unless the lists say it isn't
-     *                  revoked
+     *                  certificate, when no current list says; a
+     *                  certificate whose status can't be had is refused
+     * @param crlUrls   addresses of revocation lists, fetched every
+     *                  {@code crlRefresh} (DESIGN.md (jm))
+     * @param crlFetch  whether the lists' distribution points named in
+     *                  the certificates are fetched too
+     * @param crlRefresh how often the lists' addresses are fetched again
+     * @param ocspResponder the OCSP responder asked for every CA; null for
+     *                  the one each certificate names
+     * @param ocspCacheMax the longest an OCSP answer is kept, short of its
+     *                  next update
+     * @param revocationTimeout how long a fetch or OCSP request may take
+     * @param softFail  whether a client certificate whose status can't be
+     *                  had is let in, audited; the hipaa profile's {@code
+     *                  revocation-soft-fail} waiver
      */
     public record Mtls(Path trustedCa, Map<String, List<String>> roles,
             Path crl, @DefaultValue("1m") Duration crlReload,
-            @DefaultValue("false") boolean ocsp)
+            @DefaultValue("false") boolean ocsp, List<URI> crlUrls,
+            @DefaultValue("false") boolean crlFetch,
+            @DefaultValue("1h") Duration crlRefresh, URI ocspResponder,
+            @DefaultValue("24h") Duration ocspCacheMax,
+            @DefaultValue("5s") Duration revocationTimeout,
+            @DefaultValue("false") boolean softFail)
     {
+
+        /**
+         * The revocation checks these set.
+         *
+         * @return them
+         */
+        public RevocationChecker.Settings revocation()
+        {
+            return new RevocationChecker.Settings(crl, crlReload, crlUrls,
+                    crlFetch, crlRefresh, ocsp, ocspResponder, ocspCacheMax,
+                    revocationTimeout, softFail);
+        }
     }
 
     /**
@@ -404,10 +435,16 @@ public record ControlSettings(@DefaultValue("8443") int port,
                 wrong.add("sdh.control.auth.mtls.crl holds no certificate"
                         + " revocation list that can be read");
             }
-            if (!auth.mtls().crlReload().isPositive())
+            try
             {
-                wrong.add("sdh.control.auth.mtls.crl-reload must be"
-                        + " positive");
+                auth.mtls().revocation();
+            }
+            catch (IllegalArgumentException | NullPointerException bad)
+            {
+                wrong.add("sdh.control.auth.mtls.crl-reload, .crl-refresh,"
+                        + " .ocsp-cache-max and .revocation-timeout must be"
+                        + " positive, and .crl-urls and .ocsp-responder"
+                        + " http or https");
             }
         }
         if (permissions != null)

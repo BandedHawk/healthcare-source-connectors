@@ -852,9 +852,11 @@ class ControlServerTest
 
     /**
      * With OCSP, a client certificate its CA's responder says is revoked
-     * is refused in the handshake, one it says is good is let in, and
-     * once the responder can't be reached, with no list to fall back on,
-     * the good one is refused too.
+     * is refused in the handshake and one it says is good is let in; the
+     * good answer is cached until its next update, so the responder isn't
+     * asked again, and the certificate is let in after it goes; once it
+     * can't be reached, a certificate with no answer cached, and no list
+     * to fall back on, is refused (DESIGN.md (jm)).
      *
      * @param directory where the client's certificates go
      * @throws Exception if the test fails to run
@@ -868,6 +870,8 @@ class ControlServerTest
             Pki.Issued revoked = pki.issue(pki.root(),
                     "CN=ops-tool,O=SDH Test", responder.uri());
             Pki.Issued current = pki.issue(pki.root(),
+                    "CN=ops-tool,O=SDH Test", responder.uri());
+            Pki.Issued unasked = pki.issue(pki.root(),
                     "CN=ops-tool,O=SDH Test", responder.uri());
             responder.revoke(revoked.certificate());
             int mtlsPort = freePort();
@@ -888,12 +892,17 @@ class ControlServerTest
                     ControlServer.start(cli(), args))
             {
                 assertThat(status(current, stuck)).isEqualTo(200);
-                assertThat(responder.asked()).isPositive();
+                int asked = responder.asked();
+                assertThat(asked).isPositive();
+                assertThat(status(current, stuck)).isEqualTo(200);
+                assertThat(responder.asked()).as("cached").isEqualTo(asked);
                 assertThatThrownBy(() -> status(revoked, stuck))
                         .isInstanceOf(IOException.class);
 
                 responder.close();
-                assertThatThrownBy(() -> status(current, stuck))
+                assertThat(status(current, stuck))
+                        .as("its answer still current").isEqualTo(200);
+                assertThatThrownBy(() -> status(unasked, stuck))
                         .as("no status, no list: refused")
                         .isInstanceOf(IOException.class);
             }

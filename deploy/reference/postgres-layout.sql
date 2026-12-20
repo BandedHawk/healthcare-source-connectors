@@ -36,6 +36,80 @@ ALTER TABLE public.iceberg_namespace_properties OWNER TO :"catalog";
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.iceberg_tables, public.iceberg_namespace_properties
   TO :"landing", :"splitter", :"convert", :"fhir";
 
+-- Row security on the catalog (DESIGN.md (jl); IDENTITY.md §2.3): a JDBC catalog keeps every namespace's tables in
+-- the same rows, so without it any stage could repoint another stage's table at other metadata. Every stage may
+-- read every row, as it reads the stage before's table; each may add, change or remove only its own tables' rows:
+-- the landing node its namespace's, split its split_records, convert its records, transform its gold namespace's.
+-- The names are the reference settings' (deploy/reference/*-application.yml); a pipeline that sets others gives
+-- them here: -v catalog_name=, gold_catalog_name=, split_table=, records_table=, landing_namespace=,
+-- records_namespace=, gold_namespace=. The catalog role, which owns the tables, isn't held to them.
+\if :{?catalog_name}
+\else
+\set catalog_name sdh
+\endif
+\if :{?gold_catalog_name}
+\else
+\set gold_catalog_name sdh-gold
+\endif
+\if :{?split_table}
+\else
+\set split_table split_records
+\endif
+\if :{?records_table}
+\else
+\set records_table records
+\endif
+\if :{?landing_namespace}
+\else
+\set landing_namespace :pipeline '_landing'
+\endif
+\if :{?records_namespace}
+\else
+\set records_namespace :pipeline
+\endif
+\if :{?gold_namespace}
+\else
+\set gold_namespace :pipeline '_fhir'
+\endif
+ALTER TABLE public.iceberg_tables ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.iceberg_namespace_properties ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS sdh_read ON public.iceberg_tables;
+CREATE POLICY sdh_read ON public.iceberg_tables FOR SELECT USING (true);
+DROP POLICY IF EXISTS sdh_landing ON public.iceberg_tables;
+CREATE POLICY sdh_landing ON public.iceberg_tables FOR ALL TO :"landing"
+  USING (catalog_name = :'catalog_name' AND table_namespace = :'landing_namespace')
+  WITH CHECK (catalog_name = :'catalog_name' AND table_namespace = :'landing_namespace');
+DROP POLICY IF EXISTS sdh_split ON public.iceberg_tables;
+CREATE POLICY sdh_split ON public.iceberg_tables FOR ALL TO :"splitter"
+  USING (catalog_name = :'catalog_name' AND table_namespace = :'records_namespace'
+         AND table_name = :'split_table')
+  WITH CHECK (catalog_name = :'catalog_name' AND table_namespace = :'records_namespace'
+              AND table_name = :'split_table');
+DROP POLICY IF EXISTS sdh_convert ON public.iceberg_tables;
+CREATE POLICY sdh_convert ON public.iceberg_tables FOR ALL TO :"convert"
+  USING (catalog_name = :'catalog_name' AND table_namespace = :'records_namespace'
+         AND table_name = :'records_table')
+  WITH CHECK (catalog_name = :'catalog_name' AND table_namespace = :'records_namespace'
+              AND table_name = :'records_table');
+DROP POLICY IF EXISTS sdh_transform ON public.iceberg_tables;
+CREATE POLICY sdh_transform ON public.iceberg_tables FOR ALL TO :"fhir"
+  USING (catalog_name = :'gold_catalog_name' AND table_namespace = :'gold_namespace')
+  WITH CHECK (catalog_name = :'gold_catalog_name' AND table_namespace = :'gold_namespace');
+-- A namespace's properties: split and convert share theirs, and either may make it; neither changes or removes it.
+DROP POLICY IF EXISTS sdh_read ON public.iceberg_namespace_properties;
+CREATE POLICY sdh_read ON public.iceberg_namespace_properties FOR SELECT USING (true);
+DROP POLICY IF EXISTS sdh_landing ON public.iceberg_namespace_properties;
+CREATE POLICY sdh_landing ON public.iceberg_namespace_properties FOR ALL TO :"landing"
+  USING (catalog_name = :'catalog_name' AND namespace = :'landing_namespace')
+  WITH CHECK (catalog_name = :'catalog_name' AND namespace = :'landing_namespace');
+DROP POLICY IF EXISTS sdh_records ON public.iceberg_namespace_properties;
+CREATE POLICY sdh_records ON public.iceberg_namespace_properties FOR INSERT TO :"splitter", :"convert"
+  WITH CHECK (catalog_name = :'catalog_name' AND namespace = :'records_namespace');
+DROP POLICY IF EXISTS sdh_transform ON public.iceberg_namespace_properties;
+CREATE POLICY sdh_transform ON public.iceberg_namespace_properties FOR ALL TO :"fhir"
+  USING (catalog_name = :'gold_catalog_name' AND namespace = :'gold_namespace')
+  WITH CHECK (catalog_name = :'gold_catalog_name' AND namespace = :'gold_namespace');
+
 -- A schema per stage, its role's: the stage makes its tables there at startup (registry, leases, checkpoints,
 -- failures, control state, the audit journal).
 CREATE SCHEMA IF NOT EXISTS :"landing_schema" AUTHORIZATION :"landing";

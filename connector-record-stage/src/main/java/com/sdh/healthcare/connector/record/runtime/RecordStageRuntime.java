@@ -451,17 +451,23 @@ public final class RecordStageRuntime implements AutoCloseable
                     settings.connectorId(),
                     new LeaseKeeper.Settings(lease.ttl(),
                             lease.renewInterval(), lease.safetyMargin()),
-                    StageDuties.Reconciler.both(StageDuties.Reconciler.both(
+                    StageDuties.Reconciler.both(
                             reconciler == null ? null : reconciler::reconcile,
-                            resender == null ? null : resender::resend),
                             pruner == null ? null : pruner::prune),
                     reconcile.interval(),
                     // A record whose holder stopped part way, handed in
-                    // again within minutes (STAGES.md §10, 2026-11-18).
-                    reconciler == null || !reconcile.claimSweep().isPositive()
-                            ? null : reconciler::sweepExpiredClaims,
+                    // again within minutes (STAGES.md §10, 2026-11-18); and
+                    // the ends the stage after has marked missing, sent
+                    // again as often, not only after the reconciler
+                    // (DESIGN.md (jk)).
+                    StageDuties.Reconciler.both(
+                            reconciler == null
+                                    || !reconcile.claimSweep().isPositive()
+                                    ? null : reconciler::sweepExpiredClaims,
+                            resender == null ? null : resender::resend),
                     reconcile.claimSweep().isPositive()
-                            ? reconcile.claimSweep() : reconcile.interval(),
+                            ? reconcile.claimSweep()
+                            : ItemEndResender.INTERVAL,
                     (committer, dutiesFatal) -> new MaintenanceScheduler(
                             committer, maintenanceSettings,
                             maintenance.toSchedule(),

@@ -22,10 +22,14 @@ import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import com.sdh.healthcare.connector.stage.ItemEndResender;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.Record;
@@ -81,6 +85,12 @@ public final class ItemSplitter
      * in this pod or another: a live lease is refused to its own owner too.
      */
     private final Semaphore permits;
+
+    /**
+     * What landing kept about the items whose ends the duties' run will
+     * send again, read for them all at once ({@link #prepareEnds}).
+     */
+    private final Map<UUID, Landed> prepared = new ConcurrentHashMap<>();
 
     /**
      * Creates a splitter.
@@ -433,7 +443,8 @@ public final class ItemSplitter
         permits.acquire();
         try (LeaseKeeper lease = lease(itemId))
         {
-            Landed landed = landed(itemId);
+            Landed read = prepared.remove(itemId);
+            Landed landed = read != null ? read : landed(itemId);
             return processor.resendEnd(itemId, landed.digest(),
                     landed.refs());
         }
@@ -445,6 +456,60 @@ public final class ItemSplitter
         {
             permits.release();
         }
+    }
+
+    /**
+     * Reads what landing kept about the items whose ends a run will send
+     * again, in a few scans of landing's table for them all, for {@link
+     * #resendEnd} to use; what a run doesn't use is dropped at the next.
+     * Reading landing's table once an item took about 3.7 s an item on AWS
+     * after a restore (DESIGN.md (jk)).
+     *
+     * @param itemIds the items
+     * @throws java.io.IOException if landing's table can't be read, or a
+     *                             data key can't be unwrapped
+     */
+    public void prepareEnds(Collection<UUID> itemIds)
+            throws java.io.IOException
+    {
+        prepared.clear();
+        Table landed = landedItems.get();
+        landed.refresh();
+        for (Map.Entry<UUID, Record> summary
+                : LandedItems.summaries(landed, itemIds).entrySet())
+        {
+            UUID itemId = summary.getKey();
+            prepared.put(itemId, new Landed((String) summary.getValue()
+                    .getField(LandingTables.ITEM_DIGEST),
+                    LandedRefs.of(summary.getValue(), keys)
+                            .withSameAs(processor.sameAs(itemId)
+                                    .orElse(null))));
+        }
+    }
+
+    /**
+     * Sends again, for the stage's duties, the ends the convert stage is
+     * missing: {@link #resendEnd} for each, with what they need read first
+     * by {@link #prepareEnds}.
+     *
+     * @return the resender's callback
+     */
+    public ItemEndResender.Resend endResender()
+    {
+        return new ItemEndResender.Resend()
+        {
+            @Override
+            public boolean resend(UUID itemId) throws Exception
+            {
+                return resendEnd(itemId);
+            }
+
+            @Override
+            public void prepare(List<UUID> itemIds) throws Exception
+            {
+                prepareEnds(itemIds);
+            }
+        };
     }
 
     /**

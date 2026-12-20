@@ -12,6 +12,7 @@ import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.stage.StageRegistry;
 import java.io.InputStream;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -233,6 +234,39 @@ public interface FailureAdmin
         /** Releases the step's second copy. */
         @Override
         void close();
+    }
+
+    /**
+     * A record the stage mapped and stored with warnings, for the
+     * producer's report ({@code producer-report --warnings}; DESIGN.md
+     * (jn)): its item and sequence, when it was stored, and its warnings
+     * by rule ID and place, never a value.
+     *
+     * @param itemId   the item
+     * @param seq      the document's sequence in the item
+     * @param storedAt when the stage stored it
+     * @param issues   its warnings
+     */
+    record Warned(UUID itemId, long seq, Instant storedAt,
+            List<RecordIssue> issues)
+    {
+    }
+
+    /**
+     * The records the stage stored in a span with warnings, the latest
+     * row of each, earliest first; none by default, for a stage that keeps
+     * no warnings on what it stores.
+     *
+     * @param from  the span's start, inclusive
+     * @param to    its end, exclusive
+     * @param limit the most returned
+     * @return the records
+     * @throws Exception if the stage's table can't be read
+     */
+    default List<Warned> warned(Instant from, Instant to, int limit)
+            throws Exception
+    {
+        return List.of();
     }
 
     /**
