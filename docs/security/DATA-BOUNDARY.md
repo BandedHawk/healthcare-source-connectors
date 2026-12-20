@@ -28,8 +28,8 @@ A buyer decides where its pipeline runs, but the product neither knows nor check
 
 ## 2. What the statutes ask of the buyer
 
-Each buyer meets these. Every row is to be confirmed by counsel, and the list grows with the markets the product
-is sold into.
+Each buyer meets these. Every row is to be confirmed by counsel. **The first release is sold in the United States
+and Canada (the user, 2026-12-20)**; the rows for later markets are in §5, kept for when the product is sold there.
 
 | Jurisdiction | Law | What it asks about location |
 |---|---|---|
@@ -40,12 +40,8 @@ is sold into.
 | Canada, British Columbia | FIPPA (public bodies, health authorities included) | The strict in-Canada rule (former s. 30.1) was repealed in 2021. Disclosure outside Canada now follows s. 33.1 and its regulation, with a privacy impact assessment for sensitive information. |
 | Canada, Québec | Private sector Act s. 17; public bodies Act s. 70.1; Act respecting health and social services information (2023) | A privacy impact assessment before information leaves Québec, and an agreement giving it equivalent protection. |
 | Canada, federal | PIPEDA | No localisation. Openness about processing outside Canada, and contractual protection. |
-| European Union | GDPR Chapter V (Arts. 44–49) | A transfer outside the EEA needs adequacy, standard contractual clauses or binding corporate rules, plus a transfer impact assessment. Remote access from outside the EEA counts as a transfer (EDPB). Pseudonymous IDs are still personal data. |
-| European Union | EHDS (Regulation (EU) 2025/327) | Rules on storing and processing health data for secondary use within the Union, and member states may keep or add localisation for primary use. Which articles apply to this pipeline is open (ACCESS-LOG.md, question 4). |
-| France | Code de la santé publique L.1111-8; HDS certification (2024 referential) | Health data hosted by a certified host, in the EEA. |
-| Germany | SGB V § 393 | Cloud processing of health data in Germany, the EU or an adequate country, with a C5 attestation. |
-| United Kingdom | UK GDPR; the NHS Data Security and Protection Toolkit | Transfers under the IDTA or an adequacy regulation; NHS contracts commonly require UK or EEA hosting. |
-| Australia | My Health Records Act 2012 s. 77 | Records for the My Health Record system held, and handled, in Australia only. |
+| Canada, other provinces and territories | Alberta HIA, Saskatchewan HIPA, Manitoba PHIA, New Brunswick PHIPAA, Newfoundland and Labrador PHIA, PEI HIA, and the territories' acts, with each province's public sector act for health authorities | To check: their rules on disclosure outside the province, and whether any requires storage in Canada for public bodies or their service providers. |
+| United States, states | State health privacy and insurance laws, and state agencies' own policies | To check, for each state a buyer serves: residency is usually set by the agency's or plan's contract, not by statute. |
 
 So the buyer must, for each pipeline:
 
@@ -65,7 +61,7 @@ So the buyer must, for each pipeline:
 | B1 | **A boundary setting:** `sdh.compliance.boundary`, a list of allowed locations (cloud regions, or country codes for places that aren't cloud regions), the same for every stage of a pipeline, kept in the settings ledger | Unset: the `hipaa` profile reports a `data-boundary` warning, not a refusal, since HIPAA has no residency rule. With a jurisdiction that needs one (`sdh.compliance.jurisdictions`, ACCESS-LOG.md), it's required. |
 | B2 | **A `data-boundary` compliance check at start and on each health check:** each destination's location is found where the product can find it, and is otherwise taken from the operator's declaration | Found: a bucket's location (`GetBucketLocation`, or the provider's equivalent), each KMS key's region from its ARN, a Multi-Region Access Point's regions, an MSK or RDS endpoint's region. Declared: every other host (Postgres, Kafka, Vault, the OTLP collector, a SIEM, an issuer, an S3-compatible store), in `sdh.compliance.locations`, host to location. A destination outside the boundary stops the stage, unless it is named in B3. |
 | B3 | **Named crossings:** `sdh.compliance.crossings`, each a destination, a location, the kind of data (`phi`, `pseudonymous`, `none`) and the basis (a reference to the buyer's PIA, contract or SCCs), logged at start as `compliance.crossing` | Telemetry that carries item IDs is pseudonymous data under the GDPR. The public provenance site and the image registry carry none, and are listed as `none`. |
-| B4 | **Disaster recovery inside the boundary:** the recovery region, replica buckets, multi-Region keys and access points all checked against B1 | HIPAA-OPERATIONS.md §7 and INSTALL-AWS.md are rewritten to pick the recovery region from within the boundary (for example `ca-central-1` with `ca-west-1`, or two EU regions). |
+| B4 | **Disaster recovery inside the boundary:** the recovery region, replica buckets, multi-Region keys and access points all checked against B1 | HIPAA-OPERATIONS.md §7 and INSTALL-AWS.md are rewritten to pick the recovery region from within the boundary (for example `ca-central-1` with `ca-west-1`, or two US regions). |
 | B5 | **Where control and debug access comes from:** each control API call audits the caller's network origin. An optional `sdh.control.allowed-networks` refuses calls from elsewhere. A debug grant (DA5) and a tier 0x export name the debugger's and the recipient's location and the basis for any crossing. | A network origin isn't a country. The buyer's identity provider enforces location (conditional access by location), and the product records what it sees, for the buyer's review. |
 | B6 | **A location report:** `compliance --locations`, and a part of the support bundle, listing every destination with its location, its kind of data, and whether it was found or declared | The input to the buyer's PIA, TIA, or the public body head's approval. |
 | B7 | **Documents:** this document's buyer-facing part, the shared-responsibility rows (who decides the boundary, who holds each store in it, who assesses crossings), install-runbook steps for choosing regions and recovery regions, onboarding steps for producers and readers outside the boundary, and the vendor's own support locations | VENDOR-COMMITMENTS.md says where the vendor's support staff work, and from where a managed service is run. |
@@ -73,9 +69,23 @@ So the buyer must, for each pipeline:
 
 ## 4. Open questions for counsel and the product owner
 
-1. Which markets the first release is sold into, so §2 can be cut to what applies and confirmed.
-2. Whether a pipeline serving several provinces or member states needs one boundary for all of them, or one
+1. **Answered 2026-12-20:** the first release is sold in the United States and Canada; §2 is cut to them.
+2. Whether a pipeline serving several provinces or states needs one boundary for all of them, or one
    pipeline for each.
 3. Whether pseudonymous telemetry (item IDs, producer names) leaving the boundary needs a basis, or whether it
    must stay inside (an in-boundary collector).
 4. Where the vendor's support and managed service staff work, and the basis for their access from there.
+
+## 5. Later markets
+
+Not in the first release. Kept so B1–B8 stay general enough for them; to be confirmed by counsel before the
+product is sold there.
+
+| Jurisdiction | Law | What it asks about location |
+|---|---|---|
+| European Union | GDPR Chapter V (Arts. 44–49) | A transfer outside the EEA needs adequacy, standard contractual clauses or binding corporate rules, plus a transfer impact assessment. Remote access from outside the EEA counts as a transfer (EDPB). Pseudonymous IDs are still personal data. |
+| European Union | EHDS (Regulation (EU) 2025/327) | Rules on storing and processing health data for secondary use within the Union, and member states may keep or add localisation for primary use. Which articles apply to this pipeline is open (ACCESS-LOG.md, question 4). |
+| France | Code de la santé publique L.1111-8; HDS certification (2024 referential) | Health data hosted by a certified host, in the EEA. |
+| Germany | SGB V § 393 | Cloud processing of health data in Germany, the EU or an adequate country, with a C5 attestation. |
+| United Kingdom | UK GDPR; the NHS Data Security and Protection Toolkit | Transfers under the IDTA or an adequacy regulation; NHS contracts commonly require UK or EEA hosting. |
+| Australia | My Health Records Act 2012 s. 77 | Records for the My Health Record system held, and handled, in Australia only. |
