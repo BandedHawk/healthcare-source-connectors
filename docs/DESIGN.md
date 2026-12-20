@@ -300,6 +300,17 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-20 (ji), after the user's "Fix it now": **a period with an open failure at transform couldn't
+close** (found in (jh)). Gold counted an item's total as still to come until the transform stage sent its end, and
+transform doesn't end an item while a record of it has an open failure, so `AccountingBalance` kept the period open
+instead of closing it with the failures as exceptions, as AC3 decided. Gold now marks such an item held
+(`PointTally.Item.held`, set by `OutputAccounting.item` when the registry holds a record of it as `FAILED` and its
+end isn't sent): left out of gold's in digest, as before, but not awaited, the transform stage's own count naming
+the failure. An item not ended for any other reason is still awaited. Tests: `OutputAccountingTest`
+(`doesNotAwaitAnItemHeldByAnOpenFailure`, `closesAPeriodWithOpenFailuresAtTransform`, each failing without the fix);
+the core and stage suites pass (431, 306). The control harness can't cover it, its pipelines having no transform
+stage; the next AWS run should show the day's period closing with exceptions. PIPELINE-ACCOUNTING.md §10.2 says so.
+
 Revision 2026-12-20 (jh), the AWS session after the user's "Start the AWS session" (PERFORMANCE.md §16). **A
 pipeline name with a hyphen couldn't start its stages on AWS:** the PoC's Application files named the shared control
 schema `control_${PIPELINE}`, and `control_ccda-push` isn't a schema name Postgres takes (`AccountingDuty.of`,
@@ -313,8 +324,8 @@ lost, every hop balanced; its last 2,657 items took the reconcilers 75 minutes m
 harness's 15 scenarios at AWS level, all passed; the network-policy check, 30 probes, all as expected. Point F's
 receipts through the transform stage's CLI (`accounting-gold`, `accounting-delivered`, with `--break-glass`, as the
 hipaa profile asks of an action outside the control API): two record IDs rejected, then accepted late, the period's
-delivered count following. **Found, not yet fixed** (KNOWN-GAPS.md §5): a period with an open failure at transform
-can't close, gold counting the items transform hasn't ended as totals still to come; transform's count scans gold's
+delivered count following. **Found** (KNOWN-GAPS.md §5): a period with an open failure at transform
+can't close (fixed in (ji)), gold counting the items transform hasn't ended as totals still to come; transform's count scans gold's
 Iceberg table (90 s for a day of 35,000, so too slow for the 15M sizing); the reconcilers' tail after a restore.
 
 Revision 2026-12-20 (jg), after the user's "Build and test first", before the AWS session: what that session

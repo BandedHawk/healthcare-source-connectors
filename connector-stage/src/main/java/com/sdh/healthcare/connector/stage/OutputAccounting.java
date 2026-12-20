@@ -547,7 +547,10 @@ public final class OutputAccounting
      *                   made
      * @param registered the places the registry holds, with their states
      * @param ended      whether the stage has sent the item's end
-     * @return its units
+     * @return its units; one the stage hasn't ended because a record of it
+     *         failed, held until that failure is settled, is marked held,
+     *         so the period isn't kept open for it (the stage's own count
+     *         names the failure)
      */
     static PointTally.Item item(UUID itemId, Map<Place, Made> made,
             Map<Place, String> registered, boolean ended)
@@ -586,8 +589,9 @@ public final class OutputAccounting
         // Everything in the output, and everything lost from it; what is
         // neither evidenced nor being stored doesn't add up.
         long in = inOutput.size() + lost;
+        boolean held = !ended && registered.containsValue("FAILED");
         return new PointTally.Item(itemId, in, element,
-                evidenced, 0, element, 0, 0, 0, storing);
+                evidenced, 0, element, 0, 0, 0, storing, held);
     }
 
     /**

@@ -133,12 +133,39 @@ public final class PointTally
      * @param failedDeclined   the units failed and declined
      * @param failedSuperseded the units failed and superseded
      * @param open       the units not yet ended
+     * @param held       whether what it came in as isn't final only because
+     *                   the stage before holds it with open failures, which
+     *                   that stage's own count names: left out of the in
+     *                   digest, but not a total still to come, so the
+     *                   period can close with those failures as exceptions
      */
     public record Item(UUID itemId, Long in, String inElement, long passed,
             long refused, String outElement, long failedOpen,
             long failedDeclined,
-            long failedSuperseded, long open)
+            long failedSuperseded, long open, boolean held)
     {
+        /**
+         * An item not held by the stage before's failures.
+         *
+         * @param itemId           the item
+         * @param in               the units it came in with, or null
+         * @param inElement        what it came in as, or null
+         * @param passed           the units it passed on
+         * @param refused          the units refused or given up
+         * @param outElement       what it passed on, or null
+         * @param failedOpen       the units failed and open
+         * @param failedDeclined   the units failed and declined
+         * @param failedSuperseded the units failed and superseded
+         * @param open             the units not yet ended
+         */
+        public Item(UUID itemId, Long in, String inElement, long passed,
+                long refused, String outElement, long failedOpen,
+                long failedDeclined, long failedSuperseded, long open)
+        {
+            this(itemId, in, inElement, passed, refused, outElement,
+                    failedOpen, failedDeclined, failedSuperseded, open,
+                    false);
+        }
     }
 
     /**
@@ -165,10 +192,15 @@ public final class PointTally
             return;
         }
         // Units known, but what it came in as not yet final: counted and
-        // checked, and left out of the in digest until it is.
+        // checked, and left out of the in digest until it is. One held by
+        // the stage before's open failures isn't awaited here: that stage
+        // counts them, and the period closes with them as exceptions.
         if (item.inElement() == null)
         {
-            totalsPending++;
+            if (!item.held())
+            {
+                totalsPending++;
+            }
         }
         else
         {

@@ -2234,7 +2234,7 @@ s; reconciler fix (jd) in place. Feed started 16:50:29 UTC, restore point T 200 
 
 ### Found
 
-- **A period with an open failure at transform can't close** (KNOWN-GAPS.md §5): gold lists the items transform hasn't ended, the 15,000 that failed its checks, as totals still to come, which holds the period open rather than closing it with exceptions.
+- **A period with an open failure at transform can't close** (KNOWN-GAPS.md §5): gold lists the items transform hasn't ended, the 15,000 that failed its checks, as totals still to come, which holds the period open rather than closing it with exceptions. Fixed the same day (DESIGN.md (ji)).
 
 ### Caveats
 

@@ -326,7 +326,10 @@ evidence. Each place the registry holds as stored must be in gold, or it was los
 checked whether or not the item's end has been sent, since the registry claims a record before gold holds it. Once
 the transform stage has sent an item's end, the item comes into gold as `<item>:<n>`, n being the records of its
 latest generation in gold, so the link from transform to gold compares what transform said it passed on with what
-gold holds. A reprocess's second line at a place is evidenced by its own registry row, and counts once in n. Gold is
+gold holds. Until then the item's total at gold is still to come, which keeps the period open, unless the transform stage
+holds the item only because a record of it failed (the registry holds it as `FAILED`) and that failure is open: the
+transform stage's own count names the failure, so gold doesn't wait for it, and the period closes with the failure
+as an exception (fixed 2026-12-20, DESIGN.md (ji); before, such a period stayed open until every failure was settled). A reprocess's second line at a place is evidenced by its own registry row, and counts once in n. Gold is
 read by its plain columns only (item, number, generation, line, chunk, error code), an hour at a time.
 
 ### 10.3 Comparing sets, not just counts

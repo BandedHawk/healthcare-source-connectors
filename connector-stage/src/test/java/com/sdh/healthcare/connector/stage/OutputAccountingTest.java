@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -165,6 +166,131 @@ class OutputAccountingTest
                 .satisfies(link -> assertThat(link.equal()).isTrue());
         assertThat(verdict.state())
                 .isEqualTo(AccountingBalance.State.UNEXPLAINED);
+    }
+
+    /**
+     * An item the transform stage hasn't ended only because a record of it
+     * failed, and whose failure is open, isn't a total still to come at
+     * gold: the transform stage's count names the failure, and the period
+     * closes with it as an exception (found on AWS, 2026-12-20). An item
+     * not ended with no failure is still awaited.
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void doesNotAwaitAnItemHeldByAnOpenFailure() throws Exception
+    {
+        UUID allFailed = item(1);
+        UUID partFailed = item(2);
+        UUID awaited = item(3);
+        registered(allFailed, 1, List.of(), "FAILED");
+        registered(partFailed, 1, List.of(), "SENT");
+        goldRow(partFailed, 1, null);
+        registered(partFailed, 2, List.of(), "FAILED");
+        registered(awaited, 1, List.of(), "SENT");
+        goldRow(awaited, 1, null);
+
+        PointCount count = new OutputAccounting(gold, database, schema,
+                "transform", OutputAccounting.GOLD, CLOCK, GRACE, STUCK)
+                .count(DAY);
+
+        assertThat(count.totalsPending()).isEqualTo(1);
+        assertThat(count.unbalancedItems()).isEmpty();
+        assertThat(count.passed()).isEqualTo(2);
+        assertThat(count.inDigest().size()).isZero();
+    }
+
+    /**
+     * A period whose only exceptions are open failures at transform, one
+     * item's every record and another's one of two, balances from
+     * transform to gold and isn't kept open: it closes with those failures
+     * as exceptions, as AC3 decided.
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void closesAPeriodWithOpenFailuresAtTransform() throws Exception
+    {
+        UUID allFailed = item(1);
+        UUID partFailed = item(2);
+        registered(allFailed, 1, List.of(), "FAILED");
+        transformItem(allFailed, 1, 1, 1);
+        openFailure(allFailed, 1);
+        registered(partFailed, 1, List.of(), "SENT");
+        goldRow(partFailed, 1, null);
+        registered(partFailed, 2, List.of(), "FAILED");
+        transformItem(partFailed, 2, 2, 1);
+        openFailure(partFailed, 2);
+
+        PointCount count = new OutputAccounting(gold, database, schema,
+                "transform", OutputAccounting.GOLD, CLOCK, GRACE, STUCK)
+                .count(DAY);
+        PointCount transform = new StageAccounting(database, schema,
+                "transform", CLOCK, GRACE, STUCK).count(DAY);
+        AccountingBalance.Verdict verdict = AccountingBalance.of(DAY.name(),
+                List.of("transform", "gold"), List.of(transform, count));
+
+        assertThat(transform.failedOpen()).isEqualTo(2);
+        assertThat(count.totalsPending()).isZero();
+        assertThat(verdict.links()).singleElement()
+                .satisfies(link -> assertThat(link.equal()).isTrue());
+        assertThat(verdict.state())
+                .isEqualTo(AccountingBalance.State.BALANCED);
+        assertThat(verdict.reasons())
+                .anySatisfy(reason -> assertThat(reason)
+                        .isEqualTo("transform: 2 failed and open"));
+    }
+
+    /**
+     * Writes a transform registry row for an item it hasn't ended.
+     *
+     * @param itemId   the item
+     * @param expected the records its total says to expect
+     * @param done     the records handled
+     * @param failed   the records failed
+     * @throws SQLException if it can't be written
+     */
+    private void transformItem(UUID itemId, long expected, long done,
+            long failed) throws SQLException
+    {
+        try (Connection connection = database.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO " + schema + ".stage_item (stage,"
+                                + " item_id, expected, done, failed)"
+                                + " VALUES ('transform', ?, ?, ?, ?)"))
+        {
+            statement.setObject(1, itemId);
+            statement.setLong(2, expected);
+            statement.setLong(3, done);
+            statement.setLong(4, failed);
+            statement.executeUpdate();
+        }
+    }
+
+    /**
+     * Writes an open failure of a record at transform.
+     *
+     * @param itemId the item
+     * @param seq    the record's number
+     * @throws SQLException if it can't be written
+     */
+    private void openFailure(UUID itemId, long seq) throws SQLException
+    {
+        Timestamp now = Timestamp.from(CLOCK.instant());
+        try (Connection connection = database.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO " + FailureStore.table(schema)
+                                + " (stage, item_id, seq, error_code,"
+                                + " source_offset, failed_at, state,"
+                                + " changed_at) VALUES ('transform', ?, ?,"
+                                + " 'TEST', 0, ?, 'FAILED', ?)"))
+        {
+            statement.setObject(1, itemId);
+            statement.setLong(2, seq);
+            statement.setTimestamp(3, now);
+            statement.setTimestamp(4, now);
+            statement.executeUpdate();
+        }
     }
 
     /**
