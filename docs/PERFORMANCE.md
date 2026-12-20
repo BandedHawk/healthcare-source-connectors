@@ -2172,3 +2172,75 @@ purpose (`TRANSFORM_CHECK_FAILED`, expected), gold's check off.
 - **Against the baselines** of runs P and Q (2026-11-24, above: 32.5 and 62.6 documents a second, p99 124 s and
   332 s, $24 and $12 a million): S1 is faster and cheaper at 35/s; S3 at 100/s is slower, with a higher p99, but cheaper, its pace set by the
   burst nodes it got.
+
+## 16. After the transformer speed-up, with accounting (AWS, 2026-12-20)
+
+The AWS session after the transformer speed-up (the US Core set's entry lists gathered once for its issues-only
+checks, 35% faster on the local benchmark, outputs unchanged) and pipeline accounting AC1–AC7, DESIGN.md (jh).
+Same conditions as §15: images of the working tree (tag `0.1.0-SNAPSHOT-20261220T1517Z`), the stack reset before
+each run, the comparison maxima of run 49 as temporary edits (splitter 6, convert 12, transform 18 pods, 34 nodes),
+the burst groups Graviton3 only (m7gd.large, m7g.large Spot), the loads staged first, distinct copies of the C-CDA
+samples with a third failing transform's checks on purpose, gold's check off. New in these runs: each stage's
+scheduled accounting count every 15 minutes, and the load test's verdict set beside the pipeline's own accounting.
+
+| Run | Rate fed | Documents | Documents a second, first landed to last in gold | landed → gold p50 / p95 / p99 | $ a million documents, before tax | Pods at most (split / convert / transform) | Nodes at most (burst) |
+|---|---|---|---|---|---|---|---|
+| P2 | 35/s | 24,500 | 33.2 | 30 / 94 / 124 s | 14 | 3 / 12 / 12 | 20 (16) |
+| Q2 | 100/s | 35,000 | 64.4 | 116 / 257 / 320 s | 8 | 6 / 12 / 15 | 20 (16) |
+
+- **Exactly once, and the pipeline's accounting agrees.** Both runs, each with a graceful landing failover at 30%
+  of the feed (the lease taken again 34 s later in P2, 2 s in Q2): every object landed once, every item ended at
+  every stage, none left behind, no container restarted, junk 3 of 3 rejected at convert and at transform, both
+  dead-letter topics empty. The day's period balanced at every hop (35,000 in at landing, split and convert;
+  20,000 to gold, 15,000 failed open at transform, the set's checks), with nothing unexplained, and landing's count
+  agreed with the run's own verdict.
+- **Q2 is the best 100-a-second run since TLS everywhere:** 64.4 documents a second against S3's 53.7 and Q's 62.6
+  (2026-11-24), p99 320 s against 374 s and 332 s, at $8 a million. The Spot mix was all m7gd.large; no scale-up
+  failed.
+- **Transform about 0.15 CPU-seconds a record in Q2** (about 0.19 in P2, where it waits on the feed), against
+  0.21–0.22 in §15: the speed-up shows at size.
+- **At 35 a second** the feed sets the pace, as in S1 (33.1, p99 111 s, $15): P2 is the same rate, a little
+  cheaper.
+- **The scheduled counts' cost:** split counted the day's 35,000 items in 0.3 s and convert in 1.0 s (their
+  registries in Postgres). Transform's count of its own point, gold and delivered took 90 s for the same day, and
+  7.8 s for an empty one: it scans gold's Iceberg table. Linear in the period's records, that would be about 10
+  hours a count for a 15-million-document day, beyond its 15-minute interval: gold's count must be made
+  incremental before the 15M sizing (KNOWN-GAPS.md §5).
+- **Memory at most** (of each pod's limit, none above 90%): transform 1,459 MiB, splitter 1,428. Postgres at most
+  66 connections.
+
+### Restore drill A3 at 100 a second (same session)
+
+The 100/s load again, with Postgres restored mid-load (HIPAA-OPERATIONS.md §7) and a split pod force-killed at 240
+s; reconciler fix (jd) in place. Feed started 16:50:29 UTC, restore point T 200 s in, all 35,000 landed by 396 s.
+
+| Step | Took |
+|---|---|
+| `db-restore` to T | 3 min 24 s |
+| checks, every stage | 1 min 26 s (landing whole; split, convert and transform each one metadata file short) |
+| repairs: landing / convert / transform / split | 52 s / 48 s / 84 s / 8 min 37 s (split walks about 10,400 files) |
+| `db-resume` | 2 min 46 s |
+| redo since T, to all but 2,657 items | about 15 min, thousands of items a minute (last session about 20 a minute, stopped after 65 min) |
+| the last 2,657 items, by the reconcilers | about 75 min, 10–16 items a minute with one pod a stage |
+
+- **Nothing lost:** every object landed exactly once; all 35,000 items ended at every stage (20,000 to gold, 15,000
+  failed open, as expected); the killed pod's 700 claims were handed in again; 621 ends asked for again at convert
+  and 1,441 at transform, all came. After the reconcilers finished, the period balanced at every hop.
+- **The tail is the reconcilers' pace** (KNOWN-GAPS.md §5): after the redo, the items whose ends the restore lost
+  are taken up one reconcile cycle at a time, about 15 a minute with the stage scaled to one pod. Correct, but at
+  100 a second it adds about an hour to recovery.
+- Throughput and cost of the drill's run (8.1 documents a second, $31 a million) measure the drill, not the
+  pipeline.
+
+### Found
+
+- **A period with an open failure at transform can't close** (KNOWN-GAPS.md §5): gold lists the items transform hasn't ended, the 15,000 that failed its checks, as totals still to come, which holds the period open rather than closing it with exceptions.
+
+### Caveats
+
+- Short runs (24,500 and 35,000 documents), not the 15M initial load.
+- Cost at on-demand prices; the burst nodes ran on Spot.
+- C-CDA only.
+- The loads repeat the same samples, so gold holds about 20 distinct record IDs, each about 1,000 times: point F's
+  receipts, per record ID, were tried for their logic (two rejected, then accepted late, the period's delivered
+  count following), not at size.

@@ -38,6 +38,82 @@ defaults. The run reports' paths go in the entry too: they're on the machine tha
 
 ---
 
+## 2026-12-20: the transformer speed-up at 100 a second, with accounting on (runs P2 and Q2, DESIGN.md revision (jh))
+
+**Why it matters.** The best 100-a-second run since TLS everywhere, and the first with the pipeline's own
+accounting counting every 15 minutes beside it: 64.4 documents a second (the 60 target met again, after S3's 53.7
+on 2026-12-14), p99 320 s, $8 a million documents, transform about 0.15 CPU-seconds a record (0.21–0.22 before).
+It shows the US Core set's speed-up carries to size and that accounting costs the stages nothing the runs can see,
+while finding that gold's count won't scale as built (PERFORMANCE.md §16).
+
+### Code and images
+
+- Commit a424fa4 with the working tree at (jh) (the four Application files' `control.shared-schema` fix,
+  uncommitted when run); the mapping repository at d29b819 (the speed-up), the transformer at 46f78b5, the
+  harmonization repository at abbd928.
+- Images built 2026-12-20 15:17Z, tag `0.1.0-SNAPSHOT-20261220T1517Z`:
+
+  | Stage | Digest |
+  |---|---|
+  | landing | `sha256:6c108de548079189798f7ffaeb8c7c5c16f35f46fb0b3626b902188fcdcf3cc2` |
+  | split | `sha256:18e2a8f33ce6e8c95ff27b1942f5a97e85304ccffadfbfc5e20007256d4d890a` |
+  | convert | `sha256:58bfca590d9c26de3921ff2146a687e7f662a8eb6f8ab11c4a07f6013bbc6456` |
+  | transform | `sha256:01cf02dd3008033d028168a391fa5c00bc9654e8b338ab04e1b70c2ec4256fed` |
+
+### Cluster, stages, shared services and security
+
+As the 2026-11-24 entry below, with these differences:
+
+- Peaks: P2 20 nodes (16 burst), Q2 20 nodes (16 burst, all `m7gd.large` Spot); no scale-up failed in Q2.
+  Autoscaler at 34 and burst groups at 30, run 49's stage maxima (split 6, convert 12, transform 18), all
+  temporary edits put back after.
+- Each stage's duties pod also runs the scheduled accounting count (every 15 minutes, the shared control schema
+  `control_ccda_push`), and landing closes periods; the pipeline's accounting key in KMS (AC3).
+- The stages' audit journal, sealing (ACCP) and hipaa profile as before; the set deployed unsigned (the PoC has
+  no `wstl-signers`), which accounting reports apart.
+
+### Load and method
+
+- The C-CDA test set: 35 documents, none of them PHI; 700 copies are 24,500 objects and 1,000 are 35,000. A
+  third of them fail the set's checks on purpose (`TRANSFORM_CHECK_FAILED`, expected).
+- `poc.sh reset --yes` before each run; the loads staged first (`SDH_LOAD_STAGE_ONLY=1`), then
+  `SDH_LOAD_RUN=<staged> SDH_LOAD_RATE=<rate> SDH_LOAD_GOLD_CHECK=0 load-test.sh <copies> 0`. Pipeline
+  `ccda-push`; injected: a graceful landing failover at 30% of the feed, and 3 junk messages a topic.
+- Measured as before, plus the load test's accounting verdict: each stage's scheduled count after the run, the
+  period's balance, and landing's count against the run's own.
+- Reports: P2 `~/.local/state/sdh-poc/load/load-20261220T151735Z/report.txt`, Q2
+  `~/.local/state/sdh-poc/load/load-20261220T152310Z/report.txt`.
+
+### Results
+
+| | P2: 35 a second, 24,500 | S1 (2026-12-14) | Q2: 100 a second, 35,000 | S3 (2026-12-14), Q (2026-11-24) |
+|---|---|---|---|---|
+| **End to end, documents a second** | **33.2** | 33.1 | **64.4** | 53.7, 62.6 |
+| Landed → gold, p50 / p99 (s) | 30 / **124** | p99 111 | 116 / 320 | p99 374, 332 |
+| Transform, CPU-seconds a record | about 0.19 | 0.21–0.22 | about 0.15 | 0.21–0.22 |
+| Pods at most (split / convert / transform); nodes | 3 / 12 / 12; 20 | 4 / 12 / 10; 20 | 6 / 12 / 15; 20 | 3 / 12 / 14; 19 |
+| Cost, $ a million documents (on-demand prices) | 14 | 15 | 8 | 8, 12 |
+
+Against the targets: Q2 meets 60 a second; P2 meets the p99 at 35 a second; Q2's p99 doesn't, at 100 offered.
+
+### Observations
+
+- **Exactly once, and the accounting agrees:** every object landed once, nothing left behind, no restart; the
+  day's period balanced at every hop with nothing unexplained.
+- **Landing's failover** took the lease 34 s after the holder was deleted in P2, 2 s in Q2 (3 s and 2 s on
+  2026-11-24); P2's still met its p99.
+- **Transform is no longer the pace at 100 a second:** it peaked at 15 of its 18 pods; split used all 6.
+- **The scheduled counts:** split 0.3 s and convert 1.0 s for the day's 35,000 items; transform's count of its
+  point, gold and delivered 90 s, as it scans gold's Iceberg table: to be made incremental before the 15M sizing.
+- Postgres at most 66 connections; no pod above 90% of its memory limit.
+
+### Caveats
+
+- Short runs, not the 15M initial load; on-demand prices, Spot nodes; C-CDA only.
+- The test set is 35 documents here, 32 in the 2026-11-24 entry; S1 and S3 used the same set as these runs.
+
+---
+
 ## 2026-11-24: nothing in plaintext, and a node for the shared services (runs P and Q, DESIGN.md revision (fk))
 
 **Why it matters.** The first runs with the security a production deployment needs: every connection on the

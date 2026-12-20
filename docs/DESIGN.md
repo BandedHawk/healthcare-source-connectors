@@ -300,6 +300,23 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-20 (jh), the AWS session after the user's "Start the AWS session" (PERFORMANCE.md §16). **A
+pipeline name with a hyphen couldn't start its stages on AWS:** the PoC's Application files named the shared control
+schema `control_${PIPELINE}`, and `control_ccda-push` isn't a schema name Postgres takes (`AccountingDuty.of`,
+"Invalid schema name"); they now use `control_${ICEBERG_PREFIX}`, the pipeline's name with underscores, as the
+harness and sandbox already did (`deploy/aws/k8s/pipeline/*-application.yml`). **Run on the PoC:** P2 at 35 a
+second (33.2 documents a second, p99 124 s, $14 a million) and Q2 at 100 (64.4, p99 320 s, $8), both exactly once
+with the pipeline's accounting balanced at every hop and agreeing with the load test's verdict; transform about
+0.15 CPU-seconds a record after the mapping repository's speed-up (0.21–0.22 before). Drill A3 again with (jd), a
+split pod force-killed mid-load: restore to resume in 20 minutes, the redo at thousands of items a minute, nothing
+lost, every hop balanced; its last 2,657 items took the reconcilers 75 minutes more (KNOWN-GAPS.md §5). The control
+harness's 15 scenarios at AWS level, all passed; the network-policy check, 30 probes, all as expected. Point F's
+receipts through the transform stage's CLI (`accounting-gold`, `accounting-delivered`, with `--break-glass`, as the
+hipaa profile asks of an action outside the control API): two record IDs rejected, then accepted late, the period's
+delivered count following. **Found, not yet fixed** (KNOWN-GAPS.md §5): a period with an open failure at transform
+can't close, gold counting the items transform hasn't ended as totals still to come; transform's count scans gold's
+Iceberg table (90 s for a day of 35,000, so too slow for the 15M sizing); the reconcilers' tail after a restore.
+
 Revision 2026-12-20 (jg), after the user's "Build and test first", before the AWS session: what that session
 would otherwise have found at AWS prices. **A control API on a signed-set pipeline was held for good**: the transform
 stage's version names its set's signer (`/signed-…`, AC1's set-version check) but `TransformAdmin`, the step of the

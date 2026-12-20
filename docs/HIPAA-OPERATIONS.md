@@ -1154,9 +1154,11 @@ the time T restored to; every step below is audited under it.
    (15 minutes) apart, so an item landed just before T may wait 25 minutes; the convert and transform stages first
    wait `sdh.reconcile.backlog-quiet` (15 minutes) for their queues, then use their own grace and interval
    (DEPLOYMENT.md, "Keeping items from being stranded"). Each stage's reconciler sends what it finds to the stage's
-   own input, so its whole pool redoes it (since 2026-12-14, DESIGN.md (iy)). At size, split's redo is quick (35,000
-   items in under 20 minutes on AWS); the convert and transform stages' redo is still slow, as their reconcilers read
-   each missing record on the duties pod before sending it, about 20 items a minute (KNOWN-GAPS.md §5). A stage without its own input
+   own input, so its whole pool redoes it (since 2026-12-14, DESIGN.md (iy)). At size the redo is quick: on AWS
+   (2026-12-20, 35,000 items, T 200 s into a 100-a-second load) every stage redid all but 2,657 items within about
+   15 minutes of the resume. Those last items, whose ends the restore lost, are ended by the reconcilers one cycle
+   at a time, about 15 a minute with a stage at one pod: they took 75 minutes more (KNOWN-GAPS.md §5). The
+   pipeline's accounting shows them in progress until then; wait for the period to balance before step 9. A stage without its own input
    (`sdh.stage.reprocess` unset) redoes it one item at a time on its duties pod, which at size is slow: on AWS, about
    8 s an item at split, so a T with 20,000 items in flight would take about two days. Give every stage its own
    input before relying on a restore at size.
@@ -1183,6 +1185,11 @@ database's restore 3 min 47 s; the checks about a minute for all four stages; th
 s an item (step 8; since DESIGN.md (iy) the stages' pools share it). Measured again the same day (DESIGN.md (ja)): the
 restore 2 min 21 s, checks and repairs 13 minutes, split's redo of 35,000 items under 20 minutes; convert's and
 transform's redo about 20 items a minute, not yet fit for a restore at size.
+Measured again on 2026-12-20 (DESIGN.md (jh)), with a split pod force-killed mid-load: the restore 3 min 24 s; the
+checks 1 min 26 s; the repairs landing 52 s, convert 48 s, transform 84 s, split 8 min 37 s (about 10,400 files);
+the resume 2 min 46 s, 20 minutes from the stop to the resume in all; the redo of all but 2,657 items about 15
+minutes, and those last items 75 minutes more; nothing lost, and the pipeline's accounting balanced at every hop
+after it. Take the RTO from your own drill: the redo's tail grows with what was in flight at T.
 
 ### Other losses
 
