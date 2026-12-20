@@ -11,12 +11,15 @@ import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
 import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.core.telemetry.Fields;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.SortedMap;
 import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
 import javax.sql.DataSource;
@@ -418,10 +421,17 @@ public final class AccountingDuty implements AutoCloseable
             }
             catch (Exception failure)
             {
+                // Where it was thrown, as frames: no message, which may
+                // hold a value. Its class alone hid a null schema for a
+                // week (2026-12-20).
+                SortedMap<String, String> where = Fields.of()
+                        .failure(failure).toStrings();
                 LOG.warn("accounting.count_failed stage={} error={}"
-                        + " next_in_s={}", stage,
+                        + " next_in_s={} thrown_at={} thrown_from={}", stage,
                         failure.getClass().getSimpleName(),
-                        settings.interval().toSeconds());
+                        settings.interval().toSeconds(),
+                        where.get(Attr.THROWN_AT.key()),
+                        where.get(Attr.THROWN_FROM.key()));
             }
         }
     }

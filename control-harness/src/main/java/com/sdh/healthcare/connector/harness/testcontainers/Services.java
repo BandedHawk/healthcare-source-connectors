@@ -297,12 +297,15 @@ final class Services implements AutoCloseable
                 [{"accessKey":"%s","secretKey":"%s"}],
                   "actions":["Admin","Read","Write","List","Tagging"]}]}"""
                 .formatted(ACCESS_KEY, s3Secret);
+        // Each bucket takes 7 volumes when first written, and the empty
+        // collection 7 more. At 20 a bucket written late could get none, its
+        // writes then hanging until the client timed out (2026-12-20).
         seaweed = new GenericContainer<>(SEAWEED_IMAGE)
                 .withCopyToContainer(Transferable.of(s3Config),
                         "/etc/seaweedfs/s3.json")
                 .withCommand("server", "-s3",
                         "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data",
-                        "-ip.bind=0.0.0.0", "-volume.max=20")
+                        "-ip.bind=0.0.0.0", "-volume.max=40")
                 .withExposedPorts(8333)
                 .waitingFor(Wait.forListeningPort()
                         .withStartupTimeout(Duration.ofMinutes(2)));
@@ -759,6 +762,38 @@ final class Services implements AutoCloseable
         byte[] bytes = new byte[16];
         new SecureRandom().nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
+    }
+
+    /**
+     * Writes each service's own log beside the stages', as {@code
+     * <service>.log}: a store or broker that stopped answering part-way
+     * (2026-12-20) leaves its reason there. Not Vault's, whose dev-mode log
+     * prints its root token. Best effort: a log that can't be read or written
+     * is skipped.
+     *
+     * @param directory where
+     */
+    void saveLogs(Path directory)
+    {
+        Map<String, GenericContainer<?>> services = new LinkedHashMap<>();
+        services.put("postgres", postgres);
+        services.put("kafka", kafka);
+        services.put("seaweedfs", seaweed);
+        services.put("collector", collector);
+        for (Map.Entry<String, GenericContainer<?>> each : services
+                .entrySet())
+        {
+            try
+            {
+                Files.createDirectories(directory);
+                Files.writeString(directory.resolve(each.getKey() + ".log"),
+                        each.getValue().getLogs(), UTF_8);
+            }
+            catch (java.io.IOException | RuntimeException failure)
+            {
+                // The run's result matters more than its services' logs.
+            }
+        }
     }
 
     /** Stops every service. */

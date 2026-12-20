@@ -19,6 +19,9 @@ sdh:
           "[CN=harness-keys,O=SDH Sandbox]": [pipeline.view, keys.admin]
           "[CN=harness-watcher,O=SDH Sandbox]": [pipeline.view]
           "[CN=harness-revoked,O=SDH Sandbox]": [pipeline.view]
+          # The buyer's FHIR loader, stood in for by scripts/fhir-loader.py: delivery receipts and nothing else
+          # (PIPELINE-ACCOUNTING.md §15; sandbox.sh accounting-check).
+          "[CN=sdh-fhir-loader,O=SDH Sandbox]": [accounting.deliver]
     permissions:
       "[pipeline.view]": [pipeline.view]
       "[pipeline.operate]": [pipeline.operate]

@@ -35,6 +35,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.IcebergGenerics;
@@ -238,6 +239,10 @@ public final class OutputAccounting
         boolean reporting = delivery != null && (delivery.required()
                 || delivery.receipts().any(span.name()));
         long[] outcomes = new long[3];
+        // The receipts' records found in gold, as 64-bit fingerprints, so
+        // that a record ID gold holds in more than one slice is matched once
+        // when receipts for records gold lacks are counted.
+        LongStream.Builder matched = LongStream.builder();
         output.refresh();
         Map<String, Instant> letIn = firstLetIn();
         for (Instant start = span.start(); start.isBefore(span.end());
@@ -253,7 +258,7 @@ public final class OutputAccounting
             if (reporting)
             {
                 delivered(span.name(), latest(recordIds), delivery,
-                        outcomes);
+                        outcomes, matched);
             }
             else if (delivery != null)
             {
@@ -280,7 +285,7 @@ public final class OutputAccounting
             return List.of(tally.count());
         }
         return List.of(tally.count(), delivery(span, delivery, reporting,
-                outcomes, now));
+                outcomes, distinct(matched), now));
     }
 
     /**
@@ -410,16 +415,17 @@ public final class OutputAccounting
      * @param delivery  the receipts
      * @param reporting whether receipts are waited for
      * @param outcomes  the records accepted, rejected, and not reported
+     * @param matched   the record IDs with receipts that gold holds, each
+     *                  once
      * @param now       the time
      * @return the count
      */
     private PointCount delivery(AccountingPeriod.Span span,
             Delivery delivery, boolean reporting, long[] outcomes,
-            Instant now)
+            long matched, Instant now)
     {
         PointTally delivered = new PointTally(span.name(),
                 PointCount.DELIVERED, now, grace, stuckAfter);
-        long matched = outcomes[0] + outcomes[1];
         long unknown = reporting ? Math.max(0,
                 delivery.receipts().reported(span.name()) - matched) : 0;
         boolean waited = !span.end().plus(delivery.receiptWait())
@@ -433,14 +439,17 @@ public final class OutputAccounting
     }
 
     /**
-     * The record IDs of each item's latest generation.
+     * The record IDs of each item's latest generation, one for each record:
+     * the same document sent twice makes the same record ID in two items, and
+     * each of those gold records is delivered by that ID's receipt, so that
+     * point F counts the records gold counts (PIPELINE-ACCOUNTING.md §15.2).
      *
      * @param recordIds the record IDs of a slice, by item and place
-     * @return the IDs, each once
+     * @return the IDs, one for each record
      */
-    static Set<String> latest(Map<UUID, Map<Place, String>> recordIds)
+    static List<String> latest(Map<UUID, Map<Place, String>> recordIds)
     {
-        Set<String> found = new HashSet<>();
+        List<String> found = new ArrayList<>();
         for (Map<Place, String> places : recordIds.values())
         {
             int latest = places.keySet().stream()
@@ -460,16 +469,18 @@ public final class OutputAccounting
      * Adds a slice's records to the delivery's outcomes.
      *
      * @param period    the period
-     * @param recordIds the slice's records
+     * @param recordIds the slice's records, one ID for each
      * @param delivery  the receipts
+     * @param matched   the fingerprints of the IDs with receipts, added to
      * @param outcomes  the records accepted, rejected and not reported,
      *                  added to
      */
-    private static void delivered(String period, Set<String> recordIds,
-            Delivery delivery, long[] outcomes)
+    private static void delivered(String period, List<String> recordIds,
+            Delivery delivery, long[] outcomes, LongStream.Builder matched)
     {
         Map<String, String> found = delivery.receipts().outcomes(period,
-                recordIds);
+                new HashSet<>(recordIds));
+        found.keySet().forEach(id -> matched.add(fingerprint(id)));
         for (String id : recordIds)
         {
             String outcome = found.get(id);
@@ -486,6 +497,46 @@ public final class OutputAccounting
                 outcomes[2]++;
             }
         }
+    }
+
+    /**
+     * How many different fingerprints were added.
+     *
+     * @param fingerprints the fingerprints
+     * @return the count, each once
+     */
+    static long distinct(LongStream.Builder fingerprints)
+    {
+        long[] sorted = fingerprints.build().sorted().toArray();
+        long count = 0;
+        for (int i = 0; i < sorted.length; i++)
+        {
+            if (i == 0 || sorted[i] != sorted[i - 1])
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * A record ID's 64-bit FNV-1a fingerprint: 8 bytes a record where the ID
+     * itself would take about a hundred, and at a day of 15 million records
+     * a collision is near 1 in 10^5 (the birthday bound), which would only
+     * hide one receipt for a record gold lacks.
+     *
+     * @param recordId the ID
+     * @return the fingerprint
+     */
+    static long fingerprint(String recordId)
+    {
+        long hash = 0xcbf29ce484222325L;
+        for (int i = 0; i < recordId.length(); i++)
+        {
+            hash ^= recordId.charAt(i);
+            hash *= 0x100000001b3L;
+        }
+        return hash;
     }
 
     /**

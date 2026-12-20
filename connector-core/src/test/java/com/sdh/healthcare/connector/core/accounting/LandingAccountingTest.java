@@ -13,10 +13,12 @@ import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -134,6 +136,78 @@ class LandingAccountingTest
         assertThat(count.unbalancedItems()).containsExactly(lost);
         assertThat(count.outDigest().size()).isEqualTo(3);
         assertThat(count.inDigest().size()).isEqualTo(5);
+    }
+
+    /**
+     * A landing node whose lease table names no schema keeps its audit
+     * journal and purges on the database's search path, and passes no
+     * schema: counted so, it finds them there and counts as when the schema
+     * is named. A null schema stopped every landing count on the sandbox's
+     * demo pipelines (2026-12-20).
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void countsTheSameWithNoSchemaNamedOnTheSearchPath() throws Exception
+    {
+        UUID landed = item(1);
+        UUID purged = item(3);
+        UUID abandoned = item(5);
+        bytes(landed);
+        ledgerRow(landed);
+        ledgerRow(purged);
+        run("INSERT INTO " + schema + ".sdh_control_purges VALUES (?, ?)",
+                purged, "DONE");
+        audit("item.abandoned", Instant.parse("2026-12-14T05:01:00Z"),
+                "{\"sdh.item_id\":\"" + abandoned + "\"}");
+        audit("push.too_large", Instant.parse("2026-12-14T09:00:00Z"), "{}");
+
+        PointCount named = new LandingAccounting(ledger, landedItems,
+                database, schema, CLOCK, Duration.ofHours(1),
+                Duration.ofHours(30)).count(DAY);
+        PointCount onPath = new LandingAccounting(ledger, landedItems,
+                onSearchPath(database, schema), null, CLOCK,
+                Duration.ofHours(1), Duration.ofHours(30)).count(DAY);
+
+        assertThat(onPath.items()).isEqualTo(3);
+        assertThat(onPath.passed()).isEqualTo(2);
+        assertThat(onPath.refused()).isEqualTo(2);
+        assertThat(onPath).usingRecursiveComparison()
+                .ignoringFields("countedAt", "inDigest", "outDigest")
+                .isEqualTo(named);
+        assertThat(onPath.inDigest().merkleRoot())
+                .isEqualTo(named.inDigest().merkleRoot());
+        assertThat(onPath.outDigest().merkleRoot())
+                .isEqualTo(named.outDigest().merkleRoot());
+    }
+
+    /**
+     * A data source whose connections look in a schema first, as a
+     * database role's search path does.
+     *
+     * @param database the data source
+     * @param schema   the schema
+     * @return the data source, so
+     */
+    private static DataSource onSearchPath(DataSource database,
+            String schema)
+    {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[] {DataSource.class}, (proxy, method, args) ->
+                {
+                    Object result = method.invoke(database, args);
+                    if (result instanceof Connection connection)
+                    {
+                        try (Statement statement =
+                                connection.createStatement())
+                        {
+                            statement.execute("SET search_path TO "
+                                    + schema + ", public");
+                        }
+                    }
+                    return result;
+                });
     }
 
     /**

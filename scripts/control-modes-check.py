@@ -44,7 +44,10 @@ ORG = "SDH Sandbox"
 REASON = "Sandbox control modes check"
 # The clients, as the mtls Deployment's settings list them (sandbox.sh control_modes_settings); the stranger isn't
 # listed, and the revoked one is in the revocation list.
-CLIENTS = ("harness-automation", "harness-keys", "harness-watcher", "harness-revoked", "harness-stranger")
+# sdh-fhir-loader stands in for the buyer's FHIR loader, holding accounting.deliver alone (scripts/fhir-loader.py,
+# sandbox.sh accounting-check).
+CLIENTS = ("harness-automation", "harness-keys", "harness-watcher", "harness-revoked", "harness-stranger",
+           "sdh-fhir-loader")
 
 
 def subject(name):

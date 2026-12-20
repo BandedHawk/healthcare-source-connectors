@@ -44,6 +44,11 @@
 # chosen at random, or half. The report lists what was stopped, and the claims and ends the stages took up again;
 # items left behind and exactly once are its verdict, as for any run.
 #
+# The report ends with the pipeline's own accounting of the run (PIPELINE-ACCOUNTING.md §10.4): each day the run's
+# items landed in, balanced from the stages' scheduled counts once each has counted it after the run (up to
+# SDH_LOAD_ACCOUNTING_WAIT_MIN, 20, minutes), set against the run's own verdict, which it is to replace once the two
+# agree. SDH_LOAD_ACCOUNTING=0 leaves it out.
+#
 # SDH_LOAD_BACKLOG (say "1,2,4,6") is the backlog test (docs/PERFORMANCE.md §10): transform is held at no pods
 # while the load lands, splits and converts, then cleared at each of those pod counts in turn (below).
 #
@@ -993,6 +998,57 @@ if [[ -n "$outage_state" ]]; then
   done
 fi
 say "  resends noted as copies by the split stage: $copies (expected $ERROR_COPIES, and 1 an object written twice)"
+# The pipeline's own accounting of the run (PIPELINE-ACCOUNTING.md §10.4), beside the verdict above, which it is to
+# replace once the two agree over runs: each UTC day the run's items landed in, balanced from the counts the stages
+# keep on their schedule (sdh.accounting.interval, 15 minutes), once every stage, gold included, has counted it
+# after the run ended. A count by hand (accounting-count) is an action, which the hipaa profile lets the CLI run only
+# with --break-glass, so the load test waits for the scheduled ones instead, up to SDH_LOAD_ACCOUNTING_WAIT_MIN (20)
+# minutes; the balance, a query, is read through the landing node's admin CLI in its pod (admin.args caps its heap at
+# 512 MiB). Counts, item IDs and digests only. A period with items still in progress is OPEN; UNEXPLAINED, or a stage
+# against the next that differs, is a loss or an item made without evidence. landing's `in` over the run's days
+# should equal the items landed above, unless a period holds items from before the run (none after a reset).
+stage_pod() {  # <namespace> <pod name prefix>: a running pod of the stage
+  kubectl -n "$1" get pods --field-selector=status.phase=Running -o name 2>/dev/null | sed 's#^pod/##' \
+    | grep -E "^$2-" | grep -v -- '-duties-' | head -1
+}
+admin_in() {  # <namespace> <pod name prefix> <command> <argument>...
+  local ns="$1" pod; pod="$(stage_pod "$1" "$2")"; shift 2
+  [[ -n "$pod" ]] || { echo "no running pod"; return 1; }
+  kubectl -n "$ns" exec "$pod" -- java @/app/jvm.options @/app/container.options @/app/admin.args "$@" \
+    --operator load-test 2>&1
+}
+if [[ "${SDH_LOAD_ACCOUNTING:-1}" == 1 ]]; then
+  acct_wait=$(( ${SDH_LOAD_ACCOUNTING_WAIT_MIN:-20} * 60 ))
+  ended="$(cat "$out/t1")"
+  say "Accounting (the pipeline's own, PIPELINE-ACCOUNTING.md): each day the run's items landed in, from the" \
+    "stages' scheduled counts after the run ended ($ended)"
+  acct_landing_in=0 acct_ok=yes
+  for day in $(db "SELECT DISTINCT to_char(d, 'YYYY-MM-DD') FROM generate_series(date_trunc('day', '$t0_db'::timestamptz
+      AT TIME ZONE 'UTC'), date_trunc('day', '$ended'::timestamptz AT TIME ZONE 'UTC'), interval '1 day') d
+      ORDER BY 1" 2>/dev/null); do
+    waited=0
+    until [[ "$(db "SELECT count(DISTINCT stage) FROM control_$PREFIX.sdh_accounting_count
+        WHERE period = '${day}T00:00:00Z' AND counted_at >= '$ended'
+        AND stage IN ('landing', 'split', 'convert', 'transform', 'gold')" 2>/dev/null)" == 5 ]]; do
+      if ((waited >= acct_wait)); then
+        say "  $day: not every stage counted it after the run within $((acct_wait / 60)) minutes:" \
+          "$(db "SELECT string_agg(stage || ' ' || to_char(counted_at, 'HH24:MI:SS'), ', ' ORDER BY stage)
+            FROM control_$PREFIX.sdh_accounting_count WHERE period = '${day}T00:00:00Z'" 2>/dev/null)"
+        acct_ok=NO; break
+      fi
+      sleep 30; waited=$((waited + 30))
+    done
+    admin_in "$N" landing accounting --schema "control_$PREFIX" --period "$day" > "$out/accounting-$day" 2>&1 || true
+    sed 's/^/  /' "$out/accounting-$day" | tee -a "$report"
+    grep -q "^period .*: \(BALANCED\|OPEN\)$" "$out/accounting-$day" || acct_ok=NO
+    grep -q "buckets differ" "$out/accounting-$day" && acct_ok=NO
+    n="$(sed -n 's/^  landing: \([0-9]*\) in,.*/\1/p' "$out/accounting-$day" | head -1)"
+    [[ "$n" =~ ^[0-9]+$ ]] && acct_landing_in=$((acct_landing_in + n))
+  done
+  agree=NO; [[ "$acct_landing_in" == "$items" ]] && agree=yes
+  say "  accounting's verdict: $( [[ "$acct_ok" == yes ]] && echo "nothing unexplained" || echo "SEE ABOVE")"
+  say "  landing counted $acct_landing_in items in, the verdict above $items (agree: $agree)"
+fi
 say "Items ended: split $split, convert $converted, transform $transformed"
 say "Records: convert $((c_done - c_done0)) ended ($((c_failed - c_failed0)) failed);" \
   "transform $((t_done - t_done0)) ended, $((t_done - t_done0 - t_failed + t_failed0)) mapped to a bundle," \

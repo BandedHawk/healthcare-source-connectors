@@ -300,6 +300,68 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-20 (jg), after the user's "Build and test first", before the AWS session: what that session
+would otherwise have found at AWS prices. **A control API on a signed-set pipeline was held for good**: the transform
+stage's version names its set's signer (`/signed-…`, AC1's set-version check) but `TransformAdmin`, the step of the
+admin commands and control APIs, was built without it, so its release never matched its workers'
+(`control.version_held`); `TransformAdmin.step` now builds it as the workers do (transformer repository,
+`TransformConfigurationTest`), found by the sandbox's debug-access check, 140 of 140 after it. **Tooling for what
+had none:** `scripts/fhir-loader.py`, a stand-in for the buyer's FHIR loader (lists gold's records and reports
+receipts with a client certificate, point F); `sandbox.sh accounting-check` (`scripts/accounting-check.py`):
+accounting on the demo pipeline with transform and gold, the loader's receipts, closed periods and a drill at gold,
+which the harness can't show (its pipeline has no transform stage); the load test's report balances each day of
+the run from the stages' scheduled counts, with the landing node's `accounting` query in its pod (an action such as
+`accounting-count` needs break-glass under the hipaa profile, so it waits for the duties' counts), and sets
+landing's count against its own verdict (PIPELINE-ACCOUNTING.md §10; `SDH_LOAD_ACCOUNTING=0` leaves it out); `sandbox.sh key-overlap-check`, KEYS.md
+§5's inbox key replacement with an overlap (gj) on convert, untried on a cluster before; and `sandbox.sh
+split-kill-check`, a split pod killed with no grace while an item is `SPLITTING`. SANDBOX.md describes each.
+**What they found.**
+
+- **Landing's scheduled count never ran on the sandbox.** The demo pipelines' lease tables name no schema, so the
+  landing node's audit schema is null: its tables are found on the search path, as `AuditTables` and `PurgeRequests`
+  already allowed. `LandingAccounting` refused a null schema, the duty logged only `NullPointerException` every
+  15 minutes, and no period could balance or close. Fixed: a null schema is the search path
+  (`LandingAccountingTest.countsTheSameWithNoSchemaNamedOnTheSearchPath`). `accounting.count_failed` now logs
+  where it was thrown (`thrown_at`, `thrown_from`: frames, no message). The AWS PoC's lease table names no schema
+  either, so Saturday's AWS session would have found the same. The reference settings and the Testcontainers
+  harness name one (`landing_<pipeline>.sdh_lease`), which is why the harness passed there.
+- **Gold may hold a record ID more than once**, and `delivered` miscounted it. A document sent twice makes the same
+  records. `delivered` took each hour slice's distinct IDs, so an ID in three slices counted three times (7 IDs,
+  21 `in`, one rejected ID three failed). It now counts each gold record, as gold does, each taking its ID's one
+  receipt, and matches receipts against gold across slices by 64-bit fingerprints, to find receipts for records gold
+  lacks (PIPELINE-ACCOUNTING §15.2). HIPAA-OPERATIONS §3.5 tells loaders to report each ID once, and the stand-in
+  does.
+- **`audit.archive_failed` gave only the exception's class.** The sandbox harness's landing node failed every
+  archive with `S3Exception`, and nothing said why. It now adds the store's HTTP status and error code
+  (`service_status`, `service_code`), read from the cloud SDK's exception without the SDK in `connector-core`.
+  That showed 500 InternalError, and SeaweedFS's log "create 7 volume, created 0" for `sdh-harness-audit`: the
+  demo's buckets held 42 of its 50 volumes, each bucket taking 7, so the harness's third bucket had none. Every
+  write to it failed, so the harness's audit scenario failed, and so did its accounting close, which writes the
+  signed report there. A sandbox limit, not a product fault: `-volume.max` is 80 (SANDBOX.md), 40 under
+  Testcontainers (20 before). The Testcontainers harness's retention and erasure timed out twice on an S3 write
+  after 13 scenarios passed, for a reason not yet seen; it now saves each service's log (Vault's aside) beside the
+  stages' (`target/harness/<run>/logs`).
+- **The collector and producer could stop convert scheduling.** On the 3-node sandbox they were required only to
+  keep off convert's node. With convert held, they could be placed beside the landing pod, and then convert had no
+  worker and stayed Pending, after the harness (the demo's) and during it (the harness's). A first fix kept them
+  off landing too, which failed the same way. They are now required beside a split pod, replaced by stopping the
+  old pod first, and `release_demo` stops them for a while if a demo stage still has no room (SANDBOX.md "Memory").
+- **The key-overlap check's exit-time clean-up ran after its locals were gone** (`p: unbound variable`): its normal
+  end cleared only the RETURN trap. It clears both.
+- **`accounting-check`'s closed-period and drill steps need a period that ended 2 days earlier,** counted while the
+  sandbox ran; a freshly started sandbox has none. They are reported untried then, not failed; the harness's
+  accounting scenario closes and drills 1-minute periods.
+- **After the fixes (rerun 3, 2026-12-20): every step passed but `accounting-check`'s balance.** The harness's 15
+  scenarios passed under Testcontainers and on the sandbox, and so did check, key-overlap, split-kill, the in-pod
+  admin CLI, point F and debug-access. Today's period stayed OPEN with split→convert and convert→transform
+  differing, and `accounting` named why: 11 split items and 12 convert items ended at 03:05 by the images built
+  2026-12-13, before accounting, so they carry no `passed` count and are counted as stuck. That is UPGRADES.md
+  §3.10 step 3's case (account from the first whole period after the upgrade), met because the sandbox took the
+  release mid-day. Not a fault; a period with no such items is still to be shown balancing on the sandbox, as the
+  harness shows it on a fresh pipeline.
+- **A pod's admin CLI needs `--operator`**, and under the hipaa profile an action needs `--break-glass`.
+  HIPAA-OPERATIONS §3.5 gave neither; it now gives both.
+
 Revision 2026-12-16 (jf), **proposed, not built**, after the user's "Design the view": **the access log**
 ([ACCESS-LOG.md](ACCESS-LOG.md)). It is for Ontario's PHIPA s. 10.1 (enacted, not proclaimed) and the EHDS logging
 component (Annex II point 3.2, from 2029 or 2031): a log that names, for every instance PHI is dealt with, the

@@ -140,9 +140,15 @@ user, 2026-11-10; STAGES.md §17.10.9, 4e), which frees 2,560 MiB:
   records (the `patients` listing, `patients-index`) was killed by the kernel even with a 192 MiB heap (Checked,
   the patient index). So since 2026-11-30 the transform pods have **1,920 MiB**, and the other pods are placed
   so both nodes have room for one: the **landing pod goes beside the convert pod** (a preferred anti-affinity
-  to the split pod, `landing-patch.yaml`), and the **collector and the producer never beside the convert pod**
-  (a required anti-affinity to it in any namespace, `infra/telemetry.yaml`, `producers/producer.yaml`), so they
-  share the split pod's node. The convert pod's node: a broker, the convert pod, the landing pod and a transform
+  to the split pod, `landing-patch.yaml`), and the **collector and the producer go beside a split pod and never
+  beside the convert pod** (a required affinity to the split pod and a required anti-affinity to the convert pod,
+  in any namespace, `infra/telemetry.yaml`, `producers/producer.yaml`). Until 2026-12-20 they had only the
+  anti-affinity, and with convert held at none (the checks, the harness) nothing kept them off the landing pod's
+  node: placed there, they left convert no worker, and it stayed Pending (the demo's convert after the harness, the
+  harness's own during it). While no split pod runs (the harness holds the demo's until its own starts) they wait,
+  and both are replaced by stopping the old pod first (`strategy: Recreate`), as a new one may find no room beside
+  it. After the harness, `release_demo` also checks that the demo's stages were placed: if one still has no room
+  after 90 s, it stops the collector and the producer until the stages are placed, then starts them again. The convert pod's node: a broker, the convert pod, the landing pod and a transform
   pod, 768 + 1,024 + 1,024 + 1,920 = 4,736 of its 4,753. The split pod's: a broker, the split pod, the collector,
   the producer and a transform pod, 768 + 1,536 + 256 + 64 + 1,920 = 4,544. 1,920 is the most the convert pod's
   node can give.
@@ -212,6 +218,9 @@ scripts/sandbox.sh going-back   # current release, then the release before over 
 scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its control API behind Envoy Gateway
 scripts/sandbox.sh gateway-check  # try the control API through the gateway
 scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA7 and tier 0x, through the gateway
+scripts/sandbox.sh accounting-check    # after check, gateway-up: accounting with transform and gold, receipts, a drill
+scripts/sandbox.sh key-overlap-check   # replace convert's inbox key with an overlap (KEYS.md §5), then put it back
+scripts/sandbox.sh split-kill-check    # kill split's pods mid-item (no grace); each record ends once
 scripts/sandbox.sh gateway-down   # remove the gateway and the control API, let the transform stage scale again
 scripts/sandbox.sh grafana   # http://localhost:3000, user admin, password in state/secrets/grafana
 scripts/sandbox.sh stop      # stop the VMs; `up` starts them again with everything kept
@@ -254,7 +263,10 @@ when their claim is deleted (`Retain`).
   give a stage; the rest have one. A topic made with fewer is given more by `up` (partitions are only ever added; do it drained).
 - **KEDA** (namespace `keda`, version pinned in the script, its manifest checked against a pinned SHA-256 and kept
   in `$SDH_SANDBOX/sdh-demo/downloads/`): scales the stages on their Kafka consumer lag (below).
-- **SeaweedFS:** S3 object storage, a bucket per medallion layer (below).
+- **SeaweedFS:** S3 object storage, a bucket per medallion layer (below). Each bucket takes 7 volumes when it is
+  first written; `-volume.max=80` leaves room for the harness's three beside the demo's four and the empty
+  collection (42). At 50 the harness's audit bucket got none, and every write to it failed with 500 InternalError
+  (SeaweedFS's log: "create 7 volume, created 0", 2026-12-20). Volumes are sparse: the limit costs no disk.
 - **Vault:** the Transit engine holds every KEK and signing key (`vault-transit`, design §7.4); none leaves it.
   Each stage has a token whose policy allows only its own keys.
 - **OpenTelemetry collector and Grafana LGTM:** the stages export to the collector, which passes it to Grafana's
@@ -351,6 +363,35 @@ their items are already through. It needs open transform failures, at least 11 i
 than 11 items stored in it: `scale-demo` before `gateway-up` gives the items. All passed on 2026-12-07 after
 `scale-demo 150`, over 50 open failures, and with lineage on 2026-12-08, once cases and keys were shared across the
 pipeline (DEBUG-ACCESS.md §13.7, §13.8), and with the untried replays on 2026-12-08 (§13.14): 105 checks.
+Run `check` first after a quiet spell: the sum of failures' shapes needs 11 in the last two days (2026-12-19: 10 of
+them after a week, so one failure; 140 of 140 after `check`).
+
+**Accounting on the whole pipeline** (`accounting-check`, after `check` and with the gateway up;
+PIPELINE-ACCOUNTING.md §15, §16): the control harness's accounting scenario runs on a pipeline with no transform
+stage, so this checks the rest on the demo pipeline. `scripts/accounting-check.py`, through the gateway, takes the
+period the pipeline's latest item landed in (from its UUIDv7 item ID) and checks that landing, split, convert,
+transform and gold each counted it after that, each count's own sum holds, and no stage against the next differs; it
+waits up to 20 minutes for the scheduled counts (every 15). Then point F: `scripts/fhir-loader.py`, a stand-in for
+the buyer's FHIR loader, lists gold's records on the transform stage's mtls control API with the `sdh-fhir-loader`
+client certificate (`accounting.deliver` alone; made by `gateway-up`) and reports them, one rejected; the transform
+stage's `delivered` count then holds it as failed and open, the same receipts again change nothing, and the record
+accepted on a retry clears it. The loader's certificate can't count or read status, and a token without
+`accounting.deliver` can't list gold. Last, no period past its deadline is `UNEXPLAINED`, one has closed with gold
+counted and signed, and a drill at the transform stage on it is `CAUGHT`. `gateway-up` holds the transform stage,
+so documents must reach gold before it.
+
+**Replacing an inbox key with an overlap** (`key-overlap-check`; KEYS.md §5, DESIGN.md (gj)): with convert held, two
+documents are pushed, so split seals their records to convert's inbox key and they wait. A new key pair
+(`convert-<p>-inbox-2`, in `state/keys/`) becomes convert's inbox and the old one goes under
+`sdh.crypto.keys.overlap` for an hour; convert must open the waiting records with the old key
+(`keys.overlap_started`, `keys.previous_key_read`), refuse nothing, and both items reach transform. Split then
+seals to the new key, and a third document goes through. The settings saved at the start are put back, split
+first, and a fourth document goes through with no overlap.
+
+**A split pod killed mid-item** (`split-kill-check`): an item of 1,000 small documents is pushed and, once split's
+registry shows it `SPLITTING`, every split pod is deleted with no grace (SIGKILL, not a drain). Split must take it
+up again from its checkpoint and convert end it with 1,000 records, each once, not noted as a copy. The kill checks
+of 2026-11-18 stopped pods between items.
 
 **Two control Deployments on one stage** (`control-modes-check`, after `harness-up`; CONTROL-API-DEPLOYMENT.md §1,
 §3.2): the harness pipeline's split stage keeps its token control API, and gains `sdh-control-split-mtls`, made from

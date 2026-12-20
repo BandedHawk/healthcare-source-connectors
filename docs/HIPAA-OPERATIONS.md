@@ -441,7 +441,8 @@ audit archive (§3.4), and looks there for chains the journal no longer has.
   each against the platform's record of pod terminations. `UNARCHIVED_TAIL`: entries older than `--stale`
   minutes (10) not yet copied: the archive's store is unreachable or refusing writes. Look for
   `audit.archive_failed` in the stages' logs and fix it the same day; until then those entries rest on the journal
-  alone.
+  alone. Where the store refused, the line gives its HTTP status and error code (`service_status=403
+  service_code=AccessDenied`: the stage's role or the bucket policy lacks the write).
 
 Without `--archive` it can't show a whole chain deleted; with it, the archive shows that. The SIEM's copy can be
 compared the same way, as a second check or where the archive's lock was waived: each of its events carries
@@ -686,6 +687,13 @@ transform stage's control API for each period:
    record. A receipt sent again changes nothing, so your loader may retry; a later receipt of a record (a retry
    that was accepted) replaces its outcome.
 
+**A record ID may be listed more than once.** Record IDs come from what the mapping made, so a document sent twice
+(a producer's resend, or the same document from two sources) makes the same records with the same IDs. Each is one
+resource to load: loading it again is an update to the same content. Report it once. Two receipts of one record ID
+in a request keep only the last, so a loader that reports the copies as rejected and then accepted has reported it
+accepted. The `delivered` point counts each gold record, as gold does, and every copy takes its ID's one receipt:
+one rejected ID that gold holds twice is two records failed at `delivered`, and accepting it delivers both.
+
 **Report every record of a period, or none.** Once any receipt of a period arrives, every gold record of it is
 waited for, until an hour before the deadline (`deadline`, 24 hours by default). What the count shows, at the point
 named `delivered`, after gold:
@@ -774,11 +782,15 @@ again after its deadline:
    POST /api/v1/accounting/counts   {"reason": "daily accounting", "period": "2026-12-14"}
    ```
 
-   Or through the CLI, in the stage's pod: `accounting-count --schema control_<pipeline> --period 2026-12-14`.
+   Or through the CLI, in the stage's pod (`kubectl exec <pod> -- java @/app/jvm.options @/app/container.options
+   @/app/admin.args accounting-count --schema control_<pipeline> --period 2026-12-14 --operator <you>`). A count
+   is an action, so under the `hipaa` profile the CLI runs it only with `--break-glass "<reason>"`, audited for
+   review: use the control API where it can be reached.
    The transform stage counts its own point and gold's. A count again replaces the stage's last count of the
    period.
 2. **Balance the period**, with `pipeline.view`, at any stage: `GET /api/v1/accounting?period=2026-12-14`, or
-   `accounting --schema control_<pipeline> --period 2026-12-14`.
+   `accounting --schema control_<pipeline> --period 2026-12-14 --operator <you>`, a query, which the CLI runs under
+   any profile.
 
 Without `--period`, both use the last whole period. Where the pipeline has no transform stage, give the CLI
 `--stages` as the stages' `sdh.accounting.stages` (such as `landing,split,convert`); the control API uses the

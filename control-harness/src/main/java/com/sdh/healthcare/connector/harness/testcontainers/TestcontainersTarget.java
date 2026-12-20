@@ -1132,6 +1132,7 @@ public final class TestcontainersTarget implements Target
             }
         }
         issuer.close();
+        services.saveLogs(work.resolve("logs"));
         services.close();
         Harness.say("Logs and keys of the run: " + work);
     }

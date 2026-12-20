@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.LongStream;
 import javax.sql.DataSource;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.PartitionKey;
@@ -395,6 +396,69 @@ class OutputAccountingTest
     }
 
     /**
+     * The same document sent twice makes the same record ID in two items,
+     * here in different hours, so counted in different slices: point F
+     * counts each gold record, delivered by that ID's one receipt, and a
+     * receipt for a record gold lacks is found though the ID it matches is
+     * in two slices (PIPELINE-ACCOUNTING.md §15.2).
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void countsEachGoldRecordOfARecordIdSentTwice() throws Exception
+    {
+        UUID first = item(1);
+        UUID again = item(5);
+        String same = "out-same-document";
+        for (UUID itemId : List.of(first, again))
+        {
+            registered(itemId, 1, List.of(), "SENT");
+            goldRow(itemId, 1, null, SIGNED, same);
+        }
+        AccountingReceipts receipts = new AccountingReceipts(database,
+                schema);
+        receipts.createIfMissing();
+        OutputAccounting counter = new OutputAccounting(gold, database,
+                schema, "transform", OutputAccounting.GOLD, CLOCK, GRACE,
+                STUCK);
+        OutputAccounting.Delivery delivery = new OutputAccounting.Delivery(
+                receipts, false, Duration.ofHours(1));
+        receipts.take(DAY.name(), List.of(
+                new AccountingReceipts.Receipt(same, false, 422),
+                new AccountingReceipts.Receipt("not-gold", true, 201)),
+                CLOCK.instant());
+        List<PointCount> rejected = counter.count(DAY, delivery);
+        assertThat(rejected.get(0).passed()).isEqualTo(2);
+        PointCount delivered = rejected.get(1);
+        assertThat(delivered.in()).isEqualTo(3);
+        assertThat(delivered.failedOpen()).isEqualTo(2);
+        assertThat(delivered.mismatched()).isOne();
+        assertThat(delivered.sumHolds()).isTrue();
+        receipts.take(DAY.name(), List.of(
+                new AccountingReceipts.Receipt(same, true, 201)),
+                CLOCK.instant());
+        PointCount accepted = counter.count(DAY, delivery).get(1);
+        assertThat(accepted.passed()).isEqualTo(2);
+        assertThat(accepted.failedOpen()).isZero();
+        assertThat(accepted.mismatched()).isOne();
+        assertThat(accepted.sumHolds()).isTrue();
+    }
+
+    /**
+     * The receipts matched in gold are counted once each, by fingerprint.
+     */
+    @Test
+    void fingerprintsCountEachRecordIdOnce()
+    {
+        LongStream.Builder seen = LongStream.builder();
+        for (String id : List.of("a", "b", "a", "c", "b"))
+        {
+            seen.add(OutputAccounting.fingerprint(id));
+        }
+        assertThat(OutputAccounting.distinct(seen)).isEqualTo(3);
+    }
+
+    /**
      * Gold's records are listed for the loader a page at a time, each page
      * ending with an item, the latest generation only.
      *
@@ -494,8 +558,24 @@ class OutputAccountingTest
     private void goldRow(UUID itemId, long seq, String line, String version)
             throws IOException
     {
+        goldRow(itemId, seq, line, version, recordId(itemId, seq, line));
+    }
+
+    /**
+     * Appends a record's one chunk to gold, made by a version, with its ID.
+     *
+     * @param itemId   the item
+     * @param seq      its number
+     * @param line     its line text; null for the first
+     * @param version  the version that made it
+     * @param recordId its record ID
+     * @throws IOException if it can't be written
+     */
+    private void goldRow(UUID itemId, long seq, String line, String version,
+            String recordId) throws IOException
+    {
         Record row = GenericRecord.create(gold.schema());
-        row.setField(RecordsTable.RECORD_ID, recordId(itemId, seq, line));
+        row.setField(RecordsTable.RECORD_ID, recordId);
         row.setField(RecordsTable.ITEM_ID, itemId);
         row.setField(RecordsTable.SEQ, seq);
         row.setField(RecordsTable.CHUNK_INDEX, 0);

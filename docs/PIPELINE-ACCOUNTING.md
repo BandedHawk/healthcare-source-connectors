@@ -285,8 +285,12 @@ only on the pod holding the stage's duties lease (the landing node's intake leas
 
 How §2's rule becomes code, under the choices of §9. **Built in part, 2026-12-14** (DESIGN.md (je)): the period,
 the set digest, the shared table, the balance, the landing, split, convert, transform and gold counts, and the
-commands to count and balance a period (§10.5), and the set-version check (§10.6). Left: the load test's verdict,
-on the next AWS run.
+commands to count and balance a period (§10.5), and the set-version check (§10.6). The load test's verdict: its
+report balances each day of a run beside its own verdict, from 2026-12-20 (`load-test.sh`; DESIGN.md (jg)). It
+waits for every stage's scheduled count of the day made after the run ended (`SDH_LOAD_ACCOUNTING_WAIT_MIN`,
+20 minutes by default), then balances it with the landing node's `accounting` query, which runs under any profile:
+counting on demand is an action, which the hipaa profile holds behind break-glass. The two are compared on the
+next AWS run.
 
 ### 10.1 The period of an item
 
@@ -718,7 +722,16 @@ Record IDs are keyed hashes of content: no PHI is listed or kept.
 ### 15.2 The count
 
 The transform stage counts point F, named `delivered`, beside gold, in the same reading of gold's plain columns
-(`OutputAccounting.count(span, Delivery)`). Each gold record of the period is one unit:
+(`OutputAccounting.count(span, Delivery)`). Each gold record of the period, in its item's latest generation, is one
+unit, so `delivered` counts what gold counts. A record ID made more than once (the same document sent twice makes the
+same records) is one resource for the loader and one receipt, which every gold record of that ID takes: a rejected
+ID gold holds twice is two records failed. The count reads gold an hour's slice at a time; a receipt for a record
+gold lacks is found by matching the receipts against every slice, the matched IDs kept as 64-bit fingerprints
+(8 bytes each; at 15 million records a day a collision, near 1 in 10^5, would hide one such receipt). Found on the
+sandbox on 2026-12-20, where the check's documents are ones it sent before: the count took the distinct IDs of each
+slice, so an ID gold held in three slices was counted three times (7 IDs, 21 `in`). The loader stand-in reports
+each ID once, and HIPAA-OPERATIONS §3.5 tells buyers to
+(`OutputAccountingTest.countsEachGoldRecordOfARecordIdSentTwice`).
 
 | A record | Counted as |
 |---|---|
@@ -765,7 +778,9 @@ required (in progress), with receipts (accepted, rejected, waited for, then not 
 balance's reasons; gold listed a page at a time; and receipts after a close turned into an amendment's changes, the
 period then amendable. `DeliveryCommandsTest`: the receipts' lines. The harness's `accounting` scenario checks that
 a viewer can't list gold and that the loader is refused at a stage without it; harness pipelines have no transform
-stage, so the count itself runs on AWS, with the load test.
+stage, so the count itself runs on AWS, with the load test, and on the sandbox's demo pipeline: `sandbox.sh
+accounting-check` (2026-12-20, SANDBOX.md), with `scripts/fhir-loader.py` standing in for the buyer's loader on the
+transform stage's mtls control API.
 
 ## 16. AC7, as built (2026-12-15)
 

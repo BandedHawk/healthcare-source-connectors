@@ -123,7 +123,11 @@ public final class LandingAccounting
      * @param ledger      the ledger table
      * @param landedItems the {@code landed_items} table
      * @param dataSource  the landing node's database
-     * @param schema      its schema
+     * @param schema      its schema; null where its lease table names none,
+     *                    so its tables are found on the search path, as
+     *                    {@link AuditTables} finds them (the sandbox's
+     *                    demo pipelines: a null here stopped every landing
+     *                    count, found 2026-12-20)
      * @param clock       the time
      * @param grace       how long an item may be open before it is late
      * @param stuckAfter  how long before it is stuck
@@ -134,7 +138,7 @@ public final class LandingAccounting
             DataSource dataSource, String schema, Clock clock,
             Duration grace, Duration stuckAfter)
     {
-        if (!IDENTIFIER.matcher(schema).matches())
+        if (schema != null && !IDENTIFIER.matcher(schema).matches())
         {
             throw new IllegalArgumentException("Invalid schema name");
         }
@@ -437,7 +441,8 @@ public final class LandingAccounting
      */
     private Set<UUID> purged(UUID[] range)
     {
-        String table = schema + ".sdh_control_purges";
+        String table = schema == null ? "sdh_control_purges"
+                : schema + ".sdh_control_purges";
         Set<UUID> found = new HashSet<>();
         try (Connection connection = dataSource.getConnection())
         {

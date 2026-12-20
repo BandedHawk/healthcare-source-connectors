@@ -253,6 +253,11 @@ stage must be paused and its messages drained first (step 3's other way).
 A message refused anyway, one already queued for a reprocess say, is not lost: the reconcilers redo its item from
 the table before, as they do for a revoked pod statement (PERFORMANCE.md §3.5).
 
+Tried on the sandbox on 2026-12-20 (`scripts/sandbox.sh key-overlap-check`): convert's inbox key replaced with an
+overlap while two documents sealed to the old key waited. Both were opened with the old key and mapped
+(`keys.overlap_started`, `keys.previous_key_read`), none refused. Split then sealed to the new key, and once the
+overlap was removed, a later document was opened with the new key alone.
+
 ## 6. A key thought exposed
 
 | Exposed | What it opens | Do |

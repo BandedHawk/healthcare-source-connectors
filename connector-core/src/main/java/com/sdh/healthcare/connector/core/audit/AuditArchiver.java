@@ -215,11 +215,64 @@ public final class AuditArchiver implements AutoCloseable
         }
         catch (SQLException | RuntimeException failure)
         {
-            LOG.warn("audit.archive_failed reason={} sql_state={}",
+            LOG.warn("audit.archive_failed reason={} sql_state={} "
+                    + "service_status={} service_code={}",
                     failure.getClass().getSimpleName(),
                     failure instanceof SQLException sql ? sql.getSQLState()
-                            : "");
+                            : "",
+                    serviceAnswer(failure, "statusCode"),
+                    serviceAnswer(failure, "errorCode"));
         }
+    }
+
+    /**
+     * What the store answered, where a cause in the chain is a cloud SDK's
+     * service exception: its HTTP status ({@code statusCode}) or its error
+     * code ({@code errorCode}, such as {@code AccessDenied}). Neither holds a
+     * value of the archive's content. Read reflectively, so that this module
+     * needs no cloud SDK; any cause that doesn't have it is passed over.
+     *
+     * @param failure what failed
+     * @param part {@code statusCode} or {@code errorCode}
+     * @return the part, or an empty string where no cause has it
+     */
+    static String serviceAnswer(Throwable failure, String part)
+    {
+        for (Throwable cause = failure; cause != null;
+                cause = cause.getCause() == cause ? null : cause.getCause())
+        {
+            try
+            {
+                Object answer = "statusCode".equals(part)
+                        ? cause.getClass().getMethod(part).invoke(cause)
+                        : errorCode(cause);
+                if (answer != null)
+                {
+                    return answer.toString();
+                }
+            }
+            catch (ReflectiveOperationException | RuntimeException absent)
+            {
+                // Not a service exception: the next cause may be.
+            }
+        }
+        return "";
+    }
+
+    /**
+     * A service exception's error code, from its error details.
+     *
+     * @param cause a cause that may be a service exception
+     * @return the code, or null where it has none
+     * @throws ReflectiveOperationException where it isn't one
+     */
+    private static Object errorCode(Throwable cause)
+            throws ReflectiveOperationException
+    {
+        Object details = cause.getClass().getMethod("awsErrorDetails")
+                .invoke(cause);
+        return details == null ? null
+                : details.getClass().getMethod("errorCode").invoke(details);
     }
 
     /**

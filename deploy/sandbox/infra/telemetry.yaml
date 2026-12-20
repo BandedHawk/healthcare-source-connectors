@@ -40,12 +40,21 @@ metadata: { name: otel-collector, namespace: sdh-infra }
 spec:
   replicas: 1
   selector: { matchLabels: { app: otel-collector } }
+  # The old pod goes first: a new one beside it may find no room on the split pod's worker (2026-12-20).
+  strategy: { type: Recreate }
   template:
     metadata: { labels: { app: otel-collector } }
     spec:
-      # Never beside a convert pod, so the worker with the convert pod and the landing pod has room for a transform
-      # pod (docs/SANDBOX.md "Memory"): this pod and the split pod share the other.
+      # Beside a split pod and never beside a convert pod, so the worker with the convert pod and the landing pod has
+      # room for a transform pod (docs/SANDBOX.md "Memory"): this pod and the split pod share the other. Never beside
+      # convert alone let it sit beside landing, leaving convert no worker (2026-12-20). While no split pod runs
+      # (the harness holds the demo's until its own starts) it waits; release_demo moves it if it is in the way.
       affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app: splitter } }
+              namespaceSelector: {}
+              topologyKey: kubernetes.io/hostname
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - labelSelector: { matchLabels: { app: convert } }

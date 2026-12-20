@@ -37,6 +37,16 @@
 #                                  describes; gateway-check tries it through the gateway, debug-access-check tries
 #                                  debug access (DEBUG-ACCESS.md §13.5, §13.7) through it; gateway-down removes it
 #                                  all and lets the transform stage scale again
+#   scripts/sandbox.sh key-overlap-check
+#                                  replace the first pipeline's convert inbox key with an overlap, as KEYS.md §5
+#                                  says, while split has records sealed to the old key waiting; then put it back
+#   scripts/sandbox.sh split-kill-check
+#                                  kill the first pipeline's split pods with no grace while an item of 1,000 documents
+#                                  is part split, and check it ends with each record once
+#   scripts/sandbox.sh accounting-check
+#                                  with the gateway up, after `check` (gateway-up holds the transform stage): pipeline
+#                                  accounting on the whole pipeline, transform and gold included, the buyer's loader's
+#                                  receipts (point F) and a drill at gold (scripts/accounting-check.py)
 #   scripts/sandbox.sh grafana     port-forward Grafana to http://localhost:3000 (until interrupted)
 #   scripts/sandbox.sh stop        stop the cluster's VMs; `up` starts them again, with everything kept
 #   scripts/sandbox.sh delete --yes
@@ -1639,7 +1649,8 @@ debug_access_check() {
     (( ++tries < 120 )) || { echo "Convert didn't store the three items in 10 minutes" >&2; return 1; }
     sleep 5
   done
-  trap 'lineage_controls_down; trap - RETURN' RETURN
+  # On return, and on an exit (set -e ends the script at a failed command, which a RETURN trap doesn't see).
+  trap 'lineage_controls_down; trap - RETURN EXIT' RETURN EXIT
   lineage_controls_up || return 1
   kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
   forward=$!
@@ -1668,6 +1679,268 @@ debug_access_check() {
     --set "$STATE/wstl-us-core.tar.gz" --export-sign-off "$sign_off" --failed "$failed" || status=$?
   control_env "$control" SDH_CONTROL_DEBUG_EXPORTSIGNOFF- || status=1
   kill "$forward" 2>/dev/null || true
+  return "$status"
+}
+
+# split_kill_check: a split pod killed part way through an item (SIGKILL: deleted with no grace), which the kill
+# checks of 2026-11-18 didn't catch: they stopped pods between items. An item of 1,000 small documents is pushed to
+# the first demo pipeline; once split's registry shows it SPLITTING, every split pod is deleted with no grace. The
+# item must then be taken up again from its checkpoint (STAGES.md §10) and end with each of its 1,000 records at
+# convert exactly once: none lost, none twice, and not noted as a copy. Item IDs and counts only.
+split_kill_check() {
+  local p="$GATEWAY_PIPELINE" n x work id state="" pending="" tries=0 status=0 i rows
+  n="$(ns "$p")"; x="$(prefix "$p")"
+  work="$(mktemp -d)"
+  sk_db() { infra exec postgres-0 -- psql -U postgres -d sdh -At -F'|' -c "$1"; }
+  { echo "<documents><!-- split-kill-check $(date -u +%Y%m%dT%H%M%S%N) -->"
+    for (( i = 0; i < 1000; i++ )); do
+      echo "<ClinicalDocument xmlns=\"urn:hl7-org:v3\"><id root=\"2.16.840.1.113883.19.5\" extension=\"$i\"/></ClinicalDocument>"
+    done
+    echo '</documents>'; } > "$work/big.xml"
+  say "Killing $p's split pods while an item of 1,000 documents is part split"
+  id="$(push "$p" "$work/big.xml" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+  rm -rf "$work"
+  [[ -n "$id" ]] || { echo "  FAIL the item wasn't landed"; return 1; }
+  # Every 0.2 s, for up to 5 minutes, until split has started on it.
+  while (( tries++ < 1500 )); do
+    IFS='|' read -r state pending <<<"$(sk_db "SELECT state, pending IS NOT NULL FROM split_$x.split_item
+      WHERE item_id = '$id'")"
+    [[ "$state" == SPLITTING || "$state" == COMPLETED || "$state" == FAILED ]] && break
+    sleep 0.2
+  done
+  if [[ "$state" != SPLITTING ]]; then
+    echo "  FAIL split was never caught part way through the item (state ${state:-none})"; return 1
+  fi
+  kc -n "$n" delete pod -l app=splitter --grace-period=0 --force --wait=false >/dev/null 2>&1
+  rows="$(sk_db "SELECT count(*) FROM convert_$x.stage_record WHERE item_id = '$id'")"
+  echo "  ok   the split pods killed with the item SPLITTING (a batch being committed: $pending; records at convert" \
+    "then: $rows)"
+  tries=0
+  until [[ "$(sk_db "SELECT state FROM split_$x.split_item WHERE item_id = '$id'")" == COMPLETED ]]; do
+    (( ++tries < 120 )) || { echo "  FAIL split didn't end the item in 10 minutes after the kill"; return 1; }
+    sleep 5
+  done
+  echo "  ok   split took the item up again and ended it"
+  tries=0
+  until [[ "$(sk_db "SELECT count(*) FROM convert_$x.stage_item WHERE item_id = '$id' AND expected IS NOT NULL
+      AND done >= expected")" == 1 ]]; do
+    (( ++tries < 120 )) || { echo "  FAIL convert didn't end the item in 10 minutes"; status=1; break; }
+    sleep 5
+  done
+  IFS='|' read -r expected done all distinct <<<"$(sk_db "SELECT i.expected, i.done, (SELECT count(*) FROM
+    convert_$x.stage_record r WHERE r.item_id = i.item_id), (SELECT count(DISTINCT record_id) FROM
+    convert_$x.stage_record r WHERE r.item_id = i.item_id) FROM convert_$x.stage_item i WHERE i.item_id = '$id'")"
+  if [[ "$expected" == 1000 && "$all" == 1000 && "$distinct" == 1000 ]]
+  then echo "  ok   convert: 1,000 expected, $done ended, 1,000 records, each once"
+  else echo "  FAIL convert: expected $expected, ended $done, records $all ($distinct distinct)"; status=1
+  fi
+  rows="$(sk_db "SELECT count(*) FROM split_$x.split_copy WHERE item_id = '$id'")"
+  [[ "$rows" == 0 ]] && echo "  ok   not noted as a copy" || { echo "  FAIL noted as a copy ($rows)"; status=1; }
+  say "split-kill-check: $([[ "$status" == 0 ]] && echo "all passed" || echo FAILED) (item $id)"
+  return "$status"
+}
+
+# key_overlap_check: KEYS.md §5's replacement of an inbox key pair with an overlap (DESIGN.md (gj)), on the first
+# demo pipeline's convert stage, which nothing had tried on a cluster. With convert held at none, two documents are
+# pushed, so split seals their records to convert's old inbox key and they wait in the broker. A new key pair is made
+# (convert-<p>-inbox-2); convert is restarted with it as its inbox and the old one under sdh.crypto.keys.overlap,
+# for an hour (step 3), and must open the waiting records with the old key: keys.overlap_started and
+# keys.previous_key_read audited, nothing refused (stage.message_rejected), both items converted and ended at
+# transform. Then split is moved to the new key (step 4) and a third document goes through under it. Last, the old
+# settings are put back, split first, and a fourth document goes through without an overlap. Item IDs only.
+key_overlap_check() {
+  local p="$GATEWAY_PIPELINE" n x work status=0 tries ids="" id doc until since old_sha new_sha passed
+  n="$(ns "$p")"; x="$(prefix "$p")"
+  work="$(mktemp -d)"
+  ko_ok() { echo "  ok   $1"; }
+  ko_bad() { echo "  FAIL $1"; status=1; }
+  ko_converted() {  # <item ID>...: how many of them convert ended, every record
+    infra exec postgres-0 -- psql -U postgres -d sdh -At -c "SELECT count(*) FROM convert_$x.stage_item
+      WHERE item_id IN ($(printf "'%s'," "$@" | sed 's/,$//')) AND expected IS NOT NULL AND done >= expected"
+  }
+  ko_transformed() {
+    infra exec postgres-0 -- psql -U postgres -d sdh -At -c "SELECT count(*) FROM transform_$x.stage_item
+      WHERE item_id IN ($(printf "'%s'," "$@" | sed 's/,$//')) AND expected IS NOT NULL AND done >= expected"
+  }
+  ko_wait_count() {  # <function> <want> <seconds> <item ID>...
+    local f="$1" want="$2" limit="$3" t=0; shift 3
+    until [[ "$("$f" "$@")" == "$want" ]]; do (( (t += 5) < limit )) || return 1; sleep 5; done
+  }
+  ko_push_one() {  # <sample>: its item ID
+    sed -E "s#</ClinicalDocument>#<!-- key-overlap-check $(date -u +%s%N) --></ClinicalDocument>#" \
+      "$ROOT/connector-core/src/test/resources/ccda/$1.xml" > "$work/doc.xml"
+    push "$p" "$work/doc.xml" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4
+  }
+  ko_convert_logs() { kc -n "$n" logs -l app=convert --tail=-1 --since-time="$since" --prefix 2>/dev/null; }
+  ko_patch_data() {  # <secret> <key>=<file>...: sets those keys
+    local secret="$1" json="{" sep=""; shift
+    for pair in "$@"; do json+="$sep\"${pair%%=*}\":\"$(base64 -w0 < "${pair#*=}")\""; sep=","; done
+    kc -n "$n" patch secret "$secret" --type merge -p "{\"data\":$json}}" >/dev/null
+  }
+  ko_restart() {  # <app>: its pods replaced, and running again
+    kc -n "$n" rollout restart "deploy/$1" >/dev/null && kc -n "$n" rollout status "deploy/$1" --timeout=300s >/dev/null
+  }
+
+  say "Key overlap on $p's convert inbox key (KEYS.md §5)"
+  for object in configmap/convert-config configmap/splitter-config secret/convert-keys secret/convert-env \
+      secret/splitter-keys; do
+    kc -n "$n" get "$object" -o json | python3 -I -c 'import json, sys
+o = json.load(sys.stdin)
+for k in ("resourceVersion", "uid", "creationTimestamp", "managedFields", "annotations"):
+    o["metadata"].pop(k, None)
+json.dump(o, sys.stdout)' > "$work/${object/\//-}.json"
+  done
+  ko_restore() {
+    say "Putting $p's convert inbox key back: split first, then convert"
+    kc -n "$n" replace -f "$work/configmap-splitter-config.json" >/dev/null
+    kc -n "$n" replace -f "$work/secret-splitter-keys.json" >/dev/null
+    ko_restart splitter || true
+    kc -n "$n" replace -f "$work/configmap-convert-config.json" >/dev/null
+    kc -n "$n" replace -f "$work/secret-convert-keys.json" >/dev/null
+    kc -n "$n" replace -f "$work/secret-convert-env.json" >/dev/null
+    kc -n "$n" annotate scaledobject/convert autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
+    ko_restart convert || true
+  }
+  # On return, and on an exit: set -e ends the script at a failed command (a push that can't reach landing), which a
+  # RETURN trap doesn't see, and convert was then left held (2026-12-20).
+  trap 'ko_restore; rm -rf "$work"; trap - RETURN EXIT' RETURN EXIT
+
+  echo ">> Records sealed to the old key, waiting while convert is held"
+  kc -n "$n" annotate scaledobject/convert autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+  tries=0
+  until [[ -z "$(kc -n "$n" get pods -l app=convert -o name)" ]]; do
+    (( ++tries < 60 )) || { ko_bad "convert's pods didn't stop"; return 1; }; sleep 5
+  done
+  for doc in alice-newman-uscdi-v3 myra-jones-v7; do
+    id="$(ko_push_one "$doc")"; [[ -n "$id" ]] && ids+=" $id"
+  done
+  read -ra ids <<<"$ids"
+  (( ${#ids[@]} == 2 )) || { ko_bad "the two documents weren't landed"; return 1; }
+  tries=0
+  until [[ "$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c "SELECT count(*) FROM split_$x.split_item
+      WHERE item_id IN ('${ids[0]}', '${ids[1]}') AND state = 'COMPLETED'")" == 2 ]]; do
+    (( ++tries < 60 )) || { ko_bad "split didn't split the two items"; return 1; }; sleep 5
+  done
+  ko_ok "two items split while convert is held, their records sealed to convert-$p-inbox: ${ids[*]}"
+
+  echo ">> Convert restarted with a new inbox key, the old one in an overlap for an hour (step 3)"
+  ec_key "$STATE/keys/$p-convert-inbox-2" "$(secret "convert-inbox-2-passphrase-$p")"
+  old_sha="$(fingerprint "$STATE/keys/$p-convert-inbox-public.pem")"
+  new_sha="$(fingerprint "$STATE/keys/$p-convert-inbox-2-public.pem")"
+  until="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+  kc -n "$n" get configmap convert-config -o jsonpath='{.data.application\.yml}' > "$work/convert.yml"
+  python3 -I - "$work/convert.yml" "$p" "$old_sha" "$new_sha" "$until" <<'PY'
+import re, sys
+path, p, old, new, until = sys.argv[1:]
+s = open(path).read()
+assert s.count(f"kid: convert-{p}-inbox,") == 1 and s.count(old) == 1, "convert's inbox settings not as expected"
+s = s.replace(f"kid: convert-{p}-inbox,", f"kid: convert-{p}-inbox-2,").replace(old, new)
+line = re.search(r"\n( *)landing-signer: [^\n]*\n", s)
+s = s[:line.end()] + (f'{line.group(1)}overlap: {{ until: "{until}", inbox: {{ kid: convert-{p}-inbox,'
+                      f' pem: /run/secrets/inbox-old.pem }} }}\n') + s[line.end():]
+open(path, "w").write(s)
+PY
+  kc -n "$n" create configmap convert-config --from-file=application.yml="$work/convert.yml" --dry-run=client \
+    -o yaml | kc apply -f - >/dev/null
+  ko_patch_data convert-keys "inbox.pem=$STATE/keys/$p-convert-inbox-2.pem" \
+    "inbox-public.pem=$STATE/keys/$p-convert-inbox-2-public.pem" "inbox-old.pem=$STATE/keys/$p-convert-inbox.pem"
+  printf '%s' "$(secret "convert-inbox-2-passphrase-$p")" > "$work/new-pass"
+  printf '%s' "$(secret "convert-inbox-passphrase-$p")" > "$work/old-pass"
+  ko_patch_data convert-env "SDH_CRYPTO_KEYS_INBOX_PASSPHRASE=$work/new-pass" \
+    "SDH_CRYPTO_KEYS_OVERLAP_INBOX_PASSPHRASE=$work/old-pass"
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  kc -n "$n" annotate scaledobject/convert autoscaling.keda.sh/paused-replicas- >/dev/null
+  if ko_wait_count ko_converted 2 600 "${ids[@]}"; then ko_ok "convert opened both items' records and ended them"
+  else ko_bad "convert didn't end the two items in 10 minutes"; fi
+  ko_convert_logs > "$work/convert.log"
+  grep -q 'keys.overlap_started' "$work/convert.log" && ko_ok "keys.overlap_started audited" \
+    || ko_bad "no keys.overlap_started in convert's logs"
+  grep -q 'keys.previous_key_read' "$work/convert.log" && ko_ok "keys.previous_key_read audited: records opened with the old key" \
+    || ko_bad "no keys.previous_key_read in convert's logs"
+  grep -q 'stage.message_rejected' "$work/convert.log" && ko_bad "convert refused a message (stage.message_rejected)" \
+    || ko_ok "nothing refused"
+  if ko_wait_count ko_transformed 2 600 "${ids[@]}"; then ko_ok "both items ended at transform"
+  else ko_bad "the two items didn't end at transform in 10 minutes"; fi
+
+  echo ">> Split moved to the new key (step 4); a third document under it"
+  kc -n "$n" get configmap splitter-config -o jsonpath='{.data.application\.yml}' > "$work/splitter.yml"
+  python3 -I - "$work/splitter.yml" "$p" "$old_sha" "$new_sha" <<'PY'
+import sys
+path, p, old, new = sys.argv[1:]
+s = open(path).read()
+assert s.count(f"recipient: {{ kid: convert-{p}-inbox,") == 1 and s.count(old) == 1, "split's recipient not as expected"
+open(path, "w").write(s.replace(f"recipient: {{ kid: convert-{p}-inbox,", f"recipient: {{ kid: convert-{p}-inbox-2,")
+                      .replace(old, new))
+PY
+  kc -n "$n" create configmap splitter-config --from-file=application.yml="$work/splitter.yml" --dry-run=client \
+    -o yaml | kc apply -f - >/dev/null
+  ko_patch_data splitter-keys "recipient.pem=$STATE/keys/$p-convert-inbox-2-public.pem"
+  ko_restart splitter || ko_bad "split didn't restart"
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  id="$(ko_push_one alice-newman-uscdi-v3)"
+  if [[ -n "$id" ]] && ko_wait_count ko_converted 1 600 "$id"; then ko_ok "a third item, sealed to the new key, converted ($id)"
+  else ko_bad "the third item wasn't converted in 10 minutes"; fi
+  ko_convert_logs > "$work/convert.log"
+  grep -q 'stage.message_rejected' "$work/convert.log" && ko_bad "convert refused a message under the new key" \
+    || ko_ok "nothing refused"
+
+  trap - RETURN EXIT
+  ko_restore
+  echo ">> The old settings back, no overlap; a fourth document"
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  id="$(ko_push_one alice-newman-uscdi-v3)"
+  if [[ -n "$id" ]] && ko_wait_count ko_converted 1 600 "$id"; then ko_ok "a fourth item converted under the old key again ($id)"
+  else ko_bad "the fourth item wasn't converted in 10 minutes"; fi
+  ko_convert_logs > "$work/convert.log"
+  grep -q 'keys.overlap_started' "$work/convert.log" && ko_bad "convert still has an overlap" || ko_ok "no overlap left"
+  rm -rf "$work"
+  passed=$([[ "$status" == 0 ]] && echo "all passed" || echo "FAILED")
+  say "key-overlap-check: $passed"
+  return "$status"
+}
+
+# accounting_check: pipeline accounting on the gateway pipeline as a whole (scripts/accounting-check.py), which the
+# control harness's accounting scenario can't show, its pipeline having no transform stage: today's period counted
+# and balanced by landing, split, convert, transform and gold; point F, with scripts/fhir-loader.py standing in for
+# the buyer's FHIR loader on the transform stage's mtls control API with the sdh-fhir-loader client certificate
+# (accounting.deliver alone); the periods past their deadline closed; and a drill at the transform stage. Needs the
+# gateway up, and documents taken to gold before it (gateway-up holds the transform stage at none): run `check`
+# first. The period is the day the pipeline's latest item landed, read from its UUIDv7 item ID. Waits up to 20
+# minutes for the landing, split and convert stages' scheduled counts (sdh.accounting.interval, 15 minutes).
+accounting_check() {
+  local p="$GATEWAY_PIPELINE" svc node nodeport port=18446 forward latest landed status=0 tries=0
+  local mtls="sdh-control-transform-$GATEWAY_PIPELINE-mtls"
+  svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].metadata.name}')"
+  [[ -n "$svc" ]] || { echo "No gateway: run scripts/sandbox.sh check, then gateway-up" >&2; exit 1; }
+  nodeport="$(kc -n envoy-gateway-system get svc "$svc" -o jsonpath='{.spec.ports[?(@.port==9443)].nodePort}')"
+  node="$(kc -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].status.hostIP}')"
+  [[ -n "$nodeport" && -n "$node" ]] || { echo "The gateway has no node port for 9443" >&2; exit 1; }
+  [[ -f "$STATE/pki/control-clients/sdh-fhir-loader.crt" ]] || {
+    echo "No loader certificate: gateway-up made the clients' CA before sdh-fhir-loader was added; run gateway-up again" >&2
+    exit 1; }
+  latest="$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c \
+    "SELECT max(item_id::text) FROM split_$(prefix "$p").split_item")"
+  [[ -n "$latest" ]] || { echo "Nothing has landed on $p: run scripts/sandbox.sh check first" >&2; exit 1; }
+  landed="$(python3 -I -c 'import datetime, sys
+ms = int(sys.argv[1].replace("-", "")[:12], 16)
+print(datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).isoformat().replace("+00:00", "Z"))' "$latest")"
+  say "Accounting on $p, the period its latest item landed in ($latest, $landed)"
+  forward="kubectl.* port-forward svc/$svc $port:443"
+  pkill -f "$forward" 2>/dev/null || true
+  kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
+  until (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
+    (( ++tries < 60 )) || { echo "The forward on port $port didn't open" >&2; pkill -f "$forward"; return 1; }
+    sleep 0.5
+  done
+  python3 -I "$ROOT/scripts/accounting-check.py" --url "https://localhost:$port" \
+    --prefix "/pipelines/$p/stages/transform" --ca "$STATE/pki/ca.crt" \
+    --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
+    --mtls-url "https://$node:$nodeport" --mtls-name "$mtls.sdh-fhir.svc" \
+    --loader-cert "$STATE/pki/control-clients/sdh-fhir-loader.crt" \
+    --loader-key "$STATE/pki/control-clients/sdh-fhir-loader.key" --landed "$landed" || status=$?
+  pkill -f "$forward" 2>/dev/null || true
   return "$status"
 }
 
@@ -1883,6 +2156,40 @@ release_demo() {
     done < <(demo_scaled "$p")
     kc -n "$(ns "$p")" scale deploy/landing --replicas=1 >/dev/null 2>&1 || true
     say "Pipeline $p started again"
+  done
+  place_demo
+}
+
+# stages_unplaced: the demo stages' pods the scheduler has no room for.
+stages_unplaced() {
+  local p
+  for p in $PIPELINES; do
+    kc -n "$(ns "$p")" get pods -l 'app in (landing,splitter,convert)' -o \
+      jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="PodScheduled")].reason}{"\n"}{end}' \
+      2>/dev/null | grep -w Unschedulable || true
+  done
+}
+
+stages_placed() { [[ -z "$(stages_unplaced)" ]]; }
+
+# place_demo: after the demo's pods come back together, the collector and the producer, which outlived them, may
+# sit on the worker the convert pod needs (they are never beside it; the split pod never is either), leaving it
+# Pending (2026-12-20). If a stage's pod still has no room after a while, both are stopped until the stages are
+# placed, then started again where room is left.
+place_demo() {
+  local deadline=$((SECONDS + 90))
+  until stages_placed; do
+    if ((SECONDS >= deadline)); then
+      say "A demo stage has no room: moving the collector and the producer until the stages are placed"
+      infra scale deploy/otel-collector --replicas=0 >/dev/null
+      kc -n sdh-producers scale deploy/producer --replicas=0 >/dev/null
+      wait_for 300 stages_placed \
+        || echo "A demo stage still has no room: $(stages_unplaced)" >&2
+      infra scale deploy/otel-collector --replicas=1 >/dev/null
+      kc -n sdh-producers scale deploy/producer --replicas=1 >/dev/null
+      return 0
+    fi
+    sleep 10
   done
 }
 
@@ -2204,6 +2511,9 @@ case "${1:-}" in
   gateway-up) gateway_up ;;
   gateway-check) gateway_check ;;
   debug-access-check) debug_access_check ;;
+  accounting-check) accounting_check ;;
+  key-overlap-check) start_cluster; key_overlap_check ;;
+  split-kill-check) start_cluster; split_kill_check ;;
   gateway-down) gateway_down ;;
   grafana)
     say "Grafana at http://localhost:3000, user admin, password in $STATE/secrets/grafana (Ctrl-C to stop)"
