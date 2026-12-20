@@ -189,6 +189,7 @@ work and the HL7 v2 work, beyond this project ([PAYER-X12-FUTURE-WORK.md](../PAY
 | A re-key to a KEK in another account or region of the same KMS | the sandbox (Vault) or the AWS session | HIPAA-OPERATIONS.md §7.3 |
 | The transports still untested | as each environment is prepared | HIPAA.md P11 |
 | The held replaced files at size (DESIGN.md (hk)): a stage after stopped for hours while the one before compacts, then its catch-up timed, and its reads by scan when a file has gone; silver's PUT bytes and noncurrent versions with an hour's snapshots | the AWS session, with its cost approved | DESIGN.md (hk); INSTALL-AWS.md §7 step 7 |
+| **The next AWS session (noted 2026-12-20):** (1) a period with open failures at transform closes with them as exceptions (DESIGN.md (ji)): the stages set to `sdh.accounting.length` `60m` and a short `sdh.accounting.deadline` so an hour's period closes within the session, then its signed report read from the audit archive and acknowledged; (2) the reconcilers' tail after a restore (§5), timed again on drill A3 once its fix is built; (3) gold's count made incremental (§5), timed on the 100-a-second load; (4) point F's receipts at size, on a load whose gold record IDs are distinct (the performance loads repeat about 20) | the AWS session, with its cost approved | PERFORMANCE.md §16, DESIGN.md (jh), (ji) |
 
 ## 7. The AWS PoC
 
