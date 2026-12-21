@@ -1,7 +1,7 @@
 # The access log: PHIPA s. 10.1 and EHDS Annex II from the audit journal
 
-Status: **Proposed 2026-12-16, not built; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
-(DESIGN.md (jf)). Written after the user's "Design the view". It follows
+Status: **Proposed 2026-12-16; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
+(DESIGN.md (jf)). **AL1 built 2026-12-21** (DESIGN.md (jp)); AL2–AL6 not built. Written after the user's "Design the view". It follows
 from the comparison of the Smile CDR pipeline with this one (outside the repository,
 `~/Projects/smile-cdr-pipeline-comparison.md`, §5a and §5b).
 
@@ -307,7 +307,7 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
 
 | Step | Builds | Tests |
 |---|---|---|
-| AL1 | `SubjectReader` in connector-core (C-CDA, FHIR, CSV, X12), as `DocumentIdentity` | each form; damaged or absent subject gives `unresolved`, never a failure |
+| AL1 | `SubjectReader` in connector-core (C-CDA, FHIR, CSV, X12), as `DocumentIdentity`. **Built 2026-12-21** (DESIGN.md (jp)); the stage settings `sdh.stage.subject-columns` and `sdh.stage.subject-category` are read in AL2, where split and transform first call it | each form; damaged or absent subject gives `unresolved`, never a failure (`SubjectReaderTest`) |
 | AL2 | the register table, written by split and transform with each batch; `access-subjects-kek`; categories map | written before records; batch failure leaves rows; sealed, keyed; retention by day |
 | AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants | the harness's `audit` scenario extended: a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient |
 | AL4 | `--from/--to` span with four eyes; `access_log.produced`; the run's subjects recorded | span covers every event naming an item; a view of a view appears |

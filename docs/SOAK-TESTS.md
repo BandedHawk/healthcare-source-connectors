@@ -79,7 +79,11 @@ found in the same session is done (DESIGN.md (ji)).
 The fourth smaller gap, restricted records not recognised in CSV, X12 and the other formats, moves into phase 2's
 DS4P tagging: a feed's or facility's enforced label is how a format with no labels of its own gets one.
 
-**Phase 2, the security and privacy features.** These add operations, events and refusals that operators will
+**Phase 2, the security and privacy features.** **Order revised by the user 2026-12-21:** the access log (item 5,
+AL1–AL6) first; then the DS4P tagging (item 9), since the lockbox needs its labels for Part 2 records and source-set
+blocks; then the lockbox built (item 6, LB1–LB8); then the data boundary (item 7), on the defaults one boundary per
+pipeline and telemetry leaving it only as a named crossing; FIPS (item 8) only if the user decides it's in. Each
+feature records its own audit events and counts; dashboards, alert rules and delivery wait for phase 3. These add operations, events and refusals that operators will
 need to see, so observability waits for them:
 
 4. **PHIPA's lockbox, examined:** what the product must do for an individual's express instruction, compliant

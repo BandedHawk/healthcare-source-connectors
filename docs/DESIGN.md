@@ -300,6 +300,22 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jp), built: step AL1 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, the first of phase 2 in the
+order the user set the same day (SOAK-TESTS.md §4: access log, DS4P tagging, lockbox, data boundary, FIPS only if
+decided; observability last). **`SubjectReader`** (connector-core, beside `DocumentIdentity`) reads whom a record
+is about, for the subject register: C-CDA `recordTarget/patientRole/id` (root as `urn:oid:` or `urn:uuid:`, the
+extension as value; a root alone is the value), the first `patient/name` and `birthTime`, never a guardian's or
+provider's id; FHIR every `Patient` at any depth, its identifiers, first name and `birthDate`; a CSV row's
+identifier columns (`sdh.stage.subject-columns`: a place from 0 or, with `csv.header`, a header name, each with an
+optional `=system`), typed by `sdh.stage.subject-category` (default `csv`); X12 each `NM1*IL` and `NM1*QC`, its
+`NM109` under `urn:x12:nm108:<NM108>`, its name and the `DMG` date after it. A record may name several people.
+Types of information: C-CDA document and section codes (LOINC as `http://loinc.org|code`), FHIR resource types
+(`fhir:Type`), the X12 transaction set (`x12:837`). Bounded (64 people, 32 identifiers each, 64 types, 1,024
+characters a value). Reading never fails a record: anything unreadable is unresolved. `keys` gives two HMACs per
+identifier under the ID key, label `access-subject` (system and value; value alone), so a patient named without a
+system, or under a system another form writes differently, is still found. Not yet called by any stage: split and
+transform write the register in AL2, which also reads the two settings. Tests: `SubjectReaderTest` (8).
+
 Revision 2026-12-20 (jo), **proposed, not built**, after the user's "Write the design doc": **the lockbox**
 ([LOCKBOX.md](LOCKBOX.md)), item 4 of SOAK-TESTS.md §4 phase 2. PHIPA's lockbox (ss. 19, 20, 37(1)(a), 38(1)(a),
 50(1)(e), 17; Part V.1 for the provincial EHR; O. Reg. 329/04 s. 6), HIPAA § 164.522, Part 2 §§ 2.26, 2.31–2.33,
