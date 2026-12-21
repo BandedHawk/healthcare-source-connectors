@@ -1,0 +1,568 @@
+# The lockbox: a person's instruction not to use or disclose their data
+
+Status: **Choices L1–L10 decided by the user 2026-12-21, as recommended, with the settings in L7 and L8 and the
+condition in L9; not built** (DESIGN.md (jo)). Build LB1–LB8 after the access log's AL6.
+Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
+lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
+all of them.
+
+**This is an engineering design, not legal advice:** counsel decides the readings in §2 and the questions in §8.
+The statutes, the IPC's lockbox guidance, Ontario Health's consent directive policy and OLIS's interface
+specification, the HHS guidance on restrictions and the 2024 Part 2 rule's preamble were read on 2026-12-20 (§10).
+
+## Contents
+
+1. [Why](#1-why)
+2. [What the rules say](#2-what-the-rules-say)
+3. [What they have in common, and where they differ](#3-what-they-have-in-common-and-where-they-differ)
+4. [Where the pipeline stands](#4-where-the-pipeline-stands)
+5. [Choices for the user](#5-choices-for-the-user)
+6. [The design, as recommended](#6-the-design-as-recommended)
+7. [What is not the product's](#7-what-is-not-the-products)
+8. [Questions for counsel](#8-questions-for-counsel)
+9. [Order of building and tests](#9-order-of-building-and-tests)
+10. [Sources](#10-sources)
+
+## 1. Why
+
+Under Ontario's PHIPA, a person may tell a custodian not to use or disclose some or all of their personal health
+information for health care: the "lockbox". KNOWN-GAPS.md §5 lists it as unexamined. The user's goal
+(2026-12-17) is one way of operating that stays compliant in Ontario, the US and the EU, built on the DS4P labels
+already applied (HIPAA.md P9, DESIGN.md (fe), (ff)). Three rules from that goal apply throughout:
+
+- **Never a deletion:** no data is lost (the no-lost-data rule).
+- **Never a change to what a US or EU buyer's records hold.**
+- **Decided per jurisdiction setting:** `sdh.compliance.jurisdictions`, the setting the access log introduces
+  (ACCESS-LOG.md §8).
+
+It comes before the access log is built (SOAK-TESTS.md §4, item 5), because what is withheld or overridden is
+itself an instance that log must show.
+
+## 2. What the rules say
+
+Read 2026-12-20 from e-Laws (current to 2026-12-09), the eCFR (up to date as of 2026-12-17) and EUR-Lex.
+
+### 2.1 Ontario, PHIPA (S.O. 2004, c. 3, Sched. A) and O. Reg. 329/04
+
+| Provision | What it says |
+|---|---|
+| s. 19(1) | Consent, express or implied, may be withdrawn by notice to the custodian. **The withdrawal isn't retroactive.** |
+| s. 19(2) | A condition on consent has no effect where it would restrict recording required by law or by professional or institutional practice. **A lockbox can't stop a record being kept.** |
+| s. 20(2) | A custodian receiving information for health care may assume implied consent, **unless it is aware** the person has expressly withheld or withdrawn it. |
+| s. 20(3) | A custodian disclosing with consent, without consent for all it considers reasonably necessary for the care, **shall notify** the recipient of that fact. |
+| s. 37(1)(a) | Use for the purpose of collection, but not where the information was collected with consent (or under s. 36(1)(b)) and the person expressly instructs otherwise. **Other uses in s. 37(1)** (planning, risk management, quality, and the rest) **aren't subject to the instruction.** |
+| s. 38(1)(a), (2) | Disclosure to another custodian for health care when consent can't be had in time, but not against an express instruction. Where an instruction stops it disclosing all it considers reasonably necessary, the custodian **shall notify** the recipient. Payment (s. 38(1)(b)) isn't subject to the instruction. |
+| s. 40(1) | Disclosure to reduce a significant risk of serious bodily harm to anyone. A lockbox doesn't block it. |
+| s. 50(1)(e), (2) | Disclosure **outside Ontario** for health care, but not against an express instruction; the same duty to notify. |
+| s. 17 | A custodian may put conditions or restrictions on what its agents do (s. 17(1.1)); **an agent must comply** (s. 17(4)(a)); the custodian takes reasonable steps to ensure that and stays responsible (s. 17(3)). |
+| s. 71(1) | No action for damages for what is done in good faith and reasonably in the circumstances. |
+| Part V.1, ss. 55.6–55.8 | The provincial EHR's **consent directives**: made once, to the prescribed organization, which must implement them. A custodian asking for directed data is told a directive exists and gets none of it. Overrides: the person's express consent, or a significant risk of serious bodily harm to the person (when consent can't be had in time) or to others. Every override is audited, the custodian is notified at once, it tells the person, and the IPC when others were at risk, with no one identified. Medication interaction alerts may use directed data without revealing it. |
+| O. Reg. 329/04 ss. 18.2, 18.4, 18.6–18.8 | For the EHR's directives: a directive covers **all** the person's data unless applying it only to what they named is reasonably possible (s. 18.4(3)); identifying data elements (health number, MRN, name, birth date, administrative gender and others, s. 18.2) **can't be made subject to one** (s. 18.4(4)); data added later is covered as it arrives (s. 18.4(5)). The override notices must give the person's name, a general description of the type of data, the date and time, and the ground (ss. 18.6, 18.7). |
+| O. Reg. 329/04 s. 6(1) | A service provider that isn't an agent may use the data only as the service needs, and **may not disclose it**. |
+| O. Reg. 329/04 s. 6(3) | A health information network provider tells custodians of any unauthorized use or access, publishes a plain-language description of its services, and keeps on request a record of every access and transfer: who, when, to whom. |
+
+**The IPC's guidance** (Lock-box Fact Sheet, No. 8, July 2005; Circle of Care, August 2015):
+
+- **What may be locked** is the person's choice: a particular item (a diagnosis, for example), the whole record, or
+  disclosure to, or use by, a particular custodian, **a particular agent, or a class of custodians or agents**
+  (physicians, nurses or social workers). The Circle of Care example has a hospital limit an electronic record to
+  the surgeon and physiotherapist treating the patient. The custodian may discuss with the person how a lock may
+  affect their care.
+- **How it is met** is the custodian's choice: policies, procedures or manual processes; electronic or
+  technological means; or a combination. Custodians should **record** every instruction and limit on consent.
+- **Once locked,** the custodian can't collect, use or disclose the information for health care unless the person
+  changes their mind, or the law allows it without consent (s. 40(1), for example). The s. 20(3) notice exists so
+  the receiving custodian can raise the lock with the person and ask for consent, which the disclosing custodian
+  then needs before disclosing the locked information.
+
+### 2.1a How Ontario runs it at scale
+
+**Ontario Health's EHR Consent Directive and Consent Override Policy**, and the IPC's review of Ontario Health as
+the prescribed organization (2021-10-01):
+
+- **Arrival:** a request form, by mail, fax or an encrypted web form, naming the person by health card number, or by
+  an MRN and the organisation that issued it. The privacy team checks the requester's authority, offers help where
+  the request lacks detail, **implements it within 10 days, tests it** with its consent tool (re-implementing and
+  re-testing if a disclosure that should be blocked isn't), and confirms to the person in writing within 7 days,
+  stating the type of data covered (the EHR repository) and the specificity applied.
+- **Specificity:** by repository (type of data), and down to specific information where reasonably possible
+  (O. Reg. 329/04 s. 18.4(3)); identifying data elements can't be locked (s. 18.4(4), which the policy lists in full:
+  numbers, names, birth date, gender, address, telephone, language, death).
+- **Notice of a directive:** an electronic alert in the clinical viewer that some or all of the records sought are
+  blocked by a consent directive. The IPC accepted that each alert isn't logged, given that every directive is
+  tested.
+- **Overrides:** the clinician selects the reason (express consent, saying whether from the person or their
+  substitute decision-maker, or risk of harm), and the data is **available for a limited time**. Overrides are
+  reported each business day; the custodian is notified at once; it confirms the purpose and notifies the person, and
+  the IPC where others were at risk. Ontario Health reports overrides to the IPC yearly, without PHI.
+- **The IPC's findings** (2021): not every custodian could override for every repository; two repositories (OLIS,
+  DHDR) allowed overrides only on express consent, not risk of harm; one viewer couldn't tell risk of harm to the
+  person (s. 55.7(2)) from risk to others (s. 55.7(3)), though the notices must give the ground; and people making
+  directives hadn't been told of these limits. It recommended plans to fix each, and telling people meanwhile.
+
+**OLIS** (Ontario Laboratories Information System, interface specification R01.33):
+
+- **Patient-level blocks** (all lab data) and **record-level blocks** (specific tests). Blocked tests and their
+  results are **removed from a query response**; the rest is returned.
+- A record-level block can be set **in the incoming order or result message**, by the system creating it, and can't
+  be turned off later. Patient-level blocks can't be set through the interface; the patient calls ServiceOntario.
+- **OLIS warns the requester of a block whether or not anything is returned, and marks each returned record** with
+  whether a block existed when it was disclosed.
+- **Exemptions** set by the custodian of OLIS: practitioners and organisations named on the order or report (ordering,
+  copied, attending, performing lab and others) get it despite a block; reports reportable to public health and
+  Cancer Care Ontario go to them; non-nominal tests can't be blocked.
+- **Overrides** are sent in the query, open all the patient's blocked data, and last **8 hours on express consent,
+  4 hours for risk of harm** to the person or others. Every override and every consent change is logged.
+
+### 2.1b What the IPC has decided
+
+Read in full on 2026-12-20 (supplied by the user): PHIPA Decisions 38, 102, 118, 148, 168, 192 and 290. Decision 144
+itself was read only through Decision 148, which quotes it, and a law firm's summary (§10). Decision 38 has nothing
+on locks. Decision 84 is known only from a summary.
+
+| Decision | What happened | What the IPC said |
+|---|---|---|
+| **144** (2021, The Ottawa Hospital), with its reconsideration **148** (2021) | A patient asked for restrictions. The hospital couldn't lock its electronic record, so it set a warning flag. Years later an audit showed staff had looked at her record | The hospital **contravened PHIPA by failing to take reasonable steps to implement the lock**, and caregivers used her information without authority as a result. The caregivers' accesses were **"more attributable to failures by the hospital to adequately inform its agents of the request and its impact"** than to the caregivers. Its first flag told staff to proceed if in the circle of care, the very consent she had withdrawn; its second didn't say a directive existed and **showed only when the record was searched by MRN or name, not opened from a roster** (from the summary). The later system was accepted: a flag requiring the user to record the consent or authorized purpose and re-enter a password, settable on **one encounter, a specific user or the whole record**, monitored, with a **seven-day window**. In 148, the IPC refused to reconsider the patient's argument that **"a definite technological barrier ... is required by PHIPA"**: it isn't |
+| **102** (2019, three hospitals on a shared system; the network provider one of them) | A clerk viewed her ex-spouse's record. The shared system could seal a record from all users, but blocking one user meant manually listing every other user on every visit, so the hospital didn't offer a lock and only monitored; she looked again | **"Functional limitations in the technology ... [do] not relieve them from their obligation"**; where they exist, custodians **must explore other methods**. The hospital should at least have **raised the lockbox with the patient**. The group had **no system-wide lockbox policy**, nor one saying how to cope with the system's limits: **"a significant gap"**. It committed to a group-wide policy (how a lock is implemented in the shared system, how each hospital enforces it, discussing locks with patients with privacy concerns) and to **a pop-up when a particular patient's record is accessed** |
+| **168** (2021, London Health Sciences Centre) | A patient withdrew consent to her records being used for **education**, which the hospital's own policy let patients refuse. The EHR **couldn't record the withdrawal**; the hospital told care teams and the privacy office instead. A doctor kept looking | Unauthorized uses, **attributed to the hospital's systemic failures**: a policy agents couldn't apply, no training, no recording in the system. A hospital's own restrictions beyond PHIPA bind its agents (s. 17(4)(a)). Once a flag in the EHR said her information could be used **only for patient care, not secondary purposes**, accesses dropped sharply and the doctor's stopped. No order; recommendations |
+| **118** (2020, Women's College Hospital) | A complaint about how much information e-prescriptions carry | Disclosure allowed on assumed implied consent, **unless the hospital is aware of a withdrawal**. **"PHIPA does not prescribe the form or content of the notice"** under s. 20(3); the IPC recommended a **standard way of documenting every refusal of consent and every resulting notice**, and a standard form of notice |
+| **192** (2022, Sinai Health System; interim) | A patient reported that a doctor had assaulted her and asked to be seen by another. The hospital **didn't read that as a withdrawal of consent** and left his access open; a consent directive was set later | Interim only: the substantive question, **whether the hospital implemented her withdrawal, "including by notifying its agents"**, is still before the IPC |
+| **290** (2025, Maamwesying North Shore Community Health Services) | **27 lock requests in a few weeks**, all against **one nurse**, an agent supplied by a partner community. An audit found she had viewed 34 patients' charts outside her care | The custodian **implemented the locks, told the patients, and told the nurse of the limits**, removed her access, and was found to have responded adequately, though its safeguards at the time weren't reasonable. Section 12 requires **reasonableness, not perfection**. It now has a written lockbox policy and a confidentiality acknowledgment on sign-in |
+| **84** (2019, summary only) | A hospital audited a patient's record at her request, gave her the results, and set the lock she asked for | Dismissed |
+| **Orders HO-002, HO-010, HO-013** (summaries only) | Staff viewing records of people they weren't caring for | Flags available in **every system holding PHI**; every access auditable; the hosting provider's agreement to keep user logs available |
+
+**What this means for the design:**
+
+- **The test is reasonable steps, and failures land on the custodian's system, not its staff** (144, 148, 168).
+  A hard block isn't required, but a buyer whose system can't record and carry out a lock has failed. The product's
+  block with a recorded override goes further than required; a buyer can rely on it as its reasonable step.
+- **"The system can't" is no defence** (102). The product must be able to carry out every lock a buyer receives,
+  including **blocking a single named person while everyone else reads**: Decision 102's system could seal a record
+  from all users but not from one. This applies to the pipeline's own operators (people, through the control API),
+  whom a restriction can name; for gold's readers, which are systems, a named person within the reader is the
+  reader's to enforce (L3).
+- **Locks aren't only about health care.** Decision 168's was on education, a use the custodian's own policy let
+  patients refuse. The register must accept a restriction on any purpose, with health care the default (L3).
+- **Every path to the record** (144's roster, HO-010's "every system"): L1, tested by LB4.
+- **The override records consent or purpose and re-authenticates** (144), keeping consent-requiring purposes apart
+  from those that don't: §6.6.
+- **Refusals and notices recorded in a standard way; the notice's form is not prescribed** (118): §6.7, §6.5.
+- **A shared system needs one policy across its custodians, written for what the system can and can't do, and a
+  flag when a locked patient's record is opened** (102). The pipeline serving several custodians is such a system:
+  the product documents what it can carry out, for each buyer's policy to cite (§7), and emits
+  `restriction.accessed` (§6.7).
+- **Locks can come in bulk and against one person** (290): 27 in weeks, all naming one nurse. A restriction set
+  that names one recipient for many patients must be cheap to load (the feed takes a Bundle of Consents, §6.2).
+- **Telling the person, recognizing an informal withdrawal (192), raising the lock option with a worried patient
+  (102), and telling the restricted agent (290)** are the custodian's (§7).
+- **The withdrawal isn't retroactive and can't stop recording required by law** (s. 19, quoted in 148): gold, the
+  record kept, is never rewritten (L1).
+
+### 2.2 The US: HIPAA (45 CFR 164.522) and 42 CFR Part 2
+
+| Provision | What it says |
+|---|---|
+| § 164.522(a)(1)(i)–(ii) | A person may ask a covered entity to restrict uses and disclosures for treatment, payment and operations. **The entity needn't agree**, with one exception. |
+| § 164.522(a)(1)(iii)–(iv) | Once agreed, the restriction binds, except for **emergency treatment**. The provider given restricted data in an emergency must be asked not to use or disclose it further. |
+| § 164.522(a)(1)(v) | A restriction doesn't stop uses or disclosures under § 164.502(a)(2)(ii) (to the Secretary), § 164.510(a) (facility directories) or § 164.512 (required by law, public health, oversight and the rest). It covers treatment, payment and operations and § 164.510(b) only, so not the person's own access (§ 164.524). |
+| § 164.522(a)(1)(vi) | **The entity must agree** not to disclose to a health plan, for payment or operations, data about an item or service **paid for in full** by the person or someone other than the plan. |
+| § 164.522(a)(2)–(3) | A restriction ends at the person's request, or when the entity tells them, but then only for data created or received after that, and never for a (vi) restriction. Restrictions are documented. |
+| Part 2 § 2.26(a) | The same right against a Part 2 program, even where written consent exists, with the emergency exception, and with the same must-agree rule for paid-in-full services. Not effective against uses required by law or permitted by Part 2 for purposes other than treatment, payment and operations. |
+| Part 2 § 2.31 | Written consent names the patient, the recipients (or a class), the information, and each purpose. A single consent for all future treatment, payment and operations is allowed. Intermediaries have rules of their own. |
+| Part 2 § 2.32 | Each disclosure made with consent carries a written statement that limits further use. |
+| Part 2 § 2.33 | What a recipient may disclose further, by consent and by the kind of recipient. |
+| Part 2 § 2.51 | Disclosure to medical personnel in a bona fide medical emergency without consent, documented at once in the patient's records. |
+
+**HHS's guidance** (FAQ on requesting restrictions) adds: a restriction may also cover disclosures to family and
+others involved in care (§ 164.510(b)); a restriction the entity agrees to beyond what is enforceable doesn't stop a
+disclosure under § 164.512, such as one for a serious and imminent threat (§ 164.512(j)(1)(i)).
+
+**The 2024 Part 2 rule's preamble** (89 FR 12472, 2024-02-16; compliance by 2026-02-16):
+
+- **An intermediary excludes business associates, covered entities and Part 2 programs** (§ 2.11). An HIE that is a
+  business associate, or a qualified service organization that is one, isn't an intermediary, and the
+  intermediary's consent and list-of-disclosures rules don't apply to it.
+- With a single consent for all future treatment, payment and operations, Part 2 records may be used and redisclosed
+  as HIPAA allows, except in proceedings against the patient. **Recipients aren't required to segregate or segment
+  them.** Segmentation stays voluntary, and **DS4P, as adopted in ONC's certification criteria (45 CFR 170.315(b)),
+  is named as an acceptable means** of protecting them from use in such proceedings.
+
+Part 2 works the other way round from the rest: **its records are closed unless a consent opens them**, where a
+lockbox closes records that are otherwise open. Since 2024, a single consent for treatment, payment and operations
+opens them for those purposes to covered entities and business associates, leaving proceedings against the patient
+closed.
+
+### 2.3 The EU: the GDPR (2016/679) and the EHDS (2025/327)
+
+| Provision | What it says |
+|---|---|
+| GDPR Art. 18(1)–(2) | Restriction of processing on four grounds (accuracy contested, unlawful processing, data kept for legal claims, an objection pending). **Once restricted, the data is only stored**, and processed only with consent, for legal claims, to protect another's rights, or for an important public interest. |
+| GDPR Art. 18(3) | The person is told before a restriction is lifted. |
+| GDPR Art. 19 | The controller tells each recipient of a restriction, unless that is impossible or disproportionate. |
+| GDPR Art. 21(1) | The right to object to processing based on Art. 6(1)(e) or (f); processing stops unless there are compelling legitimate grounds. |
+| GDPR Art. 28(3)(e) | A processor helps the controller answer data subjects' rights, by technical and organisational measures. |
+| EHDS Art. 8 | A person may restrict health professionals' and providers' access to all or part of their data. **The fact of the restriction is not visible to providers.** Member States set the rules and safeguards. |
+| EHDS Art. 10 | Member States may give a reversible opt-out from access through EHR services, with access still allowed to protect vital interests. |
+| EHDS Art. 11(5) | Providers aren't told the restricted content. Access may be granted **to protect the person's vital interests**, and each such case is logged and easy for the person to see. |
+| EHDS Art. 9 | A person may see each access: who, when, which data, for at least three years. |
+| EHDS Art. 71 | Opt-out from secondary use, at any time and without reason, reversible. Permits issued before the opt-out aren't affected. |
+| EHDS Art. 105 | Articles 3 to 15 apply from **26 March 2029** to patient summaries, e-prescriptions and e-dispensations, and from **26 March 2031** to medical imaging, test results and discharge reports. Chapter IV, which includes Art. 71, applies from 26 March 2029. |
+
+## 3. What they have in common, and where they differ
+
+**In common: keep, but don't let out.** Every rule leaves the data stored (PHIPA s. 19(2), GDPR Art. 18(2)) and
+restricts who it goes to, for what purpose. Each allows a defined override, which is recorded. None asks for
+deletion. So one mechanism fits all of them: a restriction is kept beside the data, checked wherever data leaves,
+and overridden only on a stated ground, with a record of it.
+
+**Where they differ:**
+
+| | Ontario (PHIPA) | US (HIPAA) | US (Part 2) | EU (GDPR Art. 18) | EU (EHDS Art. 8) |
+|---|---|---|---|---|---|
+| Default | open; the person closes it | open; the person asks, the entity agrees (must for paid-in-full to a plan) | **closed**; consent opens it | open; restricted on four grounds | open; the person restricts it |
+| Purposes restricted | health care uses and disclosures (ss. 37(1)(a), 38(1)(a), 50(1)(e)); not planning, quality, payment, risk of harm | treatment, payment, operations; not those of § 164.512 | treatment, payment, operations (§ 2.26) | all processing but storage | access by providers |
+| Override | risk of serious harm (s. 40); in the EHR, consent or risk of harm (s. 55.7) | emergency treatment; ask the recipient not to pass it on | bona fide medical emergency (§ 2.51) | consent, legal claims, another's rights, public interest | vital interests (Art. 11(5)) |
+| **The recipient told** | **yes, that the record is incomplete** (ss. 20(3), 38(2), 50(2)); in practice an alert and a mark on each record (OLIS, the EHR) | no duty | the § 2.32 statement on consented disclosures | each recipient told of the restriction (Art. 19) | **no: the fact isn't visible** (Art. 8) |
+| The person told | of an EHR override (s. 55.7(7)) | before a termination takes effect on new data | in the patient's record (§ 2.51) | before it's lifted (Art. 18(3)) | of each override, in the log (Art. 11(5)) |
+
+The notice to the recipient is the one real conflict: PHIPA requires it, and EHDS forbids even showing that a
+restriction exists. So the notice can't be one fixed behaviour. It is decided for each recipient (§5, L6).
+
+## 4. Where the pipeline stands
+
+**Its role.** Under PHIPA the pipeline is the custodian's agent (s. 17), or a service provider that isn't an
+agent (O. Reg. 329/04 s. 6(1)). Where it serves several custodians, it is a health information network provider
+(s. 6(3)). It is a business associate under HIPAA, possibly a qualified service organization or intermediary
+under Part 2 (security/CLEARINGHOUSE-PART2.md), and a processor under the GDPR. In every case **the decision is
+the custodian's or controller's**. The product has to let them carry it out and show that it was carried out.
+As an agent, it must follow a restriction the custodian imposes (s. 17(4)(a)). As a service provider that isn't an
+agent, it may not disclose at all (s. 6(1)), so a disclosure through it is the custodian's.
+
+**What it has:**
+
+- **DS4P labels** from C-CDA at three levels, with handling codes on resources and the high-water confidentiality
+  in plain on the gold row (DESIGN.md (fe), (ff)). Other formats carry none (phase 2 item 9).
+- **Restricted records refused** in the tier-0 views (`shape`, `coverage`), audited as `outcome` `restricted`.
+- **The patient index** (DESIGN.md (ha)): keyed hashes of each patient identifier, pointing to the records, and
+  `find-items`, which lists a patient's records.
+- **One way out of gold:** the transform stage seals `record.transformed` to the consumer key, and every consumer
+  opens records through `QueueReader`, which audits each read with the reader's name and purpose of use
+  (`reader.record_read`). No reader is built yet (STAGES.md §17, decision 4).
+- **Operator views that show content:** `export`, `restore`, `patients`, `find-items`, `lineage`, `replay`,
+  `audit-find`, and the tier-1 and tier-2 views of a debug case. The access log will be added to these.
+- **Grants:** short, approved, audited grants for debug cases (DEBUG-ACCESS.md, DA5), and `phi.break-glass` with
+  four eyes for a plaintext restore.
+
+**What it lacks:** any notion of a person's instruction. Nothing records one, matches it to records, checks it
+where data leaves, or tells anyone it was applied.
+
+## 5. Choices, decided
+
+**Decided 2026-12-21:** the user chose the recommendation for every choice (the "Recommended" column), with these
+additions: L7, a buyer's lengthening of consent overrides is capped at 7 days and off by default; L8, an unreadable
+register is an availability incident in the runbooks; L9, Part 2 handling is switched on only once counsel confirms
+§8 question 6, and until then a Part 2 intake keeps a pipeline of its own (HIPAA.md §4.5). Counsel's other
+questions (§8) don't block building.
+
+| # | Choice | Recommended | Alternatives |
+|---|---|---|---|
+| L1 | **Where it is enforced** | **At the pipeline's exits:** gold's readers (through `QueueReader`) and every operator view that shows content, **every path tested** (Decision 144 found a flag that a roster bypassed). Restricted records are still stored and processed into gold (PHIPA s. 19(2); GDPR Art. 18(2) storage) | Hold restricted records out of gold (against no-lost-data and accounting, and a record restricted later would have to move); carry the restriction only, enforcing nothing |
+| L2 | **How an instruction arrives** | **A FHIR R4 `Consent`** (§6.2), mainly **kept in step from the custodian's own consent system** (a signed feed of Consents, the source of truth), and also through a control operation for a custodian without one | Operator commands only (doesn't scale, and copies a decision the custodian has already recorded); a list file sent with an intake; reading consent documents in the feed |
+| L3 | **How finely it is scoped** | **Patient**, and optionally **category** (FHIR resource type or document type), **a specific document** (by the source's document identifier), **an encounter** (Decision 144's accepted system scoped by encounter), **period of the data**, **source** (intake or facility, standing for the authoring organisation), **recipient** (a reader, or a named operator of the pipeline: Decisions 102 and 290 turned on one person), and **purpose**. Purpose defaults to health care, since that is all PHIPA's lockbox restricts, but any purpose is accepted (Decision 168's was education). These cover the IPC's forms of lock and FHIR's Canadian sample cases (§2.1, §6.2) except a particular agent or class of agents within a recipient (a person, or physicians or nurses): the pipeline's readers are systems, so that part is the recipient system's, and the restriction is passed to it (§6.5) where the reader's notice setting allows | Patient only; codes inferred from clinical content (a labelling service's job, §7) |
+| L4 | **Where restrictions are kept, and records already in gold** | **A restrictions register** in Postgres (§6.1). Each restriction is resolved to the records it covers, through the patient index for records already stored and at transform for new ones. **Gold is never rewritten.** A withdrawal ends a restriction without removing it | Rewriting gold rows or labels when an instruction arrives (changes stored records); checking each record's patient at read time (the reader would need the pipeline's ID key) |
+| L5 | **What a reader gets for a restricted record** | **The record without the restricted resources**, or nothing when the whole record is covered or the category can't be told, as OLIS removes blocked tests and as O. Reg. 329/04 s. 18.4(3) falls back to all the data. Values are never masked. What gold holds is unchanged | Always the whole record withheld (holds back too much: one restricted result blocks a whole summary); masking values (changes content) |
+| L6 | **Telling the recipient** | **Decided per reader:** `phipa` marks what it gets as incomplete (ss. 20(3), 38(2), 50(2)), never saying what was left out; `none` gives no sign (EHDS Art. 8). The default comes from the jurisdiction setting. A pipeline under both `ontario-phipa` and `eu-ehds` must set it for each reader, or the stage refuses to start | One behaviour for all (breaks one rule or the other) |
+| L7 | **Overrides** | **A break-glass grant on the DA5 machinery:** one reader or operator, a ground from the jurisdiction's list (§6.6), a short lifetime (OLIS's: 8 hours on express consent, 4 for risk of harm; a buyer may lengthen consent overrides to at most 7 days, off by default), audited. Express consent and emergencies are granted by one person, who **records the consent or purpose and re-authenticates** (as Decision 144 accepted), and are reviewed afterwards; other grounds need four eyes. **Every ground the law gives is always available** (the IPC's 2021 finding); risk of harm to the person and to others are separate grounds, since their notices differ. Each override emits a notice event for the custodian's privacy official | A reason only, with no grant; no override in the product, leaving it outside the pipeline |
+| L8 | **When restrictions can't be read** | **Fail closed:** `QueueReader` refuses to open a record, operator views refuse, and an alert fires (O7). An unreadable register is handled as an availability incident in the runbooks: a leaked locked record can't be undone, a delayed read can | Fail open and log it |
+| L9 | **Part 2 records** | **Closed by default:** a record labelled Part 2 (phase 2 item 9) goes only to readers that a permitting `Consent` names. A single consent for treatment, payment and operations opens it to readers declaring those purposes; no reader declaring a legal-proceedings purpose gets it without a specific consent. Every record it opens carries the policy `42CFRPart2` and the refrain `NORDSCLCDS`, so the reader attaches the § 2.32 statement; this is the DS4P labelling the 2024 preamble names as acceptable. **Switched on only once counsel confirms the pipeline is a business associate or qualified service organization (§8 Q6)**; until then, a pipeline of its own | Treated as any record, with Part 2 left to the reader; a pipeline of its own only (today's interim, HIPAA.md §4.5) |
+| L10 | **Who may make or end one** | **A new permission, `consent.manage`**, for the control operation; the custodian's feed is signed by a key the pipeline trusts. Both are audited, and neither audit event names the patient | `phi.export`; no operator operation at all |
+
+## 6. The design, as recommended
+
+### 6.1 The restrictions register
+
+Two tables in the transform stage's registry schema, because the transform stage already answers for the whole
+pipeline (ACCESS-LOG.md §6.1).
+
+**`restriction`**: one row for each version of each instruction.
+
+| Column | Holds |
+|---|---|
+| `restriction_id`, `version` | the Consent's identifier and version; a change is a new version |
+| `status` | `active`, `withdrawn`, `ended` (its period passed) |
+| `kind` | `deny` (a lockbox, a § 164.522 or § 2.26 restriction, GDPR Art. 18, EHDS Art. 8) or `permit` (a Part 2 consent) |
+| `basis` | `ontario-phipa`, `hipaa-164.522`, `hipaa-164.522-paid-in-full`, `part2-2.26`, `part2-consent`, `gdpr-18`, `gdpr-21`, `eu-ehds-8`, `eu-ehds-10`, each mapped to the Consent's `policyRule` (§6.2) |
+| `subject_key` | the keyed hashes of each patient identifier, as the patient index keys them, so matching is a key equality |
+| `scope` | categories, period of the data, sources, recipients, purposes, in plain: none of them is PHI by itself |
+| `consent` | the Consent resource in full, sealed under the register's own KEK (`restrictions-kek`), since it names the patient |
+| `source`, `received_at`, `effective_at`, `ended_at` | where it came from (feed or operator), and when |
+
+**`restricted_record`**: the records each version covers, as found.
+
+| Column | Holds |
+|---|---|
+| `restriction_id`, `version` | the restriction |
+| `record_id`, `generation` | the gold record, as messages name it |
+| `resources` | the resource IDs covered within the record, or `all` |
+| `found_at`, `found_by` | when, and whether it was found from the patient index (stored records) or at transform (new ones) |
+
+Neither table holds content. `restricted_record` reveals that a record is restricted, so only `QueueReader`, the
+transform stage and the control API read it (row security as in DESIGN.md (jl)).
+
+### 6.2 How an instruction arrives
+
+A FHIR R4 `Consent` (§10), validated before it is taken:
+
+- `status` `active` or `inactive` (a withdrawal);
+- `scope` `patient-privacy`; the R4 rule ppc-2 then requires a patient;
+- `patient`: a reference to a **contained `Patient`** holding every identifier the custodian knows for the person.
+  A `Reference` carries only one logical identifier, and matching is by identifier (§6.3);
+- `policyRule` (R4 rule ppc-1 needs it or a `policy`): the basis. Where HL7 has a code, it is used: `hipaa-self-pay`
+  (consentpolicycodes) for the paid-in-full restriction, and from v3 ActPrivacyLaw `HIPAAConsent` (§ 164.522),
+  `42CFRPart2` and `GDPRCONSENT`. HL7 has no code for PHIPA, GDPR Art. 18 or 21, or EHDS, so those come from a code
+  system of the product's own, published with its FHIR package (TRANSFORM-PROVENANCE.md). The extensible binding
+  allows it. Note that R4's `hipaa-restrictions` means § 164.510, not § 164.522;
+- `provision.type`: `deny`, or `permit` for Part 2;
+- optionally, in the provision:
+  - `period`;
+  - `actor`: the recipient, a `role` (SecurityRoleType) and a `reference`, by identifier, to an `Organization`, or a
+    `Device` for one of the pipeline's registered readers;
+  - `purpose` (v3 PurposeOfUse, such as `TREAT`, `HPAYMNT`, `HOPERAT`). R4 says an operation must have all the
+    purposes listed, so a Consent naming several purposes means all at once. A Consent meant as "any of these" is
+    sent as one provision for each purpose;
+  - `class` (resource types), `code` (document types), `dataPeriod`, and `securityLabel`;
+  - `data`, with `meaning` `instance`: a specific document, by the source's own document identifier, matched through
+    the identity digest the record stages already keep (DESIGN.md (is));
+- **one level of nested provisions** of the opposite type, for "opt-out with exceptions", such as deny all except to
+  one recipient. Deeper nesting is refused.
+
+FHIR's Canadian sample cases for withholding or withdrawing consent are a domain (lab, imaging), a specific record, a
+provider organisation, an individual within one, and records authored by an organisation. The register carries all
+of them except the individual (L3).
+
+A Consent the pipeline can't carry out exactly is refused, and the reason is returned, never applied loosely. For
+example, a provision on a clinical code would need inference (§7).
+
+**From the custodian's consent system:** a signed feed (a FHIR Bundle of Consents, a full set or changes) through
+an intake of its own kind, `consent`. It is stored and processed like any intake, but goes to the register rather
+than to gold. **By an operator:** `restrictions add|withdraw|list` and `POST /restrictions`, under `consent.manage`
+(L10), with the Consent on standard input.
+
+### 6.3 Matching records
+
+- **Records already in gold:** when a version is made active, the transform stage finds its records through the
+  patient index (as `find-items` does), reads each to resolve the resources in scope, and writes
+  `restricted_record`. It covers every record gold holds, whatever its age: the instruction isn't retroactive for
+  past disclosures (s. 19(1)), but it governs every read from then on.
+- **New records:** the transform stage already reads each output's patient identifiers for the index. In the same
+  pass it matches them against active restrictions and writes `restricted_record` in the batch's commit, before the
+  message is sent.
+- **The gap between them:** a restriction made while a batch is in flight is resolved again after one maintenance
+  interval, from its `effective_at`. Until both passes have run, the restriction's status is `resolving` and readers
+  treat its patient's records as wholly restricted (fail closed, L8).
+- **Identifiers are matched exactly.** The pipeline has no master patient index (ACCESS-LOG.md §9). The custodian
+  sends every identifier it knows for the person, each with its issuer (Ontario Health's form takes a health card
+  number, or an MRN with the organisation that issued it), and the documents say so.
+- **Each restriction is tested once resolved,** as Ontario Health's policy tests each directive: the transform stage
+  opens a sample of the covered records as a reader the restriction covers, and one record it doesn't cover as a
+  reader it does, and records the result (`restriction.tested`). A failure leaves the restriction `resolving` (fail
+  closed) and alerts.
+- **A block set in the source,** as OLIS's record-level block is set in the order or result message, arrives as a
+  label on the record (DS4P, phase 2 item 9), not as a Consent. It is enforced as a restriction with no end, which
+  no withdrawal removes.
+
+### 6.4 The exits
+
+| Exit | What happens to a restricted record |
+|---|---|
+| **`QueueReader.openRecord`** | Reads `restricted_record` for the record. If a restriction covers this reader (by name and declared purpose), it returns the record without the covered resources, or `RecordRestrictedException` when all are covered. A `permit` (Part 2) opens a record only to a reader the consent names. Audited as `reader.record_read` with `outcome` `restricted` or `partial` |
+| **The transform stage's message** | Unchanged: the message names the record, never its content. The check is at the read, so a record restricted after its message was sent is still held back |
+| **Operator views** (`export`, `restore`, `lineage`, `replay`, debug tiers 1 and 2, `find-items` results) | Refused for a restricted record, as restricted records are for tier 0, unless a grant covers it (§6.6) |
+| **The person's own request** (`patients` and the access log, run for the person) | Not restricted: a lockbox limits use and disclosure by others, not the person's own access (PHIPA Part V; HIPAA § 164.524, outside what § 164.522(a)(1)(i) restricts) |
+
+**Reading gold's tables directly, bypassing `QueueReader`, defeats this.** The documents say that every reader of
+gold must go through `QueueReader`. The stage logins' row security (DESIGN.md (jl)) keeps gold's catalog rows from
+other logins.
+
+### 6.5 The notice to the recipient
+
+For a reader set to `phipa` (L6), a record returned with resources left out carries `REDACTED`
+(v3-ObservationValue) in its Bundle's `meta.security`. HL7 defines that code as a flag, used per applicable policy,
+telling a receiver that some portion was filtered out (§10), so no code of the product's own is needed. It is also
+flagged in `QueueReader`'s result, so the reader's system can show it in whatever form the custodian decides. It
+never says what was left out or why. A record withheld whole raises `RecordRestrictedException`, which is the
+notice in that case: as OLIS warns of a block whether or not anything is returned. For `none`, `REDACTED` is not
+added, a withheld record is reported as not found, and the returned Bundle is indistinguishable from one that never
+held those resources.
+
+A record a Part 2 `permit` opens carries the refrain `NORDSCLCDS` (no redisclosure without the person's consent
+directive) and the policy `42CFRPart2`, and the reader attaches the § 2.32 statement's text.
+
+This is sender-side enforcement in the terms of HL7's FHIR DS4P guide (§10): the sender filters, and labels what it
+sends. That guide has the sender decline a receiver whose labelling capabilities don't match. Here the equivalent is
+the reader's registration (§6.8), which states its purpose and its notice setting.
+
+### 6.6 Overrides
+
+`restrictions override --reader <name> | --operator <id> --ground <ground> --for <duration>` makes a grant on the
+DA5 machinery (DEBUG-ACCESS.md §7). The grounds for each basis:
+
+| Basis | Grounds |
+|---|---|
+| `ontario-phipa` | `express-consent` (from the person or their substitute decision-maker, which the grant records, as Ontario Health's override does); `risk-of-harm-to-individual` and `risk-of-harm-to-others` (s. 40(1); in the EHR s. 55.7(2), (3), with the IPC notified for the second) |
+| `hipaa-164.522`, `part2-2.26` | `emergency-treatment`; the returned record carries the refrain `NORDSCLCDS`, the computable form of asking the provider not to use or disclose it further (§ 164.522(a)(1)(iv), § 2.26(a)(4)) |
+| `part2-consent` | `medical-emergency` (§ 2.51) |
+| `gdpr-18` | `consent`, `legal-claims`, `rights-of-another`, `public-interest` |
+| `eu-ehds-8`, `eu-ehds-10` | `vital-interests` |
+
+The grant records who gave the consent (the person or their substitute decision-maker) or the purpose, and the
+granter signs in again to make it. `express-consent` is granted by one person for at most 8 hours by default; a
+buyer may lengthen it to at most 7 days (a setting, off by default), the window the IPC accepted in Decision 144; `emergency-treatment`, `medical-emergency`, both
+risk-of-harm grounds and `vital-interests` by one person for at most 4 hours, as OLIS's overrides last. Each is
+reviewed afterwards. Every other ground needs four eyes. A buyer can't switch a ground off: the IPC's 2021 review
+found overrides that weren't possible on every ground the law gives, and recommended people be told while they
+weren't. A grant can never
+override a `hipaa-164.522-paid-in-full` restriction to a health plan. Each grant emits `restriction.overridden`
+(no patient named) and puts the case on the custodian's review list, so the custodian can give the notices the law
+gives it (s. 55.7(7), § 2.51(c), Art. 11(5)).
+
+### 6.7 Audit events and the access log
+
+New events, with no patient named in any of them (AUDIT-EVENTS.md §1):
+
+- `restriction.received`, `restriction.refused` (with the reason), `restriction.resolved` (records and resources
+  found), `restriction.tested` (passed or failed), `restriction.withdrawn`;
+- `restriction.overridden`, `restriction.override_ended`;
+- `restriction.accessed`: a covered record read under an override or by a purpose the restriction doesn't cover, so
+  a privacy official is told when a locked patient's record is opened (Decision 102); counted, never naming the
+  patient;
+- `reader.record_read` gains `outcome` `restricted` or `partial`, and the restriction ID.
+
+The access log (ACCESS-LOG.md) shows a withheld read and an override as instances about the person, with the
+ground. For EHDS Art. 11(5), the log is how the person sees an override.
+
+### 6.8 The jurisdiction setting and checks
+
+`sdh.compliance.jurisdictions` (ACCESS-LOG.md §8) gains a `hipaa` entry and `eu-gdpr`, beside `ontario-phipa` and
+`eu-ehds`. Each sets the bases the register accepts, the override grounds, and the readers' default notice. Checks
+at start:
+
+| Check | Fails when |
+|---|---|
+| `restrictions-register` | the register or `restrictions-kek` can't be reached |
+| `restrictions-notice` | a pipeline under both `ontario-phipa` and `eu-ehds` has a reader with no `notice` set |
+| `restrictions-readers` | a reader has no declared purpose (a restriction can't be applied without one) |
+| `restrictions-part2` | an intake declared Part 2 has no Part 2 label configured (phase 2 item 9) |
+
+The register works with no jurisdiction set. A US buyer under the `hipaa` profile alone uses it for agreed
+restrictions, and nothing else changes for them.
+
+### 6.9 Retention and erasure
+
+- A restriction is kept for as long as any record it covers, and then for as long as the audit journal, since
+  it explains why reads were refused.
+- A withdrawn restriction is kept, marked `withdrawn`, never deleted (§ 164.522(a)(3) documentation).
+- A purge of records removes their `restricted_record` rows. Erasure at the end of a contract destroys
+  `restrictions-kek` with the rest (RETENTION.md §6).
+
+### 6.10 Telemetry
+
+O7 (OBSERVABILITY.md §9.1) is covered by these counts and alerts:
+
+- counts of reads withheld and partial, by basis;
+- restrictions received, refused and withdrawn;
+- overrides by ground;
+- the age of the oldest restriction still `resolving`;
+- an alert when the register can't be read, or a restriction stays `resolving` past two maintenance intervals.
+
+## 7. What is not the product's
+
+- **Deciding whether to agree:** a covered entity decides whether to agree to a § 164.522 request; the custodian
+  decides how to take a lockbox. The pipeline carries out what it is sent.
+- **The notice's wording, and telling the person:** these are the custodian's (s. 55.7(7), § 2.51, Art. 18(3)),
+  as are confirming a restriction to the person, checking the requester's authority (a substitute decision-maker,
+  for example), helping reformulate one too vague to carry out, recognizing a withdrawal made informally (Decision
+  192), raising the lock option with a patient worried about access (Decision 102), training its staff on locks, and
+  telling a restricted person of the limits (Decision 290). The product gives the signal, the review list,
+  and the result of each restriction's test to put in the confirmation.
+- **Exemptions a custodian sets for its own data,** such as OLIS's release to those named on an order: a buyer may
+  express them as `permit` provisions within a Consent (§6.2), but the product sets none itself.
+- **Inferring sensitivity from clinical codes:** a security labelling service's job (KNOWN-GAPS.md §5, item 9's
+  out of scope).
+- **Patient matching across identifiers:** a master patient index's job.
+- **Secondary use opt-out (EHDS Art. 71):** health data access bodies apply it to permits. A pipeline that supplies
+  datasets for secondary use would add a `purpose` of `secondary` with a `deny` from the opt-out, with no other
+  change. Not built until a buyer needs it.
+
+## 8. Questions for counsel
+
+1. Is the pipeline the custodian's agent (s. 17) or a service provider that isn't one (O. Reg. 329/04 s. 6(1)), for
+   the buyers it is sold to? It decides whether s. 17(4)(a) binds the product's operator directly.
+2. Is the pipeline's own processing into gold a "use" that s. 37(1)(a) reaches, or is it the recording that
+   s. 19(2) protects? The design keeps processing either way.
+3. Does a returned Bundle marked incomplete meet the notice of ss. 20(3), 38(2) and 50(2), given by the custodian
+   through its reader's system?
+4. Under EHDS Art. 8, may a reader's operator (not a health professional) know a record is restricted, as
+   `QueueReader`'s result shows its system?
+5. Does the product's override for `express-consent` under PHIPA need the custodian's record of that consent
+   first, or is the grant's reason enough?
+6. For Part 2: the 2024 preamble excludes business associates and qualified service organizations from
+   "intermediary". Counsel confirms that the pipeline, as operated for each kind of buyer, is one of those, so the
+   intermediary rules don't reach it.
+7. Decisions 144 and 148 say PHIPA doesn't require a technological barrier. Is the product's hard block, which goes
+   further, ever a problem: for example where a buyer's clinicians need a record and the override is slower than a
+   flag would be?
+8. Decision 144 was read only through Decision 148 and a summary, and Decision 192's outcome is pending. Counsel
+   reads 144 in full, and watches for 192's final decision on notifying agents of a withdrawal.
+
+## 9. Order of building and tests
+
+Estimated at **4 to 5 weeks**, after the access log's jurisdiction setting (AL6), which it shares. Part 2's
+default (L9) waits for phase 2 item 9's labels.
+
+| Step | What | Tests |
+|---|---|---|
+| LB1 | The register's tables, `restrictions-kek`, row security; the Consent profile and its validation | refused Consents, one for each reason; versions and withdrawal |
+| LB2 | Matching: through the patient index for stored records, at transform for new ones, `resolving` and its second pass; each restriction's test | a restriction made mid-batch; a record found by both passes once; a test that fails keeps it `resolving` |
+| LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed | each basis against each reader setting; the register down |
+| LB4 | Operator views refused; the person's own request let through | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant |
+| LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list | single-person and four-eyes grounds; the paid-in-full refusal |
+| LB6 | The consent intake and the control operation under `consent.manage` | a signed feed, an unsigned one refused; full set and changes |
+| LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md | `ComplianceRulesTest` per check |
+| LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load | nothing read that a restriction covered; no record lost; accounting balanced |
+
+## 10. Sources
+
+Read 2026-12-20, in the built-in browser where automated fetching was refused:
+
+- **PHIPA**, e-Laws, current to 2026-12-09: ss. 10(4), 10.1, 17, 18–20, 37, 38, 40, 50, 55.6–55.8, 71.
+- **O. Reg. 329/04**, e-Laws, current to 2026-12-09: ss. 6, 18.2, 18.4, 18.6–18.8.
+- **45 CFR 164.522**, eCFR, up to date as of 2026-12-17.
+- **42 CFR Part 2**, eCFR, up to date as of 2026-12-17: §§ 2.12, 2.26, 2.31–2.33, 2.51.
+- **GDPR**, EUR-Lex: Arts. 18, 19, 21, 28(3).
+- **EHDS** (Regulation (EU) 2025/327), EUR-Lex: Arts. 8–11, 71, 105, Annex II.
+- **FHIR R4 `Consent`** (v4.0.1, hl7.org/fhir/R4/consent.html), and its `ConsentPolicyRuleCodes` value set.
+- **HL7 Terminology:** v3 ActCode 11.0.0 (ObligationPolicy, RefrainPolicy, ActPrivacyLaw, ActConsentDirective) and
+  v3 ObservationValue 6.0.0 (`REDACTED`).
+- **HL7 FHIR Data Segmentation for Privacy** (DS4P) 1.0.0, STU 1: home page (trust and enforcement) and use cases.
+
+Retrieved by the user 2026-12-20 (the IPC's site asks automated readers for a CAPTCHA), and read the same day:
+
+- **IPC Ontario:** Lock-box Fact Sheet (No. 8, July 2005); Circle of Care (August 2015); the "Cases of Note" page
+  (2026-12-20), which lists no lockbox case; Review of Ontario Health: the Prescribed Organization under PHIPA
+  (2021-10-01), its consent directive and override findings.
+- **Ontario Health:** EHR Consent Directive and Consent Override Policy (as published 2026-12-20); OLIS Interface
+  Specification R01.33, §7.1 (patient consent management).
+- **HHS:** FAQ "Under HIPAA, may an individual request that a covered entity restrict how it uses or discloses that
+  individual's PHI?" (as published 2026-12-20).
+- **Federal Register:** 89 FR 12472 (2024-02-16), the Part 2 final rule: the definition of intermediary, and data
+  segmentation.
+
+- **Kate Dewhirst Health Law, "Summary of IPC/O's PHIPA Decisions"** (current to 2021-06-17), as published by the
+  College of Massage Therapists of Ontario: Orders HO-002, HO-010, HO-013, Decisions 84, 102, 118, 144, 148. Index
+  pages for Decisions 35, 102, 144 and 148 were supplied by the user; Decision 35 isn't about a lock.
+- **IPC Ontario decisions, full text** (supplied by the user 2026-12-20): PHIPA Decisions 38 (2016), 102 (2019),
+  118 (2020), 148 (2021), 168 (2021), 192 (2022, interim) and 290 (2025). Decision 38 isn't about a lock.
+
+**Not read:** Decision 144's full text (the IPC's decisions site refuses automated readers; 148 quotes its key
+paragraphs); Decision 192's final decision, if issued; and how often people ask for a lock.

@@ -300,6 +300,26 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-20 (jo), **proposed, not built**, after the user's "Write the design doc": **the lockbox**
+([LOCKBOX.md](LOCKBOX.md)), item 4 of SOAK-TESTS.md §4 phase 2. PHIPA's lockbox (ss. 19, 20, 37(1)(a), 38(1)(a),
+50(1)(e), 17; Part V.1 for the provincial EHR; O. Reg. 329/04 s. 6), HIPAA § 164.522, Part 2 §§ 2.26, 2.31–2.33,
+2.51, GDPR Arts. 18, 19, 21 and EHDS Arts. 8–11 and 71, read 2026-12-20, ask for one thing: keep the data, don't
+let it out except as allowed, override only on stated grounds, and record it. Proposed: a restrictions register
+fed by FHIR `Consent` (from the custodian's consent system, or by an operator), resolved to gold records through
+the patient index and at transform, enforced at `QueueReader` and the operator views, gold never rewritten; the
+notice to the recipient (HL7 `REDACTED`) set per reader, since PHIPA requires it and EHDS Art. 8 forbids it; overrides on the DA5
+grants; fail closed. Choices L1–L10 decided by the user 2026-12-21 as recommended (L7: consent overrides at most
+7 days, off by default; L8: an unreadable register is an availability incident; L9: Part 2 handling only once
+counsel confirms §8 Q6); counsel's questions in §8; build LB1–LB8, 4 to 5 weeks,
+after AL6. Revised the same day after the IPC's lockbox fact sheet, Ontario Health's consent directive policy,
+the IPC's 2021 review of it, OLIS's specification, HHS's FAQ and the 2024 Part 2 preamble: overrides time-limited
+(8 h consent, 4 h risk of harm) with every legal ground always available, each restriction tested once resolved,
+source-set blocks as labels, and Part 2 opened by a single TPO consent. Then after IPC decisions 84, 102, 118 and 144 (in a
+law firm's summaries): every path tested, encounter scope, overrides record consent or purpose and re-authenticate,
+an access flag to the privacy official, and the IPC's view that PHIPA needs reasonable steps, not a technical barrier. Then
+after Decisions 102, 118, 148, 168, 192 and 290 in full: system limits are no defence, so a single named operator
+can be blocked; restrictions on any purpose (168: education); bulk loads against one recipient (290).
+
 Revision 2026-12-20 (jn), phase 1 of SOAK-TESTS.md, the user's choice ("In the producer report"): **a mapped
 record's warnings reach the producer.** `producer-report --warnings` (and `GET /failures/report?warnings=true`)
 adds to the sealed report each record the stage stored in the span with warnings: the pipeline's name for it

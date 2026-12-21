@@ -84,7 +84,8 @@ need to see, so observability waits for them:
 
 4. **PHIPA's lockbox, examined:** what the product must do for an individual's express instruction, compliant
    in the US too. It comes first because what it finds may change the access log (a withheld record's access
-   is logged) and the tagging (a lockbox may be carried as a label).
+   is logged) and the tagging (a lockbox may be carried as a label). **Examined 2026-12-20:** [LOCKBOX.md](LOCKBOX.md), its
+   choices (L1–L10) decided 2026-12-21; build LB1–LB8 after the access log's AL6.
 5. **The access log naming the patient** (PHIPA s. 10.1): designed, choices confirmed (DESIGN.md (jf),
    AL1–AL6), not built.
 6. **PHIPA's lockbox, built:** whatever item 4 finds.
