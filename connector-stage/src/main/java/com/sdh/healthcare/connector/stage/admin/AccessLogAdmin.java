@@ -7,8 +7,10 @@
 package com.sdh.healthcare.connector.stage.admin;
 
 import com.sdh.healthcare.connector.core.audit.AccessLogView;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * What {@code access-log} reads (ACCESS-LOG.md §6): the access subject
@@ -48,6 +50,19 @@ public interface AccessLogAdmin
      *                                  is set
      */
     List<AccessLogView.Journal> accessJournals(boolean archive);
+
+    /**
+     * Records whom a run of the log showed, under the run's ID, so that
+     * showing a patient's log is itself in the patient's log
+     * (ACCESS-LOG.md §6.3).
+     *
+     * @param run   the run's ID, which its {@code access_log.produced}
+     *              event names as its item
+     * @param shown the people it showed
+     * @return how many were recorded; 0 if no register is kept here
+     * @throws Exception if the register can't be written
+     */
+    int recordShown(UUID run, List<Person> shown) throws Exception;
 
     /**
      * The role the buyer names accountable for the stages' handling.

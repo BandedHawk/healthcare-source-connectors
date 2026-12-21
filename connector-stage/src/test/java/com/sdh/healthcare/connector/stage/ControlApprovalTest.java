@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.util.JSONObjectUtils;
+import com.sdh.healthcare.connector.stage.admin.AccessLogCommand;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
@@ -48,7 +49,8 @@ import org.springframework.context.ConfigurableApplicationContext;
  * permissions approves or rejects it, never its requester; the requester
  * may cancel it; one waiting too long expires; and once approved, a
  * control pod runs it, audited with both. A break-glass result is held
- * only with a stage KEK, and fetched only by its requester.
+ * only with a stage KEK, and fetched only by its requester. A span's access
+ * log waits the same way, sealed to the requester's own key.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -116,9 +118,11 @@ class ControlApprovalTest
                 + ControlSealedTest.pki.serverCertificate);
         args.add("--sdh.control.tls.key=" + ControlSealedTest.pki.serverKey);
         args.add("--sdh.control.permissions[pipeline.view]=viewers,"
-                + "auditadmins,breakglass");
+                + "auditadmins,breakglass,exporters");
         args.add("--sdh.control.permissions[audit.admin]=auditadmins");
         args.add("--sdh.control.permissions[phi.break-glass]=breakglass");
+        args.add("--sdh.control.permissions[phi.export]=exporters");
+        args.add("--sdh.control.permissions[keys.admin]=keyadmins");
         args.add("--sdh.control.auth.jwt.jwk-set-uri=http://127.0.0.1:"
                 + keys.getAddress().getPort() + "/jwks");
         args.add("--sdh.control.auth.jwt.issuer-uri="
@@ -151,6 +155,7 @@ class ControlApprovalTest
         List<AdminCommand<FailureCommandsTest.Context>> commands =
                 new ArrayList<>(FailureCommands.all());
         commands.add(new Restore());
+        commands.add(new AccessLogCommand<>());
         return new AdminCli<>(new AdminCli.Stage<>("test-stage.jar",
                 "test-stage", FailureCommandsTest.Configuration.class,
                 FailureCommandsTest.TestSettings.class,
@@ -331,6 +336,65 @@ class ControlApprovalTest
         assertThat(ControlSealedTest.get(operation + "/result",
                 ControlServerTest.token("ana", "viewers")).statusCode())
                 .isEqualTo(403);
+    }
+
+    /**
+     * A span's access log needs a ticket, the requester's own key and four
+     * eyes; once approved, it is sealed to that key, as it is when run,
+     * and held, so on a stage without a KEK it fails, holding nothing.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void holdsASpansAccessLogForASecondPerson() throws Exception
+    {
+        String principal = "pia-" + UUID.randomUUID();
+        String fingerprint = String.valueOf(JSONObjectUtils.parse(
+                ControlSealedTest.register(ControlServerTest.token("kim",
+                        "keyadmins"), principal, ControlSealedTest.pem(
+                                ControlSealedTest.ec()), Instant.now().plus(
+                                        Duration.ofDays(30))).body())
+                .get("fingerprint"));
+        String pia = ControlServerTest.token(principal, "exporters");
+        String path = "/api/v1/access-log/span";
+
+        HttpResponse<String> noTicket = ControlSealedTest.send("POST", path,
+                ControlSealedTest.key(), pia, ControlSealedTest.body(
+                        "reason", REASON, "sealTo", fingerprint, "from",
+                        "2026-12-01", "to", "2026-12-08"));
+        HttpResponse<String> notHers = ControlSealedTest.send("POST", path,
+                ControlSealedTest.key(), pia, ControlSealedTest.body(
+                        "reason", REASON, "sealTo", "0".repeat(64), "from",
+                        "2026-12-01", "to", "2026-12-08", "ticket",
+                        "PRIV-12"));
+        HttpResponse<String> asked = ControlSealedTest.send("POST", path,
+                ControlSealedTest.key(), pia, ControlSealedTest.body(
+                        "reason", REASON, "sealTo", fingerprint, "from",
+                        "2026-12-01", "to", "2026-12-08", "ticket",
+                        "PRIV-12"));
+
+        assertThat(noTicket.statusCode()).isEqualTo(400);
+        assertThat(ControlServerTest.field(noTicket.body(), "detail"))
+                .contains("ticket");
+        assertThat(notHers.statusCode()).isEqualTo(403);
+        assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+        Map<String, Object> waiting = JSONObjectUtils.parse(asked.body());
+        assertThat(waiting).containsEntry("ticket", "PRIV-12");
+        String operation = "/api/v1/operations/" + waiting.get("id");
+        assertThat(decide(operation, "approve", pia).statusCode())
+                .isEqualTo(403);
+        assertThat(decide(operation, "approve", ControlServerTest.token(
+                "quinn", "exporters")).statusCode()).isEqualTo(200);
+        Map<String, Object> failed = finished(operation, pia);
+        assertThat(failed).containsEntry("state", "failed");
+        assertThat(audit.all("control.access_log")).anySatisfy(event ->
+                assertThat(event).containsEntry("sdh.recipient_key",
+                        fingerprint)
+                        .containsEntry("sdh.approved_by", "quinn")
+                        .containsEntry("sdh.ticket", "PRIV-12")
+                        .containsEntry("sdh.result", "failed"));
+        assertThat(ControlSealedTest.get(operation + "/result", pia)
+                .statusCode()).isEqualTo(410);
     }
 
     /**

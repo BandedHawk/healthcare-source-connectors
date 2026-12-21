@@ -1,7 +1,7 @@
 # The access log: PHIPA s. 10.1 and EHDS Annex II from the audit journal
 
 Status: **Proposed 2026-12-16; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
-(DESIGN.md (jf)). **AL1, AL2 and AL3 built 2026-12-21** (DESIGN.md (jp), (jq), (jr)); AL4–AL6 not built. Written after the user's "Design the view". It follows
+(DESIGN.md (jf)). **AL1 to AL4 built 2026-12-21** (DESIGN.md (jp), (jq), (jr), (js)); AL5 and AL6 not built. Written after the user's "Design the view". It follows
 from the comparison of the Smile CDR pipeline with this one (outside the repository,
 `~/Projects/smile-cdr-pipeline-comparison.md`, §5a and §5b).
 
@@ -181,7 +181,7 @@ for automated handling is for counsel (§9).
 | | CLI (`sdh-admin`) | Control API | Permission |
 |---|---|---|---|
 | One patient | `access-log --patient [--from T --to T] [--archive] [--form phipa\|balp]`, with the key and identifiers on standard input, as `patients` takes them | `POST /access-log/patient` | `phi.export` |
-| A span | `access-log --from T --to T --ticket <ref> [--archive] [--form …]` | `POST /access-log/span`, with a ticket; **four eyes** | `phi.export` |
+| A span | `access-log --from T --to T --ticket <ref> [--archive] [--form …]`, at most 31 days, with the key alone on standard input | `POST /access-log/span`, with a ticket; **four eyes**: once approved, sealed to the requester's own key and held for them at `GET /operations/{id}/result` (DESIGN.md (js)) | `phi.export` |
 
 The **transform stage's control API** answers for the whole pipeline (the command refuses at any other stage). As
 built in AL3 (DESIGN.md (jr)):
@@ -209,6 +209,10 @@ where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
 1. **Subjects:**
    - For a patient: the identifiers' keys are matched in both registers, giving the patient's items and records.
    - For a span: every event in the span that names an item or record. Then that item's or record's register rows.
+     As built (AL4): a first pass over the journals (and archives) gathers the items and records named, refused
+     past 100,000 (give a shorter span); each register is then read whole, since it is sorted by key, not item, and
+     the rows matched; a second pass gives each event its row, with everyone its records name, `unresolved` (no
+     records, no origin) where no register holds them. The archive's chains still in the journal are skipped.
 2. **Events:** `AuditTrail.find` for those items and records in each stage's journal (the existing `audit-find`),
    and with `--archive`, the archive's copies of events the journal no longer holds, 31 days a pass, as today.
 3. **Rows:** one per instance per subject, in the JSON lines form:
@@ -256,6 +260,14 @@ Each run emits `access_log.produced`, with:
 It names no patient, as every event. The subjects a run returned are written to the register under the run's
 `operation_id`, so a later view shows "the privacy official viewed this patient's access log", which is itself an
 instance about them.
+
+As built (AL4, DESIGN.md (js)): the mode is the event's `kind`. Each run has an ID of its own (`run_id` in the
+command's audit, `item_id` in `access_log.produced`), not the control API's operation ID, since the CLI has none;
+the event repeats the operation ID, requester, approver, ticket and reason when given. The people shown are written
+to the **transform stage's** register under the run's ID, a row a person, typed and formatted `access-log`, so a
+later patient's log covers the event through the item, as any other, and shows it as `viewed`. A run at a stage
+whose register isn't kept writes nothing, and the event still names the run. The rows are written after the parts
+are sealed: a run that fails to write them fails, audited, its parts already given.
 
 ### 6.4 Review (s. 10.1(1)(b); Annex II 3.3)
 
@@ -339,8 +351,8 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
 |---|---|---|
 | AL1 | `SubjectReader` in connector-core (C-CDA, FHIR, CSV, X12), as `DocumentIdentity`. **Built 2026-12-21** (DESIGN.md (jp)); the stage settings `sdh.stage.subject-columns` and `sdh.stage.subject-category` are read in AL2, where split and transform first call it | each form; damaged or absent subject gives `unresolved`, never a failure (`SubjectReaderTest`) |
 | AL2 | the register table, written by split and transform with each batch; `access-subjects-kek`; categories map. **Built 2026-12-21** (DESIGN.md (jq)); purge and erasure of its rows come with AL6's `sdh.access-log.purge` | written before records; batch failure leaves rows; sealed, keyed; retention by day (`AccessSubjectsTest`, `IngestPipelineTest`, `RecordStageProcessorTest`, `AccessLogSettingsTest`) |
-| AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants. **Built 2026-12-21** (DESIGN.md (jr)) | the join, kinds, persons, origin, keeping patients apart, the span (`AccessLogViewTest`); the journal grant (`AccessLogViewTest`, `StageRolesIT`); the command's refusals, sealing and audit (`AccessLogCommandTest`). **Owed:** the harness's `audit` scenario extended (a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient) needs a transform stage, which the Testcontainers pipeline lacks: it runs at the sandbox and AWS levels with the next runs there |
-| AL4 | `--from/--to` span with four eyes; `access_log.produced`; the run's subjects recorded | span covers every event naming an item; a view of a view appears |
+| AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants. **Built 2026-12-21** (DESIGN.md (jr)) | the join, kinds, persons, origin, keeping patients apart, the span (`AccessLogViewTest`); the journal grant (`AccessLogViewTest`, `StageRolesIT`); the command's refusals, sealing and audit (`AccessLogCommandTest`). **Owed:** the harness's `audit` scenario extended (a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient) needs a transform stage, which the Testcontainers pipeline lacks: it runs at the sandbox and AWS levels with the next runs there (security/KNOWN-GAPS.md §6, and its next-AWS-session row, item 7). **Also owed before AWS:** the Terraform's access-subjects KMS key and the transform role's read of the other stages' archive prefixes (KNOWN-GAPS.md §5) |
+| AL4 | `--from/--to` span with four eyes; `access_log.produced`; the run's subjects recorded. **Built 2026-12-21** (DESIGN.md (js)) | span covers every event naming an item, unresolved ones too; a view of a view appears (`AccessLogViewTest`); the span's ticket, 31 days, key alone, four eyes and the run's event (`AccessLogCommandTest`); the control API's span route: ticket, own key, four eyes, run with the key sealed to (`ControlApprovalTest`). **Owed:** a span's held result fetched end to end and opened (the harness's break-glass scenario does it for a plaintext result, at split), and the register's whole read timed at size (security/KNOWN-GAPS.md §6, next-AWS-session item 7) |
 | AL5 | BALP form | validated against IHE BALP with the HL7 validator |
 | AL6 | jurisdiction setting and its checks; review summary; HIPAA-OPERATIONS.md, CONFIGURATION.md, AUDIT-EVENTS.md, RETENTION.md and KEYS.md updated | `ComplianceRulesTest` per check; sandbox run with `ontario-phipa` on |
 

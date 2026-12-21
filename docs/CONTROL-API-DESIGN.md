@@ -210,6 +210,7 @@ travel only in request bodies.
 | | `POST /patients/lookup` | the patient lookup (body: identifiers or item IDs), sealed | sealed | `patients` |
 | | `POST /audit/find` | the audit events naming some items or records (body: their IDs as `identifiers`, `from`, `to`, `archive`), sealed: an audit report for an individual | sealed | `audit-find` |
 | | `POST /access-log/patient` | a patient's access log across the pipeline (body: `identifiers`, `from`, `to`, `archive`), sealed (ACCESS-LOG.md §6.1, DESIGN.md (jr)); transform only | sealed | `access-log --patient` |
+| | `POST /access-log/span` | the access log of a span of at most 31 days (body: `from`, `to`, `ticket`, `archive`, `sealTo`); **four eyes**; once approved, sealed to the requester's own key and held for them (DESIGN.md (js)); transform only | held sealed | `access-log` |
 | | `POST /items/{itemId}/restore` | a landed item, sealed | sealed | `restore` |
 | `phi.break-glass` | `POST /items/{itemId}/restore/plaintext` | a plaintext restore, with ticket and reason; **four eyes** | long | `restore --plaintext` |
 | `audit.read` | `GET /audit/verify?from=&to=&archive=` | check the journal's chains, and with `archive` against the audit archive | query | `audit-verify` |
@@ -255,7 +256,9 @@ Erasure (`erase`, `purge`), plaintext break-glass, re-keying and audit prune eac
 
 **Break-glass result:** the plaintext is fetched by the requester only, once, within the break-glass TTL, from
 `GET /operations/{id}/result`. It is then deleted. It is held encrypted under the stage's KEK until then, never
-in the clear at rest.
+in the clear at rest. **A span's access log** (DESIGN.md (js)) is held the same way, but already sealed to the
+requester's own key, named as `sealTo` when asked and looked up again when it runs (a key revoked or expired since
+fails the run): a JSON line a part, `part` and `jwe`, as a sealed route streams them.
 
 **Pipeline-wide operations** (`erase`, `purge`, `rekey`) are approved once for the pipeline, not once per stage
 (§8.2).
@@ -730,7 +733,8 @@ depends on neither of the others.
     which the transform stage may only unwrap with (INSTALL-AWS.md §5.2). Each part is AES-GCM, bound to its operation and place.
   - It is held for the break-glass TTL from when it finishes, and the record's `result` gives `resultParts`,
     `resultBytes`, `resultUntil` and `resultAt`. A failed run deletes what it held.
-  - `GET /operations/{id}/result` needs `phi.break-glass` and the requester. It claims the result atomically, so
+  - `GET /operations/{id}/result` needs the permissions the operation needed (`phi.break-glass` for a break-glass
+    result, `phi.export` for a span's access log; since (js), when it needed `phi.break-glass` alone) and the requester. It claims the result atomically, so
     it is fetched once, streams it as `application/octet-stream`, and deletes it whether or not it was sent whole.
     Otherwise it is `410 result-gone`. Audited as `sdh.audit.control.operation_result`, with `sdh.parts` and
     `sdh.bytes`.

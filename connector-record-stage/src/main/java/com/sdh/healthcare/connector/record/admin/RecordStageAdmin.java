@@ -21,11 +21,15 @@ import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.AuditTrail;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
+import com.sdh.healthcare.connector.core.convert.SubjectReader;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.crypto.WrappedRows;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.split.SplitConfig;
+import com.sdh.healthcare.connector.core.storage.AccessCategories;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
@@ -1030,6 +1034,41 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                             Duration.ofMinutes(10)), opened));
         }
         return journals;
+    }
+
+    /**
+     * Writes whom a run of the access log showed to this stage's register,
+     * a row a person, under the run's ID as the item: the register's own
+     * key, KEK and retention, as the stage writes its records' rows
+     * (ACCESS-LOG.md §6.3). Nothing is written where the register isn't
+     * kept: no jurisdiction asks for it, so there is no table or KEK.
+     *
+     * @param run   the run's ID
+     * @param shown the people it showed
+     * @return how many were written
+     * @throws Exception if the register can't be written
+     */
+    @Override
+    public int recordShown(UUID run, List<Person> shown) throws Exception
+    {
+        String kek = settings.crypto().keys().accessSubjectsKek();
+        Catalog sink = tables().sinkCatalog();
+        Namespace gold = tables().sinkId().namespace();
+        TableIdentifier own = TableIdentifier.of(gold,
+                AccessSubjects.name(AccessSubjects.TRANSFORM));
+        if (shown.isEmpty() || kek == null || kek.isBlank()
+                || !sink.tableExists(own))
+        {
+            return 0;
+        }
+        KeyProvider wrap = keys().wrap();
+        AccessSubjects register = new AccessSubjects(sink.loadTable(own),
+                wrap, () -> kek, new SubjectReader(new RecordIds(
+                        IdKeys.load(tables().existingSink().table(), wrap)),
+                        SplitConfig.defaults("fhir"), List.of(), null),
+                AccessCategories.of(List.of()), AccessSubjects.TRANSFORM,
+                gold.toString());
+        return register.recordShown(run, shown, Instant.now());
     }
 
     @Override

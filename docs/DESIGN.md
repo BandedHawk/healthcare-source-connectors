@@ -300,6 +300,35 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (js), built: step AL4 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "start AL4".
+**A span's access log:** `access-log --from T --to T --ticket <ref> [--archive]`, at most 31 days, the caller's
+key alone on standard input, and `POST /access-log/span`. It shows many patients, so it needs a ticket and **four
+eyes** (`approval` is `FOUR_EYES` for a span, `NONE` for a patient's log; the CLI refuses it unless
+`cli-four-eyes` is waived). `AccessLogView.span` gathers the items and records the span's events name (journal and
+archive), refusing past 100,000 (`TooWide`), reads each register whole and matches the rows in memory
+(`AccessSubjects.named`: the register is sorted by key, so nothing could be skipped by item, and Iceberg's UUID
+bounds proved unreliable for an `in` filter on the `uuid` column), then gives each event a row with everyone its
+records name, `unresolved` with no records and no origin where none is held. An archive chain still in the journal
+is skipped, since prune removes whole chains. Events are covered through an index by record ID and item, which the
+patient's log now uses too. **The control API** gains a kind of route, `HELD_SEAL`: an action (idempotency key,
+four eyes) whose `sealTo` names one of the requester's keys, recorded with the operation; once approved, the runner
+looks the key up again (one revoked or expired since fails the run) and holds the sealed parts, a JSON line each
+(`part`, `jwe`), in `ControlResults` as a break-glass result is held, for the requester to fetch once at
+`GET /operations/{id}/result` within the break-glass TTL. That fetch now needs the permissions the operation needed
+(break-glass for a plaintext restore, as before; `phi.export` for a span's log). **Each run is an access in
+itself** (ACCESS-LOG.md §6.3): it has an ID of its own, writes whom it showed to the transform stage's register
+under that ID, a row a person, typed `access-log` (`AccessSubjects.recordShown`, the register's own key and KEK;
+nothing where no register is kept), and emits `access_log.produced` (`kind` the mode, `item_id` the run, `count`,
+`rows` the people shown, `recipient_key`, and the operator, requester, approver, ticket, operation and reason when
+given), never naming a patient; a later patient's log covers it through the item and shows it as `viewed`
+(`access_log.*`). The rows are written after the parts are sealed, so a run that can't write them fails, audited,
+with its parts already given. Tests: `AccessLogViewTest` (6: the span, unresolved events, a view of a view),
+`AccessLogCommandTest` (5), `ControlApprovalTest.holdsASpansAccessLogForASecondPerson` (ticket, own key, four
+eyes, run sealed to the key; no stage KEK there, so it fails holding nothing, as the break-glass test does).
+**Owed:** a span's held result fetched and opened end to end, with a stage KEK, at the sandbox level (the
+Testcontainers pipeline has no transform stage); the whole-register read and a data key unwrapped a row, timed and
+sized on AWS (KNOWN-GAPS.md §6, next-AWS-session item 7).
+
 Revision 2026-12-21 (jr), built: step AL3 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "Start AL3".
 **A patient's access log**: `access-log --patient [--from T --to T] [--archive]` (`AccessLogCommand`,
 connector-stage) and `POST /access-log/patient`, sealed, `phi.export`, the caller's key and the identifiers on

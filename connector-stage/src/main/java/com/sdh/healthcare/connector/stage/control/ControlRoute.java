@@ -133,6 +133,14 @@ public record ControlRoute(String method, String path, String operation,
         SEAL_SIGNED_SET,
 
         /**
+         * The caller's key named by {@value ControlRoute#SEAL_TO}, kept
+         * with an action that waits for a second person: once approved,
+         * its result, sealed to that key, is held for its requester to
+         * fetch (a span's access log, ACCESS-LOG.md §6.1).
+         */
+        HELD_SEAL,
+
+        /**
          * The buyer's delivery receipts, {@value ControlRoute#RECEIPTS}:
          * each a record ID, accepted or rejected, and the HTTP status, one
          * a line (PIPELINE-ACCOUNTING.md §15).
@@ -190,11 +198,22 @@ public record ControlRoute(String method, String path, String operation,
      * Whether the command's output goes to the caller, not to a file:
      * sealed parts, or a break-glass result.
      *
-     * @return true for a sealed or break-glass route
+     * @return true for a sealed, break-glass or held sealed route
      */
     public boolean toCaller()
     {
-        return seals() || breakGlass();
+        return seals() || breakGlass() || heldSealed();
+    }
+
+    /**
+     * Whether the route is an action whose result, sealed to the caller's
+     * key, is held for its requester once a second person approves it.
+     *
+     * @return true for such a route
+     */
+    public boolean heldSealed()
+    {
+        return input == Input.HELD_SEAL;
     }
 
     /**
@@ -396,6 +415,10 @@ public record ControlRoute(String method, String path, String operation,
                 action("POST", "/audit/prune", "audit-prune",
                         Map.of("before", "before"), Map.of(), Set.of(),
                         Input.NONE),
+                action("POST", "/access-log/span", "access-log",
+                        Map.of("from", "from", "to", "to", TICKET, "ticket"),
+                        Map.of("archive", "archive"), Set.of(),
+                        Input.HELD_SEAL),
                 action("POST", "/items/{itemId}/restore/plaintext",
                         "restore", Map.of("itemId", "item-id", "fromOffset",
                                 "from-offset", TICKET, "ticket"),

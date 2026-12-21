@@ -1765,6 +1765,45 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
+  /access-log/span:
+    post:
+      operationId: accessLogSpan
+      summary: The access log of a span, sealed, after a second person's approval
+      description: >-
+        Transform stage only. Every audit event of every stage from `from`
+        to `to` (at most 31 days) naming an item or record, with everyone
+        those are about, one JSON line an event as `/access-log/patient`
+        gives them. It shows many patients, so it needs a `ticket`, an
+        `Idempotency-Key` and a second person's approval: the answer is
+        `202` with the operation's record. Once approved and run, the
+        result, sealed to `sealTo` (the requester's own key, still usable
+        then), is held for the requester to fetch once from
+        `/operations/{id}/result`, a JSON line a part (`part`, `jwe`). With
+        `archive`, also the events only the audit archive keeps. A span
+        whose events name more than 100,000 items and records is refused.
+        Permission `phi.export`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  required: [from, to, ticket]
+                  properties:
+                    from: {type: string, description: A date or instant.}
+                    to: {type: string, description: A date or instant.}
+                    archive: {type: boolean}
+                    ticket:
+                      type: string
+                      pattern: "^[A-Za-z0-9._:/-]{1,64}$"
+                      description: The request or case the log is for.
+      responses:
+        "202": {$ref: "#/components/responses/Accepted"}
+        default: {$ref: "#/components/responses/Problem"}
   /patients/lookup:
     post:
       operationId: patientsLookup

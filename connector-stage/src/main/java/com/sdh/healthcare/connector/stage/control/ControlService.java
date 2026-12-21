@@ -134,6 +134,12 @@ public final class ControlService implements AutoCloseable
     /** A waiting operation's parameter: when it expires unapproved. */
     private static final String APPROVE_BY = "approveBy";
 
+    /**
+     * The parameter of an approved operation naming the key its result is
+     * sealed to: the fingerprint of one of the requester's keys.
+     */
+    private static final String SEALED_TO = "sealedTo";
+
     /** The most identifiers a patient lookup takes. */
     static final int MAX_IDENTIFIERS = 1000;
 
@@ -598,7 +604,7 @@ public final class ControlService implements AutoCloseable
         }
         Optional<byte[]> sealTo = Optional.empty();
         byte[] input = body.input();
-        if (route.seals())
+        if (route.seals() || route.heldSealed())
         {
             audit.add(Attr.SEALING_KEY, body.sealTo());
             try
@@ -686,7 +692,7 @@ public final class ControlService implements AutoCloseable
                         requestId);
                 return;
             }
-            if (route.seals() && sealTo.isEmpty())
+            if ((route.seals() || route.heldSealed()) && sealTo.isEmpty())
             {
                 refuse(event, audit, "sealing-key-not-yours");
                 send(response, problem(403, "sealing-key-not-yours", "Seal"
@@ -940,6 +946,10 @@ public final class ControlService implements AutoCloseable
         parameters.put(FIELDS, new LinkedHashMap<>(body.fields()));
         parameters.put(PERMISSIONS, needed.stream().map(Permission::key)
                 .sorted().toList());
+        if (body.sealTo() != null)
+        {
+            parameters.put(SEALED_TO, body.sealTo());
+        }
         parameters.put(APPROVE_BY, Instant.now().plus(breakGlass
                 ? approval.breakGlassTtl() : approval.ttl()).toString());
         ControlStore.Operation recorded = store.record(route.operation(),
@@ -1102,9 +1112,12 @@ public final class ControlService implements AutoCloseable
     }
 
     /**
-     * Serves a break-glass result to its requester, once: decrypted, as
-     * {@code application/octet-stream}, then deleted. A result fetched
-     * already, past its time, or never held is {@code 410}.
+     * Serves an approved operation's held result to its requester, once:
+     * decrypted, as {@code application/octet-stream}, then deleted. A
+     * break-glass result is plaintext; a span's access log is sealed parts
+     * to the requester's key, a JSON line each ({@code part}, {@code jwe}).
+     * The caller needs the permissions the operation needed. A result
+     * fetched already, past its time, or never held is {@code 410}.
      *
      * @param caller   the caller, authenticated
      * @param id       the operation's ID, as given
@@ -1119,7 +1132,6 @@ public final class ControlService implements AutoCloseable
         AuditRecord audit = new AuditRecord(principal);
         audit.add(Attr.AUTH, auth.name().toLowerCase(Locale.ROOT));
         audit.add(Attr.REQUEST_ID, requestId);
-        audit.add(Attr.PERMISSION, Permission.PHI_BREAK_GLASS.key());
         String event = "control.operation_result";
         if (heldOut(event, audit, requestId, response))
         {
@@ -1128,12 +1140,16 @@ public final class ControlService implements AutoCloseable
         boolean started = false;
         try
         {
-            if (!granted(caller).contains(Permission.PHI_BREAK_GLASS))
+            Set<Permission> granted = granted(caller);
+            if (!granted.contains(Permission.PHI_BREAK_GLASS)
+                    && !granted.contains(Permission.PHI_EXPORT))
             {
+                audit.add(Attr.PERMISSION, Permission.PHI_EXPORT.key());
                 refuse(event, audit, "denied");
                 send(response, problem(403, "permission-required", "This"
-                        + " needs " + Permission.PHI_BREAK_GLASS.key(),
-                        requestId), requestId);
+                        + " needs " + Permission.PHI_EXPORT.key() + " or "
+                        + Permission.PHI_BREAK_GLASS.key(), requestId),
+                        requestId);
                 return;
             }
             UUID operationId = uuid(id);
@@ -1146,6 +1162,22 @@ public final class ControlService implements AutoCloseable
                 send(response, problem(404, "operation-not-found", "This"
                         + " stage has no such operation", requestId),
                         requestId);
+                return;
+            }
+            Set<Permission> needed = needed(found.get());
+            if (needed.isEmpty())
+            {
+                needed = Set.of(Permission.PHI_BREAK_GLASS);
+            }
+            audit.add(Attr.PERMISSION, needed.stream().map(Permission::key)
+                    .sorted().collect(Collectors.joining(",")));
+            if (!granted.containsAll(needed))
+            {
+                refuse(event, audit, "denied");
+                send(response, problem(403, "permission-required", "This"
+                        + " needs " + needed.stream().map(Permission::key)
+                                .sorted().collect(Collectors.joining(
+                                        " and ")), requestId), requestId);
                 return;
             }
             if (!found.get().requestedBy().equalsIgnoreCase(principal))
@@ -1259,11 +1291,18 @@ public final class ControlService implements AutoCloseable
                             + " operation's result is held, not streamed");
                 }
 
+                /** Parts held so far. */
+                private int held;
+
                 @Override
                 public void sealed(String jwe)
                 {
-                    throw new UnsupportedOperationException("An approved"
-                            + " operation's result is held, not sealed");
+                    held++;
+                    Map<String, Object> part = new LinkedHashMap<>();
+                    part.put("part", held);
+                    part.put("jwe", jwe);
+                    plaintext((JSONObjectUtils.toJSONString(part) + "\n")
+                            .getBytes(StandardCharsets.US_ASCII));
                 }
 
                 @Override
@@ -1276,11 +1315,22 @@ public final class ControlService implements AutoCloseable
                     holding[0].part(part);
                 }
             };
+            byte[] input = new byte[0];
+            if (parameters.get(SEALED_TO) instanceof String fingerprint)
+            {
+                // The requester's key as it is now: one revoked or expired
+                // since the request isn't sealed to.
+                input = keys.usable(operation.requestedBy(), fingerprint)
+                        .map(pem -> join(pem, new byte[0]))
+                        .orElseThrow(() -> new IllegalStateException("The"
+                                + " key the result was to be sealed to is no"
+                                + " longer usable"));
+            }
             Object result;
             try (AutoCloseable target = open(operation.kind()))
             {
                 AdminArgs arguments = arguments(route, variables, fields)
-                        .withInput(new ByteArrayInputStream(new byte[0]));
+                        .withInput(new ByteArrayInputStream(input));
                 // As when it was asked (an acknowledgement with a second
                 // person).
                 arguments = accounting(route, command, arguments);
@@ -1726,7 +1776,7 @@ public final class ControlService implements AutoCloseable
                 }
                 input = pem.getBytes(UTF_8);
             }
-            case SEAL -> sealTo = sealTo(fields);
+            case SEAL, HELD_SEAL -> sealTo = sealTo(fields);
             case SEAL_LOOKUP ->
             {
                 sealTo = sealTo(fields);

@@ -9,6 +9,8 @@ package com.sdh.healthcare.connector.stage.admin;
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.core.audit.AccessLogView;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.core.telemetry.Fields;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -16,8 +18,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * {@code access-log --patient}: the access log of one patient (PHIPA
@@ -28,6 +33,17 @@ import java.util.Set;
  * in the arguments, which may be logged; what is found is sealed to the
  * key, as {@code patients} seals what it finds. The output and the audit
  * name only counts.
+ * <p>
+ * Without {@code --patient}, the log of a span of at most 31 days: every
+ * event naming an item or record, with everyone those are about. It shows
+ * many patients at once, so it needs a ticket and a second person's
+ * approval (four eyes; through the control API, or the CLI with
+ * {@code cli-four-eyes} waived).
+ * <p>
+ * Each run is an access in itself: whom it showed is written to the
+ * transform stage's register under the run's ID, and an
+ * {@code access_log.produced} event naming the run as its item, so a later
+ * log of one of those patients shows that their log was viewed.
  *
  * @param <C> what the command reads from
  * @author Jonas Barnett
@@ -44,15 +60,35 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     /** The longest span searched in the archive, as audit-find's. */
     static final Duration MAX_ARCHIVE_SPAN = Duration.ofDays(31);
 
+    /** The longest span of a span's log. */
+    static final Duration MAX_SPAN = Duration.ofDays(31);
+
+    /** The event each run emits. */
+    static final String PRODUCED = "access_log.produced";
+
+    /** A ticket: the request or case the span is for. */
+    private static final Pattern TICKET =
+            Pattern.compile("[A-Za-z0-9._:/-]{1,64}");
+
+    /** The attributes of the run's own audit copied to its event. */
+    private static final List<Attr> COPIED = List.of(Attr.OPERATOR,
+            Attr.REQUESTED_BY, Attr.APPROVED_BY, Attr.TICKET,
+            Attr.OPERATION_ID, Attr.ACTION_REASON);
+
     /**
      * What is asked.
      *
+     * @param patient whether one patient's log is asked for, not a
+     *                span's
      * @param from    the span's start; null from the patient's first item
      * @param to      its end; null for now
      * @param archive whether the archives are searched too
+     * @param ticket  the request or case a span's log is for; null for a
+     *                patient's
      * @param lookup  the key to seal to, and the patient's identifiers
      */
-    public record Request(Instant from, Instant to, boolean archive,
+    public record Request(boolean patient, Instant from, Instant to,
+            boolean archive, String ticket,
             Given<PatientsCommand.Lookup> lookup)
     {
     }
@@ -60,12 +96,14 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     /**
      * What was found: counts only.
      *
-     * @param records the patient's records found
-     * @param rows    events given about them
-     * @param archive of those, found only in an archive
-     * @param parts   parts sealed
+     * @param records  the records found
+     * @param rows     events given about them
+     * @param archive  of those, found only in an archive
+     * @param subjects people shown
+     * @param parts    parts sealed
      */
-    public record Result(long records, long rows, long archive, int parts)
+    public record Result(long records, long rows, long archive,
+            long subjects, int parts)
     {
     }
 
@@ -100,13 +138,23 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
                     the archives too, for a span of at most 31 days. The
                     result is sealed (JWE) to the key, on lines starting
                     "sdh-export: ", each a part of JSON lines, one an
-                    event. Shows only counts.""";
+                    event. Shows only counts.
+                access-log --from <date|instant> --to <...> --ticket <ref>
+                        [--archive] < key
+                    The access log of a span of at most 31 days: every
+                    event naming an item or record, with everyone those are
+                    about. Needs a second person's approval: through the
+                    control API (POST /access-log/span), or with
+                    cli-four-eyes waived. Standard input is the caller's
+                    public key alone.
+                Each run records whom it showed, so that a later log of
+                one of them shows it (access_log.produced).""";
     }
 
     @Override
     public Set<String> options()
     {
-        return Set.of("from", "to");
+        return Set.of("from", "to", "ticket");
     }
 
     @Override
@@ -127,14 +175,23 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
         return Kind.SEALED;
     }
 
+    /**
+     * A span's log shows many patients, so a second person approves it
+     * (ACCESS-LOG.md §6.1); one patient's doesn't need it.
+     *
+     * @param request the request
+     * @return four eyes for a span
+     */
+    @Override
+    public Approval approval(Request request)
+    {
+        return request.patient() ? Approval.NONE : Approval.FOUR_EYES;
+    }
+
     @Override
     public Request bind(AdminArgs arguments, C context)
     {
-        if (!arguments.flag("patient"))
-        {
-            throw new AdminArgs.UsageException("Give --patient: the log of"
-                    + " a span isn't built yet");
-        }
+        boolean patient = arguments.flag("patient");
         Instant from = arguments.option("from")
                 .map(text -> AuditCommands.time("from", text)).orElse(null);
         Instant to = arguments.option("to")
@@ -151,8 +208,29 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
             throw new AdminArgs.UsageException("With --archive, give --from"
                     + " and --to, at most 31 days apart");
         }
-        return new Request(from, to, archive, () -> PatientsCommand.lookup(
-                arguments.input(() -> System.in)));
+        String ticket = arguments.option("ticket").orElse(null);
+        if (patient && ticket != null)
+        {
+            throw new AdminArgs.UsageException("--ticket is for a span's log");
+        }
+        if (!patient)
+        {
+            if (from == null || to == null
+                    || Duration.between(from, to).compareTo(MAX_SPAN) > 0)
+            {
+                throw new AdminArgs.UsageException("Give --patient, or"
+                        + " --from and --to at most 31 days apart");
+            }
+            if (ticket == null || !TICKET.matcher(ticket).matches())
+            {
+                throw new AdminArgs.UsageException("A span's log needs"
+                        + " --ticket: the request or case it is for (letters,"
+                        + " digits and . _ : / -, up to 64)");
+            }
+        }
+        return new Request(patient, from, to, archive, ticket,
+                () -> PatientsCommand.lookup(arguments.input(
+                        () -> System.in)));
     }
 
     @Override
@@ -162,10 +240,19 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
         AuditRecord audit = invocation.audit();
         audit.add(Attr.STAGE, context.stage());
         PatientsCommand.Lookup lookup = request.lookup().get();
-        if (lookup.wanted().isEmpty())
+        if (request.patient() && lookup.wanted().isEmpty())
         {
             throw new AdminArgs.UsageException("Give the patient's"
                     + " identifiers after the key, one a line");
+        }
+        if (!request.patient() && !lookup.wanted().isEmpty())
+        {
+            throw new AdminArgs.UsageException("A span's log takes the key"
+                    + " alone, no identifiers");
+        }
+        if (request.ticket() != null)
+        {
+            audit.add(Attr.TICKET, request.ticket());
         }
         ExportSealer sealer = new ExportSealer(lookup.publicKey());
         audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());
@@ -173,13 +260,63 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
                 context.accessJournals(request.archive()),
                 context.accountable().orElse(null), Clock.systemUTC());
         Parts parts = new Parts(sealer, invocation.sink());
-        AccessLogView.Counts counts = view.patient(lookup.wanted(),
-                request.from(), request.to(), parts::add);
+        String mode = request.patient() ? "patient" : "span";
+        AccessLogView.Counts counts;
+        try
+        {
+            counts = request.patient() ? view.patient(lookup.wanted(),
+                    request.from(), request.to(), parts::add)
+                    : view.span(request.from(), request.to(), parts::add);
+        }
+        catch (AccessLogView.TooWide wide)
+        {
+            throw new AdminArgs.UsageException(wide.getMessage());
+        }
         parts.finish();
-        audit.add(Attr.OUTCOME, "patient");
+        UUID run = UUID.randomUUID();
+        context.recordShown(run, counts.subjects());
+        audit.add(Attr.OUTCOME, mode);
         audit.add(Attr.COUNT, counts.rows());
+        audit.add(Attr.ROWS, counts.subjects().size());
+        audit.add(Attr.RUN_ID, run);
+        Telemetry.get().audit(PRODUCED, produced(audit, context.stage(),
+                mode, run, counts, sealer.fingerprint()));
         return new Result(counts.records(), counts.rows(), counts.archive(),
-                parts.count);
+                counts.subjects().size(), parts.count);
+    }
+
+    /**
+     * The run's own event (ACCESS-LOG.md §6.3): naming the run as its
+     * item, so that the people it showed, recorded under the run, find it
+     * in their own log; counts only, no patient.
+     *
+     * @param audit       the run's audit, whose principals it repeats
+     * @param stage       the stage
+     * @param mode        {@code patient} or {@code span}
+     * @param run         the run's ID
+     * @param counts      what it found
+     * @param fingerprint the key it was sealed to
+     * @return the event's fields
+     */
+    static Fields produced(AuditRecord audit, String stage, String mode,
+            UUID run, AccessLogView.Counts counts, String fingerprint)
+    {
+        Fields fields = Fields.of(Attr.STAGE, stage)
+                .with(Attr.KIND, mode)
+                .with(Attr.ITEM_ID, run)
+                .with(Attr.COUNT, counts.rows())
+                .with(Attr.ROWS, counts.subjects().size())
+                .with(Attr.RECIPIENT_KEY, fingerprint);
+        Map<String, String> given = audit.fields().toStrings();
+        for (Attr attribute : COPIED)
+        {
+            String value = given.get(attribute.key());
+            if (value != null)
+            {
+                fields = fields.with(attribute, value);
+            }
+        }
+        return fields;
     }
 
     @Override
@@ -187,7 +324,8 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     {
         out.println("records found " + result.records() + ", events "
                 + result.rows() + " (archive only " + result.archive()
-                + "), in " + result.parts() + " sealed parts");
+                + "), people " + result.subjects() + ", in "
+                + result.parts() + " sealed parts");
     }
 
     /** Seals the rows in parts, as patients does. */

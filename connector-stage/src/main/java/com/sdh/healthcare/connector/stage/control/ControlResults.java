@@ -31,9 +31,10 @@ import javax.crypto.spec.SecretKeySpec;
 import javax.sql.DataSource;
 
 /**
- * The plaintext results of approved break-glass operations
- * (CONTROL-API-DESIGN.md §6), held for their requester to fetch once,
- * within the break-glass TTL, and then deleted. They are never in the
+ * The results of approved operations (CONTROL-API-DESIGN.md §6): a
+ * break-glass operation's plaintext, or a span's access log, already sealed
+ * to the requester's key; held for their requester to fetch once, within
+ * the break-glass TTL, and then deleted. They are never in the
  * clear at rest: each result has a data key of its own, wrapped with the
  * stage's KEK, and each part is AES-256-GCM, bound to its result and its
  * place in it.

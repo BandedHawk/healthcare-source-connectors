@@ -13,7 +13,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.nimbusds.jose.JWEObject;
 import com.nimbusds.jose.crypto.ECDHDecrypter;
 import com.sdh.healthcare.connector.core.audit.AccessLogView;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.stage.AuditCapture;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -23,10 +26,14 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 /**
  * Tests for {@link AccessLogCommand}: it asks for a patient, refuses what
@@ -47,6 +54,13 @@ class AccessLogCommandTest
 
     /** Whether archives were asked of the context. */
     private final List<Boolean> archives = new ArrayList<>();
+
+    /** The runs whose people were recorded, and how many each. */
+    private final Map<UUID, Integer> recorded = new LinkedHashMap<>();
+
+    /** Captures the audit events. */
+    @RegisterExtension
+    final AuditCapture events = new AuditCapture();
 
     /** Creates the tests; JUnit runs each test on a new instance. */
     AccessLogCommandTest()
@@ -145,6 +159,90 @@ class AccessLogCommandTest
     }
 
     /**
+     * A span's log takes the key alone, needs a ticket and a span of at
+     * most 31 days, and a second person; a patient's needs neither. It
+     * records the run and emits {@code access_log.produced} naming the run
+     * as its item, with counts and the ticket, never a patient.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void spansNeedATicketAndASecondPerson() throws Exception
+    {
+        AccessLogCommand<Context> command = new AccessLogCommand<>();
+        AuditRecord audit = new AuditRecord("ops");
+
+        String out = run(audit, "", "--from", "2026-12-01", "--to",
+                "2026-12-08", "--ticket", "PRIV-12");
+
+        assertThat(command.approval(command.bind(AdminArgs.parse(List.of(
+                "access-log", "--from", "2026-12-01", "--to", "2026-12-08",
+                "--ticket", "PRIV-12"), command.flags()), new Context())))
+                .isEqualTo(Operation.Approval.FOUR_EYES);
+        assertThat(command.approval(command.bind(AdminArgs.parse(List.of(
+                "access-log", "--patient"), command.flags()),
+                new Context()))).isEqualTo(Operation.Approval.NONE);
+        assertThat(out).contains("events 0", "people 0");
+        assertThat(parts(out)).hasSize(1);
+        assertThat(recorded).hasSize(1);
+        UUID run = recorded.keySet().iterator().next();
+        assertThat(audit.fields().toStrings())
+                .containsEntry(Attr.OUTCOME.key(), "span")
+                .containsEntry(Attr.TICKET.key(), "PRIV-12")
+                .containsEntry(Attr.RUN_ID.key(), run.toString());
+        assertThat(events.attributes(AccessLogCommand.PRODUCED))
+                .containsEntry(Attr.ITEM_ID.key(), run.toString())
+                .containsEntry(Attr.KIND.key(), "span")
+                .containsEntry(Attr.TICKET.key(), "PRIV-12")
+                .containsEntry(Attr.OPERATOR.key(), "ops")
+                .containsKey(Attr.RECIPIENT_KEY.key());
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "", "--from",
+                "2026-12-01", "--to", "2026-12-08"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("ticket");
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "", "--from",
+                "2026-10-01", "--to", "2026-12-08", "--ticket", "PRIV-12"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("31 days");
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "urn:mrn|1\n",
+                "--from", "2026-12-01", "--to", "2026-12-08", "--ticket",
+                "PRIV-12"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("no identifiers");
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "urn:mrn|1\n",
+                "--patient", "--ticket", "PRIV-12"))
+                .isInstanceOf(AdminArgs.UsageException.class);
+    }
+
+    /**
+     * The run's event repeats who asked, approved and why, and counts the
+     * people shown, never naming them.
+     */
+    @Test
+    void theRunsEventNamesNoPatient()
+    {
+        AuditRecord audit = new AuditRecord("pia");
+        audit.add(Attr.REQUESTED_BY, "pia");
+        audit.add(Attr.APPROVED_BY, "quinn");
+        audit.add(Attr.TICKET, "PRIV-12");
+        UUID run = UUID.randomUUID();
+        AccessLogView.Counts counts = new AccessLogView.Counts(3, 7, 1,
+                List.of(new Person(List.of(new PatientIdentifiers.Identifier(
+                        "urn:mrn", "998991")), "Alice", "1970-01-01")));
+
+        Map<String, String> fields = AccessLogCommand.produced(audit,
+                "transform", "patient", run, counts, "ab12").toStrings();
+
+        assertThat(fields).containsEntry(Attr.ITEM_ID.key(), run.toString())
+                .containsEntry(Attr.COUNT.key(), "7")
+                .containsEntry(Attr.ROWS.key(), "1")
+                .containsEntry(Attr.APPROVED_BY.key(), "quinn")
+                .containsEntry(Attr.REQUESTED_BY.key(), "pia")
+                .containsEntry(Attr.RECIPIENT_KEY.key(), "ab12");
+        assertThat(fields.toString()).doesNotContain("998991", "Alice");
+    }
+
+    /**
      * Runs the command, the caller's key and the identifiers on its
      * standard input.
      *
@@ -222,6 +320,13 @@ class AccessLogCommandTest
         {
             archives.add(archive);
             return List.of();
+        }
+
+        @Override
+        public int recordShown(UUID run, List<Person> shown)
+        {
+            recorded.put(run, shown.size());
+            return shown.size();
         }
 
         @Override

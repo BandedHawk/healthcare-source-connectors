@@ -31,6 +31,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +41,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.crypto.SecretKey;
+import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionKey;
@@ -85,6 +87,12 @@ public final class AccessSubjects
 
     /** The stage name of a register written by the transform stage. */
     public static final String TRANSFORM = "transform";
+
+    /** The type and format a run of the access log is recorded under. */
+    public static final String SHOWN = "access-log";
+
+    /** How many people one file of a run's record holds, at most. */
+    private static final int SHOWN_A_FILE = 10_000;
 
     /** Makes the batches' data keys. */
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -359,6 +367,88 @@ public final class AccessSubjects
             for (Record row : rows)
             {
                 found.accept(row.copy());
+            }
+        }
+        catch (IOException error)
+        {
+            throw new UncheckedIOException(error);
+        }
+    }
+
+    /**
+     * Records whom a run of the access log showed (ACCESS-LOG.md §6.3): a
+     * row a person, under the run's ID as the item and the person's place
+     * as the number, typed and formatted {@value #SHOWN}, so that the run's
+     * {@code access_log.produced} event, naming the run as its item, is in
+     * each of their logs. Committed at once.
+     *
+     * @param run   the run's ID
+     * @param shown the people it showed
+     * @param at    when
+     * @return how many were recorded
+     * @throws UncheckedIOException if the register can't be written
+     */
+    public int recordShown(UUID run, List<Person> shown, Instant at)
+    {
+        if (shown.isEmpty())
+        {
+            return 0;
+        }
+        AppendFiles append = table.newAppend();
+        List<Entry> batch = new ArrayList<>();
+        for (int seq = 0; seq < shown.size(); seq++)
+        {
+            batch.add(new Entry(run, seq, null, 1, SHOWN, new Subject(
+                    List.of(shown.get(seq)), List.of(SHOWN)), null));
+            if (batch.size() == SHOWN_A_FILE || seq == shown.size() - 1)
+            {
+                write(batch, at).ifPresent(append::appendFile);
+                batch.clear();
+            }
+        }
+        append.commit();
+        return shown.size();
+    }
+
+    /**
+     * Reads the rows of the register for some items or record IDs: whom
+     * the records a span's events name are about. The register is sorted
+     * by key, not by item, so no file can be skipped by its item IDs: it
+     * is read whole, and the rows matched as they are read (a filter on
+     * the {@code uuid} column could also wrongly skip files, as Iceberg
+     * compares UUID bounds).
+     *
+     * @param table   the register
+     * @param items   the items
+     * @param records the record IDs
+     * @param found   takes each row
+     * @throws UncheckedIOException if the register can't be read
+     */
+    public static void named(Table table, Collection<UUID> items,
+            Collection<String> records, Consumer<Record> found)
+    {
+        if (items.isEmpty() && records.isEmpty())
+        {
+            return;
+        }
+        table.refresh();
+        if (table.currentSnapshot() == null)
+        {
+            return;
+        }
+        Set<UUID> itemSet = new HashSet<>(items);
+        Set<String> recordSet = new HashSet<>(records);
+        try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
+                .build())
+        {
+            for (Record row : rows)
+            {
+                if (itemSet.contains((UUID) row.getField(ITEM_ID))
+                        || recordSet.contains(
+                                (String) row.getField(RECORD_ID)))
+                {
+                    found.accept(row.copy());
+                }
             }
         }
         catch (IOException error)

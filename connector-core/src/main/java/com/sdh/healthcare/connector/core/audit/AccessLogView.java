@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers.Identifier;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,8 +37,8 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.data.Record;
 
 /**
- * The access log for one patient (ACCESS-LOG.md §6.2): every audit event
- * about a record that names the patient, joined with whom the record is
+ * The access log (ACCESS-LOG.md §6.2), for one patient or for a span of
+ * time: every audit event about a record, joined with whom the record is
  * about from the access subject registers, one row an event. The journal
  * names no patient; this view does, so what it gives is PHI, to be sealed
  * to the caller.
@@ -49,6 +50,13 @@ import org.apache.iceberg.data.Record;
  * asked. An event naming a record covers that record; one naming only an
  * item (and perhaps a number) covers the patient's records in that item
  * (ACCESS-LOG.md §4).
+ * <p>
+ * For a span, every event of the span naming an item or a record is a row,
+ * with everyone its records name; an event about an item no register
+ * holds, such as one failed before split cut records, is
+ * {@value #UNRESOLVED}. The items and records named are gathered in a
+ * first pass and looked up in the registers at once, so a span naming
+ * more than {@value #MAX_NAMED} of them is refused, to be narrowed.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -64,6 +72,24 @@ public final class AccessLogView
 
     /** The row of a subject that couldn't be read. */
     static final String UNRESOLVED = "unresolved";
+
+    /** The most items and records a span's events may name. */
+    public static final int MAX_NAMED = 100_000;
+
+    /** A span naming more items and records than are looked up at once. */
+    public static final class TooWide extends IllegalArgumentException
+    {
+
+        /** Serial form, unused. */
+        private static final long serialVersionUID = 1L;
+
+        /** Creates the refusal. */
+        TooWide()
+        {
+            super("The span's events name more than " + MAX_NAMED
+                    + " items and records: give a shorter span");
+        }
+    }
 
     /**
      * A stage's access subject register, and what reads it.
@@ -92,14 +118,31 @@ public final class AccessLogView
     }
 
     /**
-     * What a run found: counts only.
+     * What a run found.
      *
-     * @param records the patient's records found in the registers
-     * @param rows    rows given: events about them
-     * @param archive of those, events found only in an archive
+     * @param records  the records found in the registers
+     * @param rows     rows given: events about them
+     * @param archive  of those, events found only in an archive
+     * @param subjects the people the rows named, each once: whom the run
+     *                 showed, to be recorded as an access in itself
+     *                 (ACCESS-LOG.md §6.3)
      */
-    public record Counts(long records, long rows, long archive)
+    public record Counts(long records, long rows, long archive,
+            List<Person> subjects)
     {
+
+        /**
+         * Copies the subjects.
+         *
+         * @param records  the records found
+         * @param rows     rows given
+         * @param archive  of those, found only in an archive
+         * @param subjects the people named
+         */
+        public Counts
+        {
+            subjects = List.copyOf(subjects);
+        }
     }
 
     /**
@@ -181,8 +224,9 @@ public final class AccessLogView
         }
         if (found.isEmpty())
         {
-            return new Counts(0, 0, 0);
+            return new Counts(0, 0, 0, List.of());
         }
+        Index index = new Index(found);
         Instant start = from != null ? from : first(found).minus(BEFORE);
         Instant end = to != null ? to : clock.instant().plus(AFTER);
         Set<String> items = new HashSet<>();
@@ -226,7 +270,7 @@ public final class AccessLogView
             }
             for (AuditEntry event : events)
             {
-                List<Found> covered = covered(event.attributes(), found);
+                List<Found> covered = index.covered(event.attributes());
                 if (covered.isEmpty())
                 {
                     continue;
@@ -236,7 +280,217 @@ public final class AccessLogView
                 given++;
             }
         }
-        return new Counts(distinct(found), given, archived);
+        return new Counts(distinct(found), given, archived,
+                people(found));
+    }
+
+    /**
+     * Gives the access log of a span: every event in it that names an
+     * item or a record, with whom those are about.
+     *
+     * @param from the span's start
+     * @param to   its end, exclusive
+     * @param rows takes each row, journal by journal, oldest first
+     * @return what was found
+     * @throws TooWide   if the span's events name more than
+     *                   {@value #MAX_NAMED} items and records
+     * @throws Exception if a register or journal can't be read
+     */
+    public Counts span(Instant from, Instant to,
+            Consumer<Map<String, Object>> rows) throws Exception
+    {
+        Set<String> items = new HashSet<>();
+        Set<String> records = new HashSet<>();
+        for (Journal journal : journals)
+        {
+            journal.trail().export(from, to, event -> gather(
+                    event.attributes(), items, records));
+            if (journal.archive() != null)
+            {
+                journal.archive().scan(from, to, entry ->
+                {
+                    gather(entry.attributes(), items, records);
+                    return false;
+                }, (chain, entry) ->
+                {
+                });
+            }
+        }
+        List<UUID> itemIds = new ArrayList<>();
+        for (String item : items)
+        {
+            try
+            {
+                itemIds.add(UUID.fromString(item));
+            }
+            catch (IllegalArgumentException notAnItem)
+            {
+                // Named by no register: its events are unresolved.
+            }
+        }
+        List<Found> found = new ArrayList<>();
+        for (Register register : registers)
+        {
+            found.addAll(named(register, itemIds, records));
+        }
+        Index index = new Index(found);
+        Set<Person> shown = new LinkedHashSet<>();
+        long given = 0;
+        long archived = 0;
+        for (Journal journal : journals)
+        {
+            Map<UUID, String> sources = new HashMap<>();
+            Set<UUID> chains = new HashSet<>();
+            long[] counted = new long[1];
+            journal.trail().export(from, to, event ->
+            {
+                chains.add(event.chainId());
+                if (names(event.attributes()))
+                {
+                    AuditEntry entry = new AuditEntry(event.chainId(),
+                            event.seq(), event.at(), event.name(),
+                            event.severity(), event.attributes(),
+                            event.hash());
+                    give(journal, entry, sources, index, shown, rows);
+                    counted[0]++;
+                }
+            });
+            given += counted[0];
+            if (journal.archive() != null)
+            {
+                long fromArchive = journal.archive().scan(from, to,
+                        entry -> !chains.contains(entry.chainId())
+                                && names(entry.attributes()),
+                        (chain, entry) ->
+                        {
+                            sources.putIfAbsent(chain.chainId(),
+                                    chain.source());
+                            give(journal, entry, sources, index, shown,
+                                    rows);
+                        });
+                archived += fromArchive;
+                given += fromArchive;
+            }
+        }
+        return new Counts(distinct(found), given, archived,
+                List.copyOf(shown));
+    }
+
+    /**
+     * Gives one event's row in a span's log.
+     *
+     * @param journal its journal
+     * @param event   the event
+     * @param sources who wrote each chain, filled as chains are met
+     * @param index   the records found
+     * @param shown   the people shown so far
+     * @param rows    takes the row
+     */
+    private void give(Journal journal, AuditEntry event,
+            Map<UUID, String> sources, Index index, Set<Person> shown,
+            Consumer<Map<String, Object>> rows)
+    {
+        if (!sources.containsKey(event.chainId()))
+        {
+            try
+            {
+                sources.putAll(journal.trail().sources(
+                        List.of(event.chainId())));
+            }
+            catch (SQLException unread)
+            {
+                throw new IllegalStateException("Could not read the"
+                        + " journal's chains", unread);
+            }
+            sources.putIfAbsent(event.chainId(), null);
+        }
+        List<Found> covered = index.covered(event.attributes());
+        for (Found each : covered)
+        {
+            shown.addAll(each.people());
+        }
+        rows.accept(row(journal.stage(), event, sources.get(event.chainId()),
+                covered));
+    }
+
+    /**
+     * Notes the item and record an event names.
+     *
+     * @param attributes its attributes
+     * @param items      the items named so far
+     * @param records    the records named so far
+     * @throws TooWide if they come to more than {@value #MAX_NAMED}
+     */
+    private static void gather(Map<String, String> attributes,
+            Set<String> items, Set<String> records)
+    {
+        String item = attributes.get(Attr.ITEM_ID.key());
+        String record = attributes.get(Attr.RECORD_ID.key());
+        if (item != null)
+        {
+            items.add(item);
+        }
+        if (record != null)
+        {
+            records.add(record);
+        }
+        if (items.size() + records.size() > MAX_NAMED)
+        {
+            throw new TooWide();
+        }
+    }
+
+    /**
+     * Whether an event names an item or a record.
+     *
+     * @param attributes its attributes
+     * @return true if it does
+     */
+    private static boolean names(Map<String, String> attributes)
+    {
+        return attributes.containsKey(Attr.ITEM_ID.key())
+                || attributes.containsKey(Attr.RECORD_ID.key());
+    }
+
+    /**
+     * The records of a register in some items, or with some IDs, with
+     * everyone each names.
+     *
+     * @param register the register
+     * @param items    the items
+     * @param records  the record IDs
+     * @return its records, each once
+     */
+    private static List<Found> named(Register register, List<UUID> items,
+            Set<String> records)
+    {
+        Map<String, Found> found = new LinkedHashMap<>();
+        AccessSubjects.named(register.table(), items, records, row ->
+        {
+            String place = row.getField(ITEM_ID) + ":" + row.getField(SEQ)
+                    + ":" + row.getField(GENERATION);
+            if (!found.containsKey(place))
+            {
+                found.put(place, found(register, row, null));
+            }
+        });
+        return new ArrayList<>(found.values());
+    }
+
+    /**
+     * The people of the records found, each once.
+     *
+     * @param found the records
+     * @return the people
+     */
+    private static List<Person> people(List<Found> found)
+    {
+        Set<Person> people = new LinkedHashSet<>();
+        for (Found each : found)
+        {
+            people.addAll(each.people());
+        }
+        return List.copyOf(people);
     }
 
     /**
@@ -273,7 +527,7 @@ public final class AccessLogView
      *
      * @param register its register
      * @param row      the row
-     * @param wanted   the identifiers looked for
+     * @param wanted   the identifiers looked for; null to keep everyone
      * @return the record it names, with the people matched
      */
     @SuppressWarnings("unchecked")
@@ -284,8 +538,9 @@ public final class AccessLogView
         for (Person person : AccessSubjects.open(register.keys(), row)
                 .people())
         {
-            if (person.identifiers().stream().anyMatch(identifier -> wanted
-                    .stream().anyMatch(want -> want.matches(identifier))))
+            if (wanted == null || person.identifiers().stream().anyMatch(
+                    identifier -> wanted.stream().anyMatch(want ->
+                            want.matches(identifier))))
             {
                 people.add(person);
             }
@@ -364,30 +619,77 @@ public final class AccessLogView
     static List<Found> covered(Map<String, String> attributes,
             List<Found> found)
     {
-        String record = attributes.get(Attr.RECORD_ID.key());
-        String item = attributes.get(Attr.ITEM_ID.key());
-        String seq = attributes.get(Attr.SEQ.key());
-        List<Found> covered = new ArrayList<>();
-        for (Found each : found)
+        return new Index(found).covered(attributes);
+    }
+
+    /** The records found, by record ID and by item. */
+    static final class Index
+    {
+
+        /** The records by their ID. */
+        private final Map<String, List<Found>> byRecord = new HashMap<>();
+
+        /** The records by their item. */
+        private final Map<String, List<Found>> byItem = new HashMap<>();
+
+        /**
+         * Indexes records.
+         *
+         * @param found the records
+         */
+        Index(List<Found> found)
         {
-            if (record != null && record.equals(each.recordId())
-                    || record == null && item != null
-                            && item.equals(each.itemId().toString())
-                            && (seq == null
-                                    || seq.equals(Long.toString(each.seq()))))
+            for (Found each : found)
             {
-                covered.add(each);
+                if (each.recordId() != null)
+                {
+                    byRecord.computeIfAbsent(each.recordId(),
+                            key -> new ArrayList<>()).add(each);
+                }
+                byItem.computeIfAbsent(each.itemId().toString(),
+                        key -> new ArrayList<>()).add(each);
             }
         }
-        return covered;
+
+        /**
+         * The records an event covers: the record it names, or, naming
+         * only an item, the records in it (that number alone if it names
+         * one).
+         *
+         * @param attributes the event's attributes
+         * @return those it covers
+         */
+        List<Found> covered(Map<String, String> attributes)
+        {
+            String record = attributes.get(Attr.RECORD_ID.key());
+            if (record != null)
+            {
+                return byRecord.getOrDefault(record, List.of());
+            }
+            String item = attributes.get(Attr.ITEM_ID.key());
+            if (item == null)
+            {
+                return List.of();
+            }
+            String seq = attributes.get(Attr.SEQ.key());
+            List<Found> covered = new ArrayList<>();
+            for (Found each : byItem.getOrDefault(item, List.of()))
+            {
+                if (seq == null || seq.equals(Long.toString(each.seq())))
+                {
+                    covered.add(each);
+                }
+            }
+            return covered;
+        }
     }
 
     /**
      * What an event did with the data (ACCESS-LOG.md §4).
      *
      * @param name the event
-     * @return {@code handled}, {@code viewed}, {@code modified} or
-     *         {@code disclosed}
+     * @return {@code handled}, {@code viewed} (an operator's look, or an
+     *         access log shown), {@code modified} or {@code disclosed}
      */
     static String kind(String name)
     {
@@ -400,7 +702,8 @@ public final class AccessLogView
         {
             return "modified";
         }
-        if (name.startsWith("admin.") || name.startsWith("control."))
+        if (name.startsWith("admin.") || name.startsWith("control.")
+                || name.startsWith("access_log."))
         {
             return "viewed";
         }
@@ -539,13 +842,18 @@ public final class AccessLogView
 
     /**
      * Where the covered records came from: split's row where there is one,
-     * which names the stage the item first came through.
+     * which names the stage the item first came through; nothing for an
+     * unresolved event.
      *
      * @param covered the records
      * @return the origin's fields
      */
     private static Map<String, Object> origin(List<Found> covered)
     {
+        if (covered.isEmpty())
+        {
+            return Map.of();
+        }
         Found first = covered.stream()
                 .filter(each -> AccessSubjects.SPLIT.equals(each.stage()))
                 .findFirst().orElse(covered.getFirst());

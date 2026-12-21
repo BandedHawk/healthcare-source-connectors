@@ -87,6 +87,12 @@ class AccessLogViewTest
     /** Wraps the registers' data keys. */
     private AesKeyWrapProvider keys;
 
+    /** The catalog the registers are in. */
+    private InMemoryCatalog catalog;
+
+    /** Gold's ID key, which keys transform's register. */
+    private RecordIds goldIds;
+
     /** The registers, split's and transform's, each with its own ID key. */
     private List<AccessLogView.Register> registers;
 
@@ -114,11 +120,11 @@ class AccessLogViewTest
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256);
         keys = new AesKeyWrapProvider(Map.of(KEK, generator.generateKey()));
-        InMemoryCatalog catalog = new InMemoryCatalog();
+        catalog = new InMemoryCatalog();
         catalog.initialize("prod", Map.of(CatalogProperties.WAREHOUSE_LOCATION,
                 "memory://wh-" + UUID.randomUUID()));
         RecordIds splitIds = new RecordIds(key((byte) 1));
-        RecordIds goldIds = new RecordIds(key((byte) 2));
+        goldIds = new RecordIds(key((byte) 2));
         Table splitRegister = register(catalog, "silver", splitIds,
                 AccessSubjects.SPLIT, List.of(
                         entry(shared, 0, "s0", ALICE, "x12:837"),
@@ -247,10 +253,82 @@ class AccessLogViewTest
                 landed.minus(Duration.ofDays(3)),
                 landed.minus(Duration.ofDays(2)), rows::add);
 
-        assertThat(none).isEqualTo(new AccessLogView.Counts(0, 0, 0));
+        assertThat(none).isEqualTo(new AccessLogView.Counts(0, 0, 0,
+                List.of()));
         assertThat(before.records()).isEqualTo(2);
         assertThat(before.rows()).isZero();
         assertThat(rows).isEmpty();
+    }
+
+    /**
+     * A span's log holds every event of it naming an item or record, with
+     * everyone its records name; one about an item no register holds is
+     * unresolved; the run shows each person once.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void givesEveryEventOfASpanWithEveryoneItConcerns() throws Exception
+    {
+        List<Map<String, Object>> rows = new ArrayList<>();
+
+        AccessLogView.Counts counts = view().span(landed,
+                Instant.now().plus(Duration.ofMinutes(5)), rows::add);
+
+        assertThat(rows).hasSize(6);
+        assertThat(counts.rows()).isEqualTo(6);
+        assertThat(counts.records()).isEqualTo(3);
+        assertThat(counts.subjects()).hasSize(2);
+        Map<String, Object> shared = rows.getFirst();
+        assertThat(shared.get("event")).isEqualTo("item.split");
+        assertThat((List<Object>) ((Map<String, Object>) shared
+                .get("subject")).get("people")).hasSize(2);
+        assertThat(rows.get(1).get("subject").toString())
+                .contains("12345").doesNotContain("998991");
+        Map<String, Object> unknown = rows.get(2);
+        assertThat(unknown.get("subject")).isEqualTo("unresolved");
+        assertThat((List<Object>) unknown.get("records")).isEmpty();
+        assertThat((Map<String, Object>) unknown.get("origin")).isEmpty();
+        assertThat(rows).extracting(row -> row.get("stage"))
+                .containsExactly("split", "split", "split", "transform",
+                        "transform", "transform");
+    }
+
+    /**
+     * A run of the log, recorded under its ID with whom it showed, is in
+     * the log of each of them as a view, and in no one else's.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aViewOfALogIsInThatPatientsLog() throws Exception
+    {
+        UUID run = UUID.randomUUID();
+        int recorded = writer(catalog, "gold", goldIds,
+                AccessSubjects.TRANSFORM).recordShown(run, List.of(
+                        new Person(List.of(ALICE), null, null)),
+                Instant.now());
+        journal(transform, "transform/two", List.of(event(
+                "access_log.produced", Map.of("sdh.item_id", run.toString(),
+                        "sdh.operator", "privacy@buyer", "sdh.kind",
+                        "patient"))));
+        List<Map<String, Object>> alice = new ArrayList<>();
+        List<Map<String, Object>> bob = new ArrayList<>();
+
+        view().patient(List.of(ALICE), null, null, alice::add);
+        view().patient(List.of(BOB), null, null, bob::add);
+
+        assertThat(alice).filteredOn(row -> "access_log.produced".equals(
+                row.get("event"))).singleElement().satisfies(row ->
+                {
+                    assertThat(row.get("kind")).isEqualTo("viewed");
+                    assertThat(row.get("persons").toString())
+                            .contains("privacy@buyer");
+                });
+        assertThat(recorded).isEqualTo(1);
+        assertThat(bob).extracting(row -> row.get("event"))
+                .doesNotContain("access_log.produced");
     }
 
     /**
@@ -335,15 +413,30 @@ class AccessLogViewTest
     private Table register(InMemoryCatalog catalog, String namespace,
             RecordIds ids, String stage, List<AccessSubjects.Entry> entries)
     {
-        Table table = IngestTables.accessSubjects(catalog, namespace,
-                AccessSubjects.name(stage));
-        AccessSubjects writer = new AccessSubjects(table, keys, () -> KEK,
-                new SubjectReader(ids, SplitConfig.defaults("fhir"),
-                        List.of(), null), AccessCategories.of(List.of()),
-                stage, namespace);
+        AccessSubjects writer = writer(catalog, namespace, ids, stage);
+        Table table = writer.table();
         table.newAppend().appendFile(writer.write(entries, Instant.now())
                 .orElseThrow()).commit();
         return table;
+    }
+
+    /**
+     * A stage's register writer, the register made if missing.
+     *
+     * @param catalog   the catalog
+     * @param namespace its namespace, also the rows' intake
+     * @param ids       the ID key its rows are keyed with
+     * @param stage     the stage writing it
+     * @return the writer
+     */
+    private AccessSubjects writer(InMemoryCatalog catalog, String namespace,
+            RecordIds ids, String stage)
+    {
+        return new AccessSubjects(IngestTables.accessSubjects(catalog,
+                namespace, AccessSubjects.name(stage)), keys, () -> KEK,
+                new SubjectReader(ids, SplitConfig.defaults("fhir"),
+                        List.of(), null), AccessCategories.of(List.of()),
+                stage, namespace);
     }
 
     /**

@@ -901,6 +901,14 @@ With the item and record IDs, the privacy official's team reads the records from
   event about the patient's records, naming the patient, the kind (handled, viewed, modified, disclosed), who and
   why, and the event's hash for `audit-verify`; records gold no longer holds, and records that failed after split,
   are still found, since the register outlives them. Its audit names counts and the key, never the patient.
+  Each run is recorded under its own ID with the people it showed (`access_log.produced`), so the patient's next
+  log shows that their log was viewed, and by whom.
+- **an incident or a review over many patients:** the access log of a span of at most 31 days, every event naming
+  an item or record with everyone those are about, through `POST /api/v1/access-log/span` with `sealTo`, `reason`,
+  `from`, `to` and the incident's or review's `ticket`. A second person with `phi.export` approves it; once run,
+  the requester fetches the sealed result once from `GET /api/v1/operations/{id}/result`, within the break-glass
+  TTL. A span whose events name more than 100,000 items and records is refused: ask for shorter spans. The CLI's
+  `access-log --from … --to … --ticket …` is refused unless `cli-four-eyes` is waived.
 
 ### 4.2 Minimum necessary
 

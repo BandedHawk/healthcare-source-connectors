@@ -22,10 +22,13 @@ import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.MessageType;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
+import com.sdh.healthcare.connector.core.audit.AccessLogView;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
+import com.sdh.healthcare.connector.stage.admin.AccessLogAdmin;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
@@ -166,7 +169,7 @@ class FailureCommandsTest
 
     /** What the test's commands use. */
     static final class Context implements LineageAdmin, ReplayAdmin,
-            AutoCloseable
+            AccessLogAdmin, AutoCloseable
     {
 
         /** The settings. */
@@ -479,6 +482,30 @@ class FailureCommandsTest
             {
                 throw new IllegalStateException(missing);
             }
+        }
+
+        @Override
+        public List<AccessLogView.Register> accessRegisters()
+        {
+            return List.of();
+        }
+
+        @Override
+        public List<AccessLogView.Journal> accessJournals(boolean archive)
+        {
+            return List.of();
+        }
+
+        @Override
+        public int recordShown(UUID run, List<Person> shown)
+        {
+            return 0;
+        }
+
+        @Override
+        public Optional<String> accountable()
+        {
+            return Optional.empty();
         }
 
         @Override
