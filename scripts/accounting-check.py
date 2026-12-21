@@ -252,11 +252,16 @@ def main():
         if status == 200 and "gold" in counts_of(full) and counts_of(full)["gold"]["passed"] > 0:
             closed_with_gold = (p["period"], full)
             break
-    if not past:
-        # The stages count only periods within their deadline, so a past period exists only if the sandbox ran
-        # and counted on an earlier day. The harness's accounting scenario closes and drills 1-minute periods.
-        print("  --   untried: no period ended 2 days before this run's documents; the harness's accounting"
-              " scenario closes one")
+    def took_in(period):
+        status, full = api.call("GET", "/accounting/periods/" + urllib.parse.quote(period["period"]), viewer)
+        return status == 200 and counts_of(full).get("landing", {}).get("in", 0) > 0
+
+    if not any(took_in(p) for p in past):
+        # The stages count only periods within their deadline, so a past period holding items exists only if the
+        # sandbox ran and counted on an earlier day; an empty one closes with nothing to drill. The harness's
+        # accounting scenario closes and drills 1-minute periods.
+        print("  --   untried: no period with items ended 2 days before this run's documents; the harness's"
+              " accounting scenario closes one")
         print(f"accounting-check: {'all passed' if failures == 0 else f'{failures} failed'}")
         sys.exit(1 if failures else 0)
     report(closed_with_gold is not None,

@@ -107,7 +107,8 @@
     <dependency>
       <groupId>org.bouncycastle</groupId>
       <artifactId>bcpkix-jdk18on</artifactId>
-      <scope>test</scope>
+      <!-- At run time, not test only: client certificates' OCSP and revocation lists (RevocationChecker, DESIGN.md
+           (jm)). A test scope here would override connector-stage's compile scope and leave it out of the image. -->
     </dependency>
     <dependency>
       <groupId>org.apache.sshd</groupId>

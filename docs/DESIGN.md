@@ -335,15 +335,18 @@ so `transport-plaintext` passes them. **Seen:** `sdh.tls.revocation_checks` (by 
 `revoked`, `unavailable_refused`, `unavailable_allowed`, and source `crl`, `ocsp`, `ocsp_cache`, `none`),
 `sdh.tls.crl_fetches` (by result), and the audit events `tls.certificate_revoked` and
 `tls.revocation_unavailable`, at most one a minute for each listener and result, with the count since; nothing of a
-certificate's subject. BouncyCastle's `bcpkix` becomes a compile dependency of connector-stage (it was the
-landing node's already). The settings are under `sdh.control.auth.mtls.*` and `sdh.landing.http.mtls.*`: `crl-urls`,
+certificate's subject. BouncyCastle's `bcpkix` becomes a compile dependency of connector-stage; the split stage's and the landing
+node's poms declared it at test scope, which overrode that and left it out of their images, so a split control API
+in mtls mode failed to start (found by `control-modes-check` on the sandbox, 2026-12-20): both now take it at run
+time, and `RuntimeDependenciesTest` fails if an application narrows it to test scope again. The settings are under `sdh.control.auth.mtls.*` and `sdh.landing.http.mtls.*`: `crl-urls`,
 `crl-fetch`, `crl-refresh`, `ocsp-responder`, `ocsp-cache-max`, `revocation-timeout`, `soft-fail`. **Changed for
 a deployment that had OCSP:** a good answer is now reused until its next update, so a certificate revoked since is
-let in until then (as OCSP's validity allows); set `ocsp-cache-max` shorter to see a revocation sooner. Tested by
+let in until then (as OCSP's validity allows); set `ocsp-cache-max` shorter to see a revocation sooner. Run on the sandbox 2026-12-20: `control-modes-check` 22/22 (a revoked
+certificate refused, `tls.certificate_revoked` audited with source `crl`) and both harness levels. Tested by
 `RevocationCheckerTest` (a list fetched and fetched again, a distribution point, a lapsed list refused and soft
 fail let in, the responder set and its cache), `ControlServerTest` (the cache through Tomcat, and a certificate
 with no answer refused once the responder is gone), `PushMtlsApplicationTest`, `ComplianceRulesTest`. Not done:
-delta lists, indirect lists, a nonce; not tried against a real CA's responder; not run on the sandbox or AWS.
+delta lists, indirect lists, a nonce; not tried against a real CA's responder, nor fetched lists in a cluster; not run on AWS.
 
 Revision 2026-12-20 (jl), phase 1 of SOAK-TESTS.md, the user's choice ("Postgres row security"): **each stage may
 change only its own rows of the Iceberg catalog.** A JDBC catalog keeps every namespace's tables in the same rows,
@@ -355,10 +358,10 @@ row, as before; the landing role may add, change or remove rows of its namespace
 the reference settings'; a pipeline that sets others gives them as psql variables. A change that would make a row
 another's is refused (`WITH CHECK`); another's rows aren't there for it to change. `postgres.sql`,
 `postgres-stage-roles.sql` and `postgres-relayout.sql` all include the layout, so a database laid out before takes
-it from `postgres-relayout.sql` (UPGRADES.md). The catalog role, which owns the tables, isn't held to it. The
+it from `postgres-relayout.sql` (UPGRADES.md §3.11). The catalog role, which owns the tables, isn't held to it. The
 sandbox's and PoC's main pipelines still share one catalog role, so it applies to the reference layout: buyers'
 databases and the harness's. Tested by `StageRolesIT.eachStageChangesOnlyItsOwnCatalogRows` (7/7 with the upgrade
-scripts). Not run on the sandbox or AWS. Not done: a REST catalog with grants per principal.
+scripts); the harness passed on Testcontainers and the sandbox on it, 2026-12-20. Not run on AWS. Not done: a REST catalog with grants per principal.
 
 Revision 2026-12-20 (jk), phase 1 of SOAK-TESTS.md, "performance first": **the ends a restore lost are sent again
 in minutes, not reconcile cycles.** The drill A3 (jh) showed split's duties sending lost item ends at about 16 a
