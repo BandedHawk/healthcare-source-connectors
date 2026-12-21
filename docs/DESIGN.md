@@ -310,8 +310,10 @@ known at split and convert so the tier-0 views refuse its records at every stage
 `labels-part2` (LOCKBOX.md's `restrictions-part2`), `labels-specialty`, `labels-reason`; forward-only changes, gold
 never rewritten. Enforced in the stage processes, **not a sidecar**: its §5.10 gives the reasons (plaintext would
 leave the process; one commit; no less bypassable; cost) and what would reopen it (inferred labels, buyer-owned
-labelling code, a mandated policy engine, a stage off the JVM). Steps DS1–DS6, one to two weeks; counsel's
-questions in its §7. Not built.
+labelling code, a mandated policy engine, a stage off the JVM). A security labelling service (SLS), not built,
+has its place fixed by the user the same day: right after semantic standardization, which here is the transform
+mapping, and before the floor (its §5.3), through an empty `LabelSource` step DS2 leaves for it.
+Steps DS1–DS6, one to two weeks; counsel's questions in its §7. Not built.
 
 Revision 2026-12-21 (ju), built: step AL6 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "start AL6".
 **The jurisdiction setting's checks:** with `sdh.compliance.jurisdictions` set, the profile asks the stages that keep

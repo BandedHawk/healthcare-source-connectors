@@ -156,6 +156,26 @@ record the floor changed counts in `sdh.labels.applied` by intake.
 A failed record has no resources to label. Its row still gets the intake's `policy` and confidentiality, so a
 failed Part 2 record is as restricted as a stored one.
 
+**Where a security labelling service goes (user, 2026-12-21):** an SLS, which infers sensitivity from clinical
+codes, follows right after semantic standardization. In this pipeline that is the transform stage's mapping, where
+a source's codes become US Core's through the set's ConceptMaps: value sets match standard codes, not each source's
+local ones. So its place is fixed now, though it isn't built (§6):
+
+```
+mapping (semantic standardization) → SLS (inferred labels) → floor (declared labels, §5.3) → sealed write
+```
+
+- **Before the floor,** so the floor stays the minimum whatever the SLS says, and the row's `confidentiality` and
+  `policy` include what it inferred. Its labels combine by T2's rule, as the sender's do: added, confidentiality
+  raised, nothing the sender or the configuration set ever removed or lowered.
+- **Upstream of every reader of labels:** gold's row, `QueueReader`, the lockbox (L9, §6.3), the tier-0 views and
+  the access log all see its labels without knowing it exists.
+- **Failing closed:** a record the SLS can't answer for fails with its batch, and is kept in the fail store as
+  any failed record is, so nothing reaches gold labelled only by what the SLS would have missed.
+- **An extension point now, no implementation:** DS2 gives `SecurityLabels` a `LabelSource` step between the mapping
+  and the floor, empty by default and tested with a stub, so an SLS lands later without moving the floor or the
+  commit. Whether it runs in-process or as a service the stage calls is decided then (§5.10).
+
 ### 5.4 Recognised at every stage
 
 At split and convert, a record from an intake declared `part2` or `specialty` (by intake or landing prefix) is
@@ -250,8 +270,12 @@ on the record between the mapping and the write, or on what the stage emits.
 uses, with the stage still applying the result and failing closed, more than to a sidecar:
 
 - **Labels inferred, not declared:** a security labelling service (SLS) that reads clinical codes against value
-  sets and terminology (§6) has its own runtime, data and release cycle. The stage would call it and keep the
-  floor as the minimum, failing the record if it can't answer.
+  sets and terminology (§6) has its own runtime, data and release cycle. Its place is decided (§5.3): right after
+  the mapping, which is the pipeline's semantic standardization, and before the floor, through the `LabelSource`
+  step. If it can run in the stage's JVM, it stays in-process; if it needs its own runtime, the stage calls it as a
+  service inside the pipeline's boundary, over mTLS, and audits each call. Either way the stage keeps the floor as
+  the minimum and fails the record if the SLS can't answer. A sidecar would only be the transport for such a
+  service, and gains nothing over a Deployment the transform pods share.
 - **Labels decided by someone other than the vendor:** a buyer, or a regulator's certified component, that must own
   and deploy the labelling code apart from the product's image. A sidecar from the buyer's own registry, or a service
   in their boundary ([security/DATA-BOUNDARY.md](security/DATA-BOUNDARY.md)), is then the line between their code and
@@ -272,7 +296,8 @@ code doesn't already give.
 - **Deciding which feeds are Part 2 programs or specialty sources:** the buyer's privacy officer declares it. The
   product refuses an undeclared label set, not an undeclared program.
 - **Inferring sensitivity from clinical codes:** a security labelling service's job. That is the buyer's, or a
-  later project's (KNOWN-GAPS.md §5).
+  later project's (KNOWN-GAPS.md §5). Its place in the pipeline is decided (§5.3: after the mapping, before the
+  floor), and DS2 leaves the `LabelSource` step for it.
 - **What a recipient does with a label:** the reader's system attaches the § 2.32 notice and honours refrains.
 - **Strict DS4P conformance testing** against a receiving system: the buyer's integration testing.
 
@@ -293,7 +318,7 @@ code doesn't already give.
 | Step | What | Tests |
 |---|---|---|
 | DS1 | The `sdh.labels` setting, the pinned code list, the start checks (§5.6), `labels.configured` and `labels.changed`, the settings digest | settings parsing and refusals; each check and its waiver; the digest compared |
-| DS2 | `SecurityLabels` and the floor at transform (§5.3), with `policy` on the row (§5.5) | a document labelled lower than the floor raised; a section labelling down stopped at the floor; sensitivity never on the Bundle; a failed record's row labelled; every baseline unchanged without the setting |
+| DS2 | `SecurityLabels` and the floor at transform (§5.3), with `policy` on the row (§5.5); the empty `LabelSource` step for a later SLS | a stub `LabelSource`'s labels kept, raised by the floor, never lowered, and its failure failing the record; a document labelled lower than the floor raised; a section labelling down stopped at the floor; sensitivity never on the Bundle; a failed record's row labelled; every baseline unchanged without the setting |
 | DS3 | Facilities: the manifest field, US Core's custodian and author, the kit's column, landing prefixes (§5.2) | a regional feed with two facilities and an unknown one; both kinds matching |
 | DS4 | Every stage: the intake's declaration at split and convert, their rows' `policy`, the tier-0 views refusing (§5.4) | a declared CSV intake refused in `shape` at split and convert |
 | DS5 | A CSV kit set's own label column (T8), under the floor | a row's `R` kept, a row's `N` raised |
