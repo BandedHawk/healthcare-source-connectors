@@ -76,7 +76,7 @@ The lockbox depends on it (LOCKBOX.md):
 | T1 | **What sits in plain on the gold row** | **`confidentiality` as now, plus a new `policy` column** holding privacy-law and policy codes (`42CFRPart2`; a source block's code, §5.4). Readers and the lockbox filter Part 2 records before decrypting. **Sensitivity codes and handling codes stay inside the sealed record**, as (fe) and (ff) decided: a plain `HIV` says what the record holds. The row names no patient, so `policy` says only that some record is Part 2, not whose (counsel, §7 Q2) | Every label in plain (sensitivity names the condition); nothing new in plain (the lockbox would decrypt every record to find Part 2 ones) |
 | T2 | **How configured labels combine with the sender's** | **A floor.** Confidentiality is the more restrictive of the sender's and the configured, resource by resource, so (ff)'s labelling down stops at the floor. Sensitivity, policy, obligations and refrains are added to the sender's, never removed. The Bundle's and the row's confidentiality is the high-water mark after the floor | The configured labels replace the sender's (loses the sender's finer marking); the sender's win (a feed declared Part 2 could come out unlabelled) |
 | T3 | **How a facility is told** | **From the content by default, from where the record landed as an option.** Each set says where its facility is: the US Core set, the identifier of the Composition's custodian organisation, else its author's; a CSV kit set, a named column. An intake whose sources land in their own folders may instead name facilities by landing object-key prefix. A record whose facility can't be told gets the intake's labels | Landing path only (most feeds put every facility in one folder); content only (misses folder-per-facility feeds); per-intake only (a regional feed mixes a Part 2 program with others) |
-| T4 | **Where it is enforced** | **In the transform stage, after the mapping and outside it,** so no set, custom kit sets included, can skip or change it. **The intake's labels are also known at split and convert**, from the intake alone, so a declared intake's records are restricted in every stage's tier-0 views before transform has run. Facility labels need the mapped content, so they apply at transform only | In the WSTL sets (each set would have to do it, and a kit set could leave it out); at split (facility and resources aren't known there) |
+| T4 | **Where it is enforced** | **In the transform stage, after the mapping and outside it,** so no set, custom kit sets included, can skip or change it. **The intake's labels are also known at split and convert**, from the intake alone, so a declared intake's records are restricted in every stage's tier-0 views before transform has run. Facility labels need the mapped content, so they apply at transform only | In the WSTL sets (each set would have to do it, and a kit set could leave it out); at split (facility and resources aren't known there); **a sidecar container beside each stage pod (rejected, §5.10)** |
 | T5 | **Changing an intake's labels** | **Forward only.** A change applies to records transformed after it; **gold is never rewritten**. Raising labels: records already in gold are covered at once by a lockbox restriction scoped to that source (LOCKBOX.md L3), and can be re-labelled as new generations with the existing reprocess, opt-in. Lowering or removing: audited as a warning with a reason, and refused under `hipaa` for an intake declared Part 2 | Re-label gold in place (supplants stored data); refuse every change (a mistaken label could never be corrected) |
 | T6 | **Which codes** | **HL7 v3 codes only, as P9 uses:** confidentiality from v3 Confidentiality (`U` to `V`); sensitivity from v3 ActCode's information-sensitivity policies (e.g. `ETH`, `HIV`, `PSY`, `SDV`, `SEX`, `STD`, `BH`); policy from its privacy-law and policy codes (`42CFRPart2`); obligations and refrains from its security-policy codes (`NORDSCLCDS`, `NOREDISCLOSE`, `DELAU`). The list is pinned to one HL7 Terminology release and checked at start. A code outside it refuses start (the message names the setting, never the code, per the no-values rule) | Any code (a typo would pass unseen); a buyer-extensible list (later, if asked) |
 | T7 | **The declaration and its checks** | **Each intake declares `part2`, `specialty` or `none` (the default).** Under the `hipaa` profile, start is refused for `part2` without `42CFRPart2`, `NORDSCLCDS` and at least `R` (`labels-part2`, which is LOCKBOX.md's `restrictions-part2`); `specialty` without a sensitivity code and at least `R` (`labels-specialty`); and an unknown code (`labels-codes`). Waivable by reason, as other checks | No declaration, labels only (nothing can tell a Part 2 intake left unlabelled); checks without the profile (`none` means no checks, design §7.6) |
@@ -209,6 +209,63 @@ The floor applies to records transformed after the setting. For records already 
 - `sdh.labels.restricted{stage}`: tier-0 refusals by label, beside the existing `restricted` outcome.
 
 Dashboards and alert rules wait for phase 3 (SOAK-TESTS.md §4).
+
+### 5.10 In the stage's own process, not a sidecar
+
+**Decision (proposed with T4):** the floor runs inside the stage processes. At transform, `MappingTransform` calls
+`SecurityLabels` (connector-core) between the mapping and the sealed write. At split and convert, the stages read
+`sdh.labels` themselves. The Kubernetes deployment gains no container, service or volume: only the setting in each
+stage's configuration. The user asked on 2026-12-21 whether a sidecar would enact it; this records why not.
+
+**What was considered:** a container beside each stage pod (or a node-level agent) that applies the labels, either
+on the record between the mapping and the write, or on what the stage emits.
+
+**Why it is rejected for this problem:**
+
+1. **Where the labels must go in.** They are added to the mapped Bundle before it is sealed under the sink KEK and to
+   the row in the same batch. Between those points the record is plaintext inside the JVM. A sidecar would need it
+   handed out of the process (localhost socket or shared volume) and back: a new place PHI crosses, inside the pod but
+   outside the process, with its own transport, keys and failure modes to secure and audit (45 CFR 164.312(e);
+   [security/DATA-FLOWS.md](security/DATA-FLOWS.md) would gain a flow). After the write, the record is sealed and a
+   sidecar can't read it without the sink KEK, which would then live in two containers.
+2. **One commit, nothing unlabelled.** The record, its `confidentiality` and its `policy` are written in one
+   batch commit, so a record is stored labelled or fails with its batch. A second process means a two-step
+   protocol: what happens when the sidecar is down, slow, restarted or behind. Every answer either stops the stage
+   (the same outcome as in-process, with more parts) or lets a record through unlabelled, which T4 exists to
+   prevent (no-lost-data and fail-closed rules: the lockbox's L8 takes the same line).
+3. **It can't be bypassed any less.** T4's aim is that no WSTL set can skip the floor. The set runs in the Whistle
+   engine inside the JVM; the floor runs after it in the stage's Java, which a set can't reach or change. A
+   sidecar adds a process boundary that gives no protection here: the stage's own image and configuration are
+   already the trust boundary, signed and checked at release (SBOM, image digests).
+4. **Recognised at every stage.** Split and convert need the declaration for their rows and tier-0 views (§5.4).
+   A sidecar would be needed beside all three stages, to do in each what is a lookup in a map.
+5. **Cost and memory.** A sidecar runs beside every pod, including each burst transform pod. The sandbox's per-node
+   memory budget has no room for it, and on AWS it adds requests to every pod for no return (the tuning rule:
+   judge a change on $/M documents and nodes).
+6. **Consistency.** The project uses sidecars for infrastructure next to a store (the Postgres WAL archiver and
+   capacity guard on the AWS PoC), never for record processing, which is one process per stage
+   (STAGES.md §17).
+
+**What would change it.** Any of these would reopen the choice, and each points to a **called service** the stage
+uses, with the stage still applying the result and failing closed, more than to a sidecar:
+
+- **Labels inferred, not declared:** a security labelling service (SLS) that reads clinical codes against value
+  sets and terminology (§6) has its own runtime, data and release cycle. The stage would call it and keep the
+  floor as the minimum, failing the record if it can't answer.
+- **Labels decided by someone other than the vendor:** a buyer, or a regulator's certified component, that must own
+  and deploy the labelling code apart from the product's image. A sidecar from the buyer's own registry, or a service
+  in their boundary ([security/DATA-BOUNDARY.md](security/DATA-BOUNDARY.md)), is then the line between their code and
+  ours.
+- **A buyer's policy enforcement point:** a deployment that mandates an external policy engine (such as OPA
+  behind a service mesh) for every labelling or access decision. The stage would ask it, as `QueueReader` will ask
+  the lockbox's register.
+- **A stage not on the JVM,** or a third-party stage (a plugin splitter run out of process), that can't call
+  `SecurityLabels`. A shared labelling service, or a sidecar for that stage alone, would be cheaper than a port.
+- **Labelling outside the pipeline's sealed path,** for example labels applied to data another system already
+  holds in plaintext. That isn't this pipeline's flow.
+
+Short of these, a sidecar adds a PHI path, a failure mode and a pod's worth of memory for nothing the stage's own
+code doesn't already give.
 
 ## 6. What is not the product's
 
