@@ -97,8 +97,8 @@ need to see, so observability waits for them:
    inside it, and access origin audited.
 8. **FIPS 140 mode on BC-FIPS and BCFKS:** estimated 2026-12-17, if the user decides it's in.
 9. **Enforced feed- and facility-level DS4P tagging,** with restricted records recognised in every format.
-   **Designed 2026-12-21:** [DS4P-TAGGING.md](DS4P-TAGGING.md) (DESIGN.md (jv)), choices T1–T8 for the user;
-   build DS1–DS6.
+   **Designed 2026-12-21:** [DS4P-TAGGING.md](DS4P-TAGGING.md) (DESIGN.md (jv)), choices T1–T8 decided
+   2026-12-21 as recommended; build DS1–DS6, then the lockbox.
 
 **Phase 3, observability,** sized again once phase 2 is done, since phase 2 changes its scope:
 

@@ -1,6 +1,7 @@
 # Enforced DS4P tagging: labels a feed or facility must carry
 
-Status: **Proposed 2026-12-21; choices T1–T8 (§4) for the user; not built** (DESIGN.md (jv)). Written after the
+Status: **Choices T1–T8 decided by the user 2026-12-21, as recommended (§4), with the SLS's place (§5.3); not
+built** (DESIGN.md (jv)). Build DS1–DS6, then the lockbox. Written after the
 user's "Write the design doc", as item 9 of SOAK-TESTS.md §4 phase 2, after the access log (AL1–AL6) and before
 the lockbox (LOCKBOX.md, LB1–LB8), which needs its labels.
 
@@ -13,7 +14,7 @@ told.
 1. [Why](#1-why)
 2. [What the rules and guides ask](#2-what-the-rules-and-guides-ask)
 3. [Where the pipeline stands](#3-where-the-pipeline-stands)
-4. [Choices for the user](#4-choices-for-the-user)
+4. [Choices, decided](#4-choices-decided)
 5. [The design, as recommended](#5-the-design-as-recommended)
 6. [What is not the product's](#6-what-is-not-the-products)
 7. [Questions for counsel](#7-questions-for-counsel)
@@ -69,7 +70,11 @@ The lockbox depends on it (LOCKBOX.md):
 - Labels for formats with no markings of their own: CSV, X12, EDIFACT, Parquet, the preview formats.
 - Any check that a declared Part 2 or specialty intake is labelled.
 
-## 4. Choices for the user
+## 4. Choices, decided
+
+**Decided 2026-12-21:** the user accepted the recommendation for every choice (the "Recommended" column), with
+"Accept all recommendation for this design phase". Counsel's questions (§7) don't block building; their answers
+may change T1 (question 2) or T5 (question 5).
 
 | # | Choice | Recommended | Alternatives |
 |---|---|---|---|
