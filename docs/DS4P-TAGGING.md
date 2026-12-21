@@ -1,0 +1,257 @@
+# Enforced DS4P tagging: labels a feed or facility must carry
+
+Status: **Proposed 2026-12-21; choices T1–T8 (§4) for the user; not built** (DESIGN.md (jv)). Written after the
+user's "Write the design doc", as item 9 of SOAK-TESTS.md §4 phase 2, after the access log (AL1–AL6) and before
+the lockbox (LOCKBOX.md, LB1–LB8), which needs its labels.
+
+**This is an engineering design, not legal advice:** counsel decides the questions in §7. Which feeds are Part 2
+programs or specialty sources is the buyer's to declare; the product carries what it is told and checks it was
+told.
+
+## Contents
+
+1. [Why](#1-why)
+2. [What the rules and guides ask](#2-what-the-rules-and-guides-ask)
+3. [Where the pipeline stands](#3-where-the-pipeline-stands)
+4. [Choices for the user](#4-choices-for-the-user)
+5. [The design, as recommended](#5-the-design-as-recommended)
+6. [What is not the product's](#6-what-is-not-the-products)
+7. [Questions for counsel](#7-questions-for-counsel)
+8. [Order of building and tests](#8-order-of-building-and-tests)
+9. [Sources](#9-sources)
+
+## 1. Why
+
+Labels come only from the sender's own markings today (HIPAA.md P9; DESIGN.md (fe), (ff)): a C-CDA document's,
+section's and entry's DS4P codes. A Part 2 program's feed, or a specialty source's (behavioural health, HIV,
+sexual health), whose documents aren't segmented reaches gold labelled only by its confidentiality code, if that.
+Its records can then go out as ordinary records (KNOWN-GAPS.md §5; HIPAA.md §8.1 item 10). Every other format
+carries no labels at all, so a restricted record from a CSV or X12 feed isn't recognised anywhere: not by gold's
+readers, and not by the tier-0 debug views that refuse restricted records (DEBUG-ACCESS.md).
+
+The lockbox depends on it (LOCKBOX.md):
+
+- **L9:** a record labelled Part 2 goes only to readers a permitting `Consent` names. Without a label it can't be
+  told apart.
+- **§6.3:** a block set in the source arrives as a label on the record, not as a Consent.
+- **§6.8:** the check `restrictions-part2` refuses an intake declared Part 2 with no Part 2 label configured. This
+  design is where that declaration and its labels live.
+
+## 2. What the rules and guides ask
+
+| Source | What it asks | What it means here |
+|---|---|---|
+| 42 CFR 2.32 (2024 rule) | Each disclosure made with consent carries a notice that the record is protected and may not be redisclosed; the 2024 preamble accepts a computable label as the way to carry it | A Part 2 record carries the policy `42CFRPart2` and the refrain `NORDSCLCDS` (LOCKBOX.md §6.5), however it arrived |
+| 45 CFR 164.514(d) | Minimum necessary for uses and disclosures | A reader can filter by label before opening a record |
+| HL7 FHIR DS4P 1.0.0 (STU 1) | The sender labels what it sends: confidentiality on the resource and the Bundle (high-water mark), sensitivity, purpose, obligations and refrains on the resource; sensitivity codes kept out of a Bundle's labels, since they say what it holds | Sensitivity stays on resources, inside the sealed record (as (fe) decided) |
+| HL7 CDA DS4P R1 | Document, section and entry labels | Built in (ff) for C-CDA |
+| ONC 45 CFR 170.315(b)(7), (b)(8) | Certified EHRs send and receive DS4P-labelled documents, at document level | Many sources won't label below the document, or at all: the feed's labels are the floor |
+| PHIPA ss. 37–38, 50 (lockbox), OLIS's block | A block set at the source travels with the record | A source's own block marking is carried as a label (HL7 v2 is future work: HL7V2-FUTURE-WORK.md) |
+| GDPR Art. 9 | Special categories need a condition for processing; no marking is required | Nothing here is required by the GDPR; the labels serve the buyer's own rules |
+
+## 3. Where the pipeline stands
+
+**What it has:**
+
+- **C-CDA labels at three levels** (DESIGN.md (fe), (ff)). The mapping (`mapping`, us-core-6.1,
+  `secondary/security.wstl`) puts confidentiality, obligations, refrains and purposes of use in `meta.security` on
+  each resource. The Bundle and the Composition take the high-water confidentiality. A lower level may label down
+  from the one above.
+- **`confidentiality` in plain on the gold row** (`RecordsTable` field 33), the high-water code
+  (`RecordTransform.Result.Made.confidentiality`, set by `MappingTransform.confidentiality`), so a reader filters
+  before decrypting. Handling codes are on resources only, never on the Bundle or the row.
+- **Restricted records refused** in the tier-0 views (`shape`, `coverage`), as `outcome` `restricted`.
+- **Each record's origin** at every stage: intake, format and landing time (ACCESS-LOG.md §5.3).
+
+**What it lacks:**
+
+- A way to say "every record from this feed or facility is Part 2" (or `R`, or `HIV`).
+- Labels for formats with no markings of their own: CSV, X12, EDIFACT, Parquet, the preview formats.
+- Any check that a declared Part 2 or specialty intake is labelled.
+
+## 4. Choices for the user
+
+| # | Choice | Recommended | Alternatives |
+|---|---|---|---|
+| T1 | **What sits in plain on the gold row** | **`confidentiality` as now, plus a new `policy` column** holding privacy-law and policy codes (`42CFRPart2`; a source block's code, §5.4). Readers and the lockbox filter Part 2 records before decrypting. **Sensitivity codes and handling codes stay inside the sealed record**, as (fe) and (ff) decided: a plain `HIV` says what the record holds. The row names no patient, so `policy` says only that some record is Part 2, not whose (counsel, §7 Q2) | Every label in plain (sensitivity names the condition); nothing new in plain (the lockbox would decrypt every record to find Part 2 ones) |
+| T2 | **How configured labels combine with the sender's** | **A floor.** Confidentiality is the more restrictive of the sender's and the configured, resource by resource, so (ff)'s labelling down stops at the floor. Sensitivity, policy, obligations and refrains are added to the sender's, never removed. The Bundle's and the row's confidentiality is the high-water mark after the floor | The configured labels replace the sender's (loses the sender's finer marking); the sender's win (a feed declared Part 2 could come out unlabelled) |
+| T3 | **How a facility is told** | **From the content by default, from where the record landed as an option.** Each set says where its facility is: the US Core set, the identifier of the Composition's custodian organisation, else its author's; a CSV kit set, a named column. An intake whose sources land in their own folders may instead name facilities by landing object-key prefix. A record whose facility can't be told gets the intake's labels | Landing path only (most feeds put every facility in one folder); content only (misses folder-per-facility feeds); per-intake only (a regional feed mixes a Part 2 program with others) |
+| T4 | **Where it is enforced** | **In the transform stage, after the mapping and outside it,** so no set, custom kit sets included, can skip or change it. **The intake's labels are also known at split and convert**, from the intake alone, so a declared intake's records are restricted in every stage's tier-0 views before transform has run. Facility labels need the mapped content, so they apply at transform only | In the WSTL sets (each set would have to do it, and a kit set could leave it out); at split (facility and resources aren't known there) |
+| T5 | **Changing an intake's labels** | **Forward only.** A change applies to records transformed after it; **gold is never rewritten**. Raising labels: records already in gold are covered at once by a lockbox restriction scoped to that source (LOCKBOX.md L3), and can be re-labelled as new generations with the existing reprocess, opt-in. Lowering or removing: audited as a warning with a reason, and refused under `hipaa` for an intake declared Part 2 | Re-label gold in place (supplants stored data); refuse every change (a mistaken label could never be corrected) |
+| T6 | **Which codes** | **HL7 v3 codes only, as P9 uses:** confidentiality from v3 Confidentiality (`U` to `V`); sensitivity from v3 ActCode's information-sensitivity policies (e.g. `ETH`, `HIV`, `PSY`, `SDV`, `SEX`, `STD`, `BH`); policy from its privacy-law and policy codes (`42CFRPart2`); obligations and refrains from its security-policy codes (`NORDSCLCDS`, `NOREDISCLOSE`, `DELAU`). The list is pinned to one HL7 Terminology release and checked at start. A code outside it refuses start (the message names the setting, never the code, per the no-values rule) | Any code (a typo would pass unseen); a buyer-extensible list (later, if asked) |
+| T7 | **The declaration and its checks** | **Each intake declares `part2`, `specialty` or `none` (the default).** Under the `hipaa` profile, start is refused for `part2` without `42CFRPart2`, `NORDSCLCDS` and at least `R` (`labels-part2`, which is LOCKBOX.md's `restrictions-part2`); `specialty` without a sensitivity code and at least `R` (`labels-specialty`); and an unknown code (`labels-codes`). Waivable by reason, as other checks | No declaration, labels only (nothing can tell a Part 2 intake left unlabelled); checks without the profile (`none` means no checks, design §7.6) |
+| T8 | **A format's own markings** | **Read where the format has them:** C-CDA as built; a CSV kit set may map a column to confidentiality, sensitivity or policy, validated against T6's list, under the floor (T2). Formats with none (X12, EDIFACT, Parquet) take the intake's and facility's labels only. FHIR input keeps its `meta.security` once a FHIR set exists (none ships: DEPLOYMENT.md "Formats"). HL7 v2's blocks come with HL7 v2 | Feed labels only, for every format (throws away a CSV source's own row-level markings) |
+
+The recommendations change one thing from what was said in the chat on 2026-12-21: there, handling codes were to
+be in plain on the row too. They stay inside the record, as (ff) decided, since the lockbox needs only the policy
+to filter.
+
+## 5. The design, as recommended
+
+### 5.1 The setting
+
+One setting for the pipeline, read by split, convert and transform (`sdh.labels`), so every stage knows an
+intake's declaration:
+
+```yaml
+sdh:
+  labels:
+    intakes:
+      clinic-sud:                     # an intake's name, as landing names it
+        declared: part2               # part2 | specialty | none (the default)
+        confidentiality: R
+        sensitivity: [ETH]
+        policy: [42CFRPart2]
+        handling: [NORDSCLCDS]
+        reason: "Programme X is a Part 2 program (privacy officer, 2027-01-04)"
+      regional-feed:
+        declared: none
+        facilities:                   # T3: told from the content, or by landing prefix
+          - organization: { system: "urn:oid:2.16.840.1.113883.19.5", value: "BH-01" }
+            declared: specialty
+            confidentiality: R
+            sensitivity: [BH]
+          - prefix: "inbound/hiv-clinic/"
+            declared: specialty
+            confidentiality: R
+            sensitivity: [HIV]
+```
+
+- **The reason is required** for every intake or facility with labels. It is audited, never shown on a record.
+- **A facility's labels add to its intake's**, by T2's rule.
+- **The stages record the setting's digest** in `sdh_settings_seen`. Transform warns (`labels-mismatch`) when
+  split's or convert's digest differs from its own, since a declared intake could then be treated as ordinary
+  before transform.
+
+### 5.2 Telling the facility
+
+Each set's manifest names where its facility is (T3):
+
+- **The US Core set:** the identifier of the Organization the Composition's `custodian` references, else its
+  author's organisation.
+- **A CSV kit set:** a column named in the manifest (WSTL-SET-KIT.md gains the field).
+- **A set with no field:** no facility from the content.
+
+The transform stage reads the field from the mapped output, not the source, so it works for any format a set
+maps. Matching is on system and value exactly. A landing prefix is matched against the item's object key, known
+at every stage from its origin. When both match, both apply.
+
+### 5.3 Applying the floor (transform)
+
+After the mapping and before the record is stored (`MappingTransform`, through a new `SecurityLabels` in
+connector-core so the floor's rules live once):
+
+1. Find the intake's labels and the facility's (§5.2). None: nothing changes.
+2. On every resource in the output Bundle:
+   - raise `meta.security`'s confidentiality to the floor, or add it where there is none;
+   - add the sensitivity, policy, obligation and refrain codes not already there.
+3. Set the Bundle's and the Composition's confidentiality to the high-water mark of the resources. Sensitivity
+   codes never go on the Bundle (DS4P FHIR guide).
+4. Give the row its `confidentiality` (the high-water mark) and `policy` (the union of every resource's policy
+   codes) (T1).
+
+Codes added are carried with their system and with no display, so the row and the record hold only codes. A
+record the floor changed counts in `sdh.labels.applied` by intake.
+
+A failed record has no resources to label. Its row still gets the intake's `policy` and confidentiality, so a
+failed Part 2 record is as restricted as a stored one.
+
+### 5.4 Recognised at every stage
+
+At split and convert, a record from an intake declared `part2` or `specialty` (by intake or landing prefix) is
+restricted in the tier-0 views as gold's labelled records are, before it is mapped. Its split and convert rows
+gain the same plain `policy` column, from the intake's labels alone. The debug-access views' `restricted` outcome
+then covers every stage.
+
+### 5.5 The gold row
+
+`policy` is a new optional column of the records table (field 38, after `issue_count`), added to existing tables at
+start, as `confidentiality` (field 33) was. Rows
+from before have none. A reader filters on it before decrypting. The `record.transformed` message is unchanged:
+readers open records through `QueueReader`, which the lockbox (LB) extends to check `policy` before opening.
+
+### 5.6 Checks at start
+
+| Check | Where | Fails when |
+|---|---|---|
+| `labels-codes` | split, convert, transform | a configured code isn't in the pinned list (T6), or a facility has neither `organization` nor `prefix` |
+| `labels-part2` | transform | an intake or facility declared `part2` lacks `42CFRPart2`, `NORDSCLCDS` or confidentiality of at least `R` |
+| `labels-specialty` | transform | one declared `specialty` lacks a sensitivity code or confidentiality of at least `R` |
+| `labels-reason` | transform | an intake or facility with labels has no reason |
+
+Under the `hipaa` profile, with waivers by reason as for other checks. `labels-codes` is checked under every
+profile: a mistyped code is never right.
+
+### 5.7 Audit events
+
+- **`labels.configured`** at each stage's start: the setting's digest, and for each intake its declaration and
+  codes (codes aren't PHI). No reason text.
+- **`labels.changed`** when the digest differs from the last one seen: which intakes changed, raised or lowered.
+  A lowering is a warning, with the reason (T5).
+- **`labels.lowering_refused`** when T5 refuses a lowering under `hipaa`.
+- **No event per record:** `record.transformed` already names the record, and its row holds the labels.
+
+The access log (ACCESS-LOG.md) is unchanged. Its rows' `categories` keep coming from the categories map, not from
+sensitivity codes, unless counsel asks otherwise (§7 Q4).
+
+### 5.8 Records already in gold
+
+The floor applies to records transformed after the setting. For records already in gold (T5):
+
+- **Covered at once:** a lockbox restriction scoped to the source (LOCKBOX.md L3) withholds them, once the lockbox
+  is built. Until then, the interim in HIPAA.md §4.5 (a pipeline of its own, its gold restricted) stays the advice.
+- **Re-labelled, if the buyer wants:** the existing reprocess makes a new generation of each item with the labels.
+  The old generation is kept, as reprocess always keeps it.
+
+### 5.9 Telemetry
+
+- `sdh.labels.applied{intake}`: records the floor changed.
+- `sdh.labels.restricted{stage}`: tier-0 refusals by label, beside the existing `restricted` outcome.
+
+Dashboards and alert rules wait for phase 3 (SOAK-TESTS.md §4).
+
+## 6. What is not the product's
+
+- **Deciding which feeds are Part 2 programs or specialty sources:** the buyer's privacy officer declares it. The
+  product refuses an undeclared label set, not an undeclared program.
+- **Inferring sensitivity from clinical codes:** a security labelling service's job. That is the buyer's, or a
+  later project's (KNOWN-GAPS.md §5).
+- **What a recipient does with a label:** the reader's system attaches the § 2.32 notice and honours refrains.
+- **Strict DS4P conformance testing** against a receiving system: the buyer's integration testing.
+
+## 7. Questions for counsel
+
+1. Is a feed-level `42CFRPart2` with `NORDSCLCDS` on every record a sufficient § 2.32 notice for disclosures the
+   pipeline makes on the buyer's behalf, or must the statement's text travel too?
+2. Is a plain `policy` column on gold rows (no patient named, records sealed) acceptable, given it shows that some
+   record came from a Part 2 program?
+3. Under PHIPA, does a specialty source (mental health, HIV) need anything beyond the lockbox, or are labels a
+   convenience there?
+4. Should the access log's categories show sensitivity (an `HIV` row category), or would that itself disclose more
+   than the log needs?
+5. When a buyer lowers an intake's labels, should it need a second person's approval, as span logs do?
+
+## 8. Order of building and tests
+
+| Step | What | Tests |
+|---|---|---|
+| DS1 | The `sdh.labels` setting, the pinned code list, the start checks (§5.6), `labels.configured` and `labels.changed`, the settings digest | settings parsing and refusals; each check and its waiver; the digest compared |
+| DS2 | `SecurityLabels` and the floor at transform (§5.3), with `policy` on the row (§5.5) | a document labelled lower than the floor raised; a section labelling down stopped at the floor; sensitivity never on the Bundle; a failed record's row labelled; every baseline unchanged without the setting |
+| DS3 | Facilities: the manifest field, US Core's custodian and author, the kit's column, landing prefixes (§5.2) | a regional feed with two facilities and an unknown one; both kinds matching |
+| DS4 | Every stage: the intake's declaration at split and convert, their rows' `policy`, the tier-0 views refusing (§5.4) | a declared CSV intake refused in `shape` at split and convert |
+| DS5 | A CSV kit set's own label column (T8), under the floor | a row's `R` kept, a row's `N` raised |
+| DS6 | Buyer docs (CONFIGURATION.md, INTAKE-ONBOARDING.md, CLEARINGHOUSE-PART2.md, HIPAA.md §8.1 item 10, AUDIT-EVENTS.md, WSTL-SET-KIT.md); a sandbox run | the sandbox with a Part 2 intake and a regional feed: labels on gold, `policy` filtered, tier-0 refusals at every stage, a lowering audited |
+
+Estimated at one to two weeks, across this repository, `mapping` (the manifest field, the kit column) and
+`healthcare-data-transformer` (calling the floor). The lockbox's L9 then uses `policy`.
+
+## 9. Sources
+
+- HL7 FHIR Data Segmentation for Privacy (DS4P) 1.0.0, STU 1: labelling and the high-water mark.
+- HL7 CDA R2 Implementation Guide: Data Segmentation for Privacy (DS4P), Release 1: kept under
+  `~/Projects/reference` (licensed; (ff)).
+- HL7 Terminology (THO): v3 Confidentiality and v3 ActCode (information sensitivity, privacy law, security
+  policy); the release pinned at DS1.
+- 42 CFR Part 2, as amended 2024 (89 FR 12472), § 2.32 and the preamble on labelling; read for LOCKBOX.md §10.
+- 45 CFR 164.514(d); 45 CFR 170.315(b)(7), (b)(8).
+- LOCKBOX.md, ACCESS-LOG.md, DEBUG-ACCESS.md, security/CLEARINGHOUSE-PART2.md, HIPAA.md §4.5, §8.1, P9.

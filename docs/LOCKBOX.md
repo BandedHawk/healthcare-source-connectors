@@ -452,7 +452,7 @@ at start:
 | `restrictions-register` | the register or `restrictions-kek` can't be reached |
 | `restrictions-notice` | a pipeline under both `ontario-phipa` and `eu-ehds` has a reader with no `notice` set |
 | `restrictions-readers` | a reader has no declared purpose (a restriction can't be applied without one) |
-| `restrictions-part2` | an intake declared Part 2 has no Part 2 label configured (phase 2 item 9) |
+| `restrictions-part2` | an intake declared Part 2 has no Part 2 label configured (phase 2 item 9; built as `labels-part2`, [DS4P-TAGGING.md](DS4P-TAGGING.md) §5.6) |
 
 The register works with no jurisdiction set. A US buyer under the `hipaa` profile alone uses it for agreed
 restrictions, and nothing else changes for them.

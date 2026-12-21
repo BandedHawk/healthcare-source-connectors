@@ -300,6 +300,16 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jv), proposed: [DS4P-TAGGING.md](DS4P-TAGGING.md), enforced feed- and facility-level DS4P
+tagging, SOAK-TESTS.md phase 2 item 9, after the user's "Write the design doc". **Proposed, with choices T1–T8 for
+the user:** a per-intake and per-facility setting (`sdh.labels`) declaring `part2`, `specialty` or `none` with the
+labels every record must carry; applied at transform after the mapping as a floor (confidentiality raised, other
+codes added, never removed); a new plain `policy` column on gold rows (`RecordsTable` field 38) for `42CFRPart2`,
+sensitivity and handling codes staying inside the sealed record as (fe) and (ff) decided; the intake's declaration
+known at split and convert so the tier-0 views refuse its records at every stage; checks `labels-codes`,
+`labels-part2` (LOCKBOX.md's `restrictions-part2`), `labels-specialty`, `labels-reason`; forward-only changes, gold
+never rewritten. Steps DS1–DS6, one to two weeks; counsel's questions in its §7. Not built.
+
 Revision 2026-12-21 (ju), built: step AL6 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "start AL6".
 **The jurisdiction setting's checks:** with `sdh.compliance.jurisdictions` set, the profile asks the stages that keep
 a subject register (split, by `sdh.split.format`; transform, by its WSTL set) for the register's KEK
