@@ -23,9 +23,10 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 /**
  * The access log's BALP form checked by the HL7 validator against FHIR R4
- * and IHE BALP 1.1.0 (ACCESS-LOG.md §6.2, AL5), offline, from the FHIR
+ * and IHE BALP 1.1.4 (ACCESS-LOG.md §6.2, AL5), offline, from the FHIR
  * package cache in the user's home ({@code ~/.fhir/packages}, holding
- * {@code ihe.iti.balp#1.1.0} and {@code hl7.fhir.r4.core#4.0.1}):
+ * {@code ihe.iti.balp#1.1.4} and {@code hl7.fhir.r4.core#4.0.1}; another
+ * release with {@code -Dsdh.validate.balp-ig=ihe.iti.balp#<version>}):
  * <ol>
  * <li>each event of {@link BalpFormTest#rows()}, as given, has no error;</li>
  * <li>a copy of each, claiming the BALP profile nearest its kind (a view
@@ -53,7 +54,7 @@ class BalpFormConformanceTest
 
     /** The BALP package the copies claim the profiles of. */
     static final String BALP = System.getProperty("sdh.validate.balp-ig",
-            "ihe.iti.balp#1.1.0");
+            "ihe.iti.balp#1.1.4");
 
     /** BALP's profiles' base. */
     static final String PROFILES =

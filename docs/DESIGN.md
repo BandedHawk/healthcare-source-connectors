@@ -309,7 +309,7 @@ ACCESS-LOG.md §6.2 has the mapping (DICOM type, ISO 21089 subtype, action, agen
 workload as both agent and source observer, the patient, records, origin and journal event as entities, the
 product's identifier systems under `…/fhir/sdh/sid/`). **No BALP profile is claimed:** BALP's Patient profiles are
 RESTful interactions (`type` `rest`, a REST subtype, client and server agents) and every agent needs a network
-address, which the journal never records; claiming them would be untrue. The HL7 validator, offline with BALP 1.1.0
+address, which the journal never records; claiming them would be untrue. The HL7 validator, offline with BALP 1.1.4
 from the package cache (`BalpFormConformanceTest`, opt-in: `-Dsdh.validate.balp=<validator_cli.jar>`), finds no
 error in the events as given, and on copies claiming the nearest profile, errors only of those kinds; it fails if a
 claimed profile isn't found, which first hid every check (the canonical names carry `IHE.BasicAudit.`). Two things
@@ -318,8 +318,9 @@ they aren't taken for BALP's one `data` entity; and the source's observer is the
 reference as its agent, as `val-audit-source` asks. The form is audited (`format` on the command's audit and on
 `access_log.produced`). Tests: `BalpFormTest` (4), `BalpFormConformanceTest` (1), `AccessLogViewTest` (a span's
 rows as events), `AccessLogCommandTest` (6). Also: the transform application rebuilt on AL4's modules, 164 tests
-passing. **Owed:** the check against BALP 1.1.4, the current release (only 1.1.0 is cached; fetching it needs the
-user's OK).
+passing. BALP 1.1.4, the current release, fetched into the cache on the user's "Download and recheck" (checksum
+matching the registry's), gives the same result as 1.1.0; it also wants a REST subtype on Read and Update, one of
+the same gaps.
 
 Revision 2026-12-21 (js), built: step AL4 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "start AL4".
 **A span's access log:** `access-log --from T --to T --ticket <ref> [--archive]`, at most 31 days, the caller's
