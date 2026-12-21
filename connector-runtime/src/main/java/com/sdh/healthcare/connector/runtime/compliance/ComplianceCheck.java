@@ -265,6 +265,52 @@ public enum ComplianceCheck
             "a subject register kept for less time than the audit archive"),
 
     /**
+     * A security label setting ({@code sdh.labels}) that is malformed: a
+     * code outside the pinned HL7 Terminology lists, an unknown setting
+     * name, or a facility told neither by organization nor by prefix
+     * (DS4P-TAGGING.md §5.6, T6). Checked under every profile, and never
+     * waived: a mistyped code is never right.
+     */
+    LABELS_CODES("labels-codes",
+            "a security label setting that is malformed, or a code that"
+                    + " isn't in the pinned list"),
+
+    /**
+     * A transform stage with an intake or facility declared {@code part2}
+     * whose labels lack {@code 42CFRPart2}, {@code NORDSCLCDS} or
+     * confidentiality of at least {@code R} (DS4P-TAGGING.md T7; 42 CFR
+     * 2.12(d), 2.32). The lockbox's {@code restrictions-part2}.
+     */
+    LABELS_PART2("labels-part2",
+            "a Part 2 intake without Part 2's labels"),
+
+    /**
+     * A transform stage with an intake or facility declared
+     * {@code specialty} whose labels lack a sensitivity code or
+     * confidentiality of at least {@code R} (DS4P-TAGGING.md T7).
+     */
+    LABELS_SPECIALTY("labels-specialty",
+            "a specialty intake without a sensitivity code or restricted"
+                    + " confidentiality"),
+
+    /**
+     * A transform stage with an intake or facility given labels without a
+     * reason ({@code sdh.labels.intakes.<intake>.reason}): the audit trail
+     * wouldn't say who decided them, or why (DS4P-TAGGING.md §5.1).
+     */
+    LABELS_REASON("labels-reason", "security labels given no reason"),
+
+    /**
+     * A stage starting with an intake's or facility's labels lowered or
+     * removed when it was declared {@code part2} at the last start
+     * (DS4P-TAGGING.md T5): its records would be stored less restricted
+     * than before. Found as the stage starts, against the labels it last
+     * started with. A correction is made by waiving it, with the reason.
+     */
+    LABELS_LOWERING("labels-lowering",
+            "a Part 2 intake's labels lowered"),
+
+    /**
      * The CLI allowed to run the operations that need a second person's
      * approval (CONTROL-API-DESIGN.md §3, §6): erasure, plaintext
      * break-glass, re-keying and audit prune. The CLI can't prove two
@@ -311,6 +357,17 @@ public enum ComplianceCheck
     public String meaning()
     {
         return meaning;
+    }
+
+    /**
+     * Whether an operator may waive the check.
+     *
+     * @return false for {@link #LABELS_CODES}, which is never right;
+     *         true for every other
+     */
+    public boolean waivable()
+    {
+        return this != LABELS_CODES;
     }
 
     /**

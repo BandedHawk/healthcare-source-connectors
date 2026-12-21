@@ -290,6 +290,7 @@ public class ComplianceConfiguration
                     settings, jvmOption, hostFile);
             last = outcome;
             SettingsLedger.remember(settings);
+            LabelLedger.remember(settings, outcome.profile());
             IngestTables.whenOpened(storeGuard(outcome.profile(), settings));
             AuditJournals.whenArchiveOpened(archiveGuard(outcome.profile(),
                     settings));

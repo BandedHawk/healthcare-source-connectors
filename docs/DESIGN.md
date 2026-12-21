@@ -300,6 +300,31 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jw), built: step DS1 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start DS1".
+**The setting:** `sdh.labels.intakes.<intake>` with `declared` (`part2`, `specialty`, `none`), `confidentiality`,
+`sensitivity`, `policy`, `handling`, `reason` and `facilities` (each by `organization.system`/`.value` or `prefix`),
+read from the settings as the compliance profile reads them, in connector-core's `core.labels` (`LabelSettings`,
+`Labels`, `Facility`, `IntakeLabels`, `Declaration`) so DS2's floor can use it without Spring. **The pinned list**
+(`LabelCodes`): `hl7.terminology.r4#5.0.0`, US Core 6.1.0's terminology package; confidentiality `U` to `V`;
+sensitivity, every selectable code under v3 ActCode's `_InformationSensitivityPolicy` (45); policy, under
+`_ActPrivacyLaw` (10, `42CFRPart2` among them); handling, under `ObligationPolicy` and `RefrainPolicy` (49). The
+design's T6 example `NOREDISCLOSE` isn't a v3 code; corrected to `NORDSCLCD`. **The checks:** `labels-codes` under
+every profile, at every stage, and the one check that can't be waived (`ComplianceCheck.waivable`): an unknown
+code, an unknown setting name under `sdh.labels.`, a reason over one line of 200 characters, or a facility told
+neither or both ways; `labels-part2`, `labels-specialty`, `labels-reason` at transform (with a WSTL set), a facility's
+labels counted with its intake's. Label settings are no longer looked at as endpoints: an identifier system may be an
+`http` URI. **The label ledger** (`LabelLedger`, beside `SettingsLedger`, called by split, convert and transform at
+start): each labelled intake's and facility's codes, reasons left out, in `sdh_labels_seen` by scope, with a mark row
+holding the digest so a first start without labels is still recorded; `labels.configured` (the digest and count,
+then each labelled entry's declaration and codes), `labels.changed` (`added`, `raised`, `lowered`, `removed`; a
+lowering a warning with the intake's reason). T5's refusal, which the design gave no check ID, is
+`labels-lowering`: under the profile an intake declared `part2` at the last start and lowered or removed refuses
+start (`labels.lowering_refused`), the labels last seen kept; a mistaken declaration is corrected by waiving it with
+the reason. New attributes `sdh.declared`, `sdh.label_codes`, `sdh.labels_digest`, `sdh.labels_reason`,
+`sdh.facility`. **Left to DS4:** `labels-mismatch` (transform comparing split's and convert's digests), which needs
+their schemas. Nothing labels a record yet (DS2). Tests: `LabelSettingsTest` (15), `ComplianceRulesTest` (2 new),
+`LabelLedgerTest` (5).
+
 Revision 2026-12-21 (jv), decided: [DS4P-TAGGING.md](DS4P-TAGGING.md), enforced feed- and facility-level DS4P
 tagging, SOAK-TESTS.md phase 2 item 9, after the user's "Write the design doc". **Choices T1–T8 decided by the
 user the same day, as recommended ("Accept all recommendation for this design phase"):**

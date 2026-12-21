@@ -452,6 +452,83 @@ class ComplianceRulesTest
     }
 
     /**
+     * A malformed security label setting refuses start at every stage,
+     * under every profile, and can't be waived; the message names the
+     * setting, never the code (DS4P-TAGGING.md §5.6).
+     */
+    @Test
+    void malformedLabelsAreRefusedUnderEveryProfile()
+    {
+        Map<String, String> convert = passing();
+        convert.put("sdh.labels.intakes.clinic-sud.sensitivity[0]", "ETX");
+        Map<String, String> off = new TreeMap<>(convert);
+        off.put("sdh.compliance.profile", "none");
+        Finding malformed = new Finding(ComplianceCheck.LABELS_CODES,
+                "sdh.labels.intakes.clinic-sud.sensitivity");
+
+        assertThat(refused(convert)).containsExactly(malformed);
+        Outcome outcome = ComplianceRules.evaluate(off, SAFE_JVM);
+        assertThat(outcome.refused()).containsExactly(malformed);
+        assertThat(ComplianceConfiguration.ComplianceGuard.refusal(outcome))
+                .contains("labels-codes").doesNotContain("ETX");
+        convert.put("sdh.compliance.waive.labels-codes", "a reason");
+        assertThatThrownBy(() -> ComplianceRules.evaluate(convert, SAFE_JVM))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("can't be waived");
+    }
+
+    /**
+     * A transform stage's declared intakes need their labels and reasons;
+     * other stages aren't asked, and a waiver accepts each check. An
+     * identifier system given as an http URI isn't an endpoint.
+     */
+    @Test
+    void declaredIntakesNeedTheirLabelsAtTransform()
+    {
+        String sud = "sdh.labels.intakes.clinic-sud.";
+        String regional = "sdh.labels.intakes.regional.facilities[0].";
+        Map<String, String> transform = passing();
+        transform.put("sdh.transform.wstl", "/etc/sdh/wstl/set.tar.gz");
+        transform.put("sdh.transform.wstl-digest", "ab".repeat(32));
+        transform.put(sud + "declared", "part2");
+        transform.put(sud + "confidentiality", "N");
+        transform.put(regional + "organization.system",
+                "http://hospital.example.org/facilities");
+        transform.put(regional + "organization.value", "bh");
+        transform.put(regional + "declared", "specialty");
+        transform.put(regional + "confidentiality", "R");
+        transform.put(regional + "reason", "behavioural health");
+        Map<String, String> split = new TreeMap<>(transform);
+        split.remove("sdh.transform.wstl");
+        split.put("sdh.split.format", "ccda");
+
+        assertThat(refused(transform)).containsExactly(
+                new Finding(ComplianceCheck.LABELS_PART2, sud + "policy"),
+                new Finding(ComplianceCheck.LABELS_PART2, sud + "handling"),
+                new Finding(ComplianceCheck.LABELS_PART2,
+                        sud + "confidentiality"),
+                new Finding(ComplianceCheck.LABELS_SPECIALTY,
+                        regional + "sensitivity"),
+                new Finding(ComplianceCheck.LABELS_REASON, sud + "reason"));
+        assertThat(refused(split)).isEmpty();
+
+        transform.put(sud + "confidentiality", "R");
+        transform.put(sud + "policy[0]", "42CFRPart2");
+        transform.put(sud + "handling[0]", "NORDSCLCDS");
+        transform.put(sud + "reason", "Programme X is a Part 2 program");
+        transform.put(regional + "sensitivity[0]", "BH");
+        assertThat(refused(transform)).isEmpty();
+
+        transform.remove(sud + "handling[0]");
+        transform.remove(sud + "reason");
+        transform.put("sdh.compliance.waive.labels-part2", "under review");
+        transform.put("sdh.compliance.waive.labels-reason", "under review");
+        Outcome outcome = ComplianceRules.evaluate(transform, SAFE_JVM);
+        assertThat(outcome.refused()).isEmpty();
+        assertThat(outcome.waived()).hasSize(2);
+    }
+
+    /**
      * A transform stage's provenance may be turned off only if waived: a
      * node with no WSTL set isn't a transform stage, and isn't asked.
      */

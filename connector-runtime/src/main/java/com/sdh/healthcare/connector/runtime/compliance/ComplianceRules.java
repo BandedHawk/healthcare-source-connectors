@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.runtime.compliance;
 
+import com.sdh.healthcare.connector.core.labels.LabelSettings;
 import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -332,11 +333,11 @@ public final class ComplianceRules
         ComplianceProfile profile = ComplianceProfile.parse(
                 settings.getOrDefault(PROFILE, ""));
         Map<ComplianceCheck, String> waivers = waivers(settings);
+        List<Finding> refused = new ArrayList<>(labelsMalformed(settings));
         if (profile == ComplianceProfile.NONE)
         {
-            return new Outcome(profile, List.of(), Map.of());
+            return new Outcome(profile, refused, Map.of());
         }
-        List<Finding> refused = new ArrayList<>();
         Map<Finding, String> waived = new LinkedHashMap<>();
         List<Finding> found = new ArrayList<>(findings(settings, jvmOption));
         if (hostFile != null)
@@ -381,6 +382,11 @@ public final class ComplianceRules
                     .orElseThrow(() -> new IllegalArgumentException(
                             entry.getKey() + " names no check; the checks"
                             + " are " + checkIds()));
+            if (!check.waivable())
+            {
+                throw new IllegalArgumentException(entry.getKey()
+                        + " names a check that can't be waived");
+            }
             String reason = entry.getValue() == null ? ""
                     : entry.getValue().strip();
             if (reason.isEmpty() || reason.length() > MAX_REASON
@@ -456,7 +462,11 @@ public final class ComplianceRules
         for (Map.Entry<String, String> entry : settings.entrySet())
         {
             String name = entry.getKey();
-            if (name.startsWith("sdh.compliance.") || entry.getValue() == null)
+            // A label setting's values are codes, identifiers and prefixes,
+            // never endpoints: an identifier's system may be an http URI.
+            if (name.startsWith("sdh.compliance.")
+                    || name.startsWith(LabelSettings.PREFIX)
+                    || entry.getValue() == null)
             {
                 continue;
             }
@@ -530,6 +540,10 @@ public final class ComplianceRules
         if (listed(settings, JURISDICTIONS))
         {
             accessLog(settings, findings);
+        }
+        if (!settings.getOrDefault(WSTL, "").isBlank())
+        {
+            labels(settings, findings);
         }
         String cliFourEyes = WAIVE + ComplianceCheck.CLI_FOUR_EYES.id();
         if (settings.containsKey(cliFourEyes))
@@ -652,6 +666,43 @@ public final class ComplianceRules
                     ComplianceCheck.ACCESS_LOG_SUBJECT_COLUMNS,
                     SUBJECT_COLUMNS));
         }
+    }
+
+    /**
+     * The security label setting's malformed parts ({@code labels-codes},
+     * DS4P-TAGGING.md §5.6): refused under every profile, and never
+     * waived, since a mistyped code is never right. Every stage reads the
+     * setting, so every stage checks it.
+     *
+     * @param settings the settings
+     * @return a finding for each malformed setting, by name
+     */
+    static List<Finding> labelsMalformed(Map<String, String> settings)
+    {
+        return LabelSettings.parse(settings).malformed().stream()
+                .map(name -> new Finding(ComplianceCheck.LABELS_CODES, name))
+                .toList();
+    }
+
+    /**
+     * The security labels' findings at the transform stage, where the
+     * floor is applied (DS4P-TAGGING.md §5.6): a declared intake or
+     * facility without the labels its declaration needs, and labels given
+     * no reason.
+     *
+     * @param settings the settings
+     * @param findings where findings are added
+     */
+    private static void labels(Map<String, String> settings,
+            List<Finding> findings)
+    {
+        LabelSettings labels = LabelSettings.parse(settings).settings();
+        labels.part2Gaps().forEach(name -> findings.add(
+                new Finding(ComplianceCheck.LABELS_PART2, name)));
+        labels.specialtyGaps().forEach(name -> findings.add(
+                new Finding(ComplianceCheck.LABELS_SPECIALTY, name)));
+        labels.missingReasons().forEach(name -> findings.add(
+                new Finding(ComplianceCheck.LABELS_REASON, name)));
     }
 
     /**

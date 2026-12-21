@@ -77,10 +77,12 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.copy_id` | an item that is an exact copy of an earlier one | a UUID |
 | `sdh.correction` | an operator's correction's number for its failure | a number |
 | `sdh.count` | how many of something | a number |
+| `sdh.declared` | what an intake or facility is declared to be (DS4P-TAGGING.md T7) | `part2`, `specialty`, `none` |
 | `sdh.declined_count` | an item's failures declined by an operator | a number |
 | `sdh.decision` | whether an operator's call was let through | `allowed`, `approved`, `denied`, `unauthenticated`, `needs-approval`, `needs-break-glass`, `break-glass`, or a refusal code (§6.3) |
 | `sdh.epoch` | the lease epoch, which rises each time an instance takes the lease | a number |
 | `sdh.error_code` | what went wrong | an `ErrorCode` name (DESIGN.md §6.4) |
+| `sdh.facility` | how a configured facility is told (DS4P-TAGGING.md §5.2) | `organization <system>\|<value>` or `prefix <prefix>`, as configured |
 | `sdh.failed_count` | an item's records that failed, stored as they were | a number |
 | `sdh.files` | data files rewritten or removed | a number |
 | `sdh.format` | the item's format | `ccda`, `x12`, `csv`, … |
@@ -97,6 +99,9 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.key_role` | which of a stage's message keys is being replaced | `inbox` (its own, which messages are sealed to), `upstream-signer` (the stage before's signing key) |
 | `sdh.kid`, `sdh.kid_previous` | a message key, by the ID message headers name it by; the old key of a replacement | an ID, never key material |
 | `sdh.kind` | what kind of item was landed | `file`, `message`, … |
+| `sdh.label_codes` | an intake's or facility's configured security labels | HL7 v3 codes, such as `declared=part2 confidentiality=R policy=42CFRPart2 handling=NORDSCLCDS` |
+| `sdh.labels_digest` | the security labels in force at a start, reasons left out | SHA-256, hex |
+| `sdh.labels_reason` | why an intake's labels are what they are, as its privacy officer configured it | text about the source, ≤ 200 characters |
 | `sdh.let_in_by` | how a stage's release was let in | such as `drained` |
 | `sdh.lineage` | where an object stands in its line of processing | such as `g2 r1.3` (STAGES.md §15.8.2) |
 | `sdh.message_type` | a message's type | such as `item.result` |
@@ -175,6 +180,9 @@ HIPAA-OPERATIONS.md §3.1 asks the analyst to look at each day, or one that shou
 | `compliance.off` | W | all | `profile` | the process started with no compliance profile (`none`). **Review:** never for real PHI |
 | `compliance.refused` | E | all | `profile`, `check`, `setting` | a check failed and the process refused to start; also when a table's bucket has no versioning (`StoreVersioningGuard`). **Review** |
 | `settings.checked` | I | landing, split, convert, transform | `settings_digest`, `count`, `outcome` (`first`, `same`, `changed`) | at each start: a digest of the process's settings, the values `GET /settings` hides left out, compared with the last start's ([UPGRADES.md](UPGRADES.md) §3.5) |
+| `labels.configured` | I | split, convert, transform | `labels_digest`, `count`, `outcome` (`first`, `same`, `changed`); then one more for each labelled intake and facility: `labels_digest`, `intake`, `facility` (a facility's only), `declared`, `label_codes` | at each start: the security labels in force ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.7), reasons left out. The same digest at two stages means they treat every intake alike |
+| `labels.changed` | I, W | split, convert, transform | `intake`, `outcome` (`added`, `raised`, `lowered`, `removed`), `labels_reason` (a lowering's) | an intake's labels differ from the last start's. A lowering or removal is a warning. **Review:** each lowering against the privacy officer's decision |
+| `labels.lowering_refused` | E | split, convert, transform | `intake`, `outcome`, `check` (`labels-lowering`) | the stage refused to start: an intake declared `part2` at the last start has its labels lowered or removed, and `labels-lowering` isn't waived. **Review** |
 | `settings.changed` | W | landing, split, convert, transform | `setting`, `outcome` (`added`, `changed`, `removed`) | a setting differs from the last start's, by name, never its value. **Review:** each against its change ticket |
 
 ### 4.2 Leases

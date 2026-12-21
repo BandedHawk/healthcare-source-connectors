@@ -46,6 +46,7 @@ import com.sdh.healthcare.connector.record.SourceInputs;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
+import com.sdh.healthcare.connector.runtime.compliance.LabelLedger;
 import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
@@ -347,6 +348,10 @@ public final class RecordStageRuntime implements AutoCloseable
             // What changed in its settings since the last start
             // (UPGRADES.md §3.5).
             SettingsLedger.record(dataSource, stage.registrySchema(),
+                    control.scope());
+            // The security labels it starts with, and how they changed; a
+            // Part 2 intake's lowered refuses start (DS4P-TAGGING.md T5).
+            LabelLedger.record(dataSource, stage.registrySchema(),
                     control.scope());
             // The KEK each new batch is wrapped with, as rotated
             // (CONTROL-API-DESIGN.md §11), read before the first batch.

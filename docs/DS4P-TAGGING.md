@@ -1,7 +1,8 @@
 # Enforced DS4P tagging: labels a feed or facility must carry
 
-Status: **Choices T1–T8 decided by the user 2026-12-21, as recommended (§4), with the SLS's place (§5.3); not
-built** (DESIGN.md (jv)). Build DS1–DS6, then the lockbox. Written after the
+Status: **Choices T1–T8 decided by the user 2026-12-21, as recommended (§4), with the SLS's place (§5.3). DS1
+built 2026-12-21** (the setting, the pinned list, the start checks and the label ledger: DESIGN.md (jw)); DS2–DS6
+to build, then the lockbox (DESIGN.md (jv)). Written after the
 user's "Write the design doc", as item 9 of SOAK-TESTS.md §4 phase 2, after the access log (AL1–AL6) and before
 the lockbox (LOCKBOX.md, LB1–LB8), which needs its labels.
 
@@ -83,7 +84,7 @@ may change T1 (question 2) or T5 (question 5).
 | T3 | **How a facility is told** | **From the content by default, from where the record landed as an option.** Each set says where its facility is: the US Core set, the identifier of the Composition's custodian organisation, else its author's; a CSV kit set, a named column. An intake whose sources land in their own folders may instead name facilities by landing object-key prefix. A record whose facility can't be told gets the intake's labels | Landing path only (most feeds put every facility in one folder); content only (misses folder-per-facility feeds); per-intake only (a regional feed mixes a Part 2 program with others) |
 | T4 | **Where it is enforced** | **In the transform stage, after the mapping and outside it,** so no set, custom kit sets included, can skip or change it. **The intake's labels are also known at split and convert**, from the intake alone, so a declared intake's records are restricted in every stage's tier-0 views before transform has run. Facility labels need the mapped content, so they apply at transform only | In the WSTL sets (each set would have to do it, and a kit set could leave it out); at split (facility and resources aren't known there); **a sidecar container beside each stage pod (rejected, §5.10)** |
 | T5 | **Changing an intake's labels** | **Forward only.** A change applies to records transformed after it; **gold is never rewritten**. Raising labels: records already in gold are covered at once by a lockbox restriction scoped to that source (LOCKBOX.md L3), and can be re-labelled as new generations with the existing reprocess, opt-in. Lowering or removing: audited as a warning with a reason, and refused under `hipaa` for an intake declared Part 2 | Re-label gold in place (supplants stored data); refuse every change (a mistaken label could never be corrected) |
-| T6 | **Which codes** | **HL7 v3 codes only, as P9 uses:** confidentiality from v3 Confidentiality (`U` to `V`); sensitivity from v3 ActCode's information-sensitivity policies (e.g. `ETH`, `HIV`, `PSY`, `SDV`, `SEX`, `STD`, `BH`); policy from its privacy-law and policy codes (`42CFRPart2`); obligations and refrains from its security-policy codes (`NORDSCLCDS`, `NOREDISCLOSE`, `DELAU`). The list is pinned to one HL7 Terminology release and checked at start. A code outside it refuses start (the message names the setting, never the code, per the no-values rule) | Any code (a typo would pass unseen); a buyer-extensible list (later, if asked) |
+| T6 | **Which codes** | **HL7 v3 codes only, as P9 uses:** confidentiality from v3 Confidentiality (`U` to `V`); sensitivity from v3 ActCode's information-sensitivity policies (e.g. `ETH`, `HIV`, `PSY`, `SDV`, `SEX`, `STD`, `BH`); policy from its privacy-law and policy codes (`42CFRPart2`); obligations and refrains from its security-policy codes (`NORDSCLCDS`, `NORDSCLCD`, `DELAU`). The list is pinned to one HL7 Terminology release, `hl7.terminology.r4#5.0.0` (US Core 6.1.0's; DS1), and checked at start. A code outside it refuses start (the message names the setting, never the code, per the no-values rule) | Any code (a typo would pass unseen); a buyer-extensible list (later, if asked) |
 | T7 | **The declaration and its checks** | **Each intake declares `part2`, `specialty` or `none` (the default).** Under the `hipaa` profile, start is refused for `part2` without `42CFRPart2`, `NORDSCLCDS` and at least `R` (`labels-part2`, which is LOCKBOX.md's `restrictions-part2`); `specialty` without a sensitivity code and at least `R` (`labels-specialty`); and an unknown code (`labels-codes`). Waivable by reason, as other checks | No declaration, labels only (nothing can tell a Part 2 intake left unlabelled); checks without the profile (`none` means no checks, design §7.6) |
 | T8 | **A format's own markings** | **Read where the format has them:** C-CDA as built; a CSV kit set may map a column to confidentiality, sensitivity or policy, validated against T6's list, under the floor (T2). Formats with none (X12, EDIFACT, Parquet) take the intake's and facility's labels only. FHIR input keeps its `meta.security` once a FHIR set exists (none ships: DEPLOYMENT.md "Formats"). HL7 v2's blocks come with HL7 v2 | Feed labels only, for every format (throws away a CSV source's own row-level markings) |
 
@@ -124,9 +125,10 @@ sdh:
 
 - **The reason is required** for every intake or facility with labels. It is audited, never shown on a record.
 - **A facility's labels add to its intake's**, by T2's rule.
-- **The stages record the setting's digest** in `sdh_settings_seen`. Transform warns (`labels-mismatch`) when
-  split's or convert's digest differs from its own, since a declared intake could then be treated as ordinary
-  before transform.
+- **The stages record the labels and their digest** in `sdh_labels_seen` (DS1: the label ledger, beside the
+  settings ledger's `sdh_settings_seen`), so each start is compared with the last (§5.7). Transform warns
+  (`labels-mismatch`) when split's or convert's digest differs from its own, since a declared intake could then be
+  treated as ordinary before transform: DS4, with the rest of every stage's part.
 
 ### 5.2 Telling the facility
 
@@ -199,13 +201,15 @@ readers open records through `QueueReader`, which the lockbox (LB) extends to ch
 
 | Check | Where | Fails when |
 |---|---|---|
-| `labels-codes` | split, convert, transform | a configured code isn't in the pinned list (T6), or a facility has neither `organization` nor `prefix` |
+| `labels-codes` | split, convert, transform | a configured code isn't in the pinned list (T6), a setting under `sdh.labels.` isn't one the stages know, a reason is longer than a line of 200 characters, or a facility has neither `organization` nor `prefix`, or both |
 | `labels-part2` | transform | an intake or facility declared `part2` lacks `42CFRPart2`, `NORDSCLCDS` or confidentiality of at least `R` |
 | `labels-specialty` | transform | one declared `specialty` lacks a sensitivity code or confidentiality of at least `R` |
 | `labels-reason` | transform | an intake or facility with labels has no reason |
+| `labels-lowering` | split, convert, transform | an intake or facility declared `part2` at the last start is lowered or removed (T5); found against the label ledger as the stage starts |
 
 Under the `hipaa` profile, with waivers by reason as for other checks. `labels-codes` is checked under every
-profile: a mistyped code is never right.
+profile, and can't be waived: a mistyped code is never right. `labels-lowering` is T5's refusal; a mistaken
+declaration is corrected by waiving it with the reason (DS1).
 
 ### 5.7 Audit events
 
@@ -322,7 +326,7 @@ code doesn't already give.
 
 | Step | What | Tests |
 |---|---|---|
-| DS1 | The `sdh.labels` setting, the pinned code list, the start checks (§5.6), `labels.configured` and `labels.changed`, the settings digest | settings parsing and refusals; each check and its waiver; the digest compared |
+| DS1 | The `sdh.labels` setting, the pinned code list, the start checks (§5.6), `labels.configured` and `labels.changed`, the settings digest. **Built 2026-12-21** (DESIGN.md (jw)), with `labels.lowering_refused` and `labels-lowering` (T5) | settings parsing and refusals; each check and its waiver; the digest compared: `LabelSettingsTest`, `ComplianceRulesTest`, `LabelLedgerTest` |
 | DS2 | `SecurityLabels` and the floor at transform (§5.3), with `policy` on the row (§5.5); the empty `LabelSource` step for a later SLS | a stub `LabelSource`'s labels kept, raised by the floor, never lowered, and its failure failing the record; a document labelled lower than the floor raised; a section labelling down stopped at the floor; sensitivity never on the Bundle; a failed record's row labelled; every baseline unchanged without the setting |
 | DS3 | Facilities: the manifest field, US Core's custodian and author, the kit's column, landing prefixes (§5.2) | a regional feed with two facilities and an unknown one; both kinds matching |
 | DS4 | Every stage: the intake's declaration at split and convert, their rows' `policy`, the tier-0 views refusing (§5.4) | a declared CSV intake refused in `shape` at split and convert |

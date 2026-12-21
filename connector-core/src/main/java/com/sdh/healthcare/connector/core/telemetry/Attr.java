@@ -326,6 +326,40 @@ public enum Attr
     WAIVER_REASON("sdh.waiver_reason"),
 
     /**
+     * What an intake or facility is declared to be (DS4P-TAGGING.md T7):
+     * {@code part2}, {@code specialty} or {@code none}.
+     */
+    DECLARED("sdh.declared"),
+
+    /**
+     * An intake's or facility's configured security labels, as one line of
+     * HL7 v3 codes, such as {@code declared=part2 confidentiality=R
+     * policy=42CFRPart2 handling=NORDSCLCDS}: codes, never a record's
+     * content (DS4P-TAGGING.md §5.7).
+     */
+    LABEL_CODES("sdh.label_codes"),
+
+    /**
+     * A digest of the security labels in force, reasons left out
+     * (DS4P-TAGGING.md §5.1): SHA-256, hex. Two stages with the same one
+     * treat every intake alike.
+     */
+    LABELS_DIGEST("sdh.labels_digest"),
+
+    /**
+     * Why an intake's labels are what they are, as its privacy officer
+     * configured it: text about the source, never about documents.
+     */
+    LABELS_REASON("sdh.labels_reason"),
+
+    /**
+     * How a configured facility is told (DS4P-TAGGING.md §5.2): {@code
+     * organization <system>|<value>} or {@code prefix <prefix>}, as
+     * configured; never a document's value.
+     */
+    FACILITY("sdh.facility"),
+
+    /**
      * A record's ID (design §7.3): keyed over its content, so it names the
      * record without revealing it.
      */
