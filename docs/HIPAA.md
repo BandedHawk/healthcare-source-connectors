@@ -819,10 +819,12 @@ advice:** counsel's questions are in ACCESS-LOG.md §9.
 - **Where the product stands:** the audit journal records every instance, tamper-evident and archived, but by design
   names no patient (AUDIT-EVENTS.md §1). `patients` plus `audit-find` reach one patient's events only while gold
   holds the records, and not for records failed before transform. **So the product does not yet meet s. 10.1(4)(d).**
-- **What is planned:** the access log in [ACCESS-LOG.md](ACCESS-LOG.md) (DESIGN.md (jf)): a sealed subject register
-  at split and transform, a sealed log view per patient or per span in a PHIPA form and IHE BALP, and the
-  `ontario-phipa` jurisdiction setting that refuses to start a stage without it. Steps AL1–AL6, not built
-  (KNOWN-GAPS.md §5).
+- **What is built, and what is left:** the access log in [ACCESS-LOG.md](ACCESS-LOG.md) (DESIGN.md (jf)). Built
+  (AL1–AL5, 2026-12-21): a sealed subject register at split and transform, and a sealed log per patient, or per
+  span with a second person's approval, as JSON lines in a PHIPA form or as FHIR AuditEvents (§8.7). Left (AL6):
+  the `ontario-phipa` jurisdiction setting that refuses to start a stage without it, the review summary, and the
+  purge and erasure of register rows (KNOWN-GAPS.md §5). Until AL6 ships, the log is there but nothing checks that
+  a pipeline keeps it.
 - **What an Ontario buyer does until then:** answer an individual's or the IPC's request with `patients` and
   `audit-find` (HIPAA-OPERATIONS.md §2.1), record the gaps above in its privacy impact assessment, and keep it
   reviewed by its privacy officer. A buyer whose go-live may fall after the proclamation should plan on the access
@@ -830,6 +832,25 @@ advice:** counsel's questions are in ACCESS-LOG.md §9.
 - **What we watch:** e-Laws for the proclamation and for regulations made under s. 10.1(4)(e) (anything prescribed
   that the log must add), checked at each release and quarterly. Either one moves AL1–AL6 ahead of other product
   work; prescribed content is added to the log's form.
+
+### 8.7 EU buyers: the access log as FHIR AuditEvents, and strict BALP
+
+This isn't HIPAA either. The EHDS (Regulation (EU) 2025/327) asks an EHR system's European logging component to log
+every access (Annex II point 3.2), from 2029 or 2031 by the category of data. Whether this pipeline is an EHR system
+for a given buyer is a question for counsel (ACCESS-LOG.md §9). **This is an engineering reading, not legal advice.**
+
+- **Available now:** the access log as FHIR R4 AuditEvents after IHE BALP's patterns (`--form balp`, or
+  `"form": "balp"` on the control API; HIPAA-OPERATIONS.md §4.1). It is one event per person per access, naming the
+  patient, the records, who acted and who asked, and why. It is checked by the HL7 validator against R4 and BALP
+  1.1.4, and is ready for a health data access service or a reviewer's tool to take in.
+- **Not available: strict BALP conformance.** The events claim none of BALP's profiles. Those profiles describe
+  FHIR RESTful interactions and need each party's network address, which the pipeline neither has nor records
+  (ACCESS-LOG.md §6.2). The log is also given sealed on request, not sent as a standing feed to an Audit Record
+  Repository (IHE ATNA), which Xt-EHR's proposed tests for the logging component include.
+- **Future work, beyond this project:** an EU buyer who must show strict BALP conformance, or feed an Audit Record
+  Repository, needs the work in [BALP-FUTURE-WORK.md](BALP-FUTURE-WORK.md): recording network addresses, claiming
+  profiles where true (or a profile of the product's own), and an ATNA or FHIR feed. It is not scheduled. A buyer
+  for whom it is a condition should raise it before contract, so that it can be planned and priced.
 
 ## 9. Sources, and what could not be checked
 

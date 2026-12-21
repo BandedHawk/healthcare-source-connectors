@@ -372,7 +372,8 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
 - **The BALP form claims no BALP profile** (§6.2): the pipeline's events aren't RESTful interactions and carry no
   network address. A consumer that insists on BALP's Patient or PrivacyDisclosure profiles would need the control
   API's caller address recorded (a journal change, with its own retention question) and a `rest` type the events
-  don't have.
+  don't have. That, and a feed to an Audit Record Repository, is future work beyond this project:
+  [BALP-FUTURE-WORK.md](BALP-FUTURE-WORK.md); buyers are told in HIPAA.md §8.7.
 
 ## 10. Order of building and tests
 

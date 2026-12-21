@@ -904,7 +904,9 @@ With the item and record IDs, the privacy official's team reads the records from
   Each run is recorded under its own ID with the people it showed (`access_log.produced`), so the patient's next
   log shows that their log was viewed, and by whom. For a system that takes FHIR (a health data access service, an
   EHDS reviewer), add `--form balp` (`"form": "balp"`): one FHIR AuditEvent a line, after IHE BALP's patterns
-  (ACCESS-LOG.md §6.2, which lists what BALP's own profiles would need that the pipeline lacks).
+  (ACCESS-LOG.md §6.2, which lists what BALP's own profiles would need that the pipeline lacks). The events claim
+  no BALP profile, and there is no feed to an Audit Record Repository: if your EU obligations require either,
+  see HIPAA.md §8.7 and [BALP-FUTURE-WORK.md](BALP-FUTURE-WORK.md), which is future work and not in this release.
 - **an incident or a review over many patients:** the access log of a span of at most 31 days, every event naming
   an item or record with everyone those are about, through `POST /api/v1/access-log/span` with `sealTo`, `reason`,
   `from`, `to` and the incident's or review's `ticket`. A second person with `phi.export` approves it; once run,
