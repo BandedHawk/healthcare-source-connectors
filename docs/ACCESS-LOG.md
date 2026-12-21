@@ -1,7 +1,8 @@
 # The access log: PHIPA s. 10.1 and EHDS Annex II from the audit journal
 
 Status: **Proposed 2026-12-16; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
-(DESIGN.md (jf)). **AL1 to AL5 built 2026-12-21** (DESIGN.md (jp), (jq), (jr), (js), (jt)); AL6 not built. Written after the user's "Design the view". It follows
+(DESIGN.md (jf)). **AL1 to AL6 built 2026-12-21** (DESIGN.md (jp), (jq), (jr), (js), (jt), (ju)); the sandbox run
+passed 2026-12-21 (§10); the AWS run is owed. Written after the user's "Design the view". It follows
 from the comparison of the Smile CDR pipeline with this one (outside the repository,
 `~/Projects/smile-cdr-pipeline-comparison.md`, §5a and §5b).
 
@@ -219,7 +220,7 @@ where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
 3. **Rows:** one per instance per subject, in the JSON lines form:
 
    ```
-   {"at":"…","stage":"convert","event":"stage.item_completed","kind":"handled",
+   {"at":"…","stage":"convert","event":"sdh.audit.stage.item_completed","kind":"handled",
     "persons":[{"type":"stage","id":"convert/<id>"},{"type":"accountable","id":"<setting>"}],
     "purpose":"…",
     "subject":{"people":[{"identifiers":[{"system":"…","value":"…"}],"name":"…","birthDate":"…"}]} | "unresolved",
@@ -232,8 +233,10 @@ where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
    As built (AL3): an event naming a record (`sdh.record_id`) covers that record; one naming an item covers the
    patient's records in it, or the one numbered `sdh.seq` if it gives one. `records` lists them, each stage's row
    apart (split's and transform's IDs differ). `subject` names only the people looked for, never another person a
-   shared item's records name. `kind` is `disclosed` for `reader.*`, `modified` for purges, reprocessing and
-   erasure, `viewed` for `admin.*` and `control.*`, and `handled` otherwise; `persons` adds the event's operator,
+   shared item's records name. `event` is the name as the journal stores it, `sdh.audit.` before the catalogue's
+   (security/AUDIT-EVENTS.md); `kind` is told from the catalogue's name: `disclosed` for `reader.*`, `modified` for
+   purges, reprocessing and erasure, `viewed` for `admin.*`, `control.*` and `access_log.*`, and `handled`
+   otherwise; `persons` adds the event's operator,
    requester, approver and reader. Without `--from`, the span starts a day before the patient's earliest record
    landed.
 
@@ -297,48 +300,59 @@ are sealed: a run that fails to write them fails, audited, its parts already giv
 ### 6.4 Review (s. 10.1(1)(b); Annex II 3.3)
 
 The regulation will set how often. Until then, HIPAA-OPERATIONS.md §3 gains a quarterly review, the cadence a
-vendor guide on s. 10.1 suggests. `access-log --review --from T --to T` runs it: a sealed summary of what a
-reviewer looks for, counts only, no patient:
+vendor guide on s. 10.1 suggests. `access-log --review --from T --to T` (at most 92 days; `POST
+/access-log/review`) runs it: one sealed summary of what a reviewer looks for, counts only, no patient. It needs
+no second person, since it shows no one, and records no one as shown. A view is a row of kind `viewed` or
+`disclosed`; its principals are the operator, requester and reader the event names.
 
-- principals who viewed more than N distinct subjects in a day;
-- views with no purpose or an unexpected one;
-- viewing outside a debug case's grant;
-- break-glass and plaintext restores.
+- principals who viewed more than `--threshold` (default 50) distinct people in a UTC day;
+- views with no purpose, ticket or debug case; with `--purposes TREAT,…`, views with another purpose; every
+  purpose counted;
+- views under a debug case naming no grant (a grant out of its window is refused by the debug access itself);
+- break-glass declarations (`admin.break_glass`) and plaintext restores.
 
-Each finding names the events, so the reviewer can follow one with `access-log --patient`. Anything wider goes to
+Each finding gives its count and up to 1,000 of its events, as `stage:chain:seq`, so the reviewer can follow one
+with `audit-find` or `access-log --patient`. So that the review can see them, a log's rows carry the event's
+`ticket`, debug `case` and `grant`, and `outcome` where it has them. Anything wider goes to
 the buyer's SIEM: Annex II allows "external software for the same purposes", and the journal's OTLP export already
 feeds one.
 
 ## 7. Retention, purge and erasure
 
 - **Retention.**
-  - The register is kept as long as the audit journal and its archive: `sdh.access-log.retention`. Under the
-    jurisdiction setting it must be at least the journal's (check `access-log-retention`).
+  - The register is kept as long as the audit journal and its archive: unset, until removed by hand; or
+    `sdh.access-log.retention`. Under the jurisdiction setting a set retention must be at least the archive's
+    lock period, as its store gives it when the archive opens (check `access-log-retention`).
   - Rows are deleted by day, in the stage's table maintenance, only once the archive's retention has passed for
     that day.
   - Annex II 3.4 asks for retention by origin and category. The setting may give a period per category, the
     longest of which must still cover the journal.
 - **Item purge** (RETENTION.md §2.4). A purge removes an item's data. By default it **keeps** the item's register
   rows under `ontario-phipa`, since the log must still say whose data was handled, purge included. Under
-  `eu-ehds` alone it follows the buyer's erasure policy (`sdh.access-log.purge: keep | remove`). Either way it is
-  audited.
-- **Erasure at the end of a contract** (RETENTION.md §6). `access-subjects-kek` is destroyed with the rest, after
-  the buyer has taken its last copy of the log. The erasure certificate names it.
+  `eu-ehds` alone it follows the buyer's erasure policy (`sdh.access-log.purge: keep | remove`, `keep` by
+  default; `remove` is refused under `ontario-phipa`). Either way it is audited: `data.purged` names the
+  register in `kept` when it was kept.
+- **Erasure at the end of a contract** (RETENTION.md §6). `erase` at split and transform drops the register with
+  the stage's tables. `access-subjects-kek` is destroyed with the rest, after the buyer has taken its last copy of
+  the log. The erasure certificate names it in `keks`.
 - **Re-key and rotation:** as every KEK (KEYS.md §5).
 
 ## 8. Turning it on: the jurisdiction setting
 
 `sdh.compliance.jurisdictions` lists the rules a pipeline answers to beside its profile. It is empty by default.
-`ontario-phipa` and `eu-ehds` each add the checks below (CONFIGURATION.md §1). A check that fails stops the stage at
-start, as the profile's checks do.
+`ontario-phipa` and `eu-ehds` each add the checks below (CONFIGURATION.md §1), at the two stages that keep a register:
+split (with `sdh.split.format`) and transform (with a WSTL set). Landing and convert are asked nothing. A check that
+fails stops the stage at start, as the profile's checks do; each can be waived with a reason, and none runs under
+`none`. Built in AL6 (DESIGN.md (ju)).
 
 | Check | Fails when |
 |---|---|
-| `access-log-register` | split or transform has no subject register, or its KEK can't be reached |
-| `access-log-retention` | the register's retention is shorter than the journal's |
+| `access-log-register` | split or transform has no `sdh.crypto.keys.access-subjects-kek` (the stage can't start without it in any case, and `KeyMaterial` checks the key can be reached) |
+| `access-log-retention` | a set `sdh.access-log.retention` shorter than the audit archive's lock, or the archive's store won't say how long it locks; checked as the archive opens |
 | `access-log-accountable` | `sdh.stage.access-log.accountable` isn't set at the transform stage |
-| `audit-archive` | as under `hipaa` (jc): no locked archive |
-| `access-log-subject-columns` | a CSV intake with no `sdh.stage.subject-columns` (`waive` with a reason when the rows hold no patient) |
+| `access-log-journals` | the transform stage reads no other stage's journal (`sdh.stage.access-log.journals`) |
+| `audit-archive` | as under `hipaa` (jc): no archive; the profile's own check, already in force |
+| `access-log-subject-columns` | a CSV split with no `sdh.stage.subject-columns` (waive with a reason when the rows hold no patient) |
 
 The list can grow to GDPR (a record of processing, Art. 30) and others without another profile.
 
@@ -384,6 +398,6 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
 | AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants. **Built 2026-12-21** (DESIGN.md (jr)) | the join, kinds, persons, origin, keeping patients apart, the span (`AccessLogViewTest`); the journal grant (`AccessLogViewTest`, `StageRolesIT`); the command's refusals, sealing and audit (`AccessLogCommandTest`). **Owed:** the harness's `audit` scenario extended (a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient) needs a transform stage, which the Testcontainers pipeline lacks: it runs at the sandbox and AWS levels with the next runs there (security/KNOWN-GAPS.md §6, and its next-AWS-session row, item 7). **Also owed before AWS:** the Terraform's access-subjects KMS key and the transform role's read of the other stages' archive prefixes (KNOWN-GAPS.md §5) |
 | AL4 | `--from/--to` span with four eyes; `access_log.produced`; the run's subjects recorded. **Built 2026-12-21** (DESIGN.md (js)) | span covers every event naming an item, unresolved ones too; a view of a view appears (`AccessLogViewTest`); the span's ticket, 31 days, key alone, four eyes and the run's event (`AccessLogCommandTest`); the control API's span route: ticket, own key, four eyes, run with the key sealed to (`ControlApprovalTest`). **Owed:** a span's held result fetched end to end and opened (the harness's break-glass scenario does it for a plaintext result, at split), and the register's whole read timed at size (security/KNOWN-GAPS.md §6, next-AWS-session item 7) |
 | AL5 | BALP form. **Built 2026-12-21** (DESIGN.md (jt)): `--form balp` on both modes and both control API routes | each kind's type, subtype, action, agents and entities; one event a person; identifiers whose system isn't a URI (`BalpFormTest`); a span's rows from the registers as events (`AccessLogViewTest`); the form audited and checked (`AccessLogCommandTest`); the HL7 validator on R4 and BALP 1.1.4 (the current release; 1.1.0 passes too), offline: no error as given, only the listed gaps claiming the nearest profiles (`BalpFormConformanceTest`, run with `-Dsdh.validate.balp=<validator_cli.jar>`). |
-| AL6 | jurisdiction setting and its checks; review summary; HIPAA-OPERATIONS.md, CONFIGURATION.md, AUDIT-EVENTS.md, RETENTION.md and KEYS.md updated | `ComplianceRulesTest` per check; sandbox run with `ontario-phipa` on |
+| AL6 | jurisdiction setting and its checks; purge keeping the register, and erasure dropping it; review summary; HIPAA-OPERATIONS.md, CONFIGURATION.md, AUDIT-EVENTS.md, RETENTION.md and KEYS.md updated. **Built 2026-12-21** (DESIGN.md (ju)) | the checks, at the stages that keep a register (`ComplianceRulesTest`); the register's retention against the archive's lock (`RegisterRetentionGuardTest`); the purge setting (`AccessLogSettingsTest`); a kept table, and the register's KEK on the erasure certificate (`DataLifecycleTest`); the review's findings and that it names no patient (`AccessReviewTest`); the command's review (`AccessLogCommandTest`). the sandbox run with `ontario-phipa` on (`scripts/sandbox.sh access-log-check`) **passed 2026-12-21**: a patient's log against each stage's `audit-find` one for one, a view of a view, a span's held result fetched once and opened, a review, no event naming the patient. It found and fixed two faults (DESIGN.md (ju)): the span's second connection on a pool of one, and kinds read from the stored event names. **Owed:** AWS (security/KNOWN-GAPS.md §6) |
 
 The sandbox measures what split's extra header read costs per item. Size on AWS comes with the next AWS session.

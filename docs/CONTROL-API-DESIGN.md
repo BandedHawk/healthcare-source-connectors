@@ -210,6 +210,7 @@ travel only in request bodies.
 | | `POST /patients/lookup` | the patient lookup (body: identifiers or item IDs), sealed | sealed | `patients` |
 | | `POST /audit/find` | the audit events naming some items or records (body: their IDs as `identifiers`, `from`, `to`, `archive`), sealed: an audit report for an individual | sealed | `audit-find` |
 | | `POST /access-log/patient` | a patient's access log across the pipeline (body: `identifiers`, `from`, `to`, `archive`, `form`: `phipa` or `balp`), sealed (ACCESS-LOG.md §6.1, DESIGN.md (jr), (jt)); transform only | sealed | `access-log --patient` |
+| | `POST /access-log/review` | the access log's review of a span of at most 92 days (body: `from`, `to`, `threshold`, `purposes`, `archive`): one sealed summary, counts, principals and events, no patient (ACCESS-LOG.md §6.4, DESIGN.md (ju)); transform only | sealed | `access-log --review` |
 | | `POST /access-log/span` | the access log of a span of at most 31 days (body: `from`, `to`, `ticket`, `archive`, `form`, `sealTo`); **four eyes**; once approved, sealed to the requester's own key and held for them (DESIGN.md (js)); transform only | held sealed | `access-log` |
 | | `POST /items/{itemId}/restore` | a landed item, sealed | sealed | `restore` |
 | `phi.break-glass` | `POST /items/{itemId}/restore/plaintext` | a plaintext restore, with ticket and reason; **four eyes** | long | `restore --plaintext` |
@@ -659,6 +660,7 @@ depends on neither of the others.
   | `failures/{itemId}/{seq}/export` | `export` | |
   | `patients/lookup` | `patients` | `itemIds`, or `from` and `to`; `identifiers` (up to 1000, each up to 512 characters) |
   | `audit/find` | `audit-find` | `from`, `to`, `archive`; `identifiers`: item and record IDs (up to 1000) |
+  | `access-log/review` | `access-log --review` (transform stage) | `from`, `to` (at most 92 days apart), `threshold`, `purposes` (comma separated), `archive` |
   | `access-log/patient` | `access-log --patient` (transform stage) | `from`, `to`, `archive` (with `from` and `to` at most 31 days apart); `form` (`phipa`, the default, or `balp`); `identifiers` as `patients/lookup` takes them |
   | `items/{itemId}/restore` | `restore` (split stage) | `fromOffset`, `unprocessed` |
 

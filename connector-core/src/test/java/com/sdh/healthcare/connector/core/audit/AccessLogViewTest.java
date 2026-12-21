@@ -23,6 +23,9 @@ import com.sdh.healthcare.connector.core.telemetry.AuditJournal;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
@@ -34,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.KeyGenerator;
 import javax.sql.DataSource;
 import org.apache.iceberg.CatalogProperties;
@@ -317,6 +321,48 @@ class AccessLogViewTest
     }
 
     /**
+     * An event's kind is read from the name the journal stores it under
+     * ({@code sdh.audit.} and the catalogue's name) as from the
+     * catalogue's: the sandbox found every event a handling before.
+     */
+    @Test
+    void theKindIsReadFromTheStoredName()
+    {
+        assertThat(AccessLogView.kind("sdh.audit.access_log.produced"))
+                .isEqualTo("viewed")
+                .isEqualTo(AccessLogView.kind("access_log.produced"));
+        assertThat(AccessLogView.kind("sdh.audit.control.access_log"))
+                .isEqualTo("viewed");
+        assertThat(AccessLogView.kind("sdh.audit.data.purged"))
+                .isEqualTo("modified");
+        assertThat(AccessLogView.kind("sdh.audit.item.split"))
+                .isEqualTo("handled");
+        assertThat(AccessLogView.bare(null)).isNull();
+    }
+
+    /**
+     * A span's log reads each journal on one connection at a time: a
+     * stage's admin pool has one (the sandbox found a second asked for
+     * while an export held the first).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aSpanNeedsOneConnectionAtATime() throws Exception
+    {
+        List<Map<String, Object>> rows = new ArrayList<>();
+
+        AccessLogView.Counts counts = view(oneAtATime(dataSource)).span(
+                landed, Instant.now().plus(Duration.ofMinutes(5)),
+                rows::add);
+
+        assertThat(counts.rows()).isEqualTo(6);
+        assertThat(rows).allSatisfy(row -> assertThat(
+                row.get("persons").toString()).containsAnyOf("split/one",
+                        "transform/one"));
+    }
+
+    /**
      * A run of the log, recorded under its ID with whom it showed, is in
      * the log of each of them as a view, and in no one else's.
      *
@@ -413,12 +459,86 @@ class AccessLogViewTest
      */
     private AccessLogView view()
     {
+        return view(dataSource);
+    }
+
+    /**
+     * The view over the two registers and journals, read through a data
+     * source.
+     *
+     * @param source the journals' data source
+     * @return it
+     */
+    private AccessLogView view(DataSource source)
+    {
         return new AccessLogView(registers, List.of(
-                new AccessLogView.Journal("split", new AuditTrail(dataSource,
+                new AccessLogView.Journal("split", new AuditTrail(source,
                         split, Duration.ofSeconds(10)), null),
                 new AccessLogView.Journal("transform", new AuditTrail(
-                        dataSource, transform, Duration.ofSeconds(10)),
+                        source, transform, Duration.ofSeconds(10)),
                         null)), ACCOUNTABLE, Clock.systemUTC());
+    }
+
+    /**
+     * A data source that refuses a second connection while one is open,
+     * as a pool of one would wait for it, and time out.
+     *
+     * @param source the data source it gives connections from
+     * @return it
+     */
+    private static DataSource oneAtATime(DataSource source)
+    {
+        AtomicInteger open = new AtomicInteger();
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[] {DataSource.class}, (proxy, method, args) ->
+                {
+                    if (!method.getName().equals("getConnection"))
+                    {
+                        return call(method, source, args);
+                    }
+                    if (open.incrementAndGet() > 1)
+                    {
+                        open.decrementAndGet();
+                        throw new SQLException("A second connection");
+                    }
+                    Connection connection =
+                            (Connection) call(method, source, args);
+                    return Proxy.newProxyInstance(
+                            Connection.class.getClassLoader(),
+                            new Class<?>[] {Connection.class},
+                            (inner, each, given) ->
+                            {
+                                if (each.getName().equals("close"))
+                                {
+                                    open.decrementAndGet();
+                                }
+                                return call(each, connection, given);
+                            });
+                });
+    }
+
+    /**
+     * Calls a method on the object a proxy stands for, giving its own
+     * exception rather than the reflection's.
+     *
+     * @param method the method
+     * @param target the object
+     * @param args   its arguments
+     * @return what it returns
+     * @throws Throwable what it throws
+     */
+    private static Object call(Method method,
+            Object target, Object[] args) throws Throwable
+    {
+        try
+        {
+            return method.invoke(target, args);
+        }
+        catch (InvocationTargetException thrown)
+        {
+            throw thrown.getCause();
+        }
     }
 
     /**

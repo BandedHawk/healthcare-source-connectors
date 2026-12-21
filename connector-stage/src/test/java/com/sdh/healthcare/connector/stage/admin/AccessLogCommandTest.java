@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nimbusds.jose.JWEObject;
 import com.nimbusds.jose.crypto.ECDHDecrypter;
+import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.core.audit.AccessLogView;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
@@ -235,6 +236,70 @@ class AccessLogCommandTest
         assertThatThrownBy(() -> run(new AuditRecord("ops"), "urn:mrn|1\n",
                 "--patient", "--ticket", "PRIV-12"))
                 .isInstanceOf(AdminArgs.UsageException.class);
+    }
+
+    /**
+     * A review takes the key alone and a span of at most 92 days, needs no
+     * second person, records no one as shown and emits no
+     * {@code access_log.produced}; its one sealed part is the summary, and
+     * its options are checked.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aReviewIsOneSealedSummary() throws Exception
+    {
+        AccessLogCommand<Context> command = new AccessLogCommand<>();
+        AuditRecord audit = new AuditRecord("ops");
+
+        String out = run(audit, "", "--review", "--from", "2026-10-01",
+                "--to", "2026-12-31", "--threshold", "20", "--purposes",
+                "TREAT, HOPERAT");
+
+        assertThat(command.approval(command.bind(AdminArgs.parse(List.of(
+                "access-log", "--review", "--from", "2026-10-01", "--to",
+                "2026-12-31"), command.flags()), new Context())))
+                .isEqualTo(Operation.Approval.NONE);
+        assertThat(out).contains("events reviewed 0", "findings 0");
+        assertThat(recorded).isEmpty();
+        assertThatThrownBy(() -> events.attributes(AccessLogCommand.PRODUCED))
+                .isInstanceOf(AssertionError.class);
+        assertThat(audit.fields().toStrings())
+                .containsEntry(Attr.OUTCOME.key(), "review")
+                .containsEntry(Attr.COUNT.key(), "0");
+        assertThat(parts(out)).singleElement().satisfies(part ->
+        {
+            JWEObject jwe = JWEObject.parse(part);
+            jwe.decrypt(new ECDHDecrypter((ECPrivateKey) caller.getPrivate()));
+            Map<String, Object> summary = JSONObjectUtils.parse(jwe
+                    .getPayload().toString().strip());
+            assertThat(summary).containsEntry("threshold", 20L)
+                    .containsEntry("expectedPurposes",
+                            List.of("HOPERAT", "TREAT"))
+                    .containsEntry("views", 0L);
+        });
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "", "--review",
+                "--from", "2026-09-01", "--to", "2026-12-31"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("92 days");
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "", "--review",
+                "--from", "2026-12-01", "--to", "2026-12-08", "--threshold",
+                "0")).isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("threshold");
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "", "--review",
+                "--from", "2026-12-01", "--to", "2026-12-08", "--purposes",
+                "TREAT;DROP")).isInstanceOf(AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "", "--review",
+                "--patient", "--from", "2026-12-01", "--to", "2026-12-08"))
+                .isInstanceOf(AdminArgs.UsageException.class);
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "", "--from",
+                "2026-12-01", "--to", "2026-12-08", "--threshold", "5"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("--review");
+        assertThatThrownBy(() -> run(new AuditRecord("ops"), "urn:mrn|1\n",
+                "--review", "--from", "2026-12-01", "--to", "2026-12-08"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("no identifiers");
     }
 
     /**

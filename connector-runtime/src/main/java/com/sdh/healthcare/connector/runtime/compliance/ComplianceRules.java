@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.runtime.compliance;
 
+import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -132,6 +133,28 @@ public final class ComplianceRules
     /** Whether the push intake lets a producer in without a status. */
     static final String PUSH_SOFT_FAIL = "sdh.landing.http.mtls.soft-fail";
 
+    /** The jurisdictions whose access log a pipeline keeps. */
+    static final String JURISDICTIONS = AccessLogSettings.JURISDICTIONS;
+
+    /** The access log's subject register KEK. */
+    static final String ACCESS_SUBJECTS_KEK =
+            "sdh.crypto.keys.access-subjects-kek";
+
+    /** How long the subject register's rows are kept. */
+    static final String ACCESS_LOG_RETENTION = "sdh.access-log.retention";
+
+    /** The role accountable for the stages' handling, at transform. */
+    static final String ACCOUNTABLE = "sdh.stage.access-log.accountable";
+
+    /** The other stages' journals the transform stage's log reads. */
+    static final String JOURNALS = "sdh.stage.access-log.journals";
+
+    /** The CSV columns naming the patient, at split. */
+    static final String SUBJECT_COLUMNS = "sdh.stage.subject-columns";
+
+    /** The split stage's format: set on that stage only. */
+    static final String SPLIT_FORMAT = "sdh.split.format";
+
     /** The host's swap areas, one a line after a heading. */
     static final String PROC_SWAPS = "/proc/swaps";
 
@@ -166,7 +189,9 @@ public final class ComplianceRules
                 RETENTION_MAXIMUM, WSTL, WSTL_DIGEST, WSTL_SIGNERS,
                 PROVENANCE_ENABLED, PUSH_AUTH, PUSH_CRL, PUSH_OCSP,
                 CONTROL_CRL_URLS, CONTROL_CRL_FETCH, CONTROL_SOFT_FAIL,
-                PUSH_CRL_URLS, PUSH_CRL_FETCH, PUSH_SOFT_FAIL));
+                PUSH_CRL_URLS, PUSH_CRL_FETCH, PUSH_SOFT_FAIL,
+                JURISDICTIONS, ACCESS_SUBJECTS_KEK, ACCESS_LOG_RETENTION,
+                ACCOUNTABLE, SUBJECT_COLUMNS, SPLIT_FORMAT));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -502,6 +527,10 @@ public final class ComplianceRules
             findings.add(new Finding(ComplianceCheck.PROVENANCE_OFF,
                     PROVENANCE_ENABLED));
         }
+        if (listed(settings, JURISDICTIONS))
+        {
+            accessLog(settings, findings);
+        }
         String cliFourEyes = WAIVE + ComplianceCheck.CLI_FOUR_EYES.id();
         if (settings.containsKey(cliFourEyes))
         {
@@ -576,6 +605,73 @@ public final class ComplianceRules
         {
             return Optional.empty();
         }
+    }
+
+    /**
+     * The access log's findings, where a jurisdiction asks for it
+     * (ACCESS-LOG.md §8): at the stages that keep a subject register
+     * (split, with {@code sdh.split.format}; transform, with a WSTL set),
+     * its KEK; at transform, the accountable role and the other stages'
+     * journals; at a CSV split, the columns naming the patient. The
+     * register's retention against the archive's is checked as the archive
+     * is opened ({@link RegisterRetentionGuard}). Other stages keep no
+     * register and are asked nothing.
+     *
+     * @param settings the settings
+     * @param findings where findings are added
+     */
+    private static void accessLog(Map<String, String> settings,
+            List<Finding> findings)
+    {
+        String format = settings.getOrDefault(SPLIT_FORMAT, "").strip();
+        boolean split = !format.isEmpty();
+        boolean transform = !settings.getOrDefault(WSTL, "").isBlank();
+        if (!split && !transform)
+        {
+            return;
+        }
+        if (settings.getOrDefault(ACCESS_SUBJECTS_KEK, "").isBlank())
+        {
+            findings.add(new Finding(ComplianceCheck.ACCESS_LOG_REGISTER,
+                    ACCESS_SUBJECTS_KEK));
+        }
+        if (transform && settings.getOrDefault(ACCOUNTABLE, "").isBlank())
+        {
+            findings.add(new Finding(ComplianceCheck.ACCESS_LOG_ACCOUNTABLE,
+                    ACCOUNTABLE));
+        }
+        if (transform && !journals(settings))
+        {
+            findings.add(new Finding(ComplianceCheck.ACCESS_LOG_JOURNALS,
+                    JOURNALS));
+        }
+        if (split && format.toLowerCase(Locale.ROOT).startsWith("csv")
+                && !listed(settings, SUBJECT_COLUMNS))
+        {
+            findings.add(new Finding(
+                    ComplianceCheck.ACCESS_LOG_SUBJECT_COLUMNS,
+                    SUBJECT_COLUMNS));
+        }
+    }
+
+    /**
+     * Whether the transform stage names another stage's journal: a key of
+     * {@code sdh.stage.access-log.journals}, however it was set (an
+     * environment variable's name gives {@code access.log} for
+     * {@code access-log}).
+     *
+     * @param settings the settings
+     * @return true if one is named, with a schema
+     */
+    static boolean journals(Map<String, String> settings)
+    {
+        return settings.entrySet().stream()
+                .filter(each -> List.of(JOURNALS + ".",
+                        "sdh.stage.access.log.journals.",
+                        "sdh.stage.accesslog.journals.").stream()
+                        .anyMatch(each.getKey()::startsWith))
+                .anyMatch(each -> each.getValue() != null
+                        && !each.getValue().isBlank());
     }
 
     /**

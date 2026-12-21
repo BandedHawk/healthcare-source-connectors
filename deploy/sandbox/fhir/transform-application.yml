@@ -14,7 +14,9 @@ sdh:
     recipient: { kid: producer-${PIPELINE}, pem: /run/secrets/producer.pem, sha256: "${PRODUCER_SHA256}" }
   # Synthetic data only, on plaintext in-cluster services and Vault over HTTP: the HIPAA profile is off (design
   # §7.6). A deployment holding PHI leaves it at its default, hipaa.
-  compliance: { profile: none }
+  # The access log (ACCESS-LOG.md §8) on the demo pipelines: Ontario's, with the subject register's own KEK. The
+  # harness pipeline, which has no transform stage, keeps none (ACCESS_LOG_JURISDICTIONS empty).
+  compliance: { profile: none, jurisdictions: "${ACCESS_LOG_JURISDICTIONS}" }
   # Each period's books counted every 15 minutes by the stage's duties pod, into the pipeline's shared control
   # schema, the one its control API is given (PIPELINE-ACCOUNTING.md §10.7; HIPAA-OPERATIONS.md §3.5). Zone and
   # length must be the same at every stage of the pipeline; interval 0s turns counting on a schedule off.
@@ -54,6 +56,15 @@ sdh:
       type: kafka
       uri: "kafka:${PIPELINE}.records?brokers=${KAFKA_BROKERS}"
     registry-schema: transform_${ICEBERG_PREFIX}
+    # The access log of the whole pipeline (ACCESS-LOG.md §6.1): the other stages' journals, in their registry
+    # schemas (the landing node's are in public here), which every stage's role may read as sdh_catalog; and the
+    # role accountable for the stages' handling.
+    access-log:
+      accountable: "Sandbox clinic, privacy officer"
+      journals:
+        landing: public
+        split: split_${ICEBERG_PREFIX}
+        convert: convert_${ICEBERG_PREFIX}
     # Reads records (the convert stage's sink) in silver; stores fhir in gold, a catalog and bucket of its own.
     source:
       catalog-name: sdh
@@ -95,6 +106,7 @@ sdh:
     vault: { address: "http://vault.sdh-infra.svc:8200", token-file: /run/secrets/vault-token }
     keys:
       records-kek: ${PIPELINE}-records
+      access-subjects-kek: ${PIPELINE}-access-subjects
       signing: { kid: transform-${PIPELINE}, key-ref: ${PIPELINE}-transform-signing }
       # Gold's readers: the consumer key pair, of which the stage has only the public half (STAGES.md §17.10.10,
       # point 4).

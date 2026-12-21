@@ -599,7 +599,9 @@ public final class ConnectorRuntime implements AutoCloseable
                                             ItemProcessor.STAGE,
                                             ItemPurge.BUDGET).adopting(
                                                     maintenance
-                                                            .purgesFrom())),
+                                                            .purgesFrom())
+                                            .keeping(kept(register,
+                                                    accessLog))),
                             replaced),
                     fatal).placed(stage.duties());
             PauseWatch watch = PauseWatch.of(control,
@@ -760,6 +762,21 @@ public final class ConnectorRuntime implements AutoCloseable
         return StageBuild.identity(ConnectorRuntime.class) + "/" + format
                 + "/" + splitters.get(format).version() + "/"
                 + split.digest();
+    }
+
+    /**
+     * The register's table, by name, if an item purge keeps its rows
+     * (ACCESS-LOG.md §7).
+     *
+     * @param register  the register; null if none
+     * @param accessLog the access log's settings
+     * @return the table's name; null if there is none, or the purge
+     *         removes its rows
+     */
+    static String kept(AccessSubjects register, AccessLogSettings accessLog)
+    {
+        return register == null || accessLog.purgeRemoves() ? null
+                : register.table().name();
     }
 
     /**

@@ -145,6 +145,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.superseded_by` | the lineage or generation that superseded an object | such as `g2` |
 | `sdh.table` | an Iceberg table | its name |
 | `sdh.tables` | tables dropped | a number |
+| `sdh.kept` | the tables whose rows of a purged item were kept | table names, comma separated: the access log's subject register |
 | `sdh.ticket` | the ticket an operator names for a step that needs one | checked text (§1) |
 | `sdh.tier` | a debug grant's tier, or a tier 0 view's export form (DEBUG-ACCESS.md §5, §5.2) | `1`, `2`, `0x` |
 | `sdh.sign_off` | the reference of the privacy official's sign-off of the tier 0x export form, as the buyer's records file it (DEBUG-ACCESS.md §5.2) | a record number |
@@ -294,7 +295,7 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | `keys.previous_key_read` | I | split, convert, transform (`KeyOverlapAudit`) | `key_role`, `kid`, `count` | messages were opened with an old key during an overlap: the first at once, then a count at most once a minute for each key, and what is left when the stage stops or the overlap ends. None for a while means the old key can go |
 | `keys.overlap_ended` | I | split, convert, transform | `overlap_until`, `reason` (`until_passed`) | the overlap's time has passed: the old keys open nothing more. Audited at the first message after it |
 | `keys.overlap_expired` | W | split, convert, transform | `overlap_until` | the stage started with an overlap already over: the old keys weren't loaded. Its settings are to be removed |
-| `data.purged` | I | every stage (`PurgePass`) | `control_scope`, `operation_id`, `item_id`, `files`, `rows`, `count`, `ticket` | an item's data was removed from the stage's tables, its corrections deleted and its failures' reasons cleared (D9) |
+| `data.purged` | I | every stage (`PurgePass`) | `control_scope`, `operation_id`, `item_id`, `files`, `rows`, `count`, `ticket`; `kept` where a table kept the item's rows | an item's data was removed from the stage's tables, its corrections deleted and its failures' reasons cleared (D9); at split and transform with the access log on, the subject register keeps the item's rows (`kept` names it) unless `sdh.access-log.purge: remove` (ACCESS-LOG.md §7) |
 | `data.purge_adopted` | I | split, convert, transform (`PurgePass`) | `control_scope`, `operation_id`, `item_id`, `ticket`, `requested_by` | the stage took up a purge asked for, and approved, at the landing node: the pipeline's (RETENTION.md §2.4) |
 | `data.purge_failed` | W | every stage | `control_scope`, `operation_id`, `item_id`, `reason` | a purge failed. **Review:** the data is still there |
 | `item.purged` | I | landing (`GivenUpItems`) | `intake`, `item_id` | the partial rows of an item given up during landing were removed |
@@ -407,7 +408,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `patients-index` | transform | | `stage`, `count` (records read; each read is a `reader.record_read`). **Review:** each run must match a change ticket |
 | `audit-verify`, `audit-export` | all | | `outcome` (`intact` or changed), `count` |
 | `audit-find` | all | | `count`, `recipient_key`. **Review:** each run must match a request on the privacy official's log |
-| `access-log` | transform | for a span | `stage`, `outcome` (`patient` or `span`), `format` (`phipa` or `balp`), `count` (rows given), `rows` (people shown), `run_id`, `recipient_key`, `ticket` (a span); each run also emits `access_log.produced` (§4.7). The identifiers are never in the event. **Review:** each run must match a request on the privacy official's log; each span its ticket |
+| `access-log` | transform | for a span | `stage`, `outcome` (`patient` or `span`), `format` (`phipa` or `balp`), `count` (rows given), `rows` (people shown), `run_id`, `recipient_key`, `ticket` (a span); each run also emits `access_log.produced` (§4.7). A review (`--review`): `outcome` `review`, `count` (findings), `rows` (events reviewed), `recipient_key`; it shows no patient and emits no `access_log.produced`. The identifiers are never in the event. **Review:** each run must match a request on the privacy official's log; each span its ticket |
 | `audit-prune` | all | yes | `count` |
 | `accounting-count` | all | | `stage`, `period`, `count` (the points counted: two at transform, its own and gold's) |
 | `accounting` | all | | `stage`, `period`, `state` (the period's verdict) |

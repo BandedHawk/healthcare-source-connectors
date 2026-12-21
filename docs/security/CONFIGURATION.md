@@ -42,7 +42,18 @@ unless the security official has written down why, and what stands in for the ch
 | `retention` | a stage with no longest retention (`sdh.maintenance.retention-bounds.maximum` unset), or with maintenance, which applies retention, off: its rows would be kept for ever | `retention-bounds.maximum` from the records policy, and the stage's own retention within it (§8); with a maximum, a stage without a retention of its own doesn't start | .310(d)(2)(i), .504(e)(2)(ii)(J) |
 | `wstl-unpinned` | a transform stage whose WSTL set is neither pinned nor signed: another set would start without notice | `sdh.transform.wstl-digest`, the set's digest as `set-digest` prints it, or `sdh.transform.wstl-signers`, the keys whose signature it must carry, or both ([UPGRADES.md](UPGRADES.md) §3.4) | .312(c)(1) |
 | `provenance-off` | a transform stage with `sdh.transform.provenance.enabled: false`: its FHIR outputs wouldn't say which organization transformed them, with which set, from which item, or which output a revised one replaces | leave it on (the default) and set `sdh.transform.provenance.organization.name` and `.identifier`, which the stage needs while it is on ([TRANSFORM-PROVENANCE.md](../TRANSFORM-PROVENANCE.md) §2.3) | .312(b), .312(c)(1) |
+| `access-log-register` | with `sdh.compliance.jurisdictions` set, a split or transform stage with no `sdh.crypto.keys.access-subjects-kek`: its log couldn't name the patient. Waiving it doesn't help: the stage can't write the register without its key | the register's own KEK (§4) |
+| `access-log-accountable` | with a jurisdiction set, a transform stage with no `sdh.stage.access-log.accountable`: a stage's own handling would name no one answering for it | an organisation and role (§5) |
+| `access-log-journals` | with a jurisdiction set, a transform stage naming no other stage's journal in `sdh.stage.access-log.journals`: its log would show only its own events | each other stage's registry schema (§5) |
+| `access-log-subject-columns` | with a jurisdiction set, a CSV split stage with no `sdh.stage.subject-columns`: every row would be unresolved | the columns naming the patient; or waive it, with the reason, when the rows hold no patient |
+| `access-log-retention` | with a jurisdiction set and `sdh.access-log.retention` given, a register kept for less time than the audit archive's lock, or a store that won't say for how long it locks. Checked as the archive is opened | leave the retention unset (kept until removed), or at least the archive's lock period (§8) |
 | `cli-four-eyes` | never refuses a start: under the profile the CLI refuses erasure, plaintext break-glass, re-keying and audit prune, which need two people, unless this is waived; and, waived or not, it runs anything but what views a stage's state only with `--break-glass <reason>` ([IDENTITY.md](IDENTITY.md) §3.2) | don't waive it: use the control API, which takes a second person's approval | .308(a)(3), (a)(4) |
+
+**The access log's checks** (`access-log-*`, ACCESS-LOG.md §8) apply only where `sdh.compliance.jurisdictions`
+names `ontario-phipa` or `eu-ehds`, and only at the stages that keep a subject register: split (with
+`sdh.split.format`) and transform (with a WSTL set). Set the jurisdictions on those two stages; landing and convert
+keep no register and are asked nothing, and a convert stage given the setting would ask for the register's key it
+never uses. Under `none`, as with every check, nothing is checked.
 
 `ReferenceConfigurationTest` (connector-runtime) runs each file in `deploy/reference/` through the profile with
 its image's JVM options and expects nothing refused or waived; `ConfigurationGuideTest` checks that this table
@@ -144,7 +155,8 @@ How each removal works, and what it leaves, is [RETENTION.md](RETENTION.md) (D9)
 | `sdh.maintenance.retention` | the convert and transform stages' tables: silver `records`, gold `fhir` |
 | `sdh.maintenance.retention.given-up` | the chunks of items given up part way, after a grace period |
 | `sdh.maintenance.purges-from` | nothing itself: the landing node's schema, whose purges, the pipeline's, the split, convert and transform stages carry out too (RETENTION.md §2.4) |
-| `sdh.access-log.retention` | the access log's subject register on split and transform, by the day it was written (ACCESS-LOG.md §7); set it no shorter than the audit journal's period |
+| `sdh.access-log.purge` | `keep`, the default: an item purge leaves the item's rows in the subject register, so the log still says whose data was handled (ACCESS-LOG.md §7); `remove` only under `eu-ehds` alone, where the buyer's erasure policy asks for it (refused with `ontario-phipa`) |
+| `sdh.access-log.retention` | the access log's subject register on split and transform, by the day it was written (ACCESS-LOG.md §7); unset, or no shorter than the audit archive's lock period, which `access-log-retention` checks against the store as the archive is opened |
 | `sdh.stage.retention.after` | registry rows of finished items with no open failure, never data, the ledger, failures or the journal (DEPLOYMENT.md "Registry retention") |
 
 Set them on every stage, from the customer's records-management policy, and set the control API's retention bounds (§6)

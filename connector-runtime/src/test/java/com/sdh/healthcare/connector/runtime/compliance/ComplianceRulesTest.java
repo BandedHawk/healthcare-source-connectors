@@ -398,6 +398,60 @@ class ComplianceRulesTest
     }
 
     /**
+     * Under a jurisdiction asking for the access log, a split or transform
+     * stage needs the register's KEK; transform the accountable role and
+     * another stage's journal, given as a map however it was set; a CSV
+     * split the patient's columns. Other stages, and nodes with no
+     * jurisdiction, are asked nothing; a waiver accepts each.
+     */
+    @Test
+    void theAccessLogsSettingsAreCheckedWhereItIsKept()
+    {
+        Map<String, String> transform = passing();
+        transform.put("sdh.transform.wstl", "/etc/sdh/wstl/set.tar.gz");
+        transform.put("sdh.transform.wstl-digest", "ab".repeat(32));
+        assertThat(refused(transform)).isEmpty();
+        transform.put("sdh.compliance.jurisdictions[0]", "ontario-phipa");
+        assertThat(refused(transform)).containsExactly(
+                new Finding(ComplianceCheck.ACCESS_LOG_REGISTER,
+                        "sdh.crypto.keys.access-subjects-kek"),
+                new Finding(ComplianceCheck.ACCESS_LOG_ACCOUNTABLE,
+                        "sdh.stage.access-log.accountable"),
+                new Finding(ComplianceCheck.ACCESS_LOG_JOURNALS,
+                        "sdh.stage.access-log.journals"));
+        transform.put("sdh.crypto.keys.access-subjects-kek", "p-subjects");
+        transform.put("sdh.stage.access-log.accountable",
+                "Clinic A, privacy officer");
+        transform.put("sdh.stage.access.log.journals.split", "split_p");
+        assertThat(refused(transform)).isEmpty();
+
+        Map<String, String> split = passing();
+        split.put("sdh.split.format", "csv");
+        split.put("sdh.compliance.jurisdictions", "eu-ehds");
+        split.put("sdh.crypto.keys.access-subjects-kek", "p-subjects");
+        assertThat(refused(split)).containsExactly(new Finding(
+                ComplianceCheck.ACCESS_LOG_SUBJECT_COLUMNS,
+                "sdh.stage.subject-columns"));
+        split.put("sdh.stage.subject-columns[0]", "mrn=urn:oid:1.2.3");
+        assertThat(refused(split)).isEmpty();
+        split.remove("sdh.stage.subject-columns[0]");
+        split.put("sdh.compliance.waive.access-log-subject-columns",
+                "inventory rows, no patient");
+        assertThat(refused(split)).isEmpty();
+
+        Map<String, String> ccda = passing();
+        ccda.put("sdh.split.format", "ccda");
+        ccda.put("sdh.compliance.jurisdictions", "ontario-phipa");
+        assertThat(refused(ccda)).containsExactly(new Finding(
+                ComplianceCheck.ACCESS_LOG_REGISTER,
+                "sdh.crypto.keys.access-subjects-kek"));
+
+        Map<String, String> convert = passing();
+        convert.put("sdh.compliance.jurisdictions", "ontario-phipa");
+        assertThat(refused(convert)).isEmpty();
+    }
+
+    /**
      * A transform stage's provenance may be turned off only if waived: a
      * node with no WSTL set isn't a transform stage, and isn't asked.
      */

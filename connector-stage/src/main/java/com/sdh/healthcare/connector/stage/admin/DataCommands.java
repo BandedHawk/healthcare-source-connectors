@@ -1069,6 +1069,7 @@ public final class DataCommands
             found.addAll(each.byKek(context.keyDatabase(), context.stage())
                     .keySet());
         }
+        found.addAll(context.otherKeks());
         Set<String> keks = new TreeSet<>();
         found.stream().filter(each -> each != null && !each.isBlank())
                 .forEach(keks::add);

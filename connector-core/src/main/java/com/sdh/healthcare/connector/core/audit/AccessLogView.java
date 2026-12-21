@@ -16,7 +16,6 @@ import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers.Identifier;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
-import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -32,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.Record;
@@ -63,6 +63,10 @@ import org.apache.iceberg.data.Record;
  */
 public final class AccessLogView
 {
+    /**
+     * The prefix the journal stores an event's name under.
+     */
+    private static final String STORED = "sdh.audit.";
 
     /** How far before the first landing the events are looked for. */
     static final Duration BEFORE = Duration.ofDays(1);
@@ -299,12 +303,45 @@ public final class AccessLogView
     public Counts span(Instant from, Instant to,
             Consumer<Map<String, Object>> rows) throws Exception
     {
+        return span(from, to, rows, null);
+    }
+
+    /**
+     * Gives the access log of a span, and each event in it naming no item
+     * or record, such as a break-glass, for a review (ACCESS-LOG.md §6.4).
+     *
+     * @param from    the span's start
+     * @param to      its end, exclusive
+     * @param rows    takes each row, journal by journal, oldest first
+     * @param unnamed takes each event naming neither, with its journal's
+     *                stage; null for none
+     * @return what was found
+     * @throws TooWide   if the span's events name more than
+     *                   {@value #MAX_NAMED} items and records
+     * @throws Exception if a register or journal can't be read
+     */
+    public Counts span(Instant from, Instant to,
+            Consumer<Map<String, Object>> rows,
+            BiConsumer<String, AuditEntry> unnamed) throws Exception
+    {
         Set<String> items = new HashSet<>();
         Set<String> records = new HashSet<>();
+        // Who wrote each chain, read between the passes: never inside an
+        // export, which holds its connection, and a stage's admin pool may
+        // have only one.
+        Map<Journal, Map<UUID, String>> writers = new HashMap<>();
         for (Journal journal : journals)
         {
-            journal.trail().export(from, to, event -> gather(
-                    event.attributes(), items, records));
+            Set<UUID> written = new HashSet<>();
+            journal.trail().export(from, to, event ->
+            {
+                written.add(event.chainId());
+                gather(event.attributes(), items, records);
+            });
+            Map<UUID, String> sources = new HashMap<>(
+                    journal.trail().sources(written));
+            written.forEach(chain -> sources.putIfAbsent(chain, null));
+            writers.put(journal, sources);
             if (journal.archive() != null)
             {
                 journal.archive().scan(from, to, entry ->
@@ -339,37 +376,49 @@ public final class AccessLogView
         long archived = 0;
         for (Journal journal : journals)
         {
-            Map<UUID, String> sources = new HashMap<>();
+            Map<UUID, String> sources = writers.get(journal);
             Set<UUID> chains = new HashSet<>();
             long[] counted = new long[1];
             journal.trail().export(from, to, event ->
             {
                 chains.add(event.chainId());
+                AuditEntry entry = new AuditEntry(event.chainId(),
+                        event.seq(), event.at(), event.name(),
+                        event.severity(), event.attributes(),
+                        event.hash());
                 if (names(event.attributes()))
                 {
-                    AuditEntry entry = new AuditEntry(event.chainId(),
-                            event.seq(), event.at(), event.name(),
-                            event.severity(), event.attributes(),
-                            event.hash());
                     give(journal, entry, sources, index, shown, rows);
                     counted[0]++;
+                }
+                else if (unnamed != null)
+                {
+                    unnamed.accept(journal.stage(), entry);
                 }
             });
             given += counted[0];
             if (journal.archive() != null)
             {
-                long fromArchive = journal.archive().scan(from, to,
+                long[] fromArchive = new long[1];
+                journal.archive().scan(from, to,
                         entry -> !chains.contains(entry.chainId())
-                                && names(entry.attributes()),
+                                && (unnamed != null
+                                        || names(entry.attributes())),
                         (chain, entry) ->
                         {
+                            if (!names(entry.attributes()))
+                            {
+                                unnamed.accept(journal.stage(), entry);
+                                return;
+                            }
                             sources.putIfAbsent(chain.chainId(),
                                     chain.source());
                             give(journal, entry, sources, index, shown,
                                     rows);
+                            fromArchive[0]++;
                         });
-                archived += fromArchive;
-                given += fromArchive;
+                archived += fromArchive[0];
+                given += fromArchive[0];
             }
         }
         return new Counts(distinct(found), given, archived,
@@ -381,7 +430,9 @@ public final class AccessLogView
      *
      * @param journal its journal
      * @param event   the event
-     * @param sources who wrote each chain, filled as chains are met
+     * @param sources who wrote each chain, read before the pass, or from an
+     *                archive's chain header; a chain begun since is named
+     *                by its stage alone
      * @param index   the records found
      * @param shown   the people shown so far
      * @param rows    takes the row
@@ -390,20 +441,6 @@ public final class AccessLogView
             Map<UUID, String> sources, Index index, Set<Person> shown,
             Consumer<Map<String, Object>> rows)
     {
-        if (!sources.containsKey(event.chainId()))
-        {
-            try
-            {
-                sources.putAll(journal.trail().sources(
-                        List.of(event.chainId())));
-            }
-            catch (SQLException unread)
-            {
-                throw new IllegalStateException("Could not read the"
-                        + " journal's chains", unread);
-            }
-            sources.putIfAbsent(event.chainId(), null);
-        }
         List<Found> covered = index.covered(event.attributes());
         for (Found each : covered)
         {
@@ -685,14 +722,28 @@ public final class AccessLogView
     }
 
     /**
+     * An event's name as the catalogue gives it (security/AUDIT-EVENTS.md),
+     * without the {@code sdh.audit.} the journal stores it under.
+     *
+     * @param name the stored name; may be null
+     * @return the name without the prefix; null if none
+     */
+    static String bare(String name)
+    {
+        return name != null && name.startsWith(STORED)
+                ? name.substring(STORED.length()) : name;
+    }
+
+    /**
      * What an event did with the data (ACCESS-LOG.md §4).
      *
-     * @param name the event
+     * @param stored the event's name, as stored or as catalogued
      * @return {@code handled}, {@code viewed} (an operator's look, or an
      *         access log shown), {@code modified} or {@code disclosed}
      */
-    static String kind(String name)
+    static String kind(String stored)
     {
+        String name = bare(stored);
         if (name.startsWith("reader."))
         {
             return "disclosed";
@@ -771,6 +822,10 @@ public final class AccessLogView
         putIfPresent(row, "item", attributes.get(Attr.ITEM_ID.key()));
         putIfPresent(row, "seq", attributes.get(Attr.SEQ.key()));
         putIfPresent(row, "record", attributes.get(Attr.RECORD_ID.key()));
+        putIfPresent(row, "ticket", attributes.get(Attr.TICKET.key()));
+        putIfPresent(row, "case", attributes.get(Attr.CASE_ID.key()));
+        putIfPresent(row, "grant", attributes.get(Attr.GRANT_ID.key()));
+        putIfPresent(row, "outcome", attributes.get(Attr.OUTCOME.key()));
         row.put("records", records);
         row.put("chain", event.chainId().toString());
         row.put("eventSeq", event.seq());

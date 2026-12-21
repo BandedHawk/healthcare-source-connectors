@@ -820,11 +820,12 @@ advice:** counsel's questions are in ACCESS-LOG.md §9.
   names no patient (AUDIT-EVENTS.md §1). `patients` plus `audit-find` reach one patient's events only while gold
   holds the records, and not for records failed before transform. **So the product does not yet meet s. 10.1(4)(d).**
 - **What is built, and what is left:** the access log in [ACCESS-LOG.md](ACCESS-LOG.md) (DESIGN.md (jf)). Built
-  (AL1–AL5, 2026-12-21): a sealed subject register at split and transform, and a sealed log per patient, or per
-  span with a second person's approval, as JSON lines in a PHIPA form or as FHIR AuditEvents (§8.7). Left (AL6):
-  the `ontario-phipa` jurisdiction setting that refuses to start a stage without it, the review summary, and the
-  purge and erasure of register rows (KNOWN-GAPS.md §5). Until AL6 ships, the log is there but nothing checks that
-  a pipeline keeps it.
+  (AL1–AL6, 2026-12-21): a sealed subject register at split and transform, and a sealed log per patient, or per
+  span with a second person's approval, as JSON lines in a PHIPA form or as FHIR AuditEvents (§8.7); the
+  `ontario-phipa` jurisdiction setting, whose checks refuse to start a stage that can't keep the log
+  (security/CONFIGURATION.md §1); a quarterly review summary (HIPAA-OPERATIONS.md §3.6); purge keeping the
+  register's rows, and erasure dropping it with its key named. Left: the sandbox and AWS runs end to end, and
+  counsel's answers to ACCESS-LOG.md §9 (KNOWN-GAPS.md §5, §6).
 - **What an Ontario buyer does until then:** answer an individual's or the IPC's request with `patients` and
   `audit-find` (HIPAA-OPERATIONS.md §2.1), record the gaps above in its privacy impact assessment, and keep it
   reviewed by its privacy officer. A buyer whose go-live may fall after the proclamation should plan on the access

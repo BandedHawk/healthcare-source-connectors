@@ -106,6 +106,20 @@ public interface DataAdmin extends KeyAdmin
     List<Erasable> erasable() throws Exception;
 
     /**
+     * KEKs other than the scope's own that seal what an erase drops, so
+     * the certificate names them for the key custodian: the access log's
+     * subject register KEK, as the settings name it and as its rows were
+     * sealed (ACCESS-LOG.md §7, RETENTION.md §6).
+     *
+     * @return their references; none by default
+     * @throws Exception if a table can't be read
+     */
+    default List<String> otherKeks() throws Exception
+    {
+        return List.of();
+    }
+
+    /**
      * The database, writing, where an erase deletes the stage's rows.
      *
      * @return it

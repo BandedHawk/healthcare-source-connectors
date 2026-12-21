@@ -218,6 +218,53 @@ public enum ComplianceCheck
             "a transform stage whose FHIR outputs carry no provenance"),
 
     /**
+     * A split or transform stage asked to keep the access log
+     * ({@code sdh.compliance.jurisdictions}) with no subject register KEK
+     * ({@code sdh.crypto.keys.access-subjects-kek}): the log couldn't name
+     * the patient (ACCESS-LOG.md §8; PHIPA s. 10.1(4)(d), EHDS Annex II).
+     * The stage can't start without the key in any case.
+     */
+    ACCESS_LOG_REGISTER("access-log-register",
+            "an access log asked for with no subject register key"),
+
+    /**
+     * A transform stage keeping the access log with no accountable role
+     * ({@code sdh.stage.access-log.accountable}): a stage's own handling
+     * would name no person or role answering for it (ACCESS-LOG.md §5.4;
+     * PHIPA s. 10.1(4)(c)).
+     */
+    ACCESS_LOG_ACCOUNTABLE("access-log-accountable",
+            "an access log naming no role accountable for the stages"),
+
+    /**
+     * A transform stage keeping the access log that reads no other stage's
+     * journal ({@code sdh.stage.access-log.journals}): its log would show
+     * only its own events, not landing's, split's or convert's
+     * (ACCESS-LOG.md §6.1).
+     */
+    ACCESS_LOG_JOURNALS("access-log-journals",
+            "an access log reading no other stage's audit journal"),
+
+    /**
+     * A split stage of CSV keeping the access log with no columns naming
+     * the patient ({@code sdh.stage.subject-columns}): every row would be
+     * unresolved. Waived, with the reason, when the rows hold no patient
+     * (ACCESS-LOG.md §5.2).
+     */
+    ACCESS_LOG_SUBJECT_COLUMNS("access-log-subject-columns",
+            "CSV split for an access log with no patient columns"),
+
+    /**
+     * A subject register kept for less time than the audit archive's lock
+     * keeps the journal ({@code sdh.access-log.retention}), or kept for a
+     * set time when the archive's store won't say for how long: older
+     * events would lose whom they were about (ACCESS-LOG.md §7). Checked as
+     * the archive is opened.
+     */
+    ACCESS_LOG_RETENTION("access-log-retention",
+            "a subject register kept for less time than the audit archive"),
+
+    /**
      * The CLI allowed to run the operations that need a second person's
      * approval (CONTROL-API-DESIGN.md §3, §6): erasure, plaintext
      * break-glass, re-keying and audit prune. The CLI can't prove two

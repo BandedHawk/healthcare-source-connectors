@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.stage.admin;
 
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.core.audit.AccessLogView;
+import com.sdh.healthcare.connector.core.audit.AccessReview;
 import com.sdh.healthcare.connector.core.audit.BalpForm;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
@@ -22,6 +23,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -41,6 +43,11 @@ import java.util.regex.Pattern;
  * many patients at once, so it needs a ticket and a second person's
  * approval (four eyes; through the control API, or the CLI with
  * {@code cli-four-eyes} waived).
+ * <p>
+ * With {@code --review}, the review of a span of at most 92 days, a
+ * quarter (ACCESS-LOG.md §6.4): one sealed summary of counts, principals
+ * and events to follow, never a patient ({@link AccessReview}). It shows no
+ * one, so it needs no second person, and records no one as shown.
  * <p>
  * Each run is an access in itself: whom it showed is written to the
  * transform stage's register under the run's ID, and an
@@ -64,6 +71,16 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
 
     /** The longest span of a span's log. */
     static final Duration MAX_SPAN = Duration.ofDays(31);
+
+    /** The longest span of a review: a quarter. */
+    static final Duration MAX_REVIEW = Duration.ofDays(92);
+
+    /** People viewed a day above which a review finds a principal. */
+    static final int THRESHOLD = 50;
+
+    /** A purpose: an HL7 purpose of use, or a buyer's own code. */
+    private static final Pattern PURPOSE =
+            Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
     /** The event each run emits. */
     static final String PRODUCED = "access_log.produced";
@@ -92,12 +109,36 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
      *                patient's
      * @param form    {@code phipa} for JSON lines, {@code balp} for FHIR
      *                AuditEvents
+     * @param review  the review asked for; null for a log
      * @param lookup  the key to seal to, and the patient's identifiers
      */
     public record Request(boolean patient, Instant from, Instant to,
-            boolean archive, String ticket, String form,
+            boolean archive, String ticket, String form, Review review,
             Given<PatientsCommand.Lookup> lookup)
     {
+    }
+
+    /**
+     * A review's settings.
+     *
+     * @param threshold people viewed a day above which a principal is
+     *                  found
+     * @param purposes  the purposes expected; empty to find only views
+     *                  with none
+     */
+    public record Review(int threshold, Set<String> purposes)
+    {
+
+        /**
+         * Keeps the purposes unchangeable.
+         *
+         * @param threshold as in the record, above
+         * @param purposes  as in the record, above
+         */
+        public Review
+        {
+            purposes = Set.copyOf(purposes);
+        }
     }
 
     /**
@@ -108,9 +149,10 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
      * @param archive  of those, found only in an archive
      * @param subjects people shown
      * @param parts    parts sealed
+     * @param findings a review's findings; -1 for a log
      */
     public record Result(long records, long rows, long archive,
-            long subjects, int parts)
+            long subjects, int parts, long findings)
     {
     }
 
@@ -157,20 +199,34 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
                     control API (POST /access-log/span), or with
                     cli-four-eyes waived. Standard input is the caller's
                     public key alone.
-                Each run records whom it showed, so that a later log of
+                access-log --review --from <date|instant> --to <...>
+                        [--threshold <people a day>]
+                        [--purposes <code,...>] [--archive] < key
+                    The review of a span of at most 92 days (ACCESS-LOG.md
+                    §6.4), one sealed summary, counts only, no patient:
+                    principals who viewed more than --threshold (default
+                    50) distinct people in a day; views with no purpose,
+                    ticket or debug case, and, given --purposes, views with
+                    another; views under a debug case naming no grant;
+                    break-glass declarations and plaintext restores. Each
+                    finding names its events (stage:chain:seq) to follow
+                    with audit-find or --patient. Standard input is the
+                    caller's public key alone.
+                Each log records whom it showed, so that a later log of
                 one of them shows it (access_log.produced).""";
     }
 
     @Override
     public Set<String> options()
     {
-        return Set.of("from", "to", "ticket", "form");
+        return Set.of("from", "to", "ticket", "form", "threshold",
+                "purposes");
     }
 
     @Override
     public Set<String> flags()
     {
-        return Set.of("patient", "archive");
+        return Set.of("patient", "archive", "review");
     }
 
     @Override
@@ -195,7 +251,8 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     @Override
     public Approval approval(Request request)
     {
-        return request.patient() ? Approval.NONE : Approval.FOUR_EYES;
+        return request.patient() || request.review() != null
+                ? Approval.NONE : Approval.FOUR_EYES;
     }
 
     @Override
@@ -210,6 +267,13 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
         if (from != null && to != null && !to.isAfter(from))
         {
             throw new AdminArgs.UsageException("--to must be after --from");
+        }
+        Review review = review(arguments, patient, from, to);
+        if (review != null)
+        {
+            return new Request(false, from, to, archive, null, "phipa",
+                    review, () -> PatientsCommand.lookup(arguments.input(
+                            () -> System.in)));
         }
         if (archive && (from == null || to == null
                 || Duration.between(from, to).compareTo(MAX_ARCHIVE_SPAN)
@@ -243,9 +307,80 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
                         + " digits and . _ : / -, up to 64)");
             }
         }
-        return new Request(patient, from, to, archive, ticket, form,
+        return new Request(patient, from, to, archive, ticket, form, null,
                 () -> PatientsCommand.lookup(arguments.input(
                         () -> System.in)));
+    }
+
+    /**
+     * A review's settings, if one is asked for.
+     *
+     * @param arguments the arguments
+     * @param patient   whether {@code --patient} was given
+     * @param from      the span's start; null if not given
+     * @param to        its end; null if not given
+     * @return the review; null if not asked for
+     * @throws AdminArgs.UsageException if the review is asked for wrongly,
+     *                                  or its options are given without it
+     */
+    static Review review(AdminArgs arguments, boolean patient, Instant from,
+            Instant to)
+    {
+        boolean asked = arguments.flag("review");
+        if (!asked)
+        {
+            if (arguments.option("threshold").isPresent()
+                    || arguments.option("purposes").isPresent())
+            {
+                throw new AdminArgs.UsageException("--threshold and"
+                        + " --purposes are for --review");
+            }
+            return null;
+        }
+        if (patient || arguments.option("ticket").isPresent()
+                || arguments.option("form").isPresent())
+        {
+            throw new AdminArgs.UsageException("--review takes no --patient,"
+                    + " --ticket or --form");
+        }
+        if (from == null || to == null
+                || Duration.between(from, to).compareTo(MAX_REVIEW) > 0)
+        {
+            throw new AdminArgs.UsageException("--review needs --from and"
+                    + " --to at most 92 days apart");
+        }
+        int threshold;
+        try
+        {
+            threshold = Integer.parseInt(arguments.option("threshold")
+                    .orElse(String.valueOf(THRESHOLD)).strip());
+        }
+        catch (NumberFormatException notANumber)
+        {
+            threshold = 0;
+        }
+        if (threshold < 1)
+        {
+            throw new AdminArgs.UsageException("--threshold is a number of"
+                    + " people, at least 1");
+        }
+        Set<String> purposes = new TreeSet<>();
+        for (String each : arguments.option("purposes").orElse("")
+                .split(","))
+        {
+            String purpose = each.strip();
+            if (purpose.isEmpty())
+            {
+                continue;
+            }
+            if (!PURPOSE.matcher(purpose).matches())
+            {
+                throw new AdminArgs.UsageException("--purposes are codes:"
+                        + " letters, digits and . _ -, up to 64 each");
+            }
+            purposes.add(purpose);
+        }
+        return new Review(threshold, purposes);
     }
 
     @Override
@@ -255,6 +390,10 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
         AuditRecord audit = invocation.audit();
         audit.add(Attr.STAGE, context.stage());
         PatientsCommand.Lookup lookup = request.lookup().get();
+        if (request.review() != null)
+        {
+            return review(request, context, invocation, lookup);
+        }
         if (request.patient() && lookup.wanted().isEmpty())
         {
             throw new AdminArgs.UsageException("Give the patient's"
@@ -301,7 +440,56 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
         Telemetry.get().audit(PRODUCED, produced(audit, context.stage(),
                 mode, run, counts, sealer.fingerprint()));
         return new Result(counts.records(), counts.rows(), counts.archive(),
-                counts.subjects().size(), parts.count);
+                counts.subjects().size(), parts.count, -1);
+    }
+
+    /**
+     * Runs a review: the span's log, tallied, never given; the summary
+     * sealed as one part. It shows no patient, so it records no one as
+     * shown.
+     *
+     * @param request    the request
+     * @param context    what it reads from
+     * @param invocation the invocation, for its audit and output
+     * @param lookup     the key to seal to
+     * @return the counts
+     * @throws Exception if the registers or journals can't be read
+     */
+    private static Result review(Request request, AccessLogAdmin context,
+            Invocation invocation, PatientsCommand.Lookup lookup)
+            throws Exception
+    {
+        AuditRecord audit = invocation.audit();
+        if (!lookup.wanted().isEmpty())
+        {
+            throw new AdminArgs.UsageException("A review takes the key"
+                    + " alone, no identifiers");
+        }
+        ExportSealer sealer = new ExportSealer(lookup.publicKey());
+        audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());
+        AccessLogView view = new AccessLogView(context.accessRegisters(),
+                context.accessJournals(request.archive()),
+                context.accountable().orElse(null), Clock.systemUTC());
+        AccessReview review = new AccessReview(request.review().threshold(),
+                request.review().purposes());
+        AccessLogView.Counts counts;
+        try
+        {
+            counts = view.span(request.from(), request.to(), review, review);
+        }
+        catch (AccessLogView.TooWide wide)
+        {
+            throw new AdminArgs.UsageException(wide.getMessage()
+                    + " Review a shorter span at a time.");
+        }
+        Parts parts = new Parts(sealer, invocation.sink());
+        parts.add(review.summary(request.from(), request.to()));
+        parts.finish();
+        audit.add(Attr.OUTCOME, "review");
+        audit.add(Attr.COUNT, review.findings());
+        audit.add(Attr.ROWS, counts.rows());
+        return new Result(counts.records(), counts.rows(), counts.archive(),
+                0, parts.count, review.findings());
     }
 
     /**
@@ -343,6 +531,13 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     @Override
     public void print(Result result, PrintStream out)
     {
+        if (result.findings() >= 0)
+        {
+            out.println("events reviewed " + result.rows() + " (archive"
+                    + " only " + result.archive() + "), findings "
+                    + result.findings() + ", in one sealed part");
+            return;
+        }
         out.println("records found " + result.records() + ", events "
                 + result.rows() + " (archive only " + result.archive()
                 + "), people " + result.subjects() + ", in "

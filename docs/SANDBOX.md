@@ -218,6 +218,7 @@ scripts/sandbox.sh going-back   # current release, then the release before over 
 scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its control API behind Envoy Gateway
 scripts/sandbox.sh gateway-check  # try the control API through the gateway
 scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA7 and tier 0x, through the gateway
+scripts/sandbox.sh access-log-check    # the access log end to end (ACCESS-LOG.md §10), through the gateway
 scripts/sandbox.sh accounting-check    # after check, gateway-up: accounting with transform and gold, receipts, a drill
 scripts/sandbox.sh key-overlap-check   # replace convert's inbox key with an overlap (KEYS.md §5), then put it back
 scripts/sandbox.sh split-kill-check    # kill split's pods mid-item (no grace); each record ends once
@@ -335,6 +336,18 @@ port-forward would end at the first handshake refused). The certificate served m
 21 checks passed on 2026-11-30. Run `deploy` before `gateway-up`, not while the gateway is up: `deploy` waits for a
 transform pod to start, and `gateway-up` holds them at none. The gateway holds no state; `gateway-down` removes it
 whole, Envoy Gateway and its CRDs included.
+
+**The access log** (`access-log-check`, with the gateway up; ACCESS-LOG.md §10): the demo pipelines keep it
+(`ontario-phipa`, the subject register's own Vault key `<p>-access-subjects`; the harness pipeline doesn't, having
+no transform stage), with `profile: none`, so the jurisdiction's start checks aren't tried here: their tests are
+`ComplianceRulesTest` and `RegisterRetentionGuardTest`. Push `alice-newman-uscdi-v3.xml` and let it reach gold
+before `gateway-up` holds the transform stage. `scripts/access-log-check.py` then asks her log through the gateway
+and checks each row names her, and that the split, convert and transform stages' `audit-find`, for the items and
+records the rows name, give the same events one for one (the log's own earlier runs among them, each naming its run); asks it
+again and finds the first run as a view; asks a span's log, refused to its requester's own approval, approved by a
+second person, fetched once and opened; asks the review with a threshold of one, finding the privacy reader; and
+checks no answer outside a sealed part, and no event, holds her identifier or name. Landing's journal is in the log
+but has no control API here, so it isn't compared.
 
 **Debug access** (`debug-access-check`, with the gateway up; DEBUG-ACCESS.md §13.5, §13.7):
 `scripts/debug-access-check.py` drives the transform stage's control API through the gateway as a buyer's rehearsal

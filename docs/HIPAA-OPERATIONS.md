@@ -77,11 +77,12 @@ journal turned off, storage without authentication, or a JVM that may dump memor
   (`compliance.waived`), which is the documentation § 164.306(d)(3) asks for. The security official approves each
   one and files it with the risk analysis.
 - **Ontario custodians (PHIPA s. 10.1, enacted, awaiting proclamation):** the profile does not yet give the access
-  log s. 10.1 asks for, naming the individual each access was about (HIPAA.md §8.6). Until the access log release
-  (ACCESS-LOG.md), answer a request for one patient with `patients` to find their records and `audit-find` for the
-  events about them, sealed to the requester. It can't reach records gold no longer holds, or records that failed
-  before transform: say so in your privacy impact assessment. When the access log ships, set
-  `sdh.compliance.jurisdictions: ontario-phipa` and its checks refuse a stage that can't keep it.
+  log s. 10.1 asks for unless the access log is turned on (HIPAA.md §8.6, ACCESS-LOG.md). Set
+  `sdh.compliance.jurisdictions: ontario-phipa` (EU buyers: `eu-ehds`) on the split and transform stages, with the
+  subject register's KEK, the accountable role, the other stages' journals and, for CSV, the patient's columns:
+  its checks (security/CONFIGURATION.md §1) refuse a stage that can't keep the log. Review it quarterly (§3.6).
+  Without it, answer a request for one patient with `patients` and `audit-find`, which can't reach records gold
+  no longer holds, or records that failed before transform: say so in your privacy impact assessment.
 
 ### 2.2 The audit journal and export
 
@@ -825,6 +826,25 @@ document are in [ACCOUNTING-RUNBOOK.md](ACCOUNTING-RUNBOOK.md).
 **Registry retention waits for the close.** Where a record stage's registry is pruned (`sdh.stage.retention.after`),
 an item's rows are kept until its period has closed, whatever their age: they are what the period is counted
 from. A period left late keeps its items' rows until it closes.
+
+### 3.6 Quarterly: review the access log (PHIPA s. 10.1(1)(b), EHDS Annex II 3.3)
+
+Where the access log is on, the privacy official reviews it each quarter, until the Ontario regulation sets another
+cadence, on the transform stage:
+
+```
+cat privacy-reader-public.pem \
+  | kubectl exec -i <transform-admin-pod> -- java ... access-log --review --operator <name> \
+      --from 2027-01-01 --to 2027-04-01 [--threshold 50] [--purposes TREAT,HOPERAT] [--archive]
+```
+
+or `POST /api/v1/access-log/review` with `sealTo` and `reason`. It needs no second person and shows no patient: one
+sealed summary (ACCESS-LOG.md §6.4) of the views counted and by purpose; principals who viewed more than the
+threshold of people in a day; views with no purpose, ticket or debug case, and with another purpose than those
+given; views under a debug case naming no grant; break-glass declarations and plaintext restores. Each finding names
+its events (`stage:chain:seq`); follow one with `audit-find`, or a patient's log where the finding needs it.
+A span is at most 92 days; one whose events name more than 100,000 items and records is refused, so review a
+busy pipeline a month at a time. Record each review and what was done about each finding, as §3.1's.
 
 ## 4. Requests from individuals (Privacy Rule)
 

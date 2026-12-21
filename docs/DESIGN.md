@@ -300,6 +300,39 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (ju), built: step AL6 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "start AL6".
+**The jurisdiction setting's checks:** with `sdh.compliance.jurisdictions` set, the profile asks the stages that keep
+a subject register (split, by `sdh.split.format`; transform, by its WSTL set) for the register's KEK
+(`access-log-register`); transform for `sdh.stage.access-log.accountable` (`access-log-accountable`) and another
+stage's journal (`access-log-journals`, new: without one the log shows only transform's own events); a CSV split for
+`sdh.stage.subject-columns` (`access-log-subject-columns`, waived with a reason when the rows hold no patient).
+**The register's retention against the archive's** (`access-log-retention`) can't be read from settings, since the
+journal's six years are the archive's lock, not a setting: `RegisterRetentionGuard` asks the store as the archive
+opens (`ArchiveLock.period`: S3's default retention, GCS's locked period), and refuses a set
+`sdh.access-log.retention` shorter than the lock, or any set retention when the store won't say; a register kept
+until removed passes. `audit-archive` is the profile's own check, already in force. Landing and convert are asked
+nothing. **Purge:** an item purge now keeps the item's register rows (`PurgePass.keeping`, `data.purged` names the
+table in `kept`), unless `sdh.access-log.purge: remove`, which `ontario-phipa` refuses; before this the register,
+having `item_id`, was purged with the rest. **Erasure:** both stages' `erase` drops the register with their tables,
+and the certificate's `keks` names the register's KEK (`DataAdmin.otherKeks`), as set and as its rows were sealed.
+**Review:** `access-log --review --from --to` (at most 92 days, a quarter; `POST /access-log/review`), no second
+person, records no one as shown: `AccessReview` (connector-core) tallies the span's rows, and the events naming no
+record (`AccessLogView.span`'s new `unnamed`), into one sealed summary of counts, principals and events
+(`stage:chain:seq`, at most 1,000 a finding), never a patient: principals viewing more than `--threshold` (50)
+people in a UTC day; views with no purpose, ticket or debug case, and, with `--purposes`, another purpose; views
+under a case naming no grant; break-glass and plaintext restores. A log's rows gain `ticket`, `case`, `grant` and
+`outcome` where the event has them. Tests: `ComplianceRulesTest.theAccessLogsSettingsAreCheckedWhereItIsKept`,
+`RegisterRetentionGuardTest` (3), `AccessLogSettingsTest` (purge), `DataLifecycleTest` (a kept table; the register's
+KEK on the certificate), `AccessReviewTest` (4), `AccessLogCommandTest` (a review). The sandbox run with
+`ontario-phipa` on is AL6's too (`scripts/sandbox.sh access-log-check`). Its first try found a fault from AL4: a span's
+log asked the journal who wrote each chain while its export held the connection, and a stage's admin pool has only
+one, so the span (and the review) failed after the pool's ten-second wait. Each journal's writers are now read
+between the passes (`AccessLogViewTest.aSpanNeedsOneConnectionAtATime`, on a data source that refuses a second).
+It found a second, from AL3: the journal stores an event under `sdh.audit.` and its catalogue name, and the log
+told kinds from the catalogue's, so every event was a handling: no views, so no view of a view, nothing for the
+review. `AccessLogView.bare` gives the catalogue's name for the kind, the review and the BALP form; a row's `event`
+stays the stored name (`AccessLogViewTest.theKindIsReadFromTheStoredName`; `AccessReviewTest` now with stored names).
+
 Revision 2026-12-21 (jt), built: step AL5 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "start AL5".
 **The access log's BALP form:** `access-log … --form balp` and `"form": "balp"` on both control API routes give FHIR
 R4 AuditEvents after IHE BALP 1.1's patterns, one a line (NDJSON, sealed in parts as the JSON lines are; not a

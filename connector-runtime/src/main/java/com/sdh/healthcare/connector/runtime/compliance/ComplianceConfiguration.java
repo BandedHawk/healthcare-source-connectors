@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.boot.context.properties.source.ConfigurationProperty;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
@@ -348,7 +349,9 @@ public class ComplianceConfiguration
 
         /**
          * What checks the audit archive's store as it is opened: nothing
-         * with the profile off.
+         * with the profile off; that it locks what is written; and, where
+         * the access log is kept with a set register retention, that the
+         * lock keeps it no longer than the register.
          *
          * @param profile  the profile in force
          * @param settings the settings, for the check's waiver
@@ -363,10 +366,22 @@ public class ComplianceConfiguration
                 {
                 };
             }
-            return new ArchiveLockGuard(profile,
-                    ComplianceRules.waivers(settings)
-                            .get(ComplianceCheck.AUDIT_ARCHIVE_LOCK),
+            Map<ComplianceCheck, String> waivers =
+                    ComplianceRules.waivers(settings);
+            Consumer<AuditArchive> lock = new ArchiveLockGuard(profile,
+                    waivers.get(ComplianceCheck.AUDIT_ARCHIVE_LOCK),
                     ArchiveLock::of);
+            String retention = settings.getOrDefault(
+                    ComplianceRules.ACCESS_LOG_RETENTION, "").strip();
+            if (!ComplianceRules.listed(settings,
+                    ComplianceRules.JURISDICTIONS) || retention.isEmpty())
+            {
+                return lock;
+            }
+            return lock.andThen(new RegisterRetentionGuard(profile,
+                    waivers.get(ComplianceCheck.ACCESS_LOG_RETENTION),
+                    DurationStyle.detectAndParse(retention),
+                    ArchiveLock::period));
         }
 
         /**

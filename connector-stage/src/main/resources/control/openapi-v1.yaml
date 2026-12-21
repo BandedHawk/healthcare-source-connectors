@@ -1780,6 +1780,44 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
+  /access-log/review:
+    post:
+      operationId: accessLogReview
+      summary: The access log's review of a span, sealed, counts only
+      description: >-
+        Transform stage only. Reviews `from` to `to` (at most 92 days, a
+        quarter) as ACCESS-LOG.md §6.4 asks, and gives one sealed JSON
+        summary naming no patient: the views counted; principals who viewed
+        more than `threshold` (default 50) distinct people in a UTC day; the
+        views by purpose; views with no purpose, ticket or debug case; with
+        `purposes`, views with another purpose; views under a debug case
+        naming no grant; break-glass declarations and plaintext restores.
+        Each finding gives its count and up to 1,000 of its events as
+        `stage:chain:seq`. With `archive`, also the events only the audit
+        archive keeps. Permission `phi.export`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  required: [from, to]
+                  properties:
+                    from: {type: string, description: A date or instant.}
+                    to: {type: string, description: A date or instant.}
+                    archive: {type: boolean}
+                    threshold: {type: integer, minimum: 1}
+                    purposes:
+                      type: string
+                      maxLength: 1024
+                      description: >-
+                        The purposes expected, comma separated, such as
+                        TREAT,HOPERAT.
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
   /access-log/span:
     post:
       operationId: accessLogSpan

@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.apache.iceberg.Table;
@@ -106,6 +107,12 @@ public final class PurgePass implements MaintenanceScheduler.Pass
      */
     private final String landing;
 
+    /**
+     * The tables, by name, whose rows of the items a purge keeps whole,
+     * such as the access log's subject register (ACCESS-LOG.md §7).
+     */
+    private final Set<String> kept;
+
     /** Runs failed in a row. */
     private int failures;
 
@@ -147,7 +154,7 @@ public final class PurgePass implements MaintenanceScheduler.Pass
             long budget, Map<String, String> cleared)
     {
         this(requests, committer, database, corrections, stage, budget,
-                cleared, null);
+                cleared, null, Set.of());
     }
 
     /**
@@ -163,11 +170,14 @@ public final class PurgePass implements MaintenanceScheduler.Pass
      * @param cleared     the column cleared, by table name
      * @param landing     the landing node's schema, whose purges this
      *                    stage takes up; null for none
+     * @param kept        the tables whose rows of the items are kept
      */
     private PurgePass(PurgeRequests requests, TableCommitter committer,
             DataSource database, String corrections, String stage,
-            long budget, Map<String, String> cleared, String landing)
+            long budget, Map<String, String> cleared, String landing,
+            Set<String> kept)
     {
+        this.kept = Set.copyOf(kept);
         this.landing = landing;
         this.cleared = Map.copyOf(cleared);
         this.requests = Objects.requireNonNull(requests, "requests");
@@ -188,22 +198,28 @@ public final class PurgePass implements MaintenanceScheduler.Pass
         /** Rewrites the tables' files. */
         private final ItemPurge purge;
 
+        /** The tables, by name, left whole. */
+        private final Set<String> kept;
+
         /**
          * Creates a run.
          *
          * @param asked the purges asked for
          * @param purge rewrites the tables' files
+         * @param kept  the tables, by name, left whole
          */
-        Run(List<PurgeRequests.Purge> asked, ItemPurge purge)
+        Run(List<PurgeRequests.Purge> asked, ItemPurge purge,
+                Set<String> kept)
         {
             this.asked = List.copyOf(asked);
             this.purge = purge;
+            this.kept = kept;
         }
 
         @Override
         public int purge(Table table, Instant now)
         {
-            return purge.purge(table, now);
+            return kept.contains(table.name()) ? 0 : purge.purge(table, now);
         }
     }
 
@@ -218,7 +234,29 @@ public final class PurgePass implements MaintenanceScheduler.Pass
     {
         return new PurgePass(requests, committer, database, corrections,
                 stage, budget, cleared,
-                schema == null || schema.isBlank() ? null : schema.strip());
+                schema == null || schema.isBlank() ? null : schema.strip(),
+                kept);
+    }
+
+    /**
+     * The same pass, keeping a table's rows of the items whole: the access
+     * log's subject register, unless the buyer's erasure policy removes
+     * them ({@code sdh.access-log.purge}, ACCESS-LOG.md §7). Each purge's
+     * {@code data.purged} names the tables it kept.
+     *
+     * @param table the table's name, as Iceberg gives it; null for none
+     * @return the pass
+     */
+    public PurgePass keeping(String table)
+    {
+        if (table == null)
+        {
+            return this;
+        }
+        Set<String> more = new TreeSet<>(kept);
+        more.add(table);
+        return new PurgePass(requests, committer, database, corrections,
+                stage, budget, cleared, landing, more);
     }
 
     /**
@@ -270,7 +308,7 @@ public final class PurgePass implements MaintenanceScheduler.Pass
         Set<UUID> items = new LinkedHashSet<>();
         asked.forEach(each -> items.add(each.itemId()));
         return Optional.of(new Run(asked, new ItemPurge(committer, items,
-                budget, cleared)));
+                budget, cleared), kept));
     }
 
     /**
@@ -337,7 +375,9 @@ public final class PurgePass implements MaintenanceScheduler.Pass
                         .with(Attr.TICKET, asked.ticket())
                         .with(Attr.FILES, ended.files())
                         .with(Attr.ROWS, ended.rows())
-                        .with(Attr.COUNT, deleted));
+                        .with(Attr.COUNT, deleted)
+                        .with(Attr.KEPT, kept.isEmpty() ? null
+                                : String.join(",", kept)));
             }
         }
         if (left.isEmpty())

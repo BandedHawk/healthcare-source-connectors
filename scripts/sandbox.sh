@@ -37,6 +37,10 @@
 #                                  describes; gateway-check tries it through the gateway, debug-access-check tries
 #                                  debug access (DEBUG-ACCESS.md §13.5, §13.7) through it; gateway-down removes it
 #                                  all and lets the transform stage scale again
+#   scripts/sandbox.sh access-log-check
+#                                  with the gateway up, try the first pipeline's access log end to end (ACCESS-LOG.md
+#                                  §10): a patient's log against each stage's audit-find, a span's log with four
+#                                  eyes, and the review; push alice-newman-uscdi-v3.xml and let it reach gold first
 #   scripts/sandbox.sh key-overlap-check
 #                                  replace the first pipeline's convert inbox key with an overlap, as KEYS.md §5
 #                                  says, while split has records sealed to the old key waiting; then put it back
@@ -468,7 +472,7 @@ setup_vault() {
     # The KEKs and signing keys never leave Vault, and can't be deleted (deletion_allowed is false), but for the
     # harness pipeline's KEKs, which its erasure scenario destroys (it allows their deletion first): made again here.
     vault_sh "
-      for k in $p-landed-items $p-records $p-fhir $(harness_keks "$p"); do
+      for k in $p-landed-items $p-records $p-fhir $p-access-subjects $(harness_keks "$p"); do
         vault read transit/keys/\$k >/dev/null 2>&1 || vault write -f transit/keys/\$k type=aes256-gcm96
       done
       for k in $p-landing-signing $p-splitter-signing $p-convert-signing $p-transform-signing $p-accounting; do
@@ -484,7 +488,8 @@ setup_vault() {
       path \"transit/keys/$p-landing-signing\" { capabilities = [\"read\"] }
       path \"transit/sign/$p-accounting/*\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-accounting\" { capabilities = [\"read\"] }"
-    vault_policy "splitter-$p" "$(kek_paths $landed $records)
+    # The access log's subject register KEK, at split and transform (ACCESS-LOG.md §5).
+    vault_policy "splitter-$p" "$(kek_paths $landed $records $p-access-subjects)
       path \"transit/sign/$p-splitter-signing/*\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-splitter-signing\" { capabilities = [\"read\"] }"
     vault_policy "convert-$p" "$(kek_paths $records)
@@ -496,6 +501,8 @@ setup_vault() {
       path \"transit/decrypt/$p-records\" { capabilities = [\"update\"] }
       path \"transit/encrypt/$p-fhir\" { capabilities = [\"update\"] }
       path \"transit/decrypt/$p-fhir\" { capabilities = [\"update\"] }
+      path \"transit/encrypt/$p-access-subjects\" { capabilities = [\"update\"] }
+      path \"transit/decrypt/$p-access-subjects\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-convert-signing\" { capabilities = [\"read\"] }
       path \"transit/sign/$p-transform-signing/*\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-transform-signing\" { capabilities = [\"read\"] }"
@@ -934,8 +941,11 @@ deploy_pipeline() {
   trap "rm -rf '$work'" RETURN
   say "Pipeline $p (namespace $n)"
   export PIPELINE="$p" K8S_NS="$n" ICEBERG_PREFIX="$(prefix "$p")" PRODUCER_SUBJECT KAFKA_BROKERS \
-    SPLIT_FORMAT="ccda" SDH_DATABASE BRONZE_BUCKET SILVER_BUCKET AUDIT_BUCKET
+    SPLIT_FORMAT="ccda" SDH_DATABASE BRONZE_BUCKET SILVER_BUCKET AUDIT_BUCKET ACCESS_LOG_JURISDICTIONS
   SDH_DATABASE="$(pipeline_database "$p")"
+  # The access log on the demo pipelines, Ontario's; none on the harness pipeline, which has no transform stage.
+  ACCESS_LOG_JURISDICTIONS="ontario-phipa"
+  [[ "$p" != "$HARNESS" ]] || ACCESS_LOG_JURISDICTIONS=""
   BRONZE_BUCKET="$(pipeline_bucket "$p" bronze)"; SILVER_BUCKET="$(pipeline_bucket "$p" silver)"
   AUDIT_BUCKET="$(pipeline_bucket "$p" audit)"
   envsubst '$PIPELINE $K8S_NS' < "$DEPLOY/pipeline/namespace.yaml" | kc apply -f - >/dev/null
@@ -965,7 +975,7 @@ deploy_pipeline() {
   CONSUMER_SHA256="$(fingerprint "$STATE/keys/$p-consumer-public.pem")"
   local vars='$PIPELINE $ICEBERG_PREFIX $PRODUCER_SUBJECT $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256'
   vars+=' $CONSUMER_SHA256 $PRODUCER_SHA256 $KAFKA_BROKERS $SPLIT_FORMAT $SDH_DATABASE $BRONZE_BUCKET $SILVER_BUCKET'
-  vars+=' $AUDIT_BUCKET $CONTROL_SCHEMA'
+  vars+=' $AUDIT_BUCKET $CONTROL_SCHEMA $ACCESS_LOG_JURISDICTIONS'
   # The shared control schema, as the control APIs are given it: each stage's duties count its point of every
   # period there (PIPELINE-ACCOUNTING.md §10.7).
   export CONTROL_SCHEMA
@@ -1678,6 +1688,40 @@ debug_access_check() {
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --set "$STATE/wstl-us-core.tar.gz" --export-sign-off "$sign_off" --failed "$failed" || status=$?
   control_env "$control" SDH_CONTROL_DEBUG_EXPORTSIGNOFF- || status=1
+  kill "$forward" 2>/dev/null || true
+  return "$status"
+}
+
+# access_log_check: tries the access log end to end (ACCESS-LOG.md §10, AL3 to AL6) on the first pipeline, which
+# keeps it (ontario-phipa), through the gateway to its transform stage's control API, with its split and convert
+# stages' control APIs made for the check (lineage_controls_up), for audit-find at each
+# (scripts/access-log-check.py): a sample patient's log against each stage's audit-find, a view of a view, a span's
+# log approved by a second person and fetched once, and the review. Needs the sample patient's item at gold before
+# the transform stage is held: push alice-newman-uscdi-v3.xml, wait for gold (status), then gateway-up.
+access_log_check() {
+  local svc port=18443 forward status=0 n tries p
+  svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].metadata.name}')"
+  [[ -n "$svc" ]] || { echo "No gateway: run scripts/sandbox.sh gateway-up" >&2; exit 1; }
+  n="$(ns "$GATEWAY_PIPELINE")"
+  # On return, and on an exit (set -e ends the script at a failed command, which a RETURN trap doesn't see).
+  trap 'lineage_controls_down; trap - RETURN EXIT' RETURN EXIT
+  lineage_controls_up || return 1
+  kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
+  forward=$!
+  kc -n "$n" port-forward svc/sdh-control-split 18453:8443 >/dev/null 2>&1 &
+  kc -n "$n" port-forward svc/sdh-control-convert 18454:8443 >/dev/null 2>&1 &
+  for p in "$port" 18453 18454; do
+    tries=0
+    until (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; do
+      (( ++tries < 60 )) || { echo "The forward on port $p didn't open" >&2; kill "$forward"; return 1; }
+      sleep 0.5
+    done
+  done
+  python3 -I "$ROOT/scripts/access-log-check.py" --url "https://localhost:$port" \
+    --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
+    --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
+    --split-url https://localhost:18453 --convert-url https://localhost:18454 || status=$?
   kill "$forward" 2>/dev/null || true
   return "$status"
 }
@@ -2511,6 +2555,7 @@ case "${1:-}" in
   gateway-up) gateway_up ;;
   gateway-check) gateway_check ;;
   debug-access-check) debug_access_check ;;
+  access-log-check) access_log_check ;;
   accounting-check) accounting_check ;;
   key-overlap-check) start_cluster; key_overlap_check ;;
   split-kill-check) start_cluster; split_kill_check ;;

@@ -510,6 +510,13 @@ public enum Attr
     /** Tables dropped, such as by an erasure. */
     TABLES("sdh.tables"),
 
+    /**
+     * The tables whose rows of a purged item were kept, by name, comma
+     * separated: the access log's subject register, unless the buyer's
+     * erasure policy removes them (ACCESS-LOG.md §7).
+     */
+    KEPT("sdh.kept"),
+
     /** Stored objects removed, such as by an erasure. */
     OBJECTS("sdh.objects"),
 

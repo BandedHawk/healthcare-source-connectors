@@ -139,7 +139,7 @@ public final class BalpForm
             Map<String, Object> person, int index)
     {
         String kind = (String) row.get("kind");
-        String name = (String) row.get("event");
+        String name = AccessLogView.bare((String) row.get("event"));
         String lifecycle = lifecycle(kind, name, (String) row.get("stage"));
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("resourceType", "AuditEvent");

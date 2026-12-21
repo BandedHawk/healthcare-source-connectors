@@ -28,6 +28,7 @@ import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.crypto.WrappedRows;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.maintenance.Rekey;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessCategories;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
@@ -580,8 +581,48 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         return messages == StageMessages.TRANSFORM
                 ? List.of(sink, new DataAdmin.Erasable(tables().sinkCatalog(),
                         tables().patientIndexId(),
-                        tables().sinkCatalogSettings()))
+                        tables().sinkCatalogSettings()), register())
                 : List.of(sink);
+    }
+
+    /**
+     * The access log's subject register KEK, as the settings name it and
+     * as the register's rows were sealed, if the register was made: none
+     * for a stage that never kept one.
+     *
+     * @return their references
+     */
+    @Override
+    public List<String> otherKeks()
+    {
+        List<String> found = new ArrayList<>();
+        DataAdmin.Erasable register = register();
+        if (messages == StageMessages.TRANSFORM
+                && register.catalog().tableExists(register.id()))
+        {
+            String kek = settings.crypto().keys().accessSubjectsKek();
+            if (kek != null && !kek.isBlank())
+            {
+                found.add(kek.strip());
+            }
+            found.addAll(Rekey.byKek(register.catalog().loadTable(
+                    register.id())).keySet());
+        }
+        return found;
+    }
+
+    /**
+     * The stage's access log subject register, beside its sink
+     * (ACCESS-LOG.md §5), whether made or not.
+     *
+     * @return it
+     */
+    private DataAdmin.Erasable register()
+    {
+        return new DataAdmin.Erasable(tables().sinkCatalog(),
+                TableIdentifier.of(tables().sinkId().namespace(),
+                        AccessSubjects.name(AccessSubjects.TRANSFORM)),
+                tables().sinkCatalogSettings());
     }
 
     @Override

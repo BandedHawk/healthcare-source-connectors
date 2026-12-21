@@ -529,7 +529,9 @@ public final class RecordStageRuntime implements AutoCloseable
                                                     stage.registrySchema()),
                                             stageName, ItemPurge.BUDGET)
                                             .adopting(maintenance
-                                                    .purgesFrom())),
+                                                    .purgesFrom())
+                                            .keeping(kept(register,
+                                                    accessLog))),
                             replaced),
                     fatal).placed(stage.duties());
             opened.add(duties);
@@ -711,6 +713,21 @@ public final class RecordStageRuntime implements AutoCloseable
                 new MessageSealer(keys.messages(), keys.signerKid(),
                         self.inbox(), self.inboxKid()),
                 publisher, self.signerKid());
+    }
+
+    /**
+     * The register's table, by name, if an item purge keeps its rows
+     * (ACCESS-LOG.md §7).
+     *
+     * @param register  the register; null if none
+     * @param accessLog the access log's settings
+     * @return the table's name; null if there is none, or the purge
+     *         removes its rows
+     */
+    static String kept(AccessSubjects register, AccessLogSettings accessLog)
+    {
+        return register == null || accessLog.purgeRemoves() ? null
+                : register.table().name();
     }
 
     /**

@@ -29,9 +29,11 @@ import com.sdh.healthcare.connector.core.landing.LandedItemSource;
 import com.sdh.healthcare.connector.core.landing.LandedItems;
 import com.sdh.healthcare.connector.core.landing.LandedRefs;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
+import com.sdh.healthcare.connector.core.maintenance.Rekey;
 import com.sdh.healthcare.connector.core.pipeline.ItemProcessor;
 import com.sdh.healthcare.connector.core.pipeline.SplitMessages;
 import com.sdh.healthcare.connector.core.split.SplitterRegistry;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
 import com.sdh.healthcare.connector.file.config.ConnectorProperties;
@@ -423,7 +425,46 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
         return List.of(new DataAdmin.Erasable(catalog(), TableIdentifier.of(
                 properties.storage().namespace(),
                 IngestTables.SPLIT_RECORDS),
-                properties.storage().catalog()));
+                properties.storage().catalog()), register());
+    }
+
+    /**
+     * The access log's subject register KEK, as the settings name it and
+     * as the register's rows were sealed, if the register was made: none
+     * for a stage that never kept one.
+     *
+     * @return their references
+     */
+    @Override
+    public List<String> otherKeks()
+    {
+        List<String> found = new ArrayList<>();
+        DataAdmin.Erasable register = register();
+        if (register.catalog().tableExists(register.id()))
+        {
+            String kek = properties.crypto().keys().accessSubjectsKek();
+            if (kek != null && !kek.isBlank())
+            {
+                found.add(kek.strip());
+            }
+            found.addAll(Rekey.byKek(register.catalog().loadTable(
+                    register.id())).keySet());
+        }
+        return found;
+    }
+
+    /**
+     * The stage's access log subject register, beside its {@code split_records}
+     * (ACCESS-LOG.md §5), whether made or not.
+     *
+     * @return it
+     */
+    private DataAdmin.Erasable register()
+    {
+        return new DataAdmin.Erasable(catalog(), TableIdentifier.of(
+                properties.storage().namespace(),
+                AccessSubjects.name(AccessSubjects.SPLIT)),
+                properties.storage().catalog());
     }
 
     @Override

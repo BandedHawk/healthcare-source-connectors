@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.core.storage.IngestTables;
 import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.iceberg.Table;
@@ -48,13 +49,19 @@ import org.springframework.core.env.Environment;
  * @param retention       how long the register's rows are kept
  *                        ({@code sdh.access-log.retention}); null to keep
  *                        them until removed by hand
+ * @param purgeRemoves    whether an item purge removes the item's register
+ *                        rows ({@code sdh.access-log.purge: remove}) rather
+ *                        than keeping them, the default (ACCESS-LOG.md §7)
  * @author Jonas Barnett
  * @since 0.1.0
  */
 public record AccessLogSettings(Set<String> jurisdictions, String kek,
         List<String> subjectColumns, String subjectCategory,
-        List<String> categories, Duration retention)
+        List<String> categories, Duration retention, boolean purgeRemoves)
 {
+
+    /** The purge setting. */
+    public static final String PURGE = "sdh.access-log.purge";
 
     /** The jurisdictions setting. */
     public static final String JURISDICTIONS = "sdh.compliance.jurisdictions";
@@ -67,7 +74,7 @@ public record AccessLogSettings(Set<String> jurisdictions, String kek,
 
     /** The access log off: no jurisdiction asks for it. */
     public static final AccessLogSettings OFF = new AccessLogSettings(
-            Set.of(), null, List.of(), null, List.of(), null);
+            Set.of(), null, List.of(), null, List.of(), null, false);
 
     /** The jurisdictions known. */
     public static final Set<String> KNOWN = Set.of(ONTARIO_PHIPA, EU_EHDS);
@@ -81,6 +88,7 @@ public record AccessLogSettings(Set<String> jurisdictions, String kek,
      * @param subjectCategory as in the record, above
      * @param categories      as in the record, above
      * @param retention       as in the record, above
+     * @param purgeRemoves    as in the record, above
      */
     public AccessLogSettings
     {
@@ -95,8 +103,12 @@ public record AccessLogSettings(Set<String> jurisdictions, String kek,
      * @param environment the application's settings
      * @return them
      * @throws IllegalArgumentException if a jurisdiction isn't known, the
-     *                                  register is on without its KEK, or
-     *                                  the retention isn't positive
+     *                                  register is on without its KEK, the
+     *                                  retention isn't positive, or the
+     *                                  purge setting is neither {@code keep}
+     *                                  nor {@code remove}, or is
+     *                                  {@code remove} under
+     *                                  {@code ontario-phipa}
      */
     public static AccessLogSettings from(Environment environment)
     {
@@ -135,7 +147,15 @@ public record AccessLogSettings(Set<String> jurisdictions, String kek,
                 environment.getProperty("sdh.stage.subject-category"),
                 binder.bind("sdh.access-log.categories",
                         Bindable.listOf(String.class)).orElse(List.of()),
-                retention);
+                retention, removes(environment.getProperty(PURGE)));
+        if (settings.purgeRemoves()
+                && settings.jurisdictions().contains(ONTARIO_PHIPA))
+        {
+            throw new IllegalArgumentException(PURGE + "=remove can't be"
+                    + " used under " + ONTARIO_PHIPA + ": the log must"
+                    + " still say whose data was handled, purge included"
+                    + " (ACCESS-LOG.md §7)");
+        }
         if (settings.enabled() && settings.kek() == null)
         {
             throw new IllegalArgumentException("The access log ("
@@ -143,6 +163,29 @@ public record AccessLogSettings(Set<String> jurisdictions, String kek,
                     + " sdh.crypto.keys.access-subjects-kek");
         }
         return settings;
+    }
+
+    /**
+     * Reads the purge setting.
+     *
+     * @param value {@code keep}, {@code remove}, or null for the default
+     * @return true for {@code remove}
+     * @throws IllegalArgumentException if it is neither
+     */
+    static boolean removes(String value)
+    {
+        String wanted = value == null ? "keep"
+                : value.strip().toLowerCase(Locale.ROOT);
+        if (wanted.isEmpty() || wanted.equals("keep"))
+        {
+            return false;
+        }
+        if (wanted.equals("remove"))
+        {
+            return true;
+        }
+        throw new IllegalArgumentException(PURGE
+                + " must be keep or remove");
     }
 
     /**

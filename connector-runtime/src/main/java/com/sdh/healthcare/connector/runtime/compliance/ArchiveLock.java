@@ -9,11 +9,13 @@ package com.sdh.healthcare.connector.runtime.compliance;
 import com.google.cloud.storage.Bucket;
 import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.StorageException;
+import java.time.Duration;
 import java.util.Optional;
 import org.apache.iceberg.aws.s3.S3FileIO;
 import org.apache.iceberg.gcp.gcs.GCSFileIO;
 import org.apache.iceberg.io.FileIO;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.services.s3.model.DefaultRetention;
 import software.amazon.awssdk.services.s3.model.ObjectLockConfiguration;
 import software.amazon.awssdk.services.s3.model.ObjectLockEnabled;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -24,7 +26,8 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
  * asks about versions: S3 and S3-compatible stores by the bucket's Object
  * Lock configuration, which must have a default retention, since the
  * archive sets none on each object (the
- * {@code s3:GetBucketObjectLockConfiguration} right); GCS by the bucket's retention policy, which must be locked
+ * {@code s3:GetBucketObjectLockConfiguration} right); GCS by the
+ * bucket's retention policy, which must be locked
  * ({@code storage.buckets.get}). Azure's immutability policy is the
  * container's, which the file IO can't read, so its verdict is unknown.
  *
@@ -84,6 +87,74 @@ public final class ArchiveLock
             return gcs(gcs.client(location), bucket.get());
         }
         return StoreVersioning.Verdict.UNKNOWN;
+    }
+
+    /**
+     * How long the store under an archive's location keeps what is
+     * written, at the least: S3's default retention (a year counted as 365
+     * days), GCS's locked retention period.
+     *
+     * @param io       the archive's file IO
+     * @param location the archive's location
+     * @return the period; empty if the store doesn't lock, has no default,
+     *         or won't say
+     */
+    public static Optional<Duration> period(FileIO io, String location)
+    {
+        Optional<String> bucket = StoreVersioning.bucket(location);
+        if (bucket.isEmpty())
+        {
+            return Optional.empty();
+        }
+        try
+        {
+            if (io instanceof S3FileIO s3)
+            {
+                return period(s3.client(location).getObjectLockConfiguration(
+                        request -> request.bucket(bucket.get()))
+                        .objectLockConfiguration());
+            }
+            if (io instanceof GCSFileIO gcs)
+            {
+                Bucket found = gcs.client(location).get(bucket.get(),
+                        Storage.BucketGetOption.fields(
+                                Storage.BucketField.RETENTION_POLICY));
+                return found != null && Boolean.TRUE.equals(
+                        found.retentionPolicyIsLocked())
+                                ? Optional.ofNullable(
+                                        found.getRetentionPeriodDuration())
+                                : Optional.empty();
+            }
+        }
+        catch (SdkException | StorageException failed)
+        {
+            return Optional.empty();
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * An S3 bucket's Object Lock configuration's default retention.
+     *
+     * @param configuration the configuration; null if none
+     * @return the period; empty if the bucket doesn't lock by default
+     */
+    static Optional<Duration> period(ObjectLockConfiguration configuration)
+    {
+        if (verdict(configuration) != StoreVersioning.Verdict.ON)
+        {
+            return Optional.empty();
+        }
+        DefaultRetention retention = configuration.rule().defaultRetention();
+        if (retention.days() != null)
+        {
+            return Optional.of(Duration.ofDays(retention.days()));
+        }
+        if (retention.years() != null)
+        {
+            return Optional.of(Duration.ofDays(365L * retention.years()));
+        }
+        return Optional.empty();
     }
 
     /**

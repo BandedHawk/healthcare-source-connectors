@@ -285,6 +285,8 @@ overlap was removed, a later document was opened with the new key alone.
   - the inbox key pairs and their passphrases, in the stages' Secrets and wherever else they were kept (on the PoC,
     the state directory's `keys/` and `secrets/`), which open what is left on the broker's topics;
   - the gold readers' key pair, with the data consumer owner;
+  - where the access log was on, `access-subjects-kek`, which split's and transform's certificates name in `keks`,
+    once the buyer has taken its last copy of the log (ACCESS-LOG.md §7);
   - the signing keys' exported public halves need no destruction, but keep them with the audit archive so the
     erasure certificates and seals can still be checked.
 - **The ID keys** are in their tables' properties and go with the tables. Wrapped under the KEKs, a copy in a backup

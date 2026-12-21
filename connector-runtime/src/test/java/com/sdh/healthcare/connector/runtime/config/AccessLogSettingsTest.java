@@ -67,6 +67,36 @@ class AccessLogSettingsTest
         assertThat(settings.subjectCategory()).isEqualTo("lab");
         assertThat(settings.categories()).containsExactly("x12:837=claims");
         assertThat(settings.keptFor()).contains(Duration.ofDays(2190));
+        assertThat(settings.purgeRemoves()).isFalse();
+    }
+
+    /**
+     * An item purge keeps the register's rows unless the buyer's erasure
+     * policy removes them, which Ontario's log can't allow (ACCESS-LOG.md
+     * §7).
+     */
+    @Test
+    void aPurgeKeepsTheRegisterUnlessThePolicyRemovesIt()
+    {
+        MockEnvironment eu = new MockEnvironment()
+                .withProperty(AccessLogSettings.JURISDICTIONS, "eu-ehds")
+                .withProperty("sdh.crypto.keys.access-subjects-kek",
+                        "subjects/1");
+        assertThat(AccessLogSettings.from(eu).purgeRemoves()).isFalse();
+        eu.setProperty(AccessLogSettings.PURGE, " Remove ");
+        assertThat(AccessLogSettings.from(eu).purgeRemoves()).isTrue();
+        eu.setProperty(AccessLogSettings.PURGE, "keep");
+        assertThat(AccessLogSettings.from(eu).purgeRemoves()).isFalse();
+        eu.setProperty(AccessLogSettings.PURGE, "drop");
+        assertThatThrownBy(() -> AccessLogSettings.from(eu))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("keep or remove");
+        eu.setProperty(AccessLogSettings.PURGE, "remove");
+        eu.setProperty(AccessLogSettings.JURISDICTIONS,
+                "eu-ehds,ontario-phipa");
+        assertThatThrownBy(() -> AccessLogSettings.from(eu))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ontario-phipa");
     }
 
     /**

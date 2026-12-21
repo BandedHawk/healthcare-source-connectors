@@ -294,6 +294,41 @@ class DataLifecycleTest
     }
 
     /**
+     * A table the pass keeps, as the access log's subject register is kept
+     * by default (ACCESS-LOG.md §7), keeps the item's rows; the purge is
+     * still done, and its {@code data.purged} names the table kept.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void aKeptTableKeepsThePurgedItemsRows() throws Exception
+    {
+        DataSource database = StageTestSupport.database();
+        makeStores(database);
+        Landing landing = new Landing();
+        UUID item = landing.land(data(5000));
+        PurgePass pass = new PurgePass(purges, landing.committer, database,
+                CorrectionStore.table(schema), STAGE, 1 << 20)
+                .keeping(null).keeping(landing.table.name());
+        purges.request("op-2", "olga", item, "CHG-8");
+        int runs = 0;
+        while (purges.get("op-2").orElseThrow().state().active())
+        {
+            assertThat(++runs).isLessThan(10);
+            TableMaintenance.Purge purge = pass.due().orElseThrow();
+            pass.ran(purge, List.of(landing.maintain(purge)));
+        }
+        assertThat(purges.get("op-2").orElseThrow().state())
+                .isEqualTo(PurgeRequests.State.DONE);
+        landing.table.refresh();
+        assertThat(ItemPurge.left(landing.table, Set.of(item)))
+                .containsKey(item);
+        assertThat(audit.attributes("data.purged"))
+                .containsEntry("sdh.item_id", item.toString())
+                .containsEntry("sdh.kept", landing.table.name());
+    }
+
+    /**
      * A run that keeps failing fails the purges in it after the tries
      * allowed, by the failure's class, audited.
      */
@@ -458,7 +493,9 @@ class DataLifecycleTest
                 .containsEntry("ticket", "CHG-9")
                 .containsEntry("requestedBy", "alice")
                 .containsEntry("signingKid", "stage-key");
-        assertThat(claims.get("keks")).isEqualTo(List.of(KEK));
+        // The register's KEK too, each named once.
+        assertThat(claims.get("keks")).isEqualTo(List.of(
+                "access-subjects-kek/1", KEK));
         assertThat(claims.get("retiredKeks"))
                 .isEqualTo(List.of("records-kek/0", "settings-kek/1"));
         assertThat(claims).containsEntry("controlLogRead", true);
@@ -735,6 +772,12 @@ class DataLifecycleTest
         public String settingKek()
         {
             return KEK;
+        }
+
+        @Override
+        public List<String> otherKeks()
+        {
+            return List.of("access-subjects-kek/1", KEK);
         }
 
         @Override
