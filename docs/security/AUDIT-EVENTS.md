@@ -406,6 +406,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `patients-index` | transform | | `stage`, `count` (records read; each read is a `reader.record_read`). **Review:** each run must match a change ticket |
 | `audit-verify`, `audit-export` | all | | `outcome` (`intact` or changed), `count` |
 | `audit-find` | all | | `count`, `recipient_key`. **Review:** each run must match a request on the privacy official's log |
+| `access-log` | transform | | `stage`, `outcome` (`patient`), `count` (rows given), `recipient_key`. The identifiers are never in the event; `access_log.produced`, naming the subjects in the register, comes with the span mode (ACCESS-LOG.md §6.3, AL4). **Review:** each run must match a request on the privacy official's log |
 | `audit-prune` | all | yes | `count` |
 | `accounting-count` | all | | `stage`, `period`, `count` (the points counted: two at transform, its own and gold's) |
 | `accounting` | all | | `stage`, `period`, `state` (the period's verdict) |

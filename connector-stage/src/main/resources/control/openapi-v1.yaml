@@ -1726,6 +1726,45 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
+  /access-log/patient:
+    post:
+      operationId: accessLogPatient
+      summary: A patient's access log across the pipeline, sealed
+      description: >-
+        Transform stage only. Finds the records naming one of `identifiers`
+        in split's and transform's subject registers and gives one JSON
+        line per audit event, of every stage, about them: when, which stage,
+        the event, its kind (handled, viewed, modified, disclosed), the
+        persons, purpose, the patient, the types and categories of
+        information, the origin, the records it covers, and the event's
+        chain, number and hash. From `from` (default a day before the
+        patient's first record landed) to `to` (default now); with
+        `archive`, also the events only the audit archive keeps, with
+        `from` and `to` at most 31 days apart. The identifiers are never
+        audited. Permission `phi.export`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Sealed"}
+                - type: object
+                  required: [identifiers]
+                  properties:
+                    from: {type: string, description: A date or instant.}
+                    to: {type: string, description: A date or instant.}
+                    archive: {type: boolean}
+                    identifiers:
+                      type: array
+                      maxItems: 1000
+                      items:
+                        type: string
+                        maxLength: 512
+                        description: "system|value, or a value for any system"
+      responses:
+        "200": {$ref: "#/components/responses/SealedParts"}
+        default: {$ref: "#/components/responses/Problem"}
   /patients/lookup:
     post:
       operationId: patientsLookup

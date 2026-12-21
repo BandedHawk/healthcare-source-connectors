@@ -209,6 +209,7 @@ travel only in request bodies.
 | `phi.export` | `POST /failures/export` | failures' content, sealed | sealed | `failures export` |
 | | `POST /patients/lookup` | the patient lookup (body: identifiers or item IDs), sealed | sealed | `patients` |
 | | `POST /audit/find` | the audit events naming some items or records (body: their IDs as `identifiers`, `from`, `to`, `archive`), sealed: an audit report for an individual | sealed | `audit-find` |
+| | `POST /access-log/patient` | a patient's access log across the pipeline (body: `identifiers`, `from`, `to`, `archive`), sealed (ACCESS-LOG.md §6.1, DESIGN.md (jr)); transform only | sealed | `access-log --patient` |
 | | `POST /items/{itemId}/restore` | a landed item, sealed | sealed | `restore` |
 | `phi.break-glass` | `POST /items/{itemId}/restore/plaintext` | a plaintext restore, with ticket and reason; **four eyes** | long | `restore --plaintext` |
 | `audit.read` | `GET /audit/verify?from=&to=&archive=` | check the journal's chains, and with `archive` against the audit archive | query | `audit-verify` |
@@ -655,6 +656,7 @@ depends on neither of the others.
   | `failures/{itemId}/{seq}/export` | `export` | |
   | `patients/lookup` | `patients` | `itemIds`, or `from` and `to`; `identifiers` (up to 1000, each up to 512 characters) |
   | `audit/find` | `audit-find` | `from`, `to`, `archive`; `identifiers`: item and record IDs (up to 1000) |
+  | `access-log/patient` | `access-log --patient` (transform stage) | `from`, `to`, `archive` (with `from` and `to` at most 31 days apart); `identifiers` as `patients/lookup` takes them |
   | `items/{itemId}/restore` | `restore` (split stage) | `fromOffset`, `unprocessed` |
 
   §5's `POST /failures/export` is per failure here, as the CLI's `export` is. A plaintext restore isn't served:

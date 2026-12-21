@@ -1,0 +1,426 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.core.audit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
+import com.sdh.healthcare.connector.core.TestPostgres;
+import com.sdh.healthcare.connector.core.convert.SubjectReader;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
+import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.split.SplitConfig;
+import com.sdh.healthcare.connector.core.storage.AccessCategories;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
+import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers.Identifier;
+import com.sdh.healthcare.connector.core.telemetry.AuditJournal;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
+import javax.crypto.KeyGenerator;
+import javax.sql.DataSource;
+import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.inmemory.InMemoryCatalog;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Tests for {@link AccessLogView}: a patient's log holds each event of each
+ * stage about a record naming them, one row an event, with whom it
+ * concerns, who handled it, its kind, types and origin, and where to check
+ * it in the journal; an item's event covers only the patient's records in
+ * it; another patient's events, and a patient no record names, give none.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+class AccessLogViewTest
+{
+
+    /** The registers' KEK. */
+    private static final String KEK = "access-subjects-kek/1";
+
+    /** Alice's MRN. */
+    private static final Identifier ALICE = new Identifier("urn:mrn",
+            "998991");
+
+    /** Bob's MRN. */
+    private static final Identifier BOB = new Identifier("urn:mrn", "12345");
+
+    /** The role accountable for the stages' handling. */
+    private static final String ACCOUNTABLE = "Clinic A, privacy officer";
+
+    /** The database. */
+    private final DataSource dataSource = TestPostgres.dataSource();
+
+    /** The item holding Alice's and Bob's records. */
+    private final UUID shared = UUID.randomUUID();
+
+    /** The item holding Alice's alone. */
+    private final UUID own = UUID.randomUUID();
+
+    /** An item neither is in. */
+    private final UUID other = UUID.randomUUID();
+
+    /** When the items landed. */
+    private final Instant landed = Instant.now().minus(Duration.ofHours(1))
+            .truncatedTo(ChronoUnit.MICROS);
+
+    /** Wraps the registers' data keys. */
+    private AesKeyWrapProvider keys;
+
+    /** The registers, split's and transform's, each with its own ID key. */
+    private List<AccessLogView.Register> registers;
+
+    /** The split stage's journal. */
+    private AuditTables split;
+
+    /** The transform stage's journal. */
+    private AuditTables transform;
+
+    /** Creates the tests; JUnit runs each test on a new instance. */
+    AccessLogViewTest()
+    {
+    }
+
+    /**
+     * Writes the registers and the two stages' journals: at split, Alice's
+     * record and Bob's in one item and Alice's alone in another; at
+     * transform, Alice's first record's output.
+     *
+     * @throws Exception if the KEK can't be made
+     */
+    @BeforeEach
+    void setUp() throws Exception
+    {
+        KeyGenerator generator = KeyGenerator.getInstance("AES");
+        generator.init(256);
+        keys = new AesKeyWrapProvider(Map.of(KEK, generator.generateKey()));
+        InMemoryCatalog catalog = new InMemoryCatalog();
+        catalog.initialize("prod", Map.of(CatalogProperties.WAREHOUSE_LOCATION,
+                "memory://wh-" + UUID.randomUUID()));
+        RecordIds splitIds = new RecordIds(key((byte) 1));
+        RecordIds goldIds = new RecordIds(key((byte) 2));
+        Table splitRegister = register(catalog, "silver", splitIds,
+                AccessSubjects.SPLIT, List.of(
+                        entry(shared, 0, "s0", ALICE, "x12:837"),
+                        entry(shared, 1, "s1", BOB, "x12:837"),
+                        entry(own, 0, "s2", ALICE, "x12:837")));
+        Table goldRegister = register(catalog, "gold", goldIds,
+                AccessSubjects.TRANSFORM, List.of(entry(shared, 0, "g0",
+                        ALICE, "fhir:MedicationRequest")));
+        registers = List.of(
+                new AccessLogView.Register(AccessSubjects.SPLIT,
+                        splitRegister, splitIds, keys),
+                new AccessLogView.Register(AccessSubjects.TRANSFORM,
+                        goldRegister, goldIds, keys));
+
+        split = tables();
+        transform = tables();
+        journal(split, "split/one", List.of(
+                event("item.split", Map.of("sdh.item_id", shared.toString())),
+                event("record.failed", Map.of("sdh.item_id",
+                        shared.toString(), "sdh.seq", "1")),
+                event("item.split", Map.of("sdh.item_id", other.toString()))));
+        journal(transform, "transform/one", List.of(
+                event("stage.item_completed", Map.of("sdh.item_id",
+                        own.toString())),
+                event("reader.record_read", Map.of("sdh.record_id", "g0",
+                        "sdh.reader", "app-1", "sdh.purpose", "TREAT")),
+                event("control.restore", Map.of("sdh.item_id",
+                        shared.toString(), "sdh.operator", "ops@buyer"))));
+    }
+
+    /**
+     * Alice's log holds each event about her records, in both journals,
+     * with her alone as the subject even where her record shares an item
+     * with Bob's; Bob's record's own event isn't in it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void givesEveryEventAboutThePatientsRecords() throws Exception
+    {
+        List<Map<String, Object>> rows = new ArrayList<>();
+
+        AccessLogView.Counts counts = view().patient(List.of(ALICE), null,
+                null, rows::add);
+
+        assertThat(counts.records()).isEqualTo(2);
+        assertThat(counts.rows()).isEqualTo(4);
+        assertThat(rows).extracting(row -> row.get("event"))
+                .containsExactly("item.split", "stage.item_completed",
+                        "reader.record_read", "control.restore");
+        assertThat(rows).extracting(row -> row.get("kind"))
+                .containsExactly("handled", "handled", "disclosed", "viewed");
+        assertThat(rows).allSatisfy(row ->
+        {
+            Map<String, Object> subject =
+                    (Map<String, Object>) row.get("subject");
+            assertThat((List<Map<String, Object>>) subject.get("people"))
+                    .singleElement().satisfies(person -> assertThat(
+                            person.get("identifiers").toString())
+                            .contains("998991").doesNotContain("12345"));
+            assertThat((List<Object>) row.get("persons"))
+                    .contains(Map.of("type", "accountable", "id",
+                            ACCOUNTABLE));
+            assertThat(row.get("chain")).isNotNull();
+            assertThat(row.get("hash").toString()).matches("[0-9a-f]{64}");
+        });
+        Map<String, Object> splitRow = rows.getFirst();
+        assertThat(splitRow.get("stage")).isEqualTo("split");
+        assertThat((List<Object>) splitRow.get("persons")).contains(
+                Map.of("type", "stage", "id", "split/one"));
+        assertThat((List<Map<String, Object>>) splitRow.get("records"))
+                .extracting(record -> record.get("record"))
+                .containsExactlyInAnyOrder("s0", "g0");
+        assertThat((Map<String, Object>) splitRow.get("origin"))
+                .containsEntry("intake", "silver")
+                .containsEntry("landedAt", landed.toString());
+        Map<String, Object> read = rows.get(2);
+        assertThat(read.get("purpose")).isEqualTo("TREAT");
+        assertThat((List<Object>) read.get("persons")).contains(
+                Map.of("type", "reader", "id", "app-1"));
+        assertThat((List<Object>) read.get("categories"))
+                .containsExactly("e-prescription");
+        assertThat((List<Object>) rows.get(3).get("persons")).contains(
+                Map.of("type", "operator", "id", "ops@buyer"));
+    }
+
+    /**
+     * A value looked for without a system finds the same records; Bob's log
+     * holds his record's own event and the item's, not Alice's alone.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void findsByValueAloneAndKeepsPatientsApart() throws Exception
+    {
+        List<Map<String, Object>> byValue = new ArrayList<>();
+        List<Map<String, Object>> bob = new ArrayList<>();
+
+        view().patient(List.of(new Identifier("", "998991")), null, null,
+                byValue::add);
+        view().patient(List.of(BOB), null, null, bob::add);
+
+        assertThat(byValue).hasSize(4);
+        assertThat(bob).extracting(row -> row.get("event"))
+                .containsExactly("item.split", "record.failed",
+                        "control.restore");
+        assertThat(bob).allSatisfy(row -> assertThat(row.get("subject")
+                .toString()).contains("12345").doesNotContain("998991"));
+    }
+
+    /**
+     * A patient no record names has no log; a span leaves out what falls
+     * outside it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void givesNothingForAnUnknownPatientOrOutsideTheSpan() throws Exception
+    {
+        List<Map<String, Object>> rows = new ArrayList<>();
+
+        AccessLogView.Counts none = view().patient(List.of(
+                new Identifier("urn:mrn", "nobody")), null, null, rows::add);
+        AccessLogView.Counts before = view().patient(List.of(ALICE),
+                landed.minus(Duration.ofDays(3)),
+                landed.minus(Duration.ofDays(2)), rows::add);
+
+        assertThat(none).isEqualTo(new AccessLogView.Counts(0, 0, 0));
+        assertThat(before.records()).isEqualTo(2);
+        assertThat(before.rows()).isZero();
+        assertThat(rows).isEmpty();
+    }
+
+    /**
+     * A stage lets a role marked as the journal's reader and given its
+     * schema read its events and chains, at the start after the schema was
+     * given, never its seals; a role given the schema but not marked gets
+     * nothing.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aRoleGivenTheSchemaMayReadTheJournal() throws Exception
+    {
+        String role = "reader_" + UUID.randomUUID().toString()
+                .replace("-", "").substring(0, 12);
+        String other = role.replace("reader_", "other_");
+        try (Connection connection = dataSource.getConnection();
+                Statement statement = connection.createStatement())
+        {
+            statement.execute("CREATE ROLE " + role + " NOLOGIN");
+            statement.execute("COMMENT ON ROLE " + role + " IS '"
+                    + AuditTables.AUDIT_READER + "'");
+            statement.execute("CREATE ROLE " + other + " NOLOGIN");
+            statement.execute("GRANT USAGE ON SCHEMA " + split.schema()
+                    + " TO " + role + ", " + other);
+            split.createIfMissing(dataSource, 10);
+            assertThat(canRead(statement, role, split.events())).isTrue();
+            assertThat(canRead(statement, role, split.chains())).isTrue();
+            assertThat(canRead(statement, role, split.seals())).isFalse();
+            assertThat(canRead(statement, role, transform.events()))
+                    .isFalse();
+            assertThat(canRead(statement, other, split.events())).isFalse();
+        }
+    }
+
+    /**
+     * Whether a role may read a table.
+     *
+     * @param statement a statement
+     * @param role      the role
+     * @param table     the table
+     * @return true if it may
+     * @throws SQLException if it can't be asked
+     */
+    private static boolean canRead(Statement statement, String role,
+            String table) throws SQLException
+    {
+        try (ResultSet row = statement.executeQuery("SELECT"
+                + " has_table_privilege('" + role + "', '" + table
+                + "', 'SELECT')"))
+        {
+            row.next();
+            return row.getBoolean(1);
+        }
+    }
+
+    /**
+     * The view over the two registers and journals.
+     *
+     * @return it
+     */
+    private AccessLogView view()
+    {
+        return new AccessLogView(registers, List.of(
+                new AccessLogView.Journal("split", new AuditTrail(dataSource,
+                        split, Duration.ofSeconds(10)), null),
+                new AccessLogView.Journal("transform", new AuditTrail(
+                        dataSource, transform, Duration.ofSeconds(10)),
+                        null)), ACCOUNTABLE, Clock.systemUTC());
+    }
+
+    /**
+     * Makes a register and writes its rows.
+     *
+     * @param catalog   the catalog
+     * @param namespace its namespace, also the rows' intake
+     * @param ids       the ID key its rows are keyed with
+     * @param stage     the stage writing it
+     * @param entries   its rows' records
+     * @return the register
+     */
+    private Table register(InMemoryCatalog catalog, String namespace,
+            RecordIds ids, String stage, List<AccessSubjects.Entry> entries)
+    {
+        Table table = IngestTables.accessSubjects(catalog, namespace,
+                AccessSubjects.name(stage));
+        AccessSubjects writer = new AccessSubjects(table, keys, () -> KEK,
+                new SubjectReader(ids, SplitConfig.defaults("fhir"),
+                        List.of(), null), AccessCategories.of(List.of()),
+                stage, namespace);
+        table.newAppend().appendFile(writer.write(entries, Instant.now())
+                .orElseThrow()).commit();
+        return table;
+    }
+
+    /**
+     * A record naming one person.
+     *
+     * @param item     its item
+     * @param seq      its number
+     * @param recordId its ID
+     * @param person   whom it names
+     * @param type     its type of information
+     * @return the entry
+     */
+    private AccessSubjects.Entry entry(UUID item, long seq, String recordId,
+            Identifier person, String type)
+    {
+        return new AccessSubjects.Entry(item, seq, recordId, 1, "x12",
+                new Subject(List.of(new Person(List.of(person), null,
+                        null)), List.of(type)), landed);
+    }
+
+    /**
+     * Audit tables in a schema of their own, made.
+     *
+     * @return them
+     */
+    private AuditTables tables()
+    {
+        AuditTables tables = new AuditTables("access_" + UUID.randomUUID()
+                .toString().replace("-", "").substring(0, 12));
+        tables.createIfMissing(dataSource, 10);
+        return tables;
+    }
+
+    /**
+     * Writes events to a chain of a journal, and closes it.
+     *
+     * @param tables the journal's tables
+     * @param source who writes the chain
+     * @param events the events
+     */
+    private void journal(AuditTables tables, String source,
+            List<AuditJournal.Event> events)
+    {
+        try (JdbcAuditJournal journal = new JdbcAuditJournal(dataSource,
+                tables, source, "pod-1", null, new JdbcAuditJournal.Settings(
+                        100, 7, Duration.ofHours(1), Duration.ofSeconds(10),
+                        Duration.ofSeconds(30), Duration.ZERO),
+                Clock.systemUTC()).start())
+        {
+            events.forEach(journal::append);
+        }
+    }
+
+    /**
+     * An event, now.
+     *
+     * @param name       its name
+     * @param attributes its attributes
+     * @return it
+     */
+    private static AuditJournal.Event event(String name,
+            Map<String, String> attributes)
+    {
+        return new AuditJournal.Event(Instant.now(), name, "INFO",
+                new TreeMap<>(attributes));
+    }
+
+    /**
+     * A 32-byte key of one byte.
+     *
+     * @param fill the byte
+     * @return the key
+     */
+    private static byte[] key(byte fill)
+    {
+        byte[] key = new byte[32];
+        Arrays.fill(key, fill);
+        return key;
+    }
+}

@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -642,6 +643,43 @@ public final class AuditTrail
             Instant startedAt, long lastSeq, byte[] lastHash,
             Instant updatedAt, Instant closedAt)
     {
+    }
+
+    /**
+     * Who wrote each of some chains: its {@code source}, such as
+     * {@code split/<id>} for a stage's pods, or the operator's tool.
+     *
+     * @param chains the chains
+     * @return each one's source, by chain; a chain not found is left out
+     * @throws SQLException if the journal can't be read
+     */
+    public Map<UUID, String> sources(Collection<UUID> chains)
+            throws SQLException
+    {
+        Map<UUID, String> sources = new HashMap<>();
+        if (chains.isEmpty())
+        {
+            return sources;
+        }
+        String query = "SELECT chain_id, source FROM %s WHERE chain_id"
+                .formatted(tables.chains()) + " = ANY (?)";
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement =
+                        connection.prepareStatement(query))
+        {
+            statement.setQueryTimeout(timeout);
+            statement.setArray(1, connection.createArrayOf("uuid",
+                    chains.toArray()));
+            try (ResultSet rows = statement.executeQuery())
+            {
+                while (rows.next())
+                {
+                    sources.put(rows.getObject(1, UUID.class),
+                            rows.getString(2));
+                }
+            }
+        }
+        return sources;
     }
 
     /**

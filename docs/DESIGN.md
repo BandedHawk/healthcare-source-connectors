@@ -300,6 +300,39 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jr), built: step AL3 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "Start AL3".
+**A patient's access log**: `access-log --patient [--from T --to T] [--archive]` (`AccessLogCommand`,
+connector-stage) and `POST /access-log/patient`, sealed, `phi.export`, the caller's key and the identifiers on
+standard input or in the body as `patients` takes them; `--archive` needs a span of at most 31 days. It runs at the
+transform stage alone (`RecordStageAdmin` refuses elsewhere) and answers for the whole pipeline: **`AccessLogView`**
+(connector-core) matches the identifiers' keys (jp) in split's register (the source namespace, `split_records`' ID
+key) and transform's (gold's namespace and ID key), unseals the matched rows' subjects with the records' KEK
+provider, then reads each stage's journal (`AuditTrail.find` over the items and record IDs, and with `--archive`
+the archive's copies, deduplicated by chain and number) and gives one JSON line per event that covers one of the
+patient's records: an event's `sdh.record_id` covers that record, its `sdh.item_id` the patient's records in the
+item (only `sdh.seq`'s if it gives one). A row carries the kind (`disclosed`, `modified`, `viewed`, `handled`, by
+the event's name), persons (the chain's stage, the operator, requester, approver, reader and the accountable role),
+purpose, the subject (only the people looked for), types, categories, origin (split's row first), the records it
+covers, and the event's chain, number and hash for `audit-verify`. Without `--from` the span starts a day before
+the patient's earliest record landed; it ends five minutes from now. The command audits counts and the key's
+fingerprint only (`outcome` patient, `count` rows); `access_log.produced` and the span mode are AL4's.
+**Settings:** `sdh.stage.access-log.accountable` and `sdh.stage.access-log.journals` (stage → schema; each checked
+as a schema name), stage settings so the admin context reads them; ACCESS-LOG.md's `sdh.access-log.accountable`
+becomes the former. **Grants:** `postgres-layout.sql` makes `access_log_<p>`, marked `sdh:audit-reader` by a role
+comment, with `USAGE` on landing's, split's and convert's schemas, and grants it to the transform stage's role
+alone; `AuditTables.createIfMissing` grants `SELECT` on `sdh_audit_event` and `sdh_audit_chain` (never the seals) to
+each marked role given the schema, at each start, so a database laid out again takes effect at the stages' next
+start. The mark keeps the stage before, which has `USAGE` on the next stage's schema for its registry, out of the
+journal. **Also fixed:** the layout's row-level security on the Iceberg catalog let split change only
+`split_records`' rows, so split couldn't make `split_access_subjects` (an AL2 gap): it now also may change that
+table's. **And** `SchemaReaders` grants a marked role nothing, so the reader role doesn't pick up the registry
+reads the stage before is given. Tests: `AccessLogViewTest` (4: the join across two stages and keys, by value alone and patients kept apart,
+an unknown patient and a span, the grant), `AccessLogCommandTest` (3), `StageRolesIT.theTransformStageAloneReadsEveryJournal`.
+**Owed:** the harness's `audit` scenario extended needs a transform stage, which the Testcontainers pipeline lacks,
+so it waits for the sandbox and AWS levels; the reference IAM doesn't yet let the transform role read the other
+stages' archive prefixes, nor does the Terraform make the access-subjects KEK; the transform application (mapping
+repository) was not rebuilt or run here.
+
 Revision 2026-12-21 (jq), built: step AL2 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "Start AL2".
 **The subject register**, `<stage>_access_subjects` (`AccessSubjectsTable`, connector-contract), written by the
 split stage beside `split_records` and by the transform stage beside gold. Each record handled gives a row per key

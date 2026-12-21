@@ -73,6 +73,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                       null if rows have none. Kept only as a keyed
  *                       digest. The convert and transform stages must be
  *                       given the same.
+ * @param accessLog      for the stage whose control API gives the access
+ *                       log (the transform stage's), whom it names and
+ *                       which stages' journals it reads (ACCESS-LOG.md
+ *                       §6.1)
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -90,7 +94,7 @@ public record StageProperties(ReceiveProperties input,
         @DefaultValue("true") boolean autostart,
         @DefaultValue Commit commit, @DefaultValue Duties duties,
         @DefaultValue Retention retention, String readyAddress,
-        Integer identityColumn)
+        Integer identityColumn, @DefaultValue AccessLog accessLog)
 {
 
     /**
@@ -132,6 +136,46 @@ public record StageProperties(ReceiveProperties input,
         commit = commit == null ? new Commit(false, Duration.ZERO) : commit;
         duties = duties == null ? Duties.ANY : duties;
         retention = retention == null ? Retention.FOREVER : retention;
+        accessLog = accessLog == null ? AccessLog.NONE : accessLog;
+        for (String schema : accessLog.journals().values())
+        {
+            if (!SCHEMA.matcher(schema).matches())
+            {
+                throw new IllegalArgumentException("Each of"
+                        + " sdh.stage.access-log.journals must be a"
+                        + " lower-case identifier");
+            }
+        }
+    }
+
+    /**
+     * What the access log names and reads (ACCESS-LOG.md §5.4, §6.1),
+     * {@code sdh.stage.access-log}.
+     *
+     * @param accountable the role the buyer names accountable for the
+     *                    stages' handling, such as an organisation and a
+     *                    role, never a person's name; null if not set
+     * @param journals    the registry schemas of the other stages whose
+     *                    audit journals it reads, by stage, such as
+     *                    {@code split: split_p1}; the stage's own is
+     *                    always read
+     */
+    public record AccessLog(String accountable, Map<String, String> journals)
+    {
+
+        /** Nothing named, no other journal read. */
+        public static final AccessLog NONE = new AccessLog(null, Map.of());
+
+        /**
+         * Keeps the journals unchangeable.
+         *
+         * @param accountable as in the record, above
+         * @param journals    as in the record, above
+         */
+        public AccessLog
+        {
+            journals = journals == null ? Map.of() : Map.copyOf(journals);
+        }
     }
 
     /**

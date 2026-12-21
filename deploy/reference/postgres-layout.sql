@@ -39,7 +39,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.iceberg_tables, public.iceberg_na
 -- Row security on the catalog (DESIGN.md (jl); IDENTITY.md §2.3): a JDBC catalog keeps every namespace's tables in
 -- the same rows, so without it any stage could repoint another stage's table at other metadata. Every stage may
 -- read every row, as it reads the stage before's table; each may add, change or remove only its own tables' rows:
--- the landing node its namespace's, split its split_records, convert its records, transform its gold namespace's.
+-- the landing node its namespace's, split its split_records and split_access_subjects (the access log's register,
+-- ACCESS-LOG.md §5), convert its records, transform its gold namespace's.
 -- The names are the reference settings' (deploy/reference/*-application.yml); a pipeline that sets others gives
 -- them here: -v catalog_name=, gold_catalog_name=, split_table=, records_table=, landing_namespace=,
 -- records_namespace=, gold_namespace=. The catalog role, which owns the tables, isn't held to them.
@@ -82,9 +83,9 @@ CREATE POLICY sdh_landing ON public.iceberg_tables FOR ALL TO :"landing"
 DROP POLICY IF EXISTS sdh_split ON public.iceberg_tables;
 CREATE POLICY sdh_split ON public.iceberg_tables FOR ALL TO :"splitter"
   USING (catalog_name = :'catalog_name' AND table_namespace = :'records_namespace'
-         AND table_name = :'split_table')
+         AND table_name IN (:'split_table', 'split_access_subjects'))
   WITH CHECK (catalog_name = :'catalog_name' AND table_namespace = :'records_namespace'
-              AND table_name = :'split_table');
+              AND table_name IN (:'split_table', 'split_access_subjects'));
 DROP POLICY IF EXISTS sdh_convert ON public.iceberg_tables;
 CREATE POLICY sdh_convert ON public.iceberg_tables FOR ALL TO :"convert"
   USING (catalog_name = :'catalog_name' AND table_namespace = :'records_namespace'
@@ -128,6 +129,19 @@ GRANT USAGE ON SCHEMA :"transform_schema" TO :"convert";
 -- Every stage after the landing node reads its purges, the pipeline's (sdh.maintenance.purges-from); the landing node
 -- grants SELECT on sdh_control_purges alone.
 GRANT USAGE ON SCHEMA :"landing_schema" TO :"splitter", :"convert", :"fhir";
+-- The transform stage's control API gives the access log of the whole pipeline (ACCESS-LOG.md §6.1): it reads every
+-- stage's audit journal. A role of its own, marked as the journal's reader and given to the transform stage's role
+-- alone, has each other stage's schema; each stage grants it SELECT on its sdh_audit_event and sdh_audit_chain, never
+-- the seals, when it makes them (AuditTables). The journal holds no PHI. Made here, not in postgres.sql, so a
+-- database laid out before gets it from postgres-relayout.sql too.
+\set access_log access_log_:pipeline
+SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'access_log') AS make_access_log \gset
+\if :make_access_log
+CREATE ROLE :"access_log" NOLOGIN;
+\endif
+COMMENT ON ROLE :"access_log" IS 'sdh:audit-reader';
+GRANT :"access_log" TO :"fhir";
+GRANT USAGE ON SCHEMA :"landing_schema", :"split_schema", :"convert_schema" TO :"access_log";
 
 -- The pipeline's shared control schema (sdh.control.shared-schema, control-application.yml): every stage's control
 -- API keeps the principals' sealing keys and the debug cases here, so a key registered or a case opened at one stage

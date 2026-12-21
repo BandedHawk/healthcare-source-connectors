@@ -205,6 +205,45 @@ class StageRolesIT
     }
 
     /**
+     * The transform stage reads every stage's audit events and chains, for
+     * the access log (ACCESS-LOG.md §6.1), through the reader role the
+     * layout gives it alone, and nothing else of their schemas; no other
+     * stage reads another's journal.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void theTransformStageAloneReadsEveryJournal() throws Exception
+    {
+        startStages(PIPELINE);
+
+        try (HikariDataSource transform = pool("transform", PIPELINE);
+                HikariDataSource split = pool("split", PIPELINE);
+                HikariDataSource convert = pool("convert", PIPELINE))
+        {
+            for (String schema : List.of("landing_alpha", "split_alpha",
+                    "convert_alpha"))
+            {
+                assertThat(count(transform, schema + ".sdh_audit_event"))
+                        .isZero();
+                assertThat(count(transform, schema + ".sdh_audit_chain"))
+                        .isZero();
+                assertRefused(transform, "SELECT 1 FROM " + schema
+                        + ".sdh_audit_seal");
+                assertRefused(transform, "DELETE FROM " + schema
+                        + ".sdh_audit_event");
+            }
+            assertRefused(transform, "SELECT 1 FROM split_alpha.stage_record");
+            assertRefused(transform, "SELECT 1 FROM convert_alpha.stage_item");
+            assertRefused(transform, "SELECT 1 FROM landing_alpha.sdh_lease");
+            assertRefused(split, "SELECT 1 FROM convert_alpha.sdh_audit_event");
+            assertRefused(convert,
+                    "SELECT 1 FROM transform_alpha.sdh_audit_event");
+            assertRefused(convert, "SELECT 1 FROM split_alpha.sdh_audit_event");
+        }
+    }
+
+    /**
      * Each stage may add, change and remove only its own tables' rows of
      * the Iceberg catalog, though it reads every row (DESIGN.md (jl)): a
      * row another's is refused it, and another's it can't see to change.

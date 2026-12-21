@@ -15,7 +15,10 @@ import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.audit.AccessLogView;
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
+import com.sdh.healthcare.connector.core.audit.AuditTrail;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
@@ -23,7 +26,9 @@ import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.crypto.WrappedRows;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
+import com.sdh.healthcare.connector.core.storage.IngestTables;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
 import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.reader.QueueReader;
@@ -48,8 +53,11 @@ import com.sdh.healthcare.connector.stage.StageBuild;
 import com.sdh.healthcare.connector.stage.StageKeys;
 import com.sdh.healthcare.connector.stage.StageRegistry;
 import com.sdh.healthcare.connector.stage.StageReleases;
+import com.sdh.healthcare.connector.stage.admin.AccessLogAdmin;
+import com.sdh.healthcare.connector.stage.admin.AccessLogCommand;
 import com.sdh.healthcare.connector.stage.admin.AccountingAdmin;
 import com.sdh.healthcare.connector.stage.admin.AccountingCommands;
+import com.sdh.healthcare.connector.stage.admin.AdminArgs;
 import com.sdh.healthcare.connector.stage.admin.AdminCli;
 import com.sdh.healthcare.connector.stage.admin.AdminCommand;
 import com.sdh.healthcare.connector.stage.admin.AdminDatabase;
@@ -104,6 +112,9 @@ import javax.sql.DataSource;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.catalog.Catalog;
+import org.apache.iceberg.catalog.Namespace;
+import org.apache.iceberg.catalog.TableIdentifier;
 
 /**
  * A record stage's operator commands (design §11.4, STAGES.md §17.3):
@@ -121,7 +132,8 @@ import org.apache.iceberg.Table;
  */
 public final class RecordStageAdmin<P extends RecordStageSettings>
         implements StageAdmin, DrainAdmin, PatientAdmin, DataAdmin,
-        LineageAdmin, ReplayAdmin, AccountingAdmin, AutoCloseable
+        LineageAdmin, ReplayAdmin, AccountingAdmin, AccessLogAdmin,
+        AutoCloseable
 {
 
     /** How long a database call may wait for a connection. */
@@ -150,6 +162,9 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
 
     /** The transform, once made. */
     private RecordTransform transform;
+
+    /** The audit archives opened for the access log, closed with this. */
+    private final List<AuditArchive> archives = new ArrayList<>();
 
     /**
      * Creates the context; nothing is opened yet.
@@ -216,7 +231,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         new StuckCommand<>(),
                         new ReprocessCommand<>(), new DrainCheckCommand<>(),
                         new DrainCommand<>(), new VersionCommand<>(),
-                        new PatientsCommand<>(),
+                        new PatientsCommand<>(), new AccessLogCommand<>(),
                         new PatientsIndexCommand<>(),
                         new FindItemsCommand<>()));
         commands.addAll(FailureCommands.<RecordStageAdmin<P>>all());
@@ -929,6 +944,102 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     }
 
     /**
+     * The access subject registers (ACCESS-LOG.md §6.1), read at the
+     * transform stage: split's, beside {@code split_records} in the
+     * namespace of the transform stage's source, keyed with
+     * {@code split_records}' ID key; and the transform stage's own, beside
+     * gold, keyed with gold's. A register not yet made is left out.
+     *
+     * @return the registers
+     * @throws AdminArgs.UsageException if this isn't the transform stage
+     * @throws Exception                if a key can't be unwrapped
+     */
+    @Override
+    public List<AccessLogView.Register> accessRegisters() throws Exception
+    {
+        if (messages != StageMessages.TRANSFORM)
+        {
+            throw new AdminArgs.UsageException("access-log runs at the"
+                    + " transform stage, which reads every stage's journal");
+        }
+        KeyProvider wrap = keys().wrap();
+        List<AccessLogView.Register> registers = new ArrayList<>();
+        Catalog source = tables().sourceCatalog();
+        Namespace silver = tables().sourceId().namespace();
+        TableIdentifier splitRecords = TableIdentifier.of(silver,
+                IngestTables.SPLIT_RECORDS);
+        TableIdentifier splitSubjects = TableIdentifier.of(silver,
+                AccessSubjects.name(AccessSubjects.SPLIT));
+        if (source.tableExists(splitSubjects)
+                && source.tableExists(splitRecords))
+        {
+            registers.add(new AccessLogView.Register(AccessSubjects.SPLIT,
+                    source.loadTable(splitSubjects), new RecordIds(
+                            IdKeys.load(source.loadTable(splitRecords),
+                                    wrap)), wrap));
+        }
+        Catalog sink = tables().sinkCatalog();
+        TableIdentifier own = TableIdentifier.of(tables().sinkId()
+                .namespace(), AccessSubjects.name(AccessSubjects.TRANSFORM));
+        if (sink.tableExists(own))
+        {
+            registers.add(new AccessLogView.Register(
+                    AccessSubjects.TRANSFORM, sink.loadTable(own),
+                    new RecordIds(IdKeys.load(tables().existingSink()
+                            .table(), wrap)), wrap));
+        }
+        return registers;
+    }
+
+    /**
+     * The journals: those of {@code sdh.stage.access-log.journals}, each
+     * in its stage's registry schema, which the stage lets this one read
+     * (IDENTITY.md §2.3), and this stage's own.
+     *
+     * @param archive whether their archives are searched too
+     * @return them
+     * @throws AdminArgs.UsageException if an archive is asked for and
+     *                                  none is set
+     */
+    @Override
+    public List<AccessLogView.Journal> accessJournals(boolean archive)
+    {
+        CommonSettings.Archive archiveSettings = settings.telemetry()
+                .journal().archive();
+        if (archive && !archiveSettings.enabled())
+        {
+            throw new AdminArgs.UsageException("No audit archive is set"
+                    + " (sdh.telemetry.journal.archive)");
+        }
+        Map<String, String> schemas = new TreeMap<>(settings.stage()
+                .accessLog().journals());
+        schemas.put(stage(), settings.stage().registrySchema());
+        List<AccessLogView.Journal> journals = new ArrayList<>();
+        for (Map.Entry<String, String> each : schemas.entrySet())
+        {
+            AuditTables audit = new AuditTables(each.getValue());
+            AuditArchive opened = null;
+            if (archive)
+            {
+                opened = AuditArchive.open(archiveSettings.location(),
+                        archiveSettings.properties(), audit.archiveScope());
+                archives.add(opened);
+            }
+            journals.add(new AccessLogView.Journal(each.getKey(),
+                    new AuditTrail(database.dataSource(), audit,
+                            Duration.ofMinutes(10)), opened));
+        }
+        return journals;
+    }
+
+    @Override
+    public Optional<String> accountable()
+    {
+        return Optional.ofNullable(settings.stage().accessLog()
+                .accountable());
+    }
+
+    /**
      * The sink's patient index (DESIGN.md §11.4), keyed with the sink's ID
      * key.
      */
@@ -1359,6 +1470,11 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     @Override
     public void close()
     {
+        for (AuditArchive archive : archives)
+        {
+            archive.close();
+        }
+        archives.clear();
         if (keys != null)
         {
             keys.close();

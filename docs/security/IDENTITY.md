@@ -78,10 +78,13 @@ stage logs in as its own role (`deploy/reference/postgres.sql`, since DESIGN.md 
 | The Iceberg JDBC catalog's two tables in `public` | `SELECT` on every row; `INSERT`, `UPDATE`, `DELETE` on its own tables' rows alone, by row-level security (DESIGN.md (jl)); they are made by `postgres.sql` and owned by the catalog role, which no one logs in as |
 | The next stage's `stage_item`, read only (split reads convert's, convert reads transform's), and of its `stage_record` the columns `stage`, `item_id`, `record_id` and `state`, which say what it took up of a file compaction replaced (DESIGN.md (hk), (hz)) | `USAGE` on that schema from `postgres.sql`; the next stage grants `SELECT` on that table and those columns alone when it makes them (`SchemaReaders`) |
 | The landing node's `sdh_control_purges`, read only, for the pipeline's purges (every stage after it) | `USAGE` on its schema from `postgres.sql`; the landing node grants `SELECT` on that table alone (`SchemaReaders`) |
+| The transform stage alone: every other stage's audit `sdh_audit_event` and `sdh_audit_chain`, read only, never the seals, for the pipeline's access log (ACCESS-LOG.md §6.1; DESIGN.md (jr)). The journal holds no PHI | `postgres-layout.sql` makes `access_log_<p>`, marked `sdh:audit-reader` by a role comment, gives it `USAGE` on landing's, split's and convert's schemas and grants it to the transform stage's role alone; each stage grants `SELECT` on those two tables to each marked role given its schema when it makes them (`AuditTables`), and `SchemaReaders` grants a marked role nothing else |
 | Nothing else | no right to create a schema, or anything in `public`; nothing of the other stages' schemas |
 
 So a stage that is taken over can't read or change another stage's registry, failures (which hold PHI) or audit
-journal (StageRolesIT, file-connector). A JDBC catalog keeps every namespace in the same tables; since 2026-12-20
+journal, except that the transform stage reads the others' journals (StageRolesIT, file-connector). A transform
+stage taken over learns from them what the pipeline did and when, by item and record ID, as its own journal already
+tells it of its own work, and can change none of it. A JDBC catalog keeps every namespace in the same tables; since 2026-12-20
 (DESIGN.md (jl)) row-level security on them lets each stage change only its own tables' rows (the landing node its
 namespace's, split its `split_records`, convert its `records`, transform its gold namespace's) though it reads all,
 so a stage taken over can't repoint another's Iceberg table at other metadata (StageRolesIT). A REST catalog with
@@ -165,7 +168,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 | `debug.request` | `debug-case-open` (a debug case over at most 100 items, to wait for approval), `debug-grant-request` (a tier 1 or 2 grant in an open case, for oneself or another); DEBUG-ACCESS.md §6, §7 | the case's and grant's own approval (below) |
 | `debug.approve` | `debug-case-approve`, `debug-case-reject`, `debug-case-review`, `debug-case-waive`, `debug-case-close`, `debug-grant-approve`, `debug-grant-reject`, `debug-grant-revoke`, `debug-grant-attest` | — |
 | `phi.debug` | `lineage` (a stage's forms of an item, every generation, at tier 1, codes only, or tier 2, as stored, sealed; split, convert and transform), only inside an active grant naming the caller, of that tier or above, in an open case naming the stage and covering the item (DEBUG-ACCESS.md §8.1, DA6); `replay` (an item's records mapped again with a full trace, sealed; transform), only inside an active tier 2 grant, and a fix check's for an unsigned set (§8.2, DA7) | — |
-| `phi.export` | `export` (failures' content), `patients` (the patient lookup), `audit-find` (the audit events about a patient's records), `restore` (sealed, split); `correct`, which also needed it, is withdrawn (STAGES.md §15.6c) | — |
+| `phi.export` | `export` (failures' content), `patients` (the patient lookup), `audit-find` (the audit events about a patient's records), `access-log` (a patient's access log, transform), `restore` (sealed, split); `correct`, which also needed it, is withdrawn (STAGES.md §15.6c) | — |
 | `phi.break-glass` | `restore` in plaintext (split) | yes |
 | `audit.read` | `audit-verify`, `audit-export` | — |
 | `audit.admin` | `audit-prune` | yes |
@@ -176,7 +179,7 @@ Nothing is granted unless `sdh.control.permissions` maps a role to it. Each oper
 
 - **Approving** an operation needs the same permissions as asking for it, from another principal. Principals are
   compared as authenticated, so one person must map to one principal through JWT and mTLS alike.
-- **A sealed result** (`export`, `shape`, `coverage`, `find-items`, `lineage`, `replay`, `patients`, `audit-find`, `restore`) is sealed to one of the caller's own
+- **A sealed result** (`export`, `shape`, `coverage`, `find-items`, `lineage`, `replay`, `patients`, `audit-find`, `access-log`, `restore`) is sealed to one of the caller's own
   registered keys (`sealTo`); one registered for someone else is refused (`403 sealing-key-not-yours`).
 - **A debug case and its grants** are approved by someone else, as DEBUG-ACCESS.md §7 sets out and `DebugCases`
   enforces: a case not by whoever opened it; a grant not by its grantee, and a tier 2 grant not by whoever asked

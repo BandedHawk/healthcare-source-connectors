@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage;
 
+import com.sdh.healthcare.connector.core.audit.AuditTables;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -21,7 +22,9 @@ import java.util.regex.Pattern;
  * IDENTITY.md §2.3). With a role per stage, the database's administrator
  * says which other stage may look into a schema by giving it {@code USAGE};
  * the stage, which owns its tables, grants {@code SELECT} on those meant to
- * be read when it makes them, and nothing else. Where the roles all act as
+ * be read when it makes them, and nothing else. A role marked as the audit
+ * journals' reader ({@link AuditTables#AUDIT_READER}) is given the schema
+ * for the journal alone, and gets nothing here. Where the roles all act as
  * one, there is no such role and nothing is granted.
  *
  * @author Jonas Barnett
@@ -41,6 +44,9 @@ public final class SchemaReaders
               JOIN pg_roles r ON r.oid = a.grantee
              WHERE n.nspname = ? AND a.privilege_type = 'USAGE'
                AND a.grantee <> n.nspowner
+               AND shobj_description(r.oid, 'pg_authid')
+                   IS DISTINCT FROM '""" + AuditTables.AUDIT_READER + "'\n"
+            + """
                AND NOT has_table_privilege(a.grantee, ?, 'SELECT')""";
 
     /**
@@ -54,6 +60,9 @@ public final class SchemaReaders
               JOIN pg_roles r ON r.oid = a.grantee
              WHERE n.nspname = ? AND a.privilege_type = 'USAGE'
                AND a.grantee <> n.nspowner
+               AND shobj_description(r.oid, 'pg_authid')
+                   IS DISTINCT FROM '""" + AuditTables.AUDIT_READER + "'\n"
+            + """
                AND EXISTS (
                  SELECT 1 FROM unnest(?::text[]) c (name)
                   WHERE NOT has_column_privilege(a.grantee, ?, c.name,

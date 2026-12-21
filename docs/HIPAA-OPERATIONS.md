@@ -888,6 +888,19 @@ With the item and record IDs, the privacy official's team reads the records from
   never the patient: the report ties them to the patient through the lookup, so the two are kept together under
   the request. This is the per-patient report ONC's 45 CFR 170.315(d)(3) and ASTM E2147 describe; the pipeline is
   not certified health IT, and a buyer who needs certification reviews the report's fields with counsel.
+- **the access log, where the subject register is kept** (`sdh.compliance.jurisdictions` set, ACCESS-LOG.md): one
+  step in place of the two, on the transform stage alone, which reads every stage's journal and both registers:
+
+  ```
+  ( cat privacy-reader-public.pem; echo 'urn:oid:2.16.840.1.113883.19.5|998991' ) \
+    | kubectl exec -i <transform-admin-pod> -- java ... access-log --patient --operator <name> \
+        --from 2026-01-01 --to 2026-01-31 [--archive]
+  ```
+
+  or `POST /api/v1/access-log/patient` with `sealTo`, `reason` and `identifiers`. It gives one sealed JSON line per
+  event about the patient's records, naming the patient, the kind (handled, viewed, modified, disclosed), who and
+  why, and the event's hash for `audit-verify`; records gold no longer holds, and records that failed after split,
+  are still found, since the register outlives them. Its audit names counts and the key, never the patient.
 
 ### 4.2 Minimum necessary
 

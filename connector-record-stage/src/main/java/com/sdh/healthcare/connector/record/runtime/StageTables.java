@@ -404,6 +404,16 @@ public final class StageTables implements AutoCloseable
     }
 
     /**
+     * The source's name in its catalog, whether or not it exists.
+     *
+     * @return it
+     */
+    public TableIdentifier sourceId()
+    {
+        return TableIdentifier.of(source.namespace(), source.table());
+    }
+
+    /**
      * The sink's name in its catalog, whether or not it exists.
      *
      * @return it

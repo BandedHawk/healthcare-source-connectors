@@ -99,6 +99,8 @@ What each key is and who holds it is [KEYS.md](KEYS.md) (D3). The settings:
 | `sdh.telemetry.journal.enabled` | `true` | the durable journal in the stage's schema, hash-chained and sealed (HIPAA.md §8.1 item 1) |
 | `sdh.telemetry.journal.seal-interval` | `60s` (the default) | how often the chain's head is signed; a shorter interval narrows what an undetected change could cover |
 | `sdh.telemetry.journal.linger` | `0s` (the default) to `100ms` | how long events wait to be written together; never dropped either way |
+| `sdh.stage.access-log.journals` (transform stage) | each other stage's registry schema, as `transform-application.yml` has them: `landing`, `split`, `convert` | the journals the pipeline's access log reads (ACCESS-LOG.md §6.1); a stage left out is left out of every patient's log. The transform stage's role reads them through `access_log_<p>` (IDENTITY.md §2.3) |
+| `sdh.stage.access-log.accountable` (transform stage) | an organisation and role, such as `Clinic A, privacy officer`, never a person's name | named on every row of the access log as accountable for the stages' own handling (ACCESS-LOG.md §5.4) |
 | A gold reader's `auditAs` and `purpose` | the application's service account and an HL7 purpose of use | names each read of gold in the audit (HIPAA-OPERATIONS.md §2.5) |
 
 ## 6. The control API

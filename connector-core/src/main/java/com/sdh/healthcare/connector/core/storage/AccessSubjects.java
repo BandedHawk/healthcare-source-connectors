@@ -28,6 +28,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -36,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.crypto.SecretKey;
 import org.apache.iceberg.DataFile;
@@ -43,9 +45,12 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.parquet.Parquet;
 
@@ -324,6 +329,42 @@ public final class AccessSubjects
             throw new UncheckedIOException(error);
         }
         return writer.toDataFile();
+    }
+
+    /**
+     * Reads the rows of the register with any of some keys: the records
+     * naming a patient, by the keys of the identifiers looked for.
+     *
+     * @param table the register
+     * @param keys  the keys
+     * @param found takes each row
+     * @throws UncheckedIOException if the register can't be read
+     */
+    public static void find(Table table, Collection<String> keys,
+            Consumer<Record> found)
+    {
+        if (keys.isEmpty())
+        {
+            return;
+        }
+        table.refresh();
+        if (table.currentSnapshot() == null)
+        {
+            return;
+        }
+        try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
+                .where(Expressions.in(SUBJECT_KEY, keys.toArray()))
+                .build())
+        {
+            for (Record row : rows)
+            {
+                found.accept(row.copy());
+            }
+        }
+        catch (IOException error)
+        {
+            throw new UncheckedIOException(error);
+        }
     }
 
     /**

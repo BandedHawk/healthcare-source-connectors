@@ -45,6 +45,15 @@ sdh:
       type: kafka
       uri: "kafka:${PIPELINE}.records?brokers=${KAFKA_BROKERS}&securityProtocol=SASL_SSL&saslMechanism=SCRAM-SHA-512&saslJaasConfig=RAW({{env:SDH_KAFKA_JAAS}})&sslTruststoreType=PEM&sslTruststoreLocation=/run/secrets/kafka-ca.crt"
     registry-schema: transform_${PIPELINE}
+    # The access log of the whole pipeline is given here (ACCESS-LOG.md §6.1): the other stages' journals it reads,
+    # in their registry schemas, which postgres-layout.sql lets this role read; and the role accountable for the
+    # stages' handling, an organisation and a role, never a person's name.
+    access-log:
+      accountable: ${ACCESS_LOG_ACCOUNTABLE:}
+      journals:
+        landing: landing_${PIPELINE}
+        split: split_${PIPELINE}
+        convert: convert_${PIPELINE}
     # As long as kafka-topics.sh keeps this stage's input topic (QUEUE_RETENTION, 30d): checked against the
     # registry's retention, if one is set (DEPLOYMENT.md, "Registry retention"). The registry is kept for ever here.
     retention: { queue-retention: 30d }

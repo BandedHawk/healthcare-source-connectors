@@ -1,7 +1,7 @@
 # The access log: PHIPA s. 10.1 and EHDS Annex II from the audit journal
 
 Status: **Proposed 2026-12-16; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
-(DESIGN.md (jf)). **AL1 and AL2 built 2026-12-21** (DESIGN.md (jp), (jq)); AL3–AL6 not built. Written after the user's "Design the view". It follows
+(DESIGN.md (jf)). **AL1, AL2 and AL3 built 2026-12-21** (DESIGN.md (jp), (jq), (jr)); AL4–AL6 not built. Written after the user's "Design the view". It follows
 from the comparison of the Smile CDR pipeline with this one (outside the repository,
 `~/Projects/smile-cdr-pipeline-comparison.md`, §5a and §5b).
 
@@ -170,8 +170,8 @@ Where split and transform disagree (a mapping that adds an identifier), the view
 ### 5.4 Persons, for the stages' own handling
 
 A stage's handling is recorded under its workload identity (`split/<id>`, as the journal's chain names it). The
-view adds the role the buyer names as accountable for the pipeline: `sdh.access-log.accountable`, such as an
-organisation and role, never a person's name in settings. Whether PHIPA's "all persons" needs a named individual
+view adds the role the buyer names as accountable for the pipeline: `sdh.stage.access-log.accountable` at the
+transform stage (a stage setting, since AL3 (jr), so its admin commands read it too), such as an organisation and role, never a person's name in settings. Whether PHIPA's "all persons" needs a named individual
 for automated handling is for counsel (§9).
 
 ## 6. Producing the log
@@ -183,10 +183,25 @@ for automated handling is for counsel (§9).
 | One patient | `access-log --patient [--from T --to T] [--archive] [--form phipa\|balp]`, with the key and identifiers on standard input, as `patients` takes them | `POST /access-log/patient` | `phi.export` |
 | A span | `access-log --from T --to T --ticket <ref> [--archive] [--form …]` | `POST /access-log/span`, with a ticket; **four eyes** | `phi.export` |
 
-The **transform stage's control API** answers for the whole pipeline. It gets read-only grants on the other stages'
-audit tables (`sdh_audit_event`, `sdh_audit_chain`) and on split's register. That means two new grant lines in
-`deploy/reference/postgres.sql`, and an update to IDENTITY.md §2.3. Stages already read across schemas: each reads
-the next stage's registry, to resend lost item ends. This keeps one sealed answer and one audit event for one request,
+The **transform stage's control API** answers for the whole pipeline (the command refuses at any other stage). As
+built in AL3 (DESIGN.md (jr)):
+
+- **The journals:** `sdh.stage.access-log.journals` maps each other stage to the schema its journal is in
+  (`transform-application.yml` names landing's, split's and convert's); the stage's own is added. The reads go
+  through a role of their own, `access_log_<p>`, which `deploy/reference/postgres-layout.sql` makes, marks
+  `sdh:audit-reader` (a role comment), gives `USAGE` on those three schemas, and grants to the transform stage's
+  role alone. Each stage, making its journal at start, grants `SELECT` on `sdh_audit_event` and `sdh_audit_chain`,
+  never the seals, to each role given its schema that bears the mark (`AuditTables`). Nothing else of those schemas
+  is reachable through it, and no other stage reads another's journal (`StageRolesIT`; IDENTITY.md §2.3). The
+  journal holds no PHI.
+- **The registers:** split's, `split_access_subjects`, is read in the transform source's namespace with
+  `split_records`' ID key and the records KEK, as the stage already reads its source; its own in gold's namespace
+  with gold's ID key. The Iceberg catalog was already readable by every stage.
+- **The archive** (`--archive`): each stage's archive, read as `audit-find` reads it; the transform stage's role
+  needs read access to the other stages' archive prefixes, which the reference IAM doesn't yet give (owed with the
+  next AWS session).
+
+Stages already read across schemas: each reads the next stage's registry, to resend lost item ends. This keeps one sealed answer and one audit event for one request,
 where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
 
 ### 6.2 The join
@@ -201,10 +216,21 @@ where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
    ```
    {"at":"…","stage":"convert","event":"stage.item_completed","kind":"handled",
     "persons":[{"type":"stage","id":"convert/<id>"},{"type":"accountable","id":"<setting>"}],
-    "subject":{"identifiers":[…],"name":"…","birthDate":"…"} | "unresolved",
-    "categories":[…],"origin":{"intake":"…","sourceRef":"…","format":"ccda","landedAt":"…"},
-    "item":"…","seq":3,"record":"…","chain":"…","eventSeq":42,"hash":"…"}
+    "purpose":"…",
+    "subject":{"people":[{"identifiers":[{"system":"…","value":"…"}],"name":"…","birthDate":"…"}]} | "unresolved",
+    "types":["ccda:…"],"categories":[…],"origin":{"intake":"…","format":"ccda","landedAt":"…"},
+    "item":"…","seq":"3","record":"…",
+    "records":[{"stage":"split","item":"…","seq":3,"record":"…","generation":1}, …],
+    "chain":"…","eventSeq":42,"hash":"…"}
    ```
+
+   As built (AL3): an event naming a record (`sdh.record_id`) covers that record; one naming an item covers the
+   patient's records in it, or the one numbered `sdh.seq` if it gives one. `records` lists them, each stage's row
+   apart (split's and transform's IDs differ). `subject` names only the people looked for, never another person a
+   shared item's records name. `kind` is `disclosed` for `reader.*`, `modified` for purges, reprocessing and
+   erasure, `viewed` for `admin.*` and `control.*`, and `handled` otherwise; `persons` adds the event's operator,
+   requester, approver and reader. Without `--from`, the span starts a day before the patient's earliest record
+   landed.
 
    Each row carries the event's chain, number and hash, so it can be checked against the journal or its archive
    with `audit-verify`.
@@ -273,7 +299,7 @@ start, as the profile's checks do.
 |---|---|
 | `access-log-register` | split or transform has no subject register, or its KEK can't be reached |
 | `access-log-retention` | the register's retention is shorter than the journal's |
-| `access-log-accountable` | `sdh.access-log.accountable` isn't set |
+| `access-log-accountable` | `sdh.stage.access-log.accountable` isn't set at the transform stage |
 | `audit-archive` | as under `hipaa` (jc): no locked archive |
 | `access-log-subject-columns` | a CSV intake with no `sdh.stage.subject-columns` (`waive` with a reason when the rows hold no patient) |
 
@@ -313,7 +339,7 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
 |---|---|---|
 | AL1 | `SubjectReader` in connector-core (C-CDA, FHIR, CSV, X12), as `DocumentIdentity`. **Built 2026-12-21** (DESIGN.md (jp)); the stage settings `sdh.stage.subject-columns` and `sdh.stage.subject-category` are read in AL2, where split and transform first call it | each form; damaged or absent subject gives `unresolved`, never a failure (`SubjectReaderTest`) |
 | AL2 | the register table, written by split and transform with each batch; `access-subjects-kek`; categories map. **Built 2026-12-21** (DESIGN.md (jq)); purge and erasure of its rows come with AL6's `sdh.access-log.purge` | written before records; batch failure leaves rows; sealed, keyed; retention by day (`AccessSubjectsTest`, `IngestPipelineTest`, `RecordStageProcessorTest`, `AccessLogSettingsTest`) |
-| AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants | the harness's `audit` scenario extended: a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient |
+| AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants. **Built 2026-12-21** (DESIGN.md (jr)) | the join, kinds, persons, origin, keeping patients apart, the span (`AccessLogViewTest`); the journal grant (`AccessLogViewTest`, `StageRolesIT`); the command's refusals, sealing and audit (`AccessLogCommandTest`). **Owed:** the harness's `audit` scenario extended (a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient) needs a transform stage, which the Testcontainers pipeline lacks: it runs at the sandbox and AWS levels with the next runs there |
 | AL4 | `--from/--to` span with four eyes; `access_log.produced`; the run's subjects recorded | span covers every event naming an item; a view of a view appears |
 | AL5 | BALP form | validated against IHE BALP with the HL7 validator |
 | AL6 | jurisdiction setting and its checks; review summary; HIPAA-OPERATIONS.md, CONFIGURATION.md, AUDIT-EVENTS.md, RETENTION.md and KEYS.md updated | `ComplianceRulesTest` per check; sandbox run with `ontario-phipa` on |

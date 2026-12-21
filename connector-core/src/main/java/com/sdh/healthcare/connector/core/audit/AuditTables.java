@@ -8,8 +8,12 @@ package com.sdh.healthcare.connector.core.audit;
 
 import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 
@@ -32,6 +36,9 @@ import javax.sql.DataSource;
  */
 public record AuditTables(String schema)
 {
+
+    /** The comment marking a role as the audit journals' reader. */
+    public static final String AUDIT_READER = "sdh:audit-reader";
 
     /** A plain SQL identifier. */
     private static final Pattern IDENTIFIER =
@@ -175,11 +182,66 @@ public record AuditTables(String schema)
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                     + " sdh_audit_chain_updated ON " + chains()
                     + " (updated_at)");
+            if (schema != null)
+            {
+                grantReaders(connection, statement, timeout);
+            }
         }
         catch (SQLException failure)
         {
             throw new IllegalStateException(
                     "Could not create the audit tables", failure);
+        }
+    }
+
+    /**
+     * Lets the journal's readers read the events and their chains: each
+     * role given the schema and marked {@value #AUDIT_READER} (by
+     * {@code COMMENT ON ROLE}), which {@code postgres-layout.sql} makes for
+     * the transform stage's access log, which reads every stage's journal
+     * (ACCESS-LOG.md §6.1). No other role given the schema, such as the
+     * stage before reading the registry, is let in. Never the seals or the
+     * archive's marks, and never more than reading. Run at each start, so a
+     * role given the schema later is let in at the next.
+     *
+     * @param connection the connection
+     * @param statement  a statement on it
+     * @param timeout    how long a statement may run, in seconds
+     * @throws SQLException if the grants can't be made
+     */
+    private void grantReaders(Connection connection, Statement statement,
+            int timeout) throws SQLException
+    {
+        for (String table : List.of(events(), chains()))
+        {
+            List<String> readers = new ArrayList<>();
+            try (PreparedStatement query = connection.prepareStatement("""
+                    SELECT r.rolname
+                      FROM pg_namespace n
+                     CROSS JOIN LATERAL aclexplode(n.nspacl) a
+                      JOIN pg_roles r ON r.oid = a.grantee
+                     WHERE n.nspname = ? AND a.privilege_type = 'USAGE'
+                       AND a.grantee <> n.nspowner
+                       AND shobj_description(r.oid, 'pg_authid') = ?
+                       AND NOT has_table_privilege(a.grantee, ?, 'SELECT')"""))
+            {
+                query.setQueryTimeout(timeout);
+                query.setString(1, schema);
+                query.setString(2, AUDIT_READER);
+                query.setString(3, table);
+                try (ResultSet rows = query.executeQuery())
+                {
+                    while (rows.next())
+                    {
+                        readers.add(rows.getString(1));
+                    }
+                }
+            }
+            for (String reader : readers)
+            {
+                statement.execute("GRANT SELECT ON " + table + " TO \""
+                        + reader.replace("\"", "\"\"") + "\"");
+            }
         }
     }
 
