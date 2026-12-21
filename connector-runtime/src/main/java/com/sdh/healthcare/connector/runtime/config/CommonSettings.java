@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.util.unit.DataSize;
 
@@ -245,12 +246,57 @@ public final class CommonSettings
      * @param overlap        the inbox key and the stage before's signing
      *                       key being replaced, still accepted until a set
      *                       time (KEYS.md §5); null for none
+     * @param accessSubjectsKek the KEK of the access subject register
+     *                       (ACCESS-LOG.md §5.1), which split and transform
+     *                       wrap with when the access log is on; null if
+     *                       it is off
      */
     public record Keys(String recordsKek, String landedItemsKek,
             @DefaultValue Signing signing, @DefaultValue Recipient recipient,
             @DefaultValue InboxKey inbox, @DefaultValue Signer landingSigner,
-            List<String> otherKeks, Overlap overlap)
+            List<String> otherKeks, Overlap overlap,
+            String accessSubjectsKek)
     {
+
+        /**
+         * Binds the keys: the constructor settings are bound with, the
+         * other being for code.
+         *
+         * @param recordsKek        as in the record, above
+         * @param landedItemsKek    as in the record, above
+         * @param signing           as in the record, above
+         * @param recipient         as in the record, above
+         * @param inbox             as in the record, above
+         * @param landingSigner     as in the record, above
+         * @param otherKeks         as in the record, above
+         * @param overlap           as in the record, above
+         * @param accessSubjectsKek as in the record, above
+         */
+        @ConstructorBinding
+        public Keys
+        {
+        }
+
+        /**
+         * Keys without an access subject register.
+         *
+         * @param recordsKek     as in the record, above
+         * @param landedItemsKek as in the record, above
+         * @param signing        as in the record, above
+         * @param recipient      as in the record, above
+         * @param inbox          as in the record, above
+         * @param landingSigner  as in the record, above
+         * @param otherKeks      as in the record, above
+         * @param overlap        as in the record, above
+         */
+        public Keys(String recordsKek, String landedItemsKek,
+                Signing signing, Recipient recipient, InboxKey inbox,
+                Signer landingSigner, List<String> otherKeks,
+                Overlap overlap)
+        {
+            this(recordsKek, landedItemsKek, signing, recipient, inbox,
+                    landingSigner, otherKeks, overlap, null);
+        }
 
         /**
          * The other KEKs, none if not set.

@@ -11,6 +11,7 @@ import com.sdh.healthcare.connector.broker.send.Publishers;
 import com.sdh.healthcare.connector.broker.send.QueueType;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
+import com.sdh.healthcare.connector.contract.table.AccessSubjectsTable;
 import com.sdh.healthcare.connector.contract.table.PatientIndexTable;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
@@ -29,6 +30,8 @@ import com.sdh.healthcare.connector.core.maintenance.Rekey;
 import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.pipeline.QueuedCommits;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
+import com.sdh.healthcare.connector.core.split.SplitConfig;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
@@ -44,6 +47,7 @@ import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
+import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
@@ -259,6 +263,29 @@ public final class RecordStageRuntime implements AutoCloseable
             RecordTransform transform, CamelContext camel, FatalExit fatal)
             throws Exception
     {
+        return create(settings, transform, camel, fatal,
+                AccessLogSettings.OFF);
+    }
+
+    /**
+     * Sets up a record stage's runtime, with its input and duties not yet
+     * started, and, for the transform stage, the access log's subject
+     * register if it is on.
+     *
+     * @param settings  the stage's settings
+     * @param transform the stage's own step
+     * @param camel     the Camel context, for the publishers and the input
+     * @param fatal     stops the process on a fatal error
+     * @param accessLog the access log's settings (ACCESS-LOG.md §5)
+     * @return the runtime
+     * @throws Exception if a setting is wrong, a key can't be loaded, or
+     *                   storage can't be reached
+     */
+    public static RecordStageRuntime create(RecordStageSettings settings,
+            RecordTransform transform, CamelContext camel, FatalExit fatal,
+            AccessLogSettings accessLog)
+            throws Exception
+    {
         String stageName = transform.messages().stage();
         StageProperties stage = settings.stage();
         StageWorker.Settings workerSettings = stage.worker();
@@ -339,6 +366,15 @@ public final class RecordStageRuntime implements AutoCloseable
             // keyed with the sink's ID key (DESIGN.md §11.4).
             Table patients = transform.messages() == StageMessages.TRANSFORM
                     ? tables.patientIndex(clock.instant()) : null;
+            // The access log's subject register, beside the sink, for the
+            // patients its FHIR names (ACCESS-LOG.md §5.2); the transform
+            // stage's only, and none unless a jurisdiction asks.
+            AccessSubjects register = transform.messages()
+                    == StageMessages.TRANSFORM ? accessLog.register(
+                            tables.sinkCatalog(), tables.sinkId().namespace()
+                                    .toString(), AccessSubjects.TRANSFORM,
+                            keys.wrap(), ids, SplitConfig.defaults("fhir"))
+                            .orElse(null) : null;
             // The KEK it starts with, kept beside its tables, so an erasure
             // names it once it is changed (RETENTION.md §4).
             ControlLog.of(sink.table(), control.scope()).keepKek(kek.get());
@@ -404,6 +440,7 @@ public final class RecordStageRuntime implements AutoCloseable
                             earlier),
                     memory, results, clock, backlog, queued, registry,
                     stage.identityColumn());
+            processor.setAccessSubjects(register);
             StageWorker.Reprocessing reprocessing = reprocessing(camel,
                     stage, keys, new ReprocessStore(dataSource,
                             stage.registrySchema(), stageName, DATABASE_WAIT),
@@ -473,7 +510,8 @@ public final class RecordStageRuntime implements AutoCloseable
                             maintenance.toSchedule(),
                             // The retention in force, read at each run.
                             () -> targets(sink.table(), patients,
-                                    retentionPolicy.forRuns(control).get()),
+                                    retentionPolicy.forRuns(control).get(),
+                                    register, accessLog),
                             new ReentrantLock(), dutiesFatal, clock,
                             // A re-key or purges asked for, carried out
                             // here.
@@ -683,10 +721,14 @@ public final class RecordStageRuntime implements AutoCloseable
      * @param sink      the sink
      * @param patients  the patient index; null if none
      * @param retention how long the sink keeps rows
+     * @param register  the access subject register; null if none
+     * @param accessLog the access log's settings, for the register's own
+     *                  retention (ACCESS-LOG.md §7)
      * @return the targets
      */
     static List<MaintenanceScheduler.Target> targets(Table sink,
-            Table patients, Optional<Duration> retention)
+            Table patients, Optional<Duration> retention,
+            AccessSubjects register, AccessLogSettings accessLog)
     {
         List<MaintenanceScheduler.Target> targets = new ArrayList<>();
         targets.add(MaintenanceScheduler.Target.of(sink,
@@ -695,6 +737,11 @@ public final class RecordStageRuntime implements AutoCloseable
         {
             targets.add(MaintenanceScheduler.Target.of(patients,
                     PatientIndexTable.INGESTED_AT, retention));
+        }
+        if (register != null)
+        {
+            targets.add(MaintenanceScheduler.Target.of(register.table(),
+                    AccessSubjectsTable.WRITTEN_AT, accessLog.keptFor()));
         }
         return List.copyOf(targets);
     }

@@ -12,6 +12,7 @@ import com.sdh.healthcare.connector.broker.send.Publishers;
 import com.sdh.healthcare.connector.broker.send.QueueType;
 import com.sdh.healthcare.connector.contract.crypto.UnwrapCache;
 import com.sdh.healthcare.connector.contract.jose.MessageSealer;
+import com.sdh.healthcare.connector.contract.table.AccessSubjectsTable;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
 import com.sdh.healthcare.connector.core.accounting.SplitAccounting;
@@ -37,6 +38,7 @@ import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.split.SplitLimits;
 import com.sdh.healthcare.connector.core.split.SplitterRegistry;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
@@ -51,6 +53,7 @@ import com.sdh.healthcare.connector.file.split.SplitReprocess;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
+import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
@@ -80,6 +83,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
@@ -294,6 +298,25 @@ public final class ConnectorRuntime implements AutoCloseable
     public static ConnectorRuntime create(ConnectorProperties properties,
             CamelContext camel, FatalExit fatal) throws Exception
     {
+        return create(properties, camel, fatal, AccessLogSettings.OFF);
+    }
+
+    /**
+     * Sets up the split stage's runtime, with its input and duties not yet
+     * started, and the access log's subject register if it is on.
+     *
+     * @param properties the stage's settings
+     * @param camel      the Camel context, for the publisher and the input
+     * @param fatal      stops the process on a fatal error
+     * @param accessLog  the access log's settings (ACCESS-LOG.md §5)
+     * @return the runtime
+     * @throws Exception if a setting is wrong, a key can't be loaded, or
+     *                   storage can't be reached
+     */
+    public static ConnectorRuntime create(ConnectorProperties properties,
+            CamelContext camel, FatalExit fatal, AccessLogSettings accessLog)
+            throws Exception
+    {
         ConnectorProperties.Landing landing = properties.landing();
         String intake = require(landing.intake(), "sdh.landing.intake");
         String format = require(properties.split().format(),
@@ -453,6 +476,12 @@ public final class ConnectorRuntime implements AutoCloseable
                             keys.recipient(), keys.recipientKid()),
                     publisher, clock, queued);
             pipeline.setActiveKek(kek);
+            // The access log's subject register, beside split_records
+            // (ACCESS-LOG.md §5.1); none unless a jurisdiction asks.
+            AccessSubjects register = accessLog.register(catalog, namespace,
+                    AccessSubjects.SPLIT, keys.wrap(), ids, split)
+                    .orElse(null);
+            pipeline.setAccessSubjects(register);
             commitPool = null;
             // The fail store's states, beside the checkpoints (STAGES.md
             // §15.3); the failed pieces stay in split_records.
@@ -549,9 +578,9 @@ public final class ConnectorRuntime implements AutoCloseable
                             committer, maintenanceSettings,
                             maintenance.toSchedule(),
                             // The retention in force, read at each run.
-                            () -> List.of(MaintenanceScheduler.Target.of(
-                                    splitRecords, RecordsTable.INGESTED_AT,
-                                    retentionPolicy.forRuns(control).get())),
+                            () -> targets(splitRecords,
+                                    retentionPolicy.forRuns(control).get(),
+                                    register, accessLog),
                             new ReentrantLock(), dutiesFatal, clock,
                             // A re-key or purges asked for, carried out
                             // here.
@@ -731,6 +760,32 @@ public final class ConnectorRuntime implements AutoCloseable
         return StageBuild.identity(ConnectorRuntime.class) + "/" + format
                 + "/" + splitters.get(format).version() + "/"
                 + split.digest();
+    }
+
+    /**
+     * The tables the stage's maintenance runs on: {@code split_records},
+     * and the access subject register if it is written, each with its own
+     * retention (ACCESS-LOG.md §7).
+     *
+     * @param splitRecords the records table
+     * @param retention    its retention in force; empty to keep rows
+     * @param register     the register; null if none
+     * @param accessLog    the access log's settings, for its retention
+     * @return the targets
+     */
+    static List<MaintenanceScheduler.Target> targets(Table splitRecords,
+            Optional<Duration> retention, AccessSubjects register,
+            AccessLogSettings accessLog)
+    {
+        List<MaintenanceScheduler.Target> targets = new ArrayList<>();
+        targets.add(MaintenanceScheduler.Target.of(splitRecords,
+                RecordsTable.INGESTED_AT, retention));
+        if (register != null)
+        {
+            targets.add(MaintenanceScheduler.Target.of(register.table(),
+                    AccessSubjectsTable.WRITTEN_AT, accessLog.keptFor()));
+        }
+        return targets;
     }
 
     /**

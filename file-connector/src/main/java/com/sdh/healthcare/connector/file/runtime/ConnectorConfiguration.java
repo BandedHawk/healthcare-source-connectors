@@ -10,6 +10,7 @@ import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.file.config.ConnectorProperties;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
+import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import com.sdh.healthcare.connector.runtime.telemetry.TelemetryConfiguration;
 import com.sdh.healthcare.connector.stage.AccountingDuty;
 import com.sdh.healthcare.connector.stage.AccountingSettings;
@@ -65,15 +66,18 @@ public class ConnectorConfiguration
      * @param camel      the Camel context
      * @param fatal      the exit hook
      * @param telemetry  the installed telemetry
+     * @param env        the settings, for the access log's
      * @return the runtime, its input and duties not yet started
      * @throws Exception if it can't be set up
      */
     @Bean(destroyMethod = "close")
     ConnectorRuntime connectorRuntime(ConnectorProperties properties,
-            CamelContext camel, FatalExit fatal, Telemetry telemetry)
+            CamelContext camel, FatalExit fatal, Telemetry telemetry,
+            Environment env)
             throws Exception
     {
-        return ConnectorRuntime.create(properties, camel, fatal);
+        return ConnectorRuntime.create(properties, camel, fatal,
+                AccessLogSettings.from(env));
     }
 
     /**

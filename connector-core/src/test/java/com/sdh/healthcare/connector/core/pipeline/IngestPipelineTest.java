@@ -27,6 +27,7 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInSt
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordSplit;
 import com.sdh.healthcare.connector.contract.position.RecordOrigin;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.AccessSubjectsTable;
 import com.sdh.healthcare.connector.core.checkpoint.Checkpoint;
 import com.sdh.healthcare.connector.core.checkpoint.CheckpointTamperedException;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseLostException;
@@ -35,6 +36,7 @@ import com.sdh.healthcare.connector.core.checkpoint.LeaseToken;
 import com.sdh.healthcare.connector.core.convert.ConversionException;
 import com.sdh.healthcare.connector.core.convert.ConverterRegistry;
 import com.sdh.healthcare.connector.core.convert.RecordConverter;
+import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.publish.MessagePublisher;
@@ -43,8 +45,11 @@ import com.sdh.healthcare.connector.core.split.SeekableByteSource;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.split.SplitException;
 import com.sdh.healthcare.connector.core.split.SplitterRegistry;
+import com.sdh.healthcare.connector.core.storage.AccessCategories;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers.Identifier;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -71,6 +76,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntPredicate;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
+import java.util.stream.StreamSupport;
 import javax.crypto.KeyGenerator;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.Table;
@@ -317,6 +323,96 @@ class IngestPipelineTest
                     .isEqualTo(plaintext);
         }
         assertThat(dataRows(table, result.itemId())).hasSize(CSV_ROWS);
+    }
+
+    /**
+     * With the access log on, each record split gets its rows in the
+     * subject register, keyed by the identifier in its named column and
+     * committed before the batch's records are; the register holds the
+     * identifier only sealed.
+     *
+     * @throws Exception if the file can't be processed or read back
+     */
+    @Test
+    void writesWhomEachRecordIsAboutBeforeItsRecords() throws Exception
+    {
+        Table table = catalog.loadTable(tableId);
+        RecordIds ids = new RecordIds(
+                IdKeys.loadOrCreateShared(table, keys, KEK));
+        SubjectReader reader = new SubjectReader(ids,
+                SplitConfig.defaults("csv"), List.of("0=urn:row"), "lab");
+        Table subjects = IngestTables.accessSubjects(catalog, "sdh_split",
+                AccessSubjects.name(AccessSubjects.SPLIT));
+        List<Long> seen = new ArrayList<>();
+        IngestPipeline pipeline = process(settings(),
+                new RecordingPublisher(), new PipelineHooks()
+                {
+                    /** Notes how many records the register holds. */
+                    @Override
+                    public void batchAppended(long lastSeq)
+                    {
+                        seen.add(seqs(subjects));
+                        assertThat(seqs(subjects)).isEqualTo(lastSeq + 1);
+                    }
+                });
+        pipeline.setAccessSubjects(new AccessSubjects(subjects, keys,
+                () -> KEK, reader, AccessCategories.of(List.of()),
+                AccessSubjects.SPLIT, "sdh_split"));
+
+        split(pipeline, csv(csvRows()));
+
+        assertThat(seen).containsExactly(100L, 200L, 250L);
+        subjects.refresh();
+        List<Record> rows = new ArrayList<>();
+        try (CloseableIterable<Record> read = IcebergGenerics.read(subjects)
+                .where(Expressions.equal(AccessSubjectsTable.SEQ, 137L))
+                .build())
+        {
+            read.forEach(row -> rows.add(row.copy()));
+        }
+        assertThat(rows).hasSize(2).allSatisfy(row ->
+        {
+            assertThat(row.getField(AccessSubjectsTable.ITEM_ID))
+                    .isEqualTo(item);
+            assertThat(row.getField(AccessSubjectsTable.RECORD_ID))
+                    .isEqualTo(ids.of(csvRows().get(137).getBytes(UTF_8)));
+            assertThat(row.getField(AccessSubjectsTable.FORMAT))
+                    .isEqualTo("csv");
+            assertThat(AccessSubjects.open(keys, row).people())
+                    .singleElement().satisfies(person -> assertThat(
+                            person.identifiers()).containsExactly(
+                                    new Identifier("urn:row", "137")));
+        });
+        assertThat(rows).extracting(row -> row.getField(
+                AccessSubjectsTable.SUBJECT_KEY))
+                .containsExactlyInAnyOrderElementsOf(reader.keys(
+                        AccessSubjects.open(keys, rows.getFirst())));
+    }
+
+    /**
+     * How many records a subject register holds rows for.
+     *
+     * @param subjects the register
+     * @return the records, by item and number
+     */
+    static long seqs(Table subjects)
+    {
+        subjects.refresh();
+        if (subjects.currentSnapshot() == null)
+        {
+            return 0;
+        }
+        try (CloseableIterable<Record> rows = IcebergGenerics.read(subjects)
+                .build())
+        {
+            return StreamSupport.stream(rows.spliterator(), false)
+                    .map(row -> row.getField(AccessSubjectsTable.SEQ))
+                    .distinct().count();
+        }
+        catch (IOException error)
+        {
+            throw new UncheckedIOException(error);
+        }
     }
 
     /**

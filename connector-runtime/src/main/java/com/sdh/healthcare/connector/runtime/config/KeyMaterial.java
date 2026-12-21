@@ -305,8 +305,10 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
         }
         List<String> unwrapOnly = new ArrayList<>(List.of(landed));
         unwrapOnly.addAll(others(keys, records, landed));
-        return waitingFor(crypto, providers, List.of(records), unwrapOnly,
-                true, pause);
+        unwrapOnly.remove(keys.accessSubjectsKek());
+        return waitingFor(crypto, providers,
+                withRegister(keys, List.of(records)), unwrapOnly, true,
+                pause);
     }
 
     /**
@@ -363,7 +365,9 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
             unwrapOnly.add(records);
             unwrapOnly.addAll(others(crypto.keys(), wraps, records));
         }
-        return waitingFor(crypto, providers, List.of(wraps), unwrapOnly,
+        unwrapOnly.remove(crypto.keys().accessSubjectsKek());
+        return waitingFor(crypto, providers,
+                withRegister(crypto.keys(), List.of(wraps)), unwrapOnly,
                 true, Pause.SLEEP);
     }
 
@@ -387,6 +391,28 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
                 "sdh.crypto.keys.landed-items-kek");
         return waitingFor(crypto, providers, List.of(landed),
                 others(crypto.keys(), landed), false, Pause.SLEEP);
+    }
+
+    /**
+     * The KEKs a stage wraps with, and the access subject register's if
+     * it is set (ACCESS-LOG.md §5.1), probed like them.
+     *
+     * @param keys  the key settings
+     * @param wraps the stage's own KEKs
+     * @return them, with the register's
+     */
+    private static List<String> withRegister(CommonSettings.Keys keys,
+            List<String> wraps)
+    {
+        String register = keys.accessSubjectsKek();
+        if (register == null || register.isBlank()
+                || wraps.contains(register))
+        {
+            return wraps;
+        }
+        List<String> all = new ArrayList<>(wraps);
+        all.add(register);
+        return all;
     }
 
     /**

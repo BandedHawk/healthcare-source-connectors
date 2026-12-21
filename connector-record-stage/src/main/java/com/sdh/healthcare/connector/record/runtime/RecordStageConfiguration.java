@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.runtime.telemetry.TelemetryConfiguration;
 import com.sdh.healthcare.connector.stage.AccountingDuty;
 import com.sdh.healthcare.connector.stage.AccountingSettings;
+import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import org.apache.camel.CamelContext;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -70,15 +71,17 @@ public class RecordStageConfiguration
      * @param camel     the Camel context
      * @param fatal     the exit hook
      * @param telemetry the installed telemetry
+     * @param env       the settings, for the access log's
      * @return the runtime, its input and duties not yet started
      * @throws Exception if it can't be set up
      */
     @Bean(destroyMethod = "close")
     RecordStageRuntime recordStageRuntime(RecordStageSettings settings,
             RecordTransform transform, CamelContext camel, FatalExit fatal,
-            Telemetry telemetry) throws Exception
+            Telemetry telemetry, Environment env) throws Exception
     {
-        return RecordStageRuntime.create(settings, transform, camel, fatal);
+        return RecordStageRuntime.create(settings, transform, camel, fatal,
+                AccessLogSettings.from(env));
     }
 
     /**

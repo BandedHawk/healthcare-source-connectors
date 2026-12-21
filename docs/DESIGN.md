@@ -300,6 +300,32 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jq), built: step AL2 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "Start AL2".
+**The subject register**, `<stage>_access_subjects` (`AccessSubjectsTable`, connector-contract), written by the
+split stage beside `split_records` and by the transform stage beside gold. Each record handled gives a row per key
+of each identifier `SubjectReader` (jp) reads from it, or one row with no key if none: its item, seq, record ID,
+generation, stage, types and their EHDS categories (`AccessCategories`: the defaults of ACCESS-LOG.md §5.3, with
+`sdh.access-log.categories` entries `type=category` over them, `other` for none), intake (the stage's namespace),
+format, landing and writing times. The identifiers, name and birth date are only in `subject`, sealed as a chunk is,
+with a key derived for the record from a batch data key wrapped by the register's own KEK,
+`sdh.crypto.keys.access-subjects-kek`, which `KeyMaterial` probes at start with the stage's own. Rows are
+partitioned by `day(written_at)`, sorted by key (unresolved first), with a bloom filter on `subject_key`; a retry
+may write a batch's rows twice, which a lookup dedupes. **Split** reads each small record's raw bytes on the worker
+that encrypts it (`readAndEncrypt`, so the bytes are read once) and the unsplit record's too; a record over a chunk
+is `unresolved`. **Transform** reads only the FHIR outputs it stores, not failures (split's rows cover them).
+Both commit the batch's rows **before** its records (split after the checkpoint is prepared, through the shared
+cross-pod committer when on; transform before the patient index), so a committed record always has its row; a
+batch that fails after leaves rows, which the log keeps. **Turned on** by `sdh.compliance.jurisdictions`
+(`ontario-phipa`, `eu-ehds`; an unknown name, or the list without the KEK, stops the stage at start;
+`AccessLogSettings`, connector-runtime). Off, nothing is read or written, and no stage needs the new settings.
+Split reads `sdh.stage.subject-columns` and `subject-category` for CSV. **Retention:** the stage's maintenance
+removes whole days by `written_at` after `sdh.access-log.retention`, unset (kept) by default; it is not tied to the
+records' retention, since the log outlives them. Purge and erasure of the rows are AL6's (`sdh.access-log.purge`,
+the erasure listing); until then a purge leaves them, the PHIPA default, and destroying the KEK erases their
+subjects. Tests: `AccessSubjectsTest` (5), `IngestPipelineTest.writesWhomEachRecordIsAboutBeforeItsRecords`,
+`RecordStageProcessorTest.writesWhomEachFhirRecordIsAboutBeforeItsRecords`, `AccessLogSettingsTest` (3). Not yet
+run on the sandbox: the cost of split's extra read is measured there with AL6.
+
 Revision 2026-12-21 (jp), built: step AL1 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, the first of phase 2 in the
 order the user set the same day (SOAK-TESTS.md §4: access log, DS4P tagging, lockbox, data boundary, FIPS only if
 decided; observability last). **`SubjectReader`** (connector-core, beside `DocumentIdentity`) reads whom a record

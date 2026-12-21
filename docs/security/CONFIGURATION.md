@@ -80,6 +80,7 @@ What each key is and who holds it is [KEYS.md](KEYS.md) (D3). The settings:
 |---|---|---|
 | `sdh.crypto.wrap-provider`, `sign-provider` | a KMS (§1, `keys-local`) | where KEKs wrap data keys and signing keys sign; the KEKs never leave the KMS |
 | `sdh.crypto.keys.landed-items-kek`, `records-kek`, and the transform stage's `sdh.stage.sink.kek` | a KEK of its own for each layer and pipeline (`alias/sdh-<p>-landed-items`, `-records`, `-fhir`) | which KEK protects each table, so each reader is given only its own (DATA-FLOWS.md §4) |
+| `sdh.crypto.keys.access-subjects-kek` | a KEK of its own for the pipeline (`alias/sdh-<p>-access-subjects`), on split and transform | seals the access log's subject register (ACCESS-LOG.md §5); needed, and probed at start, once `sdh.compliance.jurisdictions` is set |
 | `sdh.crypto.keys.signing` (`kid`, `key-ref`) | a KMS signing key of the stage's own | signs the stage's messages (ES256) |
 | `sdh.crypto.keys.signing.retired` (`kid`, `pem`, `sha256` each) | the public halves of the signing keys the current one replaced, pinned | `audit-verify` checks older chains' seals with them, by `kid` ([KEYS.md](KEYS.md) §5) |
 | `sdh.crypto.keys.recipient` (`kid`, `pem`, `sha256`) | the next stage's public key, its SHA-256 pinned | whom the stage seals its messages to; a key whose fingerprint doesn't match stops the stage |
@@ -141,6 +142,7 @@ How each removal works, and what it leaves, is [RETENTION.md](RETENTION.md) (D9)
 | `sdh.maintenance.retention` | the convert and transform stages' tables: silver `records`, gold `fhir` |
 | `sdh.maintenance.retention.given-up` | the chunks of items given up part way, after a grace period |
 | `sdh.maintenance.purges-from` | nothing itself: the landing node's schema, whose purges, the pipeline's, the split, convert and transform stages carry out too (RETENTION.md §2.4) |
+| `sdh.access-log.retention` | the access log's subject register on split and transform, by the day it was written (ACCESS-LOG.md §7); set it no shorter than the audit journal's period |
 | `sdh.stage.retention.after` | registry rows of finished items with no open failure, never data, the ledger, failures or the journal (DEPLOYMENT.md "Registry retention") |
 
 Set them on every stage, from the customer's records-management policy, and set the control API's retention bounds (§6)

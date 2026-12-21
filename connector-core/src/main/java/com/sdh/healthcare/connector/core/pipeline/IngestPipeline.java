@@ -23,6 +23,7 @@ import com.sdh.healthcare.connector.core.checkpoint.LeaseLostException;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseToken;
 import com.sdh.healthcare.connector.core.checkpoint.LeasedCommitter;
 import com.sdh.healthcare.connector.core.convert.Representation;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.landing.LandedItemSource;
@@ -36,6 +37,7 @@ import com.sdh.healthcare.connector.core.split.SplitException;
 import com.sdh.healthcare.connector.core.split.SplitSession;
 import com.sdh.healthcare.connector.core.split.SplitterRegistry;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.EncryptedRecord;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.WrittenRecord;
@@ -223,6 +225,15 @@ public final class IngestPipeline implements AutoCloseable
      */
     private final GroupAppender appender;
 
+    /** Commits a pod's group of files; null for the pod's own commits. */
+    private final GroupAppender.Committer committer;
+
+    /**
+     * The access subject register (ACCESS-LOG.md §5); null if the access
+     * log is off.
+     */
+    private volatile AccessSubjects subjects;
+
     /** Test hooks between the steps of a batch; none by default. */
     private PipelineHooks hooks = PipelineHooks.NONE;
 
@@ -302,6 +313,18 @@ public final class IngestPipeline implements AutoCloseable
                         .factory());
         this.appender = committer == null ? new GroupAppender(recordsTable)
                 : new GroupAppender(recordsTable, committer);
+        this.committer = committer;
+    }
+
+    /**
+     * Writes each batch's rows of the access subject register
+     * (ACCESS-LOG.md §5), committed before the batch's records.
+     *
+     * @param register the register; null for none
+     */
+    public void setAccessSubjects(AccessSubjects register)
+    {
+        this.subjects = register;
     }
 
     /**
@@ -1121,6 +1144,15 @@ public final class IngestPipeline implements AutoCloseable
         /** The generation its records are of, and what made it. */
         private final Checkpoint.Cut cut;
 
+        /** The register the batch writes to; null if none. */
+        private final AccessSubjects register = subjects;
+
+        /**
+         * Whom each record is about, by its number, read on the workers
+         * while its bytes are in memory; a record not here is unresolved.
+         */
+        private final Map<Long, Subject> read = new ConcurrentHashMap<>();
+
         /**
          * Starts a batch and its trace span.
          *
@@ -1171,8 +1203,10 @@ public final class IngestPipeline implements AutoCloseable
             else if (RecordCrypto.chunkCount(length) == 1)
             {
                 // Read and encrypt on the worker pool.
-                pending.add(workers.submit(() -> writer.encryptSmall(itemId,
-                        seq, format, record, source)));
+                pending.add(workers.submit(() -> register == null
+                        ? writer.encryptSmall(itemId, seq, format, record,
+                                source)
+                        : readAndEncrypt(seq, record, source)));
                 while (pending.size() > maxPending)
                 {
                     store(get(pending.poll()));
@@ -1214,6 +1248,7 @@ public final class IngestPipeline implements AutoCloseable
                 pending.add(workers.submit(() ->
                 {
                     byte[] raw = record.readAll(source);
+                    subject(seq, raw);
                     return writer.encrypt(itemId, seq, format, record, raw,
                             Representation.raw(format), code, position,
                             itemLineAndColumn(record, raw, position));
@@ -1229,6 +1264,64 @@ public final class IngestPipeline implements AutoCloseable
                 writer.add(itemId, seq, format, record, source,
                         Representation.raw(format), code, position, null);
             }
+        }
+
+        /**
+         * Reads, notes whom it is about, and encrypts a record of one chunk,
+         * as {@link RecordBatchWriter#encryptSmall} does. Run on a worker.
+         *
+         * @param seq    its number in the file
+         * @param record the record
+         * @param source the file it is read from
+         * @return the record, encrypted
+         * @throws IOException if the source ends inside the record
+         */
+        private EncryptedRecord readAndEncrypt(long seq, SplitRecord record,
+                SeekableByteSource source) throws IOException
+        {
+            byte[] raw = record.readAll(source);
+            if (raw.length != record.plaintextLength())
+            {
+                throw new IOException("Source ended inside a record");
+            }
+            subject(seq, raw);
+            return writer.encrypt(itemId, seq, format, record, raw,
+                    Representation.raw(format), null, -1, null);
+        }
+
+        /**
+         * Notes whom a record is about, if the batch writes the register.
+         * Reading never fails it.
+         *
+         * @param seq its number in the file
+         * @param raw its bytes, as split
+         */
+        private void subject(long seq, byte[] raw)
+        {
+            if (register != null)
+            {
+                read.put(seq, register.reader().read(format, raw));
+            }
+        }
+
+        /**
+         * The batch's entries in the register: each record written, whom
+         * it is about, or unresolved if it couldn't be read (one larger
+         * than a chunk is not read, to keep memory bounded).
+         *
+         * @return the entries
+         */
+        List<AccessSubjects.Entry> entries()
+        {
+            List<AccessSubjects.Entry> entries = new ArrayList<>();
+            for (WrittenRecord record : writer.written())
+            {
+                entries.add(new AccessSubjects.Entry(record.itemId(),
+                        record.seq(), record.recordId(), cut.generation(),
+                        format, read.getOrDefault(record.seq(),
+                                Subject.UNRESOLVED), refs.landedAt()));
+            }
+            return entries;
         }
 
         /**
@@ -1352,6 +1445,9 @@ public final class IngestPipeline implements AutoCloseable
             checkpoints.prepare(next, lease);
             timed("prepare", step);
             hooks.batchPrepared(batch.lastSeq);
+            // The register's rows first, so no committed record is
+            // missing from it (ACCESS-LOG.md §5.1).
+            commitSubjects(batch, lease);
             Span commit = telemetry.span("storage.commit",
                     Fields.of(Attr.TABLE, table.name())
                             .with(Attr.COUNT, batch.count));
@@ -1453,6 +1549,46 @@ public final class IngestPipeline implements AutoCloseable
         {
             batch.span.end();
         }
+    }
+
+    /**
+     * Commits a batch's rows of the access subject register, if the batch
+     * writes one: through the shared committer, as the records are, or
+     * alone. A try after an ambiguous failure may add the rows twice, which
+     * a lookup counts once.
+     *
+     * @param batch the batch, its data file finished
+     * @param lease the item's lease
+     * @throws Exception if the commit fails beyond retrying
+     */
+    private void commitSubjects(Batch batch, LeaseToken lease)
+            throws Exception
+    {
+        AccessSubjects register = batch.register;
+        if (register == null)
+        {
+            return;
+        }
+        long started = System.nanoTime();
+        DataFile rows = register.write(batch.entries(), clock.instant())
+                .orElse(null);
+        if (rows == null)
+        {
+            return;
+        }
+        Table subjectsTable = register.table();
+        settings.retry().call("storage.commit_subjects",
+                RetryPolicy.TRANSIENT_STORAGE, attempt ->
+                {
+                    if (committer == null)
+                    {
+                        subjectsTable.newAppend().appendFile(rows).commit();
+                        return null;
+                    }
+                    return committer.commit(subjectsTable, List.of(rows),
+                            List.of(lease));
+                });
+        timed("subjects", started);
     }
 
     /**

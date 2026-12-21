@@ -22,6 +22,7 @@ import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.ConversionBudget;
 import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
 import com.sdh.healthcare.connector.core.convert.Representation;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
@@ -29,6 +30,7 @@ import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitRecord;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.MessagePlace;
@@ -430,6 +432,12 @@ public final class RecordStageProcessor
     private final StageRegistry registry;
 
     /**
+     * The access subject register (ACCESS-LOG.md §5), for the patients
+     * each FHIR record stored names; null if the access log is off.
+     */
+    private volatile AccessSubjects subjects;
+
+    /**
      * Creates the processor.
      *
      * @param transform   the stage's own step
@@ -541,6 +549,18 @@ public final class RecordStageProcessor
         this.results = results;
         this.clock = clock;
         this.backlog = backlog;
+    }
+
+    /**
+     * Writes each batch's rows of the access subject register
+     * (ACCESS-LOG.md §5) for the FHIR records it stores, committed before
+     * them.
+     *
+     * @param register the register; null for none
+     */
+    public void setAccessSubjects(AccessSubjects register)
+    {
+        this.subjects = register;
     }
 
     @Override
@@ -1080,12 +1100,15 @@ public final class RecordStageProcessor
                 sink.kekRef(), sink.ids(), now);
         List<WrittenRecord> written = new ArrayList<>(outputs.size());
         List<PatientIndex.Entry> named = new ArrayList<>();
+        AccessSubjects register = subjects;
+        List<AccessSubjects.Entry> about = new ArrayList<>();
         DataFile file;
         try
         {
             for (StageOutput<Prepared> output : outputs)
             {
-                written.add(write(writer, output.value(), named));
+                written.add(write(writer, output.value(), named, register,
+                        about));
             }
             file = writer.finish();
         }
@@ -1097,8 +1120,10 @@ public final class RecordStageProcessor
         {
             writer.close();
         }
-        // The index's rows first, so no committed record is missing from
-        // it (DESIGN.md §11.4).
+        // The register's and the index's rows first, so no committed
+        // record is missing from either (ACCESS-LOG.md §5.1, DESIGN.md
+        // §11.4).
+        commitSubjects(register, about, now);
         commitIndex(sink, named, now);
         long snapshotId;
         if (committer == null)
@@ -1181,6 +1206,85 @@ public final class RecordStageProcessor
     }
 
     /**
+     * Commits a batch's rows of the access subject register, if the stage
+     * writes one: through the shared committer, as the records are, or
+     * alone.
+     *
+     * @param register the register; null for none
+     * @param about    the batch's FHIR records, and whom each is about
+     * @param written  when the batch's records are written
+     */
+    private void commitSubjects(AccessSubjects register,
+            List<AccessSubjects.Entry> about, Instant written)
+    {
+        if (register == null || about.isEmpty())
+        {
+            return;
+        }
+        DataFile rows = register.write(about, written).orElse(null);
+        if (rows == null)
+        {
+            return;
+        }
+        if (committer == null)
+        {
+            register.table().newAppend().appendFile(rows).commit();
+        }
+        else
+        {
+            committer.commit(register.table(), List.of(rows), List.of());
+        }
+    }
+
+    /**
+     * Whom a FHIR record to be stored is about, for the access subject
+     * register: none if the stage writes none, or the record failed or
+     * isn't FHIR. Reading never fails it.
+     *
+     * @param register the register; null for none
+     * @param prepared the record
+     * @param bytes    what is stored
+     * @return whom it is about; null if it gets no rows
+     */
+    private static Subject subject(AccessSubjects register,
+            Prepared prepared, byte[] bytes)
+    {
+        Representation representation = prepared.representation();
+        if (register == null || prepared.error() != null
+                || representation == null
+                || !PatientIdentifiers.isFhir(representation.contentType()))
+        {
+            return null;
+        }
+        return register.reader().read("fhir", bytes);
+    }
+
+    /**
+     * Notes a record written, and whom it is about, for the batch's rows
+     * of the access subject register.
+     *
+     * @param written the record as written
+     * @param input   its message
+     * @param subject whom it is about; null if it gets no rows
+     * @param about   the batch's records and whom each is about
+     * @return the record as written
+     */
+    private static WrittenRecord about(WrittenRecord written,
+            RecordInStorage input, Subject subject,
+            List<AccessSubjects.Entry> about)
+    {
+        if (subject != null)
+        {
+            Lineage lineage = input.lineage();
+            about.add(new AccessSubjects.Entry(input.itemId(), input.seq(),
+                    written.recordId(), lineage == null ? 1
+                            : lineage.generation(), input.format(), subject,
+                    input.landedAt()));
+        }
+        return written;
+    }
+
+    /**
      * The keys of the patients a record to be stored names, for the
      * patient index: none if the stage keeps no index, the record failed,
      * or it isn't FHIR.
@@ -1219,12 +1323,15 @@ public final class RecordStageProcessor
      * @param writer   the batch
      * @param prepared the record
      * @param named    the batch's records naming patients
+     * @param register the access subject register; null for none
+     * @param about    the batch's FHIR records and whom each is about
      * @return the record as written
      * @throws IOException          if it can't be written
      * @throws InterruptedException if interrupted waiting for memory
      */
     private WrittenRecord write(RecordBatchWriter writer, Prepared prepared,
-            List<PatientIndex.Entry> named)
+            List<PatientIndex.Entry> named, AccessSubjects register,
+            List<AccessSubjects.Entry> about)
             throws IOException, InterruptedException
     {
         RecordInStorage input = prepared.input();
@@ -1264,20 +1371,24 @@ public final class RecordStageProcessor
         if (prepared.bytes() != null)
         {
             Set<String> keys = patientKeys(prepared, prepared.bytes());
-            return indexed(writer.addBytes(itemId, seq, input.format(),
-                    place, prepared.bytes(), prepared.representation(),
-                    prepared.error(), prepared.errorPosition(),
-                    prepared.errorAt()), keys, named);
+            Subject subject = subject(register, prepared, prepared.bytes());
+            return indexed(about(writer.addBytes(itemId, seq,
+                    input.format(), place, prepared.bytes(),
+                    prepared.representation(), prepared.error(),
+                    prepared.errorPosition(), prepared.errorAt()), input,
+                    subject, about), keys, named);
         }
         int taken = budget.acquire(input.plaintextLength());
         try
         {
             byte[] bytes = reader.readRecord(input, Integer.MAX_VALUE - 8);
             Set<String> keys = patientKeys(prepared, bytes);
-            return indexed(writer.addBytes(itemId, seq, input.format(),
-                    place, bytes, prepared.representation(),
+            Subject subject = subject(register, prepared, bytes);
+            return indexed(about(writer.addBytes(itemId, seq,
+                    input.format(), place, bytes, prepared.representation(),
                     prepared.error(), prepared.errorPosition(),
-                    prepared.errorAt()), keys, named);
+                    prepared.errorAt()), input, subject, about), keys,
+                    named);
         }
         finally
         {

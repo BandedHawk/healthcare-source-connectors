@@ -52,6 +52,7 @@ Everything stored is under a KEK: destroying a pipeline's KEKs makes all it stor
 | **Landed-items KEK** | symmetric (AES-256 in the KMS) | key custodians | KMS | landing wraps and unwraps; the split stage unwraps | `sdh.crypto.keys.landed-items-kek` |
 | **Records KEK** | symmetric | key custodians | KMS | split and convert wrap and unwrap; transform unwraps | `sdh.crypto.keys.records-kek` |
 | **FHIR KEK** | symmetric | key custodians | KMS | transform wraps and unwraps; gold readers unwrap | `sdh.stage.sink.kek` (transform) |
+| **Access subjects KEK** | symmetric | key custodians | KMS | split and transform wrap, while the access log is on (`sdh.compliance.jurisdictions`); the access log's producer unwraps ([ACCESS-LOG.md](../ACCESS-LOG.md) §5) | `sdh.crypto.keys.access-subjects-kek` |
 | **A stage's signing key** | EC P-256, sign only | key custodians | KMS | that stage alone signs; the next stage, gold readers and `audit-verify` check with its public half | `sdh.crypto.keys.signing` (`kid`, `key-ref`) |
 | **The pipeline's accounting key** | EC P-256, sign only | key custodians | KMS | the landing node alone signs each closed accounting period's report, its amendments and its acknowledgement; buyers and auditors check them with its public half ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §12, §13) | `sdh.accounting.key` (`kid`, `key-ref`), at the landing node |
 | **A pod's signing key** | EC P-256 | each pod, at startup | the pod's memory | the pod signs messages and audit seals, under a statement its stage's key signs | `sdh.crypto.pod-keys` |
@@ -61,7 +62,7 @@ Everything stored is under a KEK: destroying a pipeline's KEKs makes all it stor
 | **An operator's key pair** | EC P-256 or P-384, or RSA ≥ 3072 bits | the operator, on a managed workstation | the private half on the workstation alone | the stage seals PHI results to the public half | registered in `sdh_operator_keys` (`/operator-keys`); the CLI reads it from standard input |
 | **The producer's key pair** | EC P-256 or RSA | the producer | the producer | the landing and convert stages seal results to it | `sdh.results.recipient` |
 | **Batch data key** | AES-256, random | the stage, per commit batch | wrapped by the KEK, in each chunk row (`bdk_wrapped`, `kek_ref`) | per-record keys are derived from it (HKDF-SHA256) | — |
-| **ID key** | 256-bit HMAC secret, random | the stage, at its first start | wrapped by the stage's KEK, in the output table's property `sdh.id-key` | record IDs, keyed hashes (the landing ledger, the transform stage's patient index) | — |
+| **ID key** | 256-bit HMAC secret, random | the stage, at its first start | wrapped by the stage's KEK, in the output table's property `sdh.id-key` | record IDs, keyed hashes (the landing ledger, the transform stage's patient index, the access log's subject register) | — |
 | **Ephemeral agreement key** | EC P-256 | the sealing stage | memory | one ECDH-ES agreement for up to 10,000 messages or 60 s | `sdh.crypto.jose.agreement-messages`, `-lifetime` |
 | **Held-result data key** | AES-256 | the control API, per break-glass result | wrapped by the stage's KEK, in `sdh_control_results` | the requester's one fetch, within an hour | — |
 

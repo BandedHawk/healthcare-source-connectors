@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.core.storage;
 
+import com.sdh.healthcare.connector.contract.table.AccessSubjectsTable;
 import com.sdh.healthcare.connector.contract.table.PatientIndexTable;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import java.time.Instant;
@@ -243,6 +244,31 @@ public final class IngestTables
         properties.put(PatientIndexTable.INDEXED_FROM, now.toString());
         return create(catalog, namespace, name, PatientIndexTable.SCHEMA,
                 PatientIndexTable.SPEC, PatientIndexTable.SORT_ORDER,
+                properties);
+    }
+
+    /**
+     * Creates or loads a stage's access subject register (ACCESS-LOG.md
+     * §5.1), that every worker of the stage appends to: with more commit
+     * retries, as for {@code split_records}, and a Parquet bloom filter on
+     * the key, so a lookup by patient skips a row group without it.
+     *
+     * @param catalog   the Iceberg catalog
+     * @param namespace the namespace the table is in, created if missing
+     * @param name      the register's name
+     * @return the table
+     */
+    public static Table accessSubjects(Catalog catalog, String namespace,
+            String name)
+    {
+        Map<String, String> properties = new HashMap<>(PROPERTIES);
+        properties.put(TableProperties.COMMIT_NUM_RETRIES,
+                SHARED_COMMIT_RETRIES);
+        properties.put(
+                TableProperties.PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX
+                        + AccessSubjectsTable.SUBJECT_KEY, "true");
+        return create(catalog, namespace, name, AccessSubjectsTable.SCHEMA,
+                AccessSubjectsTable.SPEC, AccessSubjectsTable.SORT_ORDER,
                 properties);
     }
 

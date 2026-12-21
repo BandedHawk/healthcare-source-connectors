@@ -25,13 +25,20 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.RecordOrigin;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
+import com.sdh.healthcare.connector.contract.table.AccessSubjectsTable;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
 import com.sdh.healthcare.connector.core.convert.Representation;
+import com.sdh.healthcare.connector.core.convert.SubjectReader;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
 import com.sdh.healthcare.connector.core.split.ResumePoint;
+import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.split.SplitRecord;
+import com.sdh.healthcare.connector.core.storage.AccessCategories;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords.Failed;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
@@ -59,7 +66,10 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.IcebergGenerics;
+import org.apache.iceberg.data.Record;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
+import org.apache.iceberg.io.CloseableIterable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -643,6 +653,100 @@ class RecordStageProcessorTest
                     1 << 10), UTF_8));
         });
         assertThat(read).containsExactly(alice);
+    }
+
+    /**
+     * As the transform stage with the access log on: each FHIR record it
+     * stores gets its rows in the subject register, committed before the
+     * patient index and the records; one naming a patient is keyed by its
+     * identifier, one naming none has a row with no key, and one that
+     * failed has none, split's rows already covering it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void writesWhomEachFhirRecordIsAboutBeforeItsRecords() throws Exception
+    {
+        Table patients = IngestTables.patientIndex(catalog, NS,
+                PatientIndex.name(GOLD), NOW);
+        Table subjects = IngestTables.accessSubjects(catalog, NS,
+                AccessSubjects.name(AccessSubjects.TRANSFORM));
+        RecordIds ids = new RecordIds(new byte[32]);
+        List<String> committed = new ArrayList<>();
+        GroupAppender.Committer committer = (table, files, leases) ->
+        {
+            committed.add(table.name());
+            AppendFiles append = table.newAppend();
+            files.forEach(append::appendFile);
+            append.commit();
+            return table.currentSnapshot();
+        };
+        RecordStageProcessor processor = new RecordStageProcessor(
+                new UpperTransform(StageMessages.TRANSFORM), reader,
+                new RecordStageProcessor.Tables(table("records", records),
+                        new RecordStageProcessor.Sink(table(GOLD, gold), kms,
+                                KEK, ids).withPatients(patients), null),
+                64L << 20, null, Clock.fixed(NOW, ZoneOffset.UTC), null,
+                committer);
+        SubjectReader subjectReader = new SubjectReader(ids,
+                SplitConfig.defaults("fhir"), List.of(), null);
+        processor.setAccessSubjects(new AccessSubjects(subjects, kms,
+                () -> KEK, subjectReader, AccessCategories.of(List.of()),
+                AccessSubjects.TRANSFORM, NS));
+        String alice = "{\"resourceType\":\"Bundle\",\"entry\":[{\"resource\":"
+                + "{\"resourceType\":\"Patient\",\"identifier\":[{\"system\":"
+                + "\"urn:mrn\",\"value\":\"998991\"}]}}]}";
+
+        List<ConnectorMessage> sent = run(processor, converted(alice,
+                "{\"resourceType\":\"Observation\"}", "{\"bad\":2}"));
+
+        assertThat(committed).containsExactly(
+                "prod." + NS + "." + AccessSubjects.name(
+                        AccessSubjects.TRANSFORM),
+                "prod." + NS + "." + PatientIndex.name(GOLD),
+                "prod." + NS + "." + GOLD);
+        subjects.refresh();
+        List<Record> rows = new ArrayList<>();
+        try (CloseableIterable<Record> read = IcebergGenerics.read(subjects)
+                .build())
+        {
+            read.forEach(row -> rows.add(row.copy()));
+        }
+        assertThat(rows).extracting(row -> row.getField(
+                AccessSubjectsTable.SEQ)).containsExactlyInAnyOrder(0L, 0L,
+                        1L);
+        String recordId = ((RecordTransformed) sent.get(0)).recordId();
+        assertThat(rows).filteredOn(row -> row.getField(
+                AccessSubjectsTable.SEQ).equals(0L)).allSatisfy(row ->
+                {
+                    assertThat(row.getField(AccessSubjectsTable.RECORD_ID))
+                            .isEqualTo(recordId);
+                    assertThat(row.getField(AccessSubjectsTable.STAGE))
+                            .isEqualTo(AccessSubjects.TRANSFORM);
+                    assertThat(row.getField(AccessSubjectsTable.FORMAT))
+                            .isEqualTo("ccda");
+                    assertThat(row.getField(AccessSubjectsTable.GENERATION))
+                            .isEqualTo(1);
+                    assertThat(AccessSubjects.open(kms, row).people())
+                            .singleElement().satisfies(person -> assertThat(
+                                    person.identifiers()).containsExactly(
+                                            PatientIdentifiers.Identifier
+                                                    .parse("urn:mrn|998991")));
+                })
+                .extracting(row -> row.getField(
+                        AccessSubjectsTable.SUBJECT_KEY))
+                .containsExactlyInAnyOrderElementsOf(subjectReader.keys(
+                        new Subject(List.of(new Person(List.of(
+                                PatientIdentifiers.Identifier.parse(
+                                        "urn:mrn|998991")), null, null)),
+                                List.of())))
+                .doesNotContainAnyElementsOf(PatientIndex.keys(ids,
+                        List.of(PatientIdentifiers.Identifier.parse(
+                                "urn:mrn|998991"))));
+        assertThat(rows).filteredOn(row -> row.getField(
+                AccessSubjectsTable.SEQ).equals(1L)).singleElement()
+                .satisfies(row -> assertThat(row.getField(
+                        AccessSubjectsTable.SUBJECT_KEY)).isNull());
     }
 
     /**

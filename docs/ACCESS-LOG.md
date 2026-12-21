@@ -1,7 +1,7 @@
 # The access log: PHIPA s. 10.1 and EHDS Annex II from the audit journal
 
 Status: **Proposed 2026-12-16; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
-(DESIGN.md (jf)). **AL1 built 2026-12-21** (DESIGN.md (jp)); AL2–AL6 not built. Written after the user's "Design the view". It follows
+(DESIGN.md (jf)). **AL1 and AL2 built 2026-12-21** (DESIGN.md (jp), (jq)); AL3–AL6 not built. Written after the user's "Design the view". It follows
 from the comparison of the Smile CDR pipeline with this one (outside the repository,
 `~/Projects/smile-cdr-pipeline-comparison.md`, §5a and §5b).
 
@@ -126,9 +126,11 @@ beside the stage's tables. Each row covers one record of one generation:
 | `stage` | `split` or `transform` |
 | `subject_key` | an HMAC of each identifier (system and value; value alone), with the pipeline's ID key under the label `access-subject`, as the patient index's keys are (DESIGN.md §7.3). One row per identifier, so a lookup by patient is a key match |
 | `subject` | the identifiers in full, with the patient's name and birth date where the form has them, **sealed under the register's own KEK** (`access-subjects-kek`), as stored records are (DESIGN.md §7.2) |
-| `categories` | the type of information, not PHI: for C-CDA, the document's LOINC type and its sections' codes; for FHIR, the resource types; for CSV, the configured category; mapped to EHDS priority categories by a settings table (§5.3) |
-| `intake`, `source_ref`, `format`, `landed_at` | the origin, as the landing ledger keys it; no PHI |
-| `at` | when the row was written |
+| `bdk_wrapped`, `kek_ref`, `subject_length` | the batch's data key, wrapped by `access-subjects-kek`, and the sealed subject's length |
+| `types` | the type of information, not PHI: for C-CDA, the document's LOINC type and its sections' codes; for FHIR, the resource types; for CSV, the configured category; for X12, the transaction set |
+| `categories` | `types` mapped to EHDS priority categories by a settings table (§5.3); `other` if none maps |
+| `intake`, `format`, `landed_at` | the origin: the stage's namespace, the record's format, when its item landed; no PHI. `item_id` joins the landing ledger, which holds the source reference, so the register doesn't copy it |
+| `written_at` | when the row was written |
 
 It is written with the batch it describes, committed before the batch's records, as the patient index is (ha). A
 committed record therefore always has its row. A batch that fails after leaves rows for records that don't exist;
@@ -141,7 +143,7 @@ The rows are partitioned by day, sorted by `subject_key`, with a bloom filter on
 | Stage | Reads | From |
 |---|---|---|
 | split | C-CDA `recordTarget/patientRole/id` (root and extension), `patient/name`, `patient/birthTime`; FHIR `Patient.identifier`, name and birth date in a Bundle (`PatientIdentifiers`); CSV the columns named by `sdh.stage.subject-columns`; X12 837 the subscriber's and patient's `NM1*IL` / `NM1*QC` `NM109` | the source form, with a streaming reader that stops after the header (C-CDA) or the subject's loops (X12), so the record isn't read twice whole |
-| transform | every `Patient` identifier in the FHIR output, from the pass the patient index already makes | gold's form |
+| transform | every `Patient` in each FHIR output it stores, with `SubjectReader` (a second parse beside the patient index's, made only while the register is on); a failed record gets no row here, split's covering it | gold's form |
 
 As `DocumentIdentity` (is) does, reading never fails a record. A subject that can't be read gives a row with no
 `subject_key`, marked `unresolved`. Convert writes no rows: its records are split's records, same item and seq.
@@ -294,6 +296,8 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
 - **An item that fails as a whole before split cuts records** (`item.failed` at split, or one given up at landing)
   has no record. Its events show `unresolved`, and a privacy official resolves it through `restore` (break-glass
   rules apply).
+- **A record larger than a chunk (8 MiB) at split** is streamed in two passes, not held whole, so split gives it
+  an `unresolved` row; transform's row names its patient if its FHIR output does.
 - **No patient matching.** The same person under two identifiers (a different MRN at two sources) shows as two
   subjects. Matching is an MPI's job, not the pipeline's.
 - **Formats with no subject reader** (EDIFACT, delimited, XML, Parquet, HL7 v2 when it comes) give `unresolved`
@@ -308,7 +312,7 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
 | Step | Builds | Tests |
 |---|---|---|
 | AL1 | `SubjectReader` in connector-core (C-CDA, FHIR, CSV, X12), as `DocumentIdentity`. **Built 2026-12-21** (DESIGN.md (jp)); the stage settings `sdh.stage.subject-columns` and `sdh.stage.subject-category` are read in AL2, where split and transform first call it | each form; damaged or absent subject gives `unresolved`, never a failure (`SubjectReaderTest`) |
-| AL2 | the register table, written by split and transform with each batch; `access-subjects-kek`; categories map | written before records; batch failure leaves rows; sealed, keyed; retention by day |
+| AL2 | the register table, written by split and transform with each batch; `access-subjects-kek`; categories map. **Built 2026-12-21** (DESIGN.md (jq)); purge and erasure of its rows come with AL6's `sdh.access-log.purge` | written before records; batch failure leaves rows; sealed, keyed; retention by day (`AccessSubjectsTest`, `IngestPipelineTest`, `RecordStageProcessorTest`, `AccessLogSettingsTest`) |
 | AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants | the harness's `audit` scenario extended: a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient |
 | AL4 | `--from/--to` span with four eyes; `access_log.produced`; the run's subjects recorded | span covers every event naming an item; a view of a view appears |
 | AL5 | BALP form | validated against IHE BALP with the HL7 validator |
