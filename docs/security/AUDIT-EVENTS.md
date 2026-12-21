@@ -306,7 +306,7 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 
 | Event | Sev | Emitted by | Fields | Meaning |
 |---|---|---|---|---|
-| `access_log.produced` | I | the transform stage's `access-log` (CLI or control API) | `stage`, `kind` (`patient` or `span`), `item_id` (the run's ID, under which the people it showed are recorded in the transform stage's register), `count` (rows), `rows` (people shown), `recipient_key`; `operator`, `requested_by`, `approved_by`, `ticket`, `operation_id`, `action_reason` when given | an access log was produced and sealed (ACCESS-LOG.md §6.3). It names no patient; a later log of a patient it showed lists it as a view. **Review:** each against a request on the privacy official's log; each `span` against its ticket |
+| `access_log.produced` | I | the transform stage's `access-log` (CLI or control API) | `stage`, `kind` (`patient` or `span`), `format` (`phipa` or `balp`, the form given), `item_id` (the run's ID, under which the people it showed are recorded in the transform stage's register), `count` (rows), `rows` (people shown), `recipient_key`; `operator`, `requested_by`, `approved_by`, `ticket`, `operation_id`, `action_reason` when given | an access log was produced and sealed (ACCESS-LOG.md §6.3). It names no patient; a later log of a patient it showed lists it as a view. **Review:** each against a request on the privacy official's log; each `span` against its ticket |
 | `reader.record_read` | I | `connector-queue-reader` (`TelemetryReadAudit`) | `reader`, `purpose`, `table`, `item_id`, `seq`, `record_id` | a gold record was read and decrypted outside the stages (HIPAA.md §4.3). **Review:** a reader not registered, or a purpose not expected |
 
 ## 5. Landing events
@@ -407,7 +407,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `patients-index` | transform | | `stage`, `count` (records read; each read is a `reader.record_read`). **Review:** each run must match a change ticket |
 | `audit-verify`, `audit-export` | all | | `outcome` (`intact` or changed), `count` |
 | `audit-find` | all | | `count`, `recipient_key`. **Review:** each run must match a request on the privacy official's log |
-| `access-log` | transform | for a span | `stage`, `outcome` (`patient` or `span`), `count` (rows given), `rows` (people shown), `run_id`, `recipient_key`, `ticket` (a span); each run also emits `access_log.produced` (§4.7). The identifiers are never in the event. **Review:** each run must match a request on the privacy official's log; each span its ticket |
+| `access-log` | transform | for a span | `stage`, `outcome` (`patient` or `span`), `format` (`phipa` or `balp`), `count` (rows given), `rows` (people shown), `run_id`, `recipient_key`, `ticket` (a span); each run also emits `access_log.produced` (§4.7). The identifiers are never in the event. **Review:** each run must match a request on the privacy official's log; each span its ticket |
 | `audit-prune` | all | yes | `count` |
 | `accounting-count` | all | | `stage`, `period`, `count` (the points counted: two at transform, its own and gold's) |
 | `accounting` | all | | `stage`, `period`, `state` (the period's verdict) |

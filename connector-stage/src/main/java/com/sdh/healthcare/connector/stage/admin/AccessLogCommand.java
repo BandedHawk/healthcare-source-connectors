@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.stage.admin;
 
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.core.audit.AccessLogView;
+import com.sdh.healthcare.connector.core.audit.BalpForm;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -70,6 +72,9 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     private static final Pattern TICKET =
             Pattern.compile("[A-Za-z0-9._:/-]{1,64}");
 
+    /** The forms the log is given in: PHIPA's JSON lines, or BALP's. */
+    static final Set<String> FORMS = Set.of("phipa", "balp");
+
     /** The attributes of the run's own audit copied to its event. */
     private static final List<Attr> COPIED = List.of(Attr.OPERATOR,
             Attr.REQUESTED_BY, Attr.APPROVED_BY, Attr.TICKET,
@@ -85,10 +90,12 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
      * @param archive whether the archives are searched too
      * @param ticket  the request or case a span's log is for; null for a
      *                patient's
+     * @param form    {@code phipa} for JSON lines, {@code balp} for FHIR
+     *                AuditEvents
      * @param lookup  the key to seal to, and the patient's identifiers
      */
     public record Request(boolean patient, Instant from, Instant to,
-            boolean archive, String ticket,
+            boolean archive, String ticket, String form,
             Given<PatientsCommand.Lookup> lookup)
     {
     }
@@ -123,7 +130,8 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     {
         return """
                 access-log --patient [--from <date|instant> --to <...>]
-                        [--archive] < key-and-identifiers
+                        [--archive] [--form phipa|balp]
+                        < key-and-identifiers
                     The access log of one patient (PHIPA s. 10.1, EHDS
                     Annex II): every audit event of each stage about a
                     record naming the patient, with whom it concerns, who
@@ -138,9 +146,11 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
                     the archives too, for a span of at most 31 days. The
                     result is sealed (JWE) to the key, on lines starting
                     "sdh-export: ", each a part of JSON lines, one an
-                    event. Shows only counts.
+                    event; with --form balp, one FHIR R4 AuditEvent a line
+                    (IHE BALP's patterns), one a person an event. Shows
+                    only counts.
                 access-log --from <date|instant> --to <...> --ticket <ref>
-                        [--archive] < key
+                        [--archive] [--form phipa|balp] < key
                     The access log of a span of at most 31 days: every
                     event naming an item or record, with everyone those are
                     about. Needs a second person's approval: through the
@@ -154,7 +164,7 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     @Override
     public Set<String> options()
     {
-        return Set.of("from", "to", "ticket");
+        return Set.of("from", "to", "ticket", "form");
     }
 
     @Override
@@ -208,6 +218,11 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
             throw new AdminArgs.UsageException("With --archive, give --from"
                     + " and --to, at most 31 days apart");
         }
+        String form = arguments.option("form").orElse("phipa");
+        if (!FORMS.contains(form))
+        {
+            throw new AdminArgs.UsageException("--form is phipa or balp");
+        }
         String ticket = arguments.option("ticket").orElse(null);
         if (patient && ticket != null)
         {
@@ -228,7 +243,7 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
                         + " digits and . _ : / -, up to 64)");
             }
         }
-        return new Request(patient, from, to, archive, ticket,
+        return new Request(patient, from, to, archive, ticket, form,
                 () -> PatientsCommand.lookup(arguments.input(
                         () -> System.in)));
     }
@@ -260,13 +275,17 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
                 context.accessJournals(request.archive()),
                 context.accountable().orElse(null), Clock.systemUTC());
         Parts parts = new Parts(sealer, invocation.sink());
+        Consumer<Map<String, Object>> rows = "balp".equals(request.form())
+                ? row -> BalpForm.events(row).forEach(parts::add)
+                : parts::add;
+        audit.add(Attr.FORMAT, request.form());
         String mode = request.patient() ? "patient" : "span";
         AccessLogView.Counts counts;
         try
         {
             counts = request.patient() ? view.patient(lookup.wanted(),
-                    request.from(), request.to(), parts::add)
-                    : view.span(request.from(), request.to(), parts::add);
+                    request.from(), request.to(), rows)
+                    : view.span(request.from(), request.to(), rows);
         }
         catch (AccessLogView.TooWide wide)
         {
@@ -304,6 +323,8 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
         Fields fields = Fields.of(Attr.STAGE, stage)
                 .with(Attr.KIND, mode)
                 .with(Attr.ITEM_ID, run)
+                .with(Attr.FORMAT, audit.fields().toStrings()
+                        .getOrDefault(Attr.FORMAT.key(), "phipa"))
                 .with(Attr.COUNT, counts.rows())
                 .with(Attr.ROWS, counts.subjects().size())
                 .with(Attr.RECIPIENT_KEY, fingerprint);

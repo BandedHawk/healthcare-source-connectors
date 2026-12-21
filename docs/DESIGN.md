@@ -300,6 +300,27 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jt), built: step AL5 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "start AL5".
+**The access log's BALP form:** `access-log … --form balp` and `"form": "balp"` on both control API routes give FHIR
+R4 AuditEvents after IHE BALP 1.1's patterns, one a line (NDJSON, sealed in parts as the JSON lines are; not a
+Bundle, which couldn't be cut into parts). `BalpForm` (connector-core) turns each row into one event a person it
+names, or one naming no patient if unresolved, with a stable ID (a name-based UUID of chain, number and person);
+ACCESS-LOG.md §6.2 has the mapping (DICOM type, ISO 21089 subtype, action, agents and who asked, the stage's
+workload as both agent and source observer, the patient, records, origin and journal event as entities, the
+product's identifier systems under `…/fhir/sdh/sid/`). **No BALP profile is claimed:** BALP's Patient profiles are
+RESTful interactions (`type` `rest`, a REST subtype, client and server agents) and every agent needs a network
+address, which the journal never records; claiming them would be untrue. The HL7 validator, offline with BALP 1.1.0
+from the package cache (`BalpFormConformanceTest`, opt-in: `-Dsdh.validate.balp=<validator_cli.jar>`), finds no
+error in the events as given, and on copies claiming the nearest profile, errors only of those kinds; it fails if a
+claimed profile isn't found, which first hid every check (the canonical names carry `IHE.BasicAudit.`). Two things
+it caught were fixed: entities describing the records and the journal event are typed Other, not System Object, so
+they aren't taken for BALP's one `data` entity; and the source's observer is the stage's workload, the same
+reference as its agent, as `val-audit-source` asks. The form is audited (`format` on the command's audit and on
+`access_log.produced`). Tests: `BalpFormTest` (4), `BalpFormConformanceTest` (1), `AccessLogViewTest` (a span's
+rows as events), `AccessLogCommandTest` (6). Also: the transform application rebuilt on AL4's modules, 164 tests
+passing. **Owed:** the check against BALP 1.1.4, the current release (only 1.1.0 is cached; fetching it needs the
+user's OK).
+
 Revision 2026-12-21 (js), built: step AL4 of [ACCESS-LOG.md](ACCESS-LOG.md) §10, after the user's "start AL4".
 **A span's access log:** `access-log --from T --to T --ticket <ref> [--archive]`, at most 31 days, the caller's
 key alone on standard input, and `POST /access-log/span`. It shows many patients, so it needs a ticket and **four
@@ -613,7 +634,7 @@ type of information, when, who, whose, and (EHDS) its origin.
   - the origin.
 - **The register is kept as long as the journal,** so the log outlives gold's retention.
 - **Who may ask:** one patient under `phi.export`; a span, the IPC's copy, with a ticket and four eyes.
-- **Output:** JSON lines or IHE BALP AuditEvents. The transform stage's control API answers for the pipeline.
+- **Output:** JSON lines or FHIR AuditEvents after IHE BALP's patterns (no BALP profile claimed; (jt)). The transform stage's control API answers for the pipeline.
 - **Turned on** by a new `sdh.compliance.jurisdictions` (`ontario-phipa`, `eu-ehds`) with its own checks.
 - **Decided by the user the same day** ("Confirm all three"): a register rather than looking patients up on
   demand, a reader at each stage, a jurisdiction setting. Counsel's questions are in its §9.

@@ -263,7 +263,10 @@ class AccessLogViewTest
     /**
      * A span's log holds every event of it naming an item or record, with
      * everyone its records name; one about an item no register holds is
-     * unresolved; the run shows each person once.
+     * unresolved; the run shows each person once. In BALP's form, each row
+     * gives an AuditEvent for each of its people, naming that one patient
+     * (the shared event's two apart), and the unresolved one an event
+     * naming none.
      *
      * @throws Exception if the test fails to run
      */
@@ -293,6 +296,24 @@ class AccessLogViewTest
         assertThat(rows).extracting(row -> row.get("stage"))
                 .containsExactly("split", "split", "split", "transform",
                         "transform", "transform");
+        for (Map<String, Object> row : rows)
+        {
+            List<Map<String, Object>> events = BalpForm.events(row);
+            Object subject = row.get("subject");
+            int people = subject instanceof Map<?, ?> map
+                    ? ((List<Object>) map.get("people")).size() : 0;
+            assertThat(events).as("one AuditEvent a person, or one if"
+                    + " unresolved").hasSize(Math.max(1, people));
+            for (Map<String, Object> event : events)
+            {
+                assertThat(BalpFormTest.patients(event))
+                        .hasSize(people == 0 ? 0 : 1);
+            }
+        }
+        List<Map<String, Object>> both = BalpForm.events(rows.getFirst());
+        assertThat(both).extracting(event -> BalpFormTest.patients(event)
+                .toString().contains("998991"))
+                .containsExactlyInAnyOrder(true, false);
     }
 
     /**

@@ -1,7 +1,7 @@
 # The access log: PHIPA s. 10.1 and EHDS Annex II from the audit journal
 
 Status: **Proposed 2026-12-16; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
-(DESIGN.md (jf)). **AL1 to AL4 built 2026-12-21** (DESIGN.md (jp), (jq), (jr), (js)); AL5 and AL6 not built. Written after the user's "Design the view". It follows
+(DESIGN.md (jf)). **AL1 to AL5 built 2026-12-21** (DESIGN.md (jp), (jq), (jr), (js), (jt)); AL6 not built. Written after the user's "Design the view". It follows
 from the comparison of the Smile CDR pipeline with this one (outside the repository,
 `~/Projects/smile-cdr-pipeline-comparison.md`, §5a and §5b).
 
@@ -88,8 +88,9 @@ review.
 4. **The journal stays free of PHI.** The log is a view joined from the journal and the register when asked for,
    sealed to the caller and itself audited. Counsel must say whether a view made on demand meets s. 10.1(1)(a),
    which asks the custodian to "maintain" the log (§9).
-5. **Two output forms** from one join: JSON lines in this document's schema (§6.2), and a FHIR Bundle of IHE BALP
-   AuditEvents.
+5. **Two output forms** from one join: JSON lines in this document's schema (§6.2), and FHIR R4 AuditEvents after
+   IHE BALP's patterns, one a line (as built in AL5, NDJSON rather than a Bundle, so that it is sealed in parts as
+   the rows are, §6.2).
 6. **Who may ask:**
    - **One patient:** `phi.export`, as `patients` and `audit-find` already need.
    - **A span** (the IPC's copy): `phi.export`, a ticket and **four eyes**, since it names every patient in the
@@ -239,13 +240,36 @@ where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
    Each row carries the event's chain, number and hash, so it can be checked against the journal or its archive
    with `audit-verify`.
 
-   The BALP form gives one AuditEvent per row:
+   The BALP form (`--form balp`, AL5, DESIGN.md (jt)) gives FHIR R4 AuditEvents, one a line, after IHE BALP 1.1's
+   patterns (`BalpForm`). A row naming several people gives one event each, so each event names one patient, as
+   BALP's patient slice is one; an unresolved row gives one naming none. Each event's `id` is stable: a name-based
+   UUID of its chain, number and person.
 
-   - `entity` for the patient and the data;
-   - `agent` for each person or system;
-   - `source` for the stage;
-   - `purposeOfEvent` from the event's purpose;
-   - the origin as an `entity` with a role of source.
+   | Element | From the row |
+   |---|---|
+   | `type` | DICOM `110106` Export for `disclosed`, else `110110` Patient Record |
+   | `subtype` | ISO 21089 lifecycle: `access` (viewed), `disclose`, `destroy` (purge, erasure), `amend` (other changes); for handling `receive` (landing), `extract` (split), `transform` (convert, transform), `transmit` (elsewhere) |
+   | `action` | `R` viewed or disclosed, `D` destroyed, `U` amended, `E` handled |
+   | `outcome` | `4` for an event whose name ends in `failed`, else `0` |
+   | `purposeOfEvent` | the purpose, a `v3-ActReason` coding when it is a code such as `TREAT`, else text |
+   | `agent` | each person: requester and operator `IRCP` when looking, else `AGNT` (asked: the requester, or the operator if no requester); approver `verifier`; reader DICOM `110152` (asked); the stage's workload DICOM `110150` Application, or `110153` on a disclosure; the accountable role `custodian` |
+   | `source` | the stage as `site`, its workload as `observer` (the same reference as its agent, as BALP's `val-audit-source` asks), type `4` Application Server |
+   | `entity` | the patient (type `1` Person, role `1` Patient; `what` their first identifier, with its system if a URI, and name; other identifiers and birth date as details); each record (type `2`, role `4` Domain Resource, its stage, item, number and generation as details); the records' origin, types and categories (type `4` Other); the journal's event (type `4`, chain and number, name, hash) |
+
+   The product's own identifiers use systems under `https://www.smiledigitalhealth.com/fhir/sdh/sid/` (`workload`,
+   `person`, `reader`, `record`, `audit-event`).
+
+   **What BALP's profiles would need that the pipeline lacks.** The events claim no BALP profile: its Patient
+   profiles are for RESTful interactions and its PrivacyDisclosure ones for disclosures across a network. The HL7
+   validator (`BalpFormConformanceTest`, offline, BALP 1.1.0 from the FHIR package cache) finds no error in the
+   events as given. A copy claiming the profile nearest its kind (a view `PatientRead`, a change `PatientUpdate`, a
+   destruction `PatientDelete`, a disclosure `PrivacyDisclosure.Source`) fails only on:
+   - `type` fixed to `rest`, and a RESTful interaction as `subtype` (`delete` for `PatientDelete`);
+   - the `client` and `server` agents of a RESTful interaction;
+   - each agent's `network` address, which the journal never records.
+
+   An event covering more than one record also gives more than BALP's one `data` entity. A stage's handling has no
+   nearest profile.
 4. **Sealing:** parts of up to 4 MiB, sealed to the caller's key, as `patients` does (`ExportSealer`), with
    `sdh_part` and `sdh_last`.
 
@@ -344,6 +368,10 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
   HIPAA-OPERATIONS.md gains the handling step.
 - **Patients' own view** (EHDS Art. 9) is the health data access service's, not the pipeline's. The BALP output is
   what such a service would take.
+- **The BALP form claims no BALP profile** (§6.2): the pipeline's events aren't RESTful interactions and carry no
+  network address. A consumer that insists on BALP's Patient or PrivacyDisclosure profiles would need the control
+  API's caller address recorded (a journal change, with its own retention question) and a `rest` type the events
+  don't have.
 
 ## 10. Order of building and tests
 
@@ -353,7 +381,7 @@ The list can grow to GDPR (a record of processing, Art. 30) and others without a
 | AL2 | the register table, written by split and transform with each batch; `access-subjects-kek`; categories map. **Built 2026-12-21** (DESIGN.md (jq)); purge and erasure of its rows come with AL6's `sdh.access-log.purge` | written before records; batch failure leaves rows; sealed, keyed; retention by day (`AccessSubjectsTest`, `IngestPipelineTest`, `RecordStageProcessorTest`, `AccessLogSettingsTest`) |
 | AL3 | `access-log --patient` and `POST /access-log/patient`, JSON lines; grants. **Built 2026-12-21** (DESIGN.md (jr)) | the join, kinds, persons, origin, keeping patients apart, the span (`AccessLogViewTest`); the journal grant (`AccessLogViewTest`, `StageRolesIT`); the command's refusals, sealing and audit (`AccessLogCommandTest`). **Owed:** the harness's `audit` scenario extended (a patient's rows match `audit-find`'s events one for one, plus subjects; after gold's retention the rows still name the patient) needs a transform stage, which the Testcontainers pipeline lacks: it runs at the sandbox and AWS levels with the next runs there (security/KNOWN-GAPS.md §6, and its next-AWS-session row, item 7). **Also owed before AWS:** the Terraform's access-subjects KMS key and the transform role's read of the other stages' archive prefixes (KNOWN-GAPS.md §5) |
 | AL4 | `--from/--to` span with four eyes; `access_log.produced`; the run's subjects recorded. **Built 2026-12-21** (DESIGN.md (js)) | span covers every event naming an item, unresolved ones too; a view of a view appears (`AccessLogViewTest`); the span's ticket, 31 days, key alone, four eyes and the run's event (`AccessLogCommandTest`); the control API's span route: ticket, own key, four eyes, run with the key sealed to (`ControlApprovalTest`). **Owed:** a span's held result fetched end to end and opened (the harness's break-glass scenario does it for a plaintext result, at split), and the register's whole read timed at size (security/KNOWN-GAPS.md §6, next-AWS-session item 7) |
-| AL5 | BALP form | validated against IHE BALP with the HL7 validator |
+| AL5 | BALP form. **Built 2026-12-21** (DESIGN.md (jt)): `--form balp` on both modes and both control API routes | each kind's type, subtype, action, agents and entities; one event a person; identifiers whose system isn't a URI (`BalpFormTest`); a span's rows from the registers as events (`AccessLogViewTest`); the form audited and checked (`AccessLogCommandTest`); the HL7 validator on R4 and BALP 1.1.0, offline: no error as given, only the listed gaps claiming the nearest profiles (`BalpFormConformanceTest`, run with `-Dsdh.validate.balp=<validator_cli.jar>`). **Owed:** the same check against BALP 1.1.4, the current release, once its package is in the cache |
 | AL6 | jurisdiction setting and its checks; review summary; HIPAA-OPERATIONS.md, CONFIGURATION.md, AUDIT-EVENTS.md, RETENTION.md and KEYS.md updated | `ComplianceRulesTest` per check; sandbox run with `ontario-phipa` on |
 
 The sandbox measures what split's extra header read costs per item. Size on AWS comes with the next AWS session.

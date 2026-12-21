@@ -125,6 +125,29 @@ class AccessLogCommandTest
     }
 
     /**
+     * {@code --form balp} is audited, on the run's audit and its event; a
+     * form other than phipa or balp is refused.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void theFormIsAuditedAndCheckedForBalp() throws Exception
+    {
+        AuditRecord audit = new AuditRecord("ops");
+
+        run(audit, "urn:mrn|998991\n", "--patient", "--form", "balp");
+
+        assertThat(audit.fields().toStrings())
+                .containsEntry(Attr.FORMAT.key(), "balp");
+        assertThat(events.attributes(AccessLogCommand.PRODUCED))
+                .containsEntry(Attr.FORMAT.key(), "balp");
+        assertThatThrownBy(() -> run(new AuditRecord("ops"),
+                "urn:mrn|998991\n", "--patient", "--form", "csv"))
+                .isInstanceOf(AdminArgs.UsageException.class)
+                .hasMessageContaining("phipa or balp");
+    }
+
+    /**
      * Without {@code --patient}, without identifiers, with a span the
      * wrong way round, or with the archive and no span of at most 31 days,
      * it refuses; at a stage that doesn't give the log, too.
