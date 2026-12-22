@@ -65,6 +65,33 @@ public final class RestrictionJournal
     }
 
     /**
+     * A version's name in the log, as {@link #id(String, int)}, with the
+     * KEK its data key is wrapped under: a version moved to another KEK is
+     * kept again as an entry of its own, since the log never replaces one
+     * (KEYS.md §5). A restore takes the newest of a version's entries.
+     *
+     * @param id      the restriction's name
+     * @param version the version
+     * @param kekRef  the KEK it is wrapped under
+     * @return e.g. {@code r0123456789abcdef0123456789abcdef-v2-k01234567}
+     */
+    public static String id(String id, int version, String kekRef)
+    {
+        byte[] digest;
+        try
+        {
+            digest = MessageDigest.getInstance("SHA-256").digest(
+                    kekRef.getBytes(StandardCharsets.UTF_8));
+        }
+        catch (NoSuchAlgorithmException missing)
+        {
+            throw new IllegalStateException(missing);
+        }
+        return id(id, version) + "-k" + HexFormat.of().formatHex(digest, 0,
+                4);
+    }
+
+    /**
      * A grant's state's name in the log.
      *
      * @param grant the grant

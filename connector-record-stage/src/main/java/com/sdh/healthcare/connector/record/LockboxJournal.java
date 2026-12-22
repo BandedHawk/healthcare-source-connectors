@@ -86,7 +86,7 @@ public final class LockboxJournal
             for (RestrictionRegister.Kept version : versions)
             {
                 log.keep(ControlLog.Kind.RESTRICTION, RestrictionJournal.id(
-                        version.id(), version.version()),
+                        version.id(), version.version(), version.kekRef()),
                         version.receivedBy(),
                         RestrictionJournal.fields(version));
                 register.journaled(version.id(), version.version());
@@ -127,14 +127,20 @@ public final class LockboxJournal
     public Replay replay(List<ControlLog.Entry> entries, boolean repair)
     {
         List<RestoreCommands.Change> changes = new ArrayList<>();
-        List<Kept> versions = new ArrayList<>();
+        // A version kept again under another KEK (KEYS.md §5) is put back
+        // from its newest entry, which the KEKs in use can open.
+        Map<String, Kept> newest = new LinkedHashMap<>();
         Map<UUID, Granted> grants = new LinkedHashMap<>();
         for (ControlLog.Entry entry : entries)
         {
             if (entry.kind() == ControlLog.Kind.RESTRICTION)
             {
-                versions.add(new Kept(entry, RestrictionJournal.kept(
-                        entry.fields())));
+                Kept kept = new Kept(entry, RestrictionJournal.kept(
+                        entry.fields()));
+                newest.merge(kept.version().id() + "\n"
+                        + kept.version().version(), kept,
+                        (one, other) -> other.entry().at().isAfter(
+                                one.entry().at()) ? other : one);
             }
             else if (entry.kind() == ControlLog.Kind.OVERRIDE)
             {
@@ -146,6 +152,7 @@ public final class LockboxJournal
                                         one.grant()) ? other : one);
             }
         }
+        List<Kept> versions = new ArrayList<>(newest.values());
         versions.sort(Comparator.comparing((Kept each) -> each.version().id())
                 .thenComparingInt(each -> each.version().version()));
         List<String> toPass = new ArrayList<>();

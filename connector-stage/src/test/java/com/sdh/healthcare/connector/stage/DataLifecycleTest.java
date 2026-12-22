@@ -329,6 +329,95 @@ class DataLifecycleTest
     }
 
     /**
+     * A table named for deletion, as the lockbox's records each
+     * restriction covers are (LOCKBOX.md §6.9), loses the purged item's
+     * rows once its files are rewritten, and keeps another item's; its
+     * {@code data.purged} counts them.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void aDeletingTableLosesThePurgedItemsRows() throws Exception
+    {
+        DataSource database = StageTestSupport.database();
+        makeStores(database);
+        Landing landing = new Landing();
+        UUID item = landing.land(data(5000));
+        UUID other = UUID.randomUUID();
+        String rows = lockboxRows(database, item, other);
+        assertThatThrownBy(() -> new PurgePass(purges, landing.committer,
+                database, null, STAGE, 1 << 20).deleting("rows; DROP"))
+                .isInstanceOf(IllegalArgumentException.class);
+        PurgePass pass = new PurgePass(purges, landing.committer, database,
+                CorrectionStore.table(schema), STAGE, 1 << 20)
+                .deleting(null).deleting(rows);
+        purges.request("op-3", "olga", item, "CHG-10");
+        int runs = 0;
+        while (purges.get("op-3").orElseThrow().state().active())
+        {
+            assertThat(++runs).isLessThan(10);
+            TableMaintenance.Purge purge = pass.due().orElseThrow();
+            pass.ran(purge, List.of(landing.maintain(purge)));
+        }
+        assertThat(purges.get("op-3").orElseThrow().state())
+                .isEqualTo(PurgeRequests.State.DONE);
+        assertThat(itemRows(database, rows, item)).isZero();
+        assertThat(itemRows(database, rows, other)).isEqualTo(1);
+        long rewritten = purges.get("op-3").orElseThrow().rows();
+        assertThat(audit.attributes("data.purged"))
+                .containsEntry("sdh.rows", rewritten + 2);
+    }
+
+    /**
+     * Makes a table like the lockbox's records each restriction covers,
+     * with two rows of an item and one of another.
+     *
+     * @param database the database
+     * @param item     the item purged
+     * @param other    another item
+     * @return the table, with its schema
+     * @throws Exception if it can't be made
+     */
+    String lockboxRows(DataSource database, UUID item, UUID other)
+            throws Exception
+    {
+        String table = schema + ".lockbox_rows";
+        try (Connection connection = database.getConnection();
+                Statement statement = connection.createStatement())
+        {
+            statement.execute("CREATE TABLE IF NOT EXISTS " + table
+                    + " (record_id text, item_id uuid)");
+            statement.execute("INSERT INTO " + table + " VALUES ('a', '"
+                    + item + "'), ('b', '" + item + "'), ('c', '" + other
+                    + "')");
+        }
+        return table;
+    }
+
+    /**
+     * How many rows of an item a table has.
+     *
+     * @param database the database
+     * @param table    the table, with its schema
+     * @param item     the item
+     * @return the count
+     * @throws Exception if it can't be read
+     */
+    static long itemRows(DataSource database, String table, UUID item)
+            throws Exception
+    {
+        try (Connection connection = database.getConnection();
+                Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT count(*)"
+                        + " FROM " + table + " WHERE item_id = '" + item
+                        + "'"))
+        {
+            rows.next();
+            return rows.getLong(1);
+        }
+    }
+
+    /**
      * A run that keeps failing fails the purges in it after the tries
      * allowed, by the failure's class, audited.
      */
@@ -432,6 +521,8 @@ class DataLifecycleTest
         landing.land(data(9000));
         failure(database, UUID.randomUUID());
         failureOf(database, "transform", UUID.randomUUID());
+        UUID covered = UUID.randomUUID();
+        String register = lockboxRows(database, covered, UUID.randomUUID());
         AuditTables journal = new AuditTables(schema);
         journal.createIfMissing(database, 10);
         UUID chain = UUID.randomUUID();
@@ -479,6 +570,8 @@ class DataLifecycleTest
                 .isZero();
         assertThat(countOf(database, FailureStore.table(schema),
                 "transform")).isEqualTo(1);
+        // The register's rows, which the stage names besides its own.
+        assertThat(itemRows(database, register, covered)).isZero();
 
         String certificate = printed.strip().lines().reduce((a, b) -> b)
                 .orElseThrow();
@@ -499,6 +592,8 @@ class DataLifecycleTest
         assertThat(claims.get("retiredKeks"))
                 .isEqualTo(List.of("records-kek/0", "settings-kek/1"));
         assertThat(claims).containsEntry("controlLogRead", true);
+        assertThat(((Number) ((Map<?, ?>) claims.get("rows")).get(register))
+                .longValue()).isEqualTo(3);
         assertThat(printed).contains("Retired KEKs that older backups still"
                 + " need: [records-kek/0, settings-kek/1]");
         assertThat((List<?>) claims.get("tables")).singleElement()
@@ -778,6 +873,12 @@ class DataLifecycleTest
         public List<String> otherKeks()
         {
             return List.of("access-subjects-kek/1", KEK);
+        }
+
+        @Override
+        public List<String> erasableRows()
+        {
+            return List.of(schema + ".lockbox_rows");
         }
 
         @Override

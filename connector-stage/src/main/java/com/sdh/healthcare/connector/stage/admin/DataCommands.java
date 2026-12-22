@@ -1240,6 +1240,24 @@ public final class DataCommands
                         + " stage's rows", failure);
             }
         }
+        for (String table : context.erasableRows())
+        {
+            try (Connection connection = database.getConnection();
+                    PreparedStatement delete = connection.prepareStatement(
+                            "DELETE FROM " + table))
+            {
+                delete.setQueryTimeout(600);
+                deleted.put(table, (long) delete.executeUpdate());
+            }
+            catch (SQLException failure)
+            {
+                if (!"42P01".equals(failure.getSQLState()))
+                {
+                    throw new IllegalStateException("Could not delete the"
+                            + " stage's rows", failure);
+                }
+            }
+        }
         return deleted;
     }
 }

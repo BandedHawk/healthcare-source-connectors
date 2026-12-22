@@ -120,6 +120,20 @@ public interface DataAdmin extends KeyAdmin
     }
 
     /**
+     * Database tables, with their schema, whose every row an erase deletes
+     * besides the wrapped rows: the lockbox's register, its grants and the
+     * consent feed's sealed files (LOCKBOX.md §6.9), which the stage keeps
+     * in its registry schema rather than in a table it writes. Deleted in
+     * the order given; the certificate counts each.
+     *
+     * @return them; none by default
+     */
+    default List<String> erasableRows()
+    {
+        return List.of();
+    }
+
+    /**
      * The database, writing, where an erase deletes the stage's rows.
      *
      * @return it

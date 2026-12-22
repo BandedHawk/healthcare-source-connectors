@@ -414,7 +414,24 @@ public final class RestrictionPasses
             Telemetry.get().restrictionsUnavailable("transform");
             LOG.warn("restriction.passes_failed error={}",
                     failed.getClass().getName());
-        }        if (journal != null)
+        }
+        // What is sealed under a KEK other than the one set, moved to it
+        // before the journal keeps the versions moved (KEYS.md §5).
+        try
+        {
+            long moved = register.rekey();
+            if (moved > 0)
+            {
+                Telemetry.get().audit("restriction.rekeyed", Fields.of(
+                        Attr.STAGE, "transform").with(Attr.COUNT, moved));
+            }
+        }
+        catch (RuntimeException failed)
+        {
+            LOG.warn("restriction.rekey_failed error={}",
+                    failed.getClass().getName());
+        }
+        if (journal != null)
         {
             try
             {

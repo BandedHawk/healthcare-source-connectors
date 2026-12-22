@@ -553,6 +553,31 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         return StageKeys.rows(settings.stage().registrySchema());
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * At the transform stage with the lockbox's register: the records each
+     * restriction covers, the grants, the consent feed's files and their
+     * sealed chunks, the restrictions, and the pipeline's lockbox policy.
+     */
+    @Override
+    public List<String> erasableRows()
+    {
+        String kek = settings.crypto().keys().restrictionsKek();
+        if (messages != StageMessages.TRANSFORM || kek == null
+                || kek.isBlank())
+        {
+            return List.of();
+        }
+        String schema = settings.stage().registrySchema() + ".";
+        return List.of(schema + RestrictionRegister.RESTRICTED_RECORDS,
+                schema + RestrictionOverrides.TABLE,
+                schema + ConsentFeedLedger.CHUNKS,
+                schema + ConsentFeedLedger.TABLE,
+                schema + RestrictionRegister.RESTRICTIONS,
+                schema + RestrictionRegister.POLICY);
+    }
+
     @Override
     public DataSource keyDatabase()
     {

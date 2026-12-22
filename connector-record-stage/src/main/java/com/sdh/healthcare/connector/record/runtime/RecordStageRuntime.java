@@ -563,7 +563,9 @@ public final class RecordStageRuntime implements AutoCloseable
                                             .adopting(maintenance
                                                     .purgesFrom())
                                             .keeping(kept(register,
-                                                    accessLog))),
+                                                    accessLog))
+                                            .deleting(lockboxRows(settings,
+                                                    stage, patients))),
                             replaced),
                     fatal).placed(stage.duties());
             opened.add(duties);
@@ -840,6 +842,25 @@ public final class RecordStageRuntime implements AutoCloseable
                             keys.wrap(), () -> kek), passes, clock));
         }
         return passes;
+    }
+
+    /**
+     * The lockbox's records each restriction covers, with its schema, if
+     * the stage keeps the register: a purge deletes a purged item's rows
+     * there, which name records that no longer exist (LOCKBOX.md §6.9).
+     *
+     * @param settings the stage's settings
+     * @param stage    the stage's properties
+     * @param patients the patient index; null if the stage keeps none
+     * @return the table; null if the stage keeps no register
+     */
+    static String lockboxRows(RecordStageSettings settings,
+            StageProperties stage, Table patients)
+    {
+        String kek = settings.crypto().keys().restrictionsKek();
+        return patients == null || kek == null || kek.isBlank() ? null
+                : stage.registrySchema() + "."
+                        + RestrictionRegister.RESTRICTED_RECORDS;
     }
 
     /**

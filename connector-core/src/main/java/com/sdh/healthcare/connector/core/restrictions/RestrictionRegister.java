@@ -15,6 +15,7 @@ import com.sdh.healthcare.connector.contract.crypto.RecordCrypto;
 import com.sdh.healthcare.connector.contract.crypto.WrappedKey;
 import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.crypto.WrappedRows;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
 import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.core.storage.SchemaChanges;
@@ -134,6 +135,9 @@ public final class RestrictionRegister
 
     /** The pipeline's lockbox policy, one row (LB7). */
     public static final String POLICY = "sdh_restriction_policy";
+
+    /** A data key's length, in bytes (AES-256). */
+    private static final int DATA_KEY_BYTES = 32;
 
     /** Writes the scope. */
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -768,7 +772,7 @@ public final class RestrictionRegister
             throws SQLException
     {
         byte[] consent = restriction.consent();
-        byte[] dataKey = new byte[32];
+        byte[] dataKey = new byte[DATA_KEY_BYTES];
         RANDOM.nextBytes(dataKey);
         UUID sealId = UUID.randomUUID();
         byte[] sealed;
@@ -1482,15 +1486,129 @@ public final class RestrictionRegister
     }
 
     /**
-     * The KEKs the register's Consents are sealed under, for a restore's
-     * check to try (LOCKBOX.md §6.11).
+     * The KEKs the register's Consents and the consent feed's kept files
+     * are sealed under, for a restore's check to try and an erasure's
+     * certificate to name (LOCKBOX.md §6.11).
      *
      * @param dataSource connections to the register's database
      * @param schema     the register's schema
      * @return their references; none if there is no register
-     * @throws IllegalStateException if the register can't be read
+     * @throws IllegalArgumentException if the schema isn't a plain name
+     * @throws IllegalStateException    if the register can't be read
      */
     public static Set<String> keks(DataSource dataSource, String schema)
+    {
+        Set<String> found = restrictionKeks(dataSource, schema);
+        for (WrappedRows rows : sealed(schema))
+        {
+            found.addAll(rows.byKek(dataSource, null).keySet());
+        }
+        return found;
+    }
+
+    /**
+     * The register's rows sealed under a KEK: each restriction's Consent,
+     * and each consent feed file kept (its chunks share the file's data
+     * key).
+     *
+     * @param schema the register's schema
+     * @return them, as a re-key moves them
+     */
+    static List<WrappedRows> sealed(String schema)
+    {
+        return List.of(new WrappedRows(schema + "." + RESTRICTIONS,
+                        List.of("restriction_id", "version"), "bdk_wrapped",
+                        "kek_ref", null),
+                new WrappedRows(schema + "." + ConsentFeedLedger.TABLE,
+                        List.of("id"), "bdk_wrapped", "kek_ref", null));
+    }
+
+    /**
+     * Moves every Consent and consent feed file the register keeps under
+     * another KEK to the one it seals with now ({@code
+     * sdh.crypto.keys.restrictions-kek}), so the old key can be disabled
+     * once no backup needs it (KEYS.md §5). Only each data key is wrapped
+     * again; what it seals is left as it is. A restriction's version moved
+     * is kept in the store's control log again, under its new wrapping, so
+     * a restore can put it back without the old key (LOCKBOX.md §6.11).
+     * The old KEK must still unwrap meanwhile. A run stopped part way is
+     * finished by the next.
+     *
+     * @return how many rows were moved
+     * @throws IllegalStateException if the register can't be written, or
+     *                               a data key can't be unwrapped
+     */
+    public long rekey()
+    {
+        String to = kek.get();
+        String current = null;
+        long moved = 0;
+        for (WrappedRows rows : sealed(schema))
+        {
+            for (String from : rows.byKek(dataSource, null).keySet())
+            {
+                if (from.equals(to))
+                {
+                    continue;
+                }
+                // A provider may name the key otherwise than the setting
+                // does (Azure, a version of it): learnt from one wrap, so
+                // what is already under it isn't moved again each run.
+                if (current == null)
+                {
+                    current = keys.wrap(to, new byte[DATA_KEY_BYTES])
+                            .keyRef();
+                }
+                if (from.equals(current))
+                {
+                    continue;
+                }
+                if (rows.table().endsWith("." + RESTRICTIONS))
+                {
+                    unjournal(from);
+                }
+                moved += rows.rekey(dataSource, null, keys, from, to);
+            }
+        }
+        return moved;
+    }
+
+    /**
+     * Marks the versions sealed under a KEK not kept, before they are
+     * moved, so the store's control log gets them again under the new one.
+     *
+     * @param from the KEK they are under now
+     * @throws IllegalStateException if the register can't be written
+     */
+    private void unjournal(String from)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement update = connection.prepareStatement(
+                     "UPDATE " + restrictions() + " SET journaled = false"
+                     + " WHERE kek_ref = ?"))
+        {
+            update.setQueryTimeout(TIMEOUT);
+            update.setString(1, from);
+            update.executeUpdate();
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("The register can't be written",
+                    failure);
+        }
+    }
+
+    /**
+     * The KEKs the register's restrictions are sealed under.
+     *
+     * @param dataSource the database
+     * @param schema     the register's schema
+     * @return their references; none if the register wasn't made
+     * @throws IllegalArgumentException if the schema isn't a plain name
+     * @throws IllegalStateException    if the register can't be read
+     */
+    private static Set<String> restrictionKeks(DataSource dataSource,
+            String schema)
     {
         if (schema == null || !IDENTIFIER.matcher(schema).matches())
         {

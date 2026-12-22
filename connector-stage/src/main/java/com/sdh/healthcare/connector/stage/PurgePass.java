@@ -18,6 +18,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -113,6 +114,13 @@ public final class PurgePass implements MaintenanceScheduler.Pass
      */
     private final Set<String> kept;
 
+    /**
+     * Database tables, with their schema, whose rows of an item a purge
+     * deletes by their {@code item_id} once its files are rewritten: the
+     * lockbox's records each restriction covers (LOCKBOX.md §6.9).
+     */
+    private final List<String> itemRows;
+
     /** Runs failed in a row. */
     private int failures;
 
@@ -154,7 +162,7 @@ public final class PurgePass implements MaintenanceScheduler.Pass
             long budget, Map<String, String> cleared)
     {
         this(requests, committer, database, corrections, stage, budget,
-                cleared, null, Set.of());
+                cleared, null, Set.of(), List.of());
     }
 
     /**
@@ -171,13 +179,16 @@ public final class PurgePass implements MaintenanceScheduler.Pass
      * @param landing     the landing node's schema, whose purges this
      *                    stage takes up; null for none
      * @param kept        the tables whose rows of the items are kept
+     * @param itemRows    the database tables whose rows of the items are
+     *                    deleted
      */
     private PurgePass(PurgeRequests requests, TableCommitter committer,
             DataSource database, String corrections, String stage,
             long budget, Map<String, String> cleared, String landing,
-            Set<String> kept)
+            Set<String> kept, List<String> itemRows)
     {
         this.kept = Set.copyOf(kept);
+        this.itemRows = List.copyOf(itemRows);
         this.landing = landing;
         this.cleared = Map.copyOf(cleared);
         this.requests = Objects.requireNonNull(requests, "requests");
@@ -235,7 +246,7 @@ public final class PurgePass implements MaintenanceScheduler.Pass
         return new PurgePass(requests, committer, database, corrections,
                 stage, budget, cleared,
                 schema == null || schema.isBlank() ? null : schema.strip(),
-                kept);
+                kept, itemRows);
     }
 
     /**
@@ -256,7 +267,35 @@ public final class PurgePass implements MaintenanceScheduler.Pass
         Set<String> more = new TreeSet<>(kept);
         more.add(table);
         return new PurgePass(requests, committer, database, corrections,
-                stage, budget, cleared, landing, more);
+                stage, budget, cleared, landing, more, itemRows);
+    }
+
+    /**
+     * The same pass, also deleting a database table's rows of each purged
+     * item, by their {@code item_id}, once its files are rewritten: the
+     * lockbox's records each restriction covers (LOCKBOX.md §6.9), which
+     * name a record that no longer exists. Each purge's {@code
+     * data.purged} counts them.
+     *
+     * @param table the table, with its schema; null for none
+     * @return the pass
+     * @throws IllegalArgumentException if the name isn't a plain SQL name
+     */
+    public PurgePass deleting(String table)
+    {
+        if (table == null)
+        {
+            return this;
+        }
+        if (!table.matches("[a-z_][a-z0-9_]{0,62}\\.[a-z_][a-z0-9_]{0,62}"))
+        {
+            throw new IllegalArgumentException("A table to delete an item's"
+                    + " rows from must be a plain schema.table name");
+        }
+        List<String> more = new ArrayList<>(itemRows);
+        more.add(table);
+        return new PurgePass(requests, committer, database, corrections,
+                stage, budget, cleared, landing, kept, more);
     }
 
     /**
@@ -359,22 +398,23 @@ public final class PurgePass implements MaintenanceScheduler.Pass
             }
             long deleted = deleteCorrections(asked.itemId());
             long reasons = clearReasons(asked.itemId());
+            long others = deleteItemRows(asked.itemId());
             requests.advanced(asked.id(), 0, 0);
             if (requests.ended(asked.id(), PurgeRequests.State.DONE, null))
             {
                 PurgeRequests.Purge ended = requests.get(asked.id())
                         .orElse(asked);
                 LOG.info("data.purged scope={} operation={} files={} rows={}"
-                        + " corrections={} reasons={}", requests.scope(),
-                        asked.id(), ended.files(), ended.rows(), deleted,
-                        reasons);
+                        + " corrections={} reasons={} other_rows={}",
+                        requests.scope(), asked.id(), ended.files(),
+                        ended.rows(), deleted, reasons, others);
                 Telemetry.get().audit("data.purged", Fields.of(
                         Attr.CONTROL_SCOPE, requests.scope())
                         .with(Attr.OPERATION_ID, asked.id())
                         .with(Attr.ITEM_ID, asked.itemId().toString())
                         .with(Attr.TICKET, asked.ticket())
                         .with(Attr.FILES, ended.files())
-                        .with(Attr.ROWS, ended.rows())
+                        .with(Attr.ROWS, ended.rows() + others)
                         .with(Attr.COUNT, deleted)
                         .with(Attr.KEPT, kept.isEmpty() ? null
                                 : String.join(",", kept)));
@@ -471,6 +511,39 @@ public final class PurgePass implements MaintenanceScheduler.Pass
             }
         }
         return cleared;
+    }
+
+    /**
+     * Deletes the rows of an item from each table {@link #deleting} named.
+     *
+     * @param item the item
+     * @return how many rows were deleted
+     * @throws IllegalStateException if a table can't be written
+     */
+    private long deleteItemRows(UUID item)
+    {
+        long deleted = 0;
+        for (String table : itemRows)
+        {
+            String sql = "DELETE FROM " + table + " WHERE item_id = ?";
+            try (Connection connection = database.getConnection();
+                    PreparedStatement delete = connection.prepareStatement(
+                            sql))
+            {
+                delete.setQueryTimeout(TIMEOUT_SECONDS);
+                delete.setObject(1, item);
+                deleted += delete.executeUpdate();
+            }
+            catch (SQLException failure)
+            {
+                if (!"42P01".equals(failure.getSQLState()))
+                {
+                    throw new IllegalStateException("A purged item's rows"
+                            + " couldn't be deleted", failure);
+                }
+            }
+        }
+        return deleted;
     }
 
     /**

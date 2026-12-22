@@ -694,8 +694,15 @@ counsel's answer (`sdh.stage.part2-counsel`, new). The checks, as built:
 - A restriction is kept for as long as any record it covers, and then for as long as the audit journal, since
   it explains why reads were refused.
 - A withdrawn restriction is kept, marked `withdrawn`, never deleted (§ 164.522(a)(3) documentation).
-- A purge of records removes their `restricted_record` rows. Erasure at the end of a contract destroys
-  `restrictions-kek` with the rest (RETENTION.md §6).
+- A purge of records removes their `restricted_record` rows, once the item's files are rewritten (DESIGN.md (km)).
+- The transform stage's `erase` deletes every row of the register, its grants, the consent feed's files and the
+  policy, counts them in its certificate, and names `restrictions-kek` there; the key is then destroyed with the rest
+  (RETENTION.md §6).
+- **Moving to another key:** set `restrictions-kek` to the new KEK on the transform stage and its control API, with
+  the old one still able to unwrap. Within one `sdh.maintenance.interval` the restriction duty moves every Consent
+  and kept feed file to the new key (audited `restriction.rekeyed`) and keeps each version moved in the store's
+  control log again, so a restore no longer needs the old key; disable the old one once no database backup from
+  before the move is kept (KEYS.md §5).
 
 ### 6.10 Telemetry
 

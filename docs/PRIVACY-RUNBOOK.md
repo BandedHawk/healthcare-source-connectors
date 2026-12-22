@@ -420,9 +420,10 @@ Every change to them is also kept in the transform stage's control log, so the r
 | The reason for each declaration and waiver | the audit journal (at every start) | as the audit journal |
 | The custodian's record of a person's request, consent or notice | the custodian's own systems | as the custodian's policy and the law ask |
 
-At the end of a contract, the transform stage's erasure leaves the register: destroy `restrictions-kek` as well, and
-the Postgres schema goes with the rest (HIPAA-OPERATIONS.md §8, step 4). A purge leaves the register's rows for the
-purged item's records, which hold no content (KNOWN-GAPS.md).
+At the end of a contract, the transform stage's erasure deletes the register's rows, its grants and the consent
+feed's files, counts them in its certificate and names `restrictions-kek` there: destroy that key with the rest
+(HIPAA-OPERATIONS.md §8, step 4). A purge removes the register's rows for the purged item's records, once the item's
+files are rewritten, and its `data.purged` counts them; the restriction itself stays, as it must.
 
 ## 11. Quick reference
 

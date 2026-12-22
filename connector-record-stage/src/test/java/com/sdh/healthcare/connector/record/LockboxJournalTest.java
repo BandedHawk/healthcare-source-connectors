@@ -30,7 +30,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -199,6 +201,55 @@ class LockboxJournalTest
         assertThat(states(journal.replay(log.entries(), true)))
                 .containsExactly("replayed");
         assertThat(register.consent(kept.id(), 1)).isPresent();
+    }
+
+    /**
+     * A version moved to another KEK is kept in the log again; a register
+     * lost whole after the old KEK is gone is rebuilt from the newest
+     * entries, which the new KEK alone opens.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void rebuildsFromTheNewestEntriesAfterAReKey() throws Exception
+    {
+        KeyGenerator aes = KeyGenerator.getInstance("AES");
+        aes.init(256);
+        SecretKey newer = aes.generateKey();
+        AtomicReference<String> kek = new AtomicReference<>(KEK);
+        RestrictionRegister both = new RestrictionRegister(database, schema,
+                new AesKeyWrapProvider(Map.of(KEK, aes.generateKey(),
+                        "restrictions-kek/2", newer)), kek::get,
+                new RecordIds(new byte[32]));
+        LockboxJournal journal = new LockboxJournal(both, overrides, log);
+        Restriction kept = restriction("urn:uuid:kept", "gdpr-18");
+        both.receive(kept, "operator", "alice");
+        assertThat(journal.keep()).isEqualTo(1);
+        Thread.sleep(5);
+
+        kek.set("restrictions-kek/2");
+        assertThat(both.rekey()).isEqualTo(1);
+        assertThat(journal.keep()).isEqualTo(1);
+        assertThat(log.entries()).hasSize(2);
+
+        // The database lost, and the old KEK with it.
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.execute("DROP SCHEMA " + schema + " CASCADE");
+            statement.execute("CREATE SCHEMA " + schema);
+        }
+        RestrictionRegister after = new RestrictionRegister(database, schema,
+                new AesKeyWrapProvider(Map.of("restrictions-kek/2", newer)),
+                kek::get, new RecordIds(new byte[32]));
+        after.create();
+        LockboxJournal rebuilt = new LockboxJournal(after,
+                new RestrictionOverrides(database, schema, after,
+                        OverrideGround.DEFAULT_CONSENT), log);
+
+        assertThat(states(rebuilt.replay(log.entries(), true)))
+                .containsExactly("replayed");
+        assertThat(after.consent(kept.id(), 1)).isPresent();
     }
 
     /**

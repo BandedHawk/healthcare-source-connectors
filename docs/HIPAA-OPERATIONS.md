@@ -1628,9 +1628,8 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
 - **Audit journal:** §3.3; its archive, §3.4.
 - **The lockbox's register** (at the transform stage, where `sdh.crypto.keys.restrictions-kek` is set): keep each
   restriction, withdrawn ones too, for as long as any record it covers, and then as long as the audit journal
-  (LOCKBOX.md §6.9). Retention of the tables doesn't reach it. **A purge doesn't yet remove the register's rows for
-  the purged item's records** (record IDs and what of them a restriction covers, no content; KNOWN-GAPS.md): note
-  the purge's ticket against the restriction, in the covered entity's records.
+  (LOCKBOX.md §6.9). Retention of the tables doesn't reach it. A purge removes the register's rows for the purged
+  item's records once its files are rewritten (counted in `data.purged`); the restriction itself stays.
 - **End of contract, or a pipeline retired:**
   1. Export what the covered entity must get back, through its readers.
   2. Run `audit-verify --archive` on every stage, and keep the result. The audit archive stays, locked, to the end
@@ -1655,11 +1654,9 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
      consumer owner the gold readers' key pair, which open what is left on the broker's topics
      ([security/KEYS.md](security/KEYS.md) §7).
      **Also the lockbox's and the access log's keys,** `restrictions-kek` and `access-subjects-kek`, where they
-     were set: the transform stage's erasure doesn't drop the restrictions register or the consent feed's sealed
-     files, and doesn't list `restrictions-kek` in its certificate (KNOWN-GAPS.md). Destroying the key makes the
-     Consents unreadable; the register's plain columns (keyed digests of the people, what each restriction
-     covers) go with the Postgres schemas in step 5. The consent system's signing key is the custodian's to
-     retire.
+     were set: the transform stage's erasure deletes the register's rows and the consent feed's sealed files and
+     names `restrictions-kek` in its certificate; destroying the key makes the copies in backups and the control
+     log unreadable. The consent system's signing key is the custodian's to retire.
   5. The platform administrator deletes the buckets, the Postgres schemas and the topics, and records the
      provider's media destruction terms (NIST SP 800-88). Not the audit archive's bucket: its lock keeps it to the
      end of its period, and the lifecycle rule removes its copies then.

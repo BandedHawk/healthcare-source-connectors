@@ -211,7 +211,7 @@ The PoC (`deploy/aws/terraform/persistent/`) is for synthetic data and differs f
 | **An operator's key pair** | Another key admin registers the new public key (at most a year's expiry), and revokes the old | Yearly at least: registration enforces it |
 | **The producer's key pair** | The producer gives its new public key and fingerprint; the stages' `results.recipient` change at a restart | The producer's schedule |
 | **The consent system's signing key** | The new public key is added to the signers' PEM file beside the old, the consent system switches, then the old is removed (PRIVACY-RUNBOOK.md §7.4) | The custodian's schedule, or on suspicion |
-| **The restrictions KEK** | The KMS's automatic rotation, as for any KEK. Moving the register to a different key isn't supported yet: `rekey` doesn't reach it (KNOWN-GAPS.md). New Consents are sealed under a new key once set, and the old must stay usable for those sealed before | Automatic |
+| **The restrictions KEK** | The KMS's automatic rotation, as for any KEK. To move to a different key, set `restrictions-kek` to it on the transform stage and its control API, with the old still able to unwrap: within one `sdh.maintenance.interval` the restriction duty moves every sealed Consent and feed file to it (audited `restriction.rekeyed`) and keeps each version in the control log again under the new key (LOCKBOX.md §6.9). `rekey` isn't used for it. Disable the old key once no database backup from before the move is kept | Automatic; a move on a suspected exposure |
 | **Batch data keys, agreement keys** | New for every batch, and every 10,000 messages or 60 s | Always |
 | **ID keys** | **Never.** Record IDs, and so downstream deduplication, depend on it. A re-key rewraps it under the new KEK. | — |
 
@@ -295,8 +295,8 @@ overlap was removed, a later document was opened with the new key alone.
   - the gold readers' key pair, with the data consumer owner;
   - where the access log was on, `access-subjects-kek`, which split's and transform's certificates name in `keks`,
     once the buyer has taken its last copy of the log (ACCESS-LOG.md §7);
-  - where the lockbox was kept, `restrictions-kek`, which the transform stage's certificate doesn't name: its
-    erasure leaves the register (HIPAA-OPERATIONS.md §8, step 4);
+  - where the lockbox was kept, `restrictions-kek`, which the transform stage's certificate names in `keks`
+    (HIPAA-OPERATIONS.md §8, step 4);
   - the signing keys' exported public halves need no destruction, but keep them with the audit archive so the
     erasure certificates and seals can still be checked.
 - **The ID keys** are in their tables' properties and go with the tables. Wrapped under the KEKs, a copy in a backup

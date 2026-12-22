@@ -300,6 +300,29 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (km), built: the lockbox's register at a purge, a re-key and an erasure, the gap found writing
+[PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) (KNOWN-GAPS §5), closed at the user's "we may as well complete this now".
+**Purge:** `PurgePass.deleting(table)` names database tables whose rows of a purged item, by `item_id`, are deleted
+once its files are rewritten and none is left; the transform stage names `sdh_restricted_record` where it keeps the
+register (`RecordStageRuntime.lockboxRows`), and `data.purged` counts the rows in `sdh.rows`. **Erasure:**
+`DataAdmin.erasableRows()` lists tables whose every row `erase` deletes besides the wrapped rows; the transform stage
+lists the register's six (records covered, grants, feed chunks, feed files, restrictions, policy), each counted in the
+certificate's `rows`. The certificate already named `restrictions-kek` (`otherKeks`, (kk)); `RestrictionRegister.keks`
+now names the feed files' KEKs too. **Re-key:** the register isn't under the stage's scope KEK, so `rekey` doesn't
+move it; instead the restriction duty, each `sdh.maintenance.interval`, moves every Consent and kept feed file sealed
+under a KEK other than `restrictions-kek` to it (`RestrictionRegister.rekey`, through `WrappedRows.rekey`: each data
+key unwrapped, wrapped again, checked by a round trip; what it seals untouched), audited `restriction.rekeyed`. The
+reference a provider gives the set key is learnt from one wrap, so a provider that names a key version (Azure) moves
+nothing twice. Each version moved is marked unjournaled first, and the control log's entry name now carries a digest
+of the KEK (`RestrictionJournal.id(id, version, kekRef)`), so the version is kept again under its new wrapping beside
+the old entry, which the log never replaces; a restore's replay takes the newest entry of each version, so the
+register can be rebuilt once the old KEK is gone. Entries kept before keep their old names and aren't written again
+(their versions are already marked kept); replay reads either name, matching by the version's own fields. Tests:
+`RestrictionRegisterTest.movesItsSealedRowsToTheKekSetNow`,
+`LockboxJournalTest.rebuildsFromTheNewestEntriesAfterAReKey`,
+`DataLifecycleTest.aDeletingTableLosesThePurgedItemsRows` and the erase test's register rows. Not yet run on the
+sandbox or AWS.
+
 Revision 2026-12-22 (kl), built: the local test before the next AWS session ([SOAK-TESTS.md](SOAK-TESTS.md) §5),
 step LB8 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "we should ensure that we have a comprehensive local test
 on all the features built recently, and also that they recover from failure modes in the pipeline", with the reader's

@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.KeyGenerator;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
@@ -262,6 +263,49 @@ class RestrictionRegisterTest
                         "consentDigest", "other"));
         assertThat(register.holds(other)).contains(
                 RestrictionRegister.Restored.DIVERGED);
+    }
+
+    /**
+     * A re-key moves each Consent and kept consent feed file to the KEK
+     * set now, leaves them readable, and marks the versions moved to be
+     * kept in the log again; a second run moves nothing.
+     *
+     * @throws Exception if a key can't be made
+     */
+    @Test
+    void movesItsSealedRowsToTheKekSetNow() throws Exception
+    {
+        KeyGenerator generator = KeyGenerator.getInstance("AES");
+        generator.init(256);
+        AesKeyWrapProvider keys = new AesKeyWrapProvider(Map.of(KEK,
+                generator.generateKey(), "restrictions/2",
+                generator.generateKey()));
+        AtomicReference<String> kek = new AtomicReference<>(KEK);
+        RestrictionRegister moving = new RestrictionRegister(database,
+                schema, keys, kek::get, ids);
+        ConsentFeedLedger ledger = new ConsentFeedLedger(database, schema,
+                keys, kek::get);
+        Restriction first = restriction(ConsentProfileTest.lockbox());
+        moving.receive(first, "operator", "alice");
+        moving.journaled(first.id(), 1);
+        byte[] consent = moving.consent(first.id(), 1).orElseThrow();
+        byte[] file = "a feed file".getBytes(StandardCharsets.UTF_8);
+        UUID feed = ledger.keep("a.json", "d1", file, "sha256:00", false);
+        assertThat(moving.unjournaled(10)).isEmpty();
+
+        kek.set("restrictions/2");
+
+        assertThat(moving.rekey()).isEqualTo(2);
+        assertThat(RestrictionRegister.keks(database, schema))
+                .containsExactly("restrictions/2");
+        assertThat(moving.consent(first.id(), 1)).hasValueSatisfying(
+                copy -> assertThat(copy).isEqualTo(consent));
+        assertThat(ledger.copy(feed)).hasValueSatisfying(
+                copy -> assertThat(copy).isEqualTo(file));
+        assertThat(moving.unjournaled(10)).extracting(
+                RestrictionRegister.Kept::kekRef).containsExactly(
+                        "restrictions/2");
+        assertThat(moving.rekey()).isZero();
     }
 
     /**
