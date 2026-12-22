@@ -300,6 +300,28 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jy), built in part: step DS3 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start
+DS3". Facilities told from the content: a set's manifest may name where its output says a record's facility is
+(`facility`: `custodian`, the Composition's custodian, else its authors' organizations; or `managing-organization`,
+the Patient's), read by `FacilityRule` in connector-core, which resolves references within the output by full URL,
+`<type>/<id>` or `#<id>`. `SecurityLabels.of` now holds the intake's facilities told by organization; `withRule` gives
+it the set's rule; `apply` adds each matching facility's labels to the intake's by T2's rule before the floor is
+applied, and counts them (`Labelled.facilities`). A facility's key and codes join the floor's digest, so its outputs
+carry a version of their own; an intake without facilities keeps (jx)'s digest. The transform stage
+(`TransformConfiguration.labels(settings, manifest)`, and the admin commands' step, which now closes its set if
+refused) refuses start when an intake has facilities told by organization and the set names no rule, naming the
+setting and no identifier. `WstlSet.Manifest` gains `facility` (checked against the rules, as the kit's `check` reads
+it too); mapping's US Core set and ccda-quickrun name `custodian` (`mapping.set.facility`, `SetManifestTest`). A CSV
+kit set maps its facility column to the Patient's managing organization (WSTL-SET-KIT.md §6); the template maps none,
+its sample having no such column. Landing prefixes are not built: an item's object key isn't known past landing (only
+its keyed hash and its encrypted name are kept, and the producer's reference reaches a record stage only with the
+item's end), so a prefix must be matched at landing and carried on every record message and the records table, a
+change awaiting the user's decision (DS4P-TAGGING.md §5.2). Tests: `SecurityLabelsTest` (+3: a regional feed with two
+facilities and an unknown one, both matched, the author when the custodian has none; the managing organization; the
+rule and the digest), `MappingTransformTest` (+1: of mapping's 20 test documents, only the facility's is labelled, the
+rest byte for byte as without it), `WstlSetTest` (+1, and two malformed fields), `TransformConfigurationTest` (+1, the
+refusal); connector-core 491, transform-stage 170, mapping's US Core and quickrun suites pass.
+
 Revision 2026-12-21 (jx), built: step DS2 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start DS2".
 **The floor:** connector-core's `SecurityLabels` applies an intake's configured labels to a record's FHIR output after
 the mapping and outside it (§5.3): on every resource (each entry's of a Bundle, or a lone resource) the

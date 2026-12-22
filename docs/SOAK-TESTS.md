@@ -99,7 +99,7 @@ need to see, so observability waits for them:
 9. **Enforced feed- and facility-level DS4P tagging,** with restricted records recognised in every format.
    **Designed 2026-12-21:** [DS4P-TAGGING.md](DS4P-TAGGING.md) (DESIGN.md (jv)), choices T1–T8 decided
    2026-12-21 as recommended. **DS1 built 2026-12-21** (DESIGN.md (jw)), **DS2 built 2026-12-21** (DESIGN.md
-   (jx)); DS3–DS6 next, then the lockbox.
+   (jx)), **DS3 built 2026-12-21 but for landing prefixes** (DESIGN.md (jy)); DS4–DS6 next, then the lockbox.
 
 **Phase 3, observability,** sized again once phase 2 is done, since phase 2 changes its scope:
 

@@ -23,6 +23,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.Predicate;
@@ -74,11 +75,20 @@ public final class SecurityLabels
     /** The labels every resource gets at least. */
     private final Labels floor;
 
+    /**
+     * The intake's facilities told by organization that have labels, which
+     * add to the floor for a record from one (§5.2).
+     */
+    private final List<Facility> facilities;
+
+    /** Where the set's output says the facility is; null for nowhere. */
+    private final FacilityRule rule;
+
     /** Adds inferred labels before the floor; null for none. */
     private final LabelSource source;
 
     /**
-     * Creates the floor.
+     * Creates the floor, with no facilities.
      *
      * @param floor  the labels every resource gets at least; their
      *               declaration and reason aren't put on a record
@@ -86,13 +96,34 @@ public final class SecurityLabels
      */
     public SecurityLabels(Labels floor, LabelSource source)
     {
+        this(floor, List.of(), null, source);
+    }
+
+    /**
+     * Creates the floor.
+     *
+     * @param floor      the labels every resource gets at least
+     * @param facilities the facilities told by organization with labels
+     * @param rule       where the output says the facility is; null for
+     *                   nowhere
+     * @param source     adds inferred labels before the floor; null for
+     *                   none
+     */
+    private SecurityLabels(Labels floor, List<Facility> facilities,
+            FacilityRule rule, LabelSource source)
+    {
         this.floor = Objects.requireNonNull(floor, "floor");
+        this.facilities = List.copyOf(facilities);
+        this.rule = rule;
         this.source = source;
     }
 
     /**
      * The floor of an intake's records, from the setting: the intake's own
-     * labels, with no source.
+     * labels, and those of its facilities told by organization, with no
+     * rule for telling them yet ({@link #withRule}) and no source.
+     * Facilities told by landing prefix aren't among them: their records'
+     * object keys don't reach the transform stage.
      *
      * @param settings the setting
      * @param intake   the intake's name; null if not known, for none
@@ -100,7 +131,22 @@ public final class SecurityLabels
      */
     public static SecurityLabels of(LabelSettings settings, String intake)
     {
-        return new SecurityLabels(settings.intake(intake), null);
+        IntakeLabels found = intake == null ? null
+                : settings.intakes().get(intake);
+        List<Facility> facilities = new ArrayList<>();
+        if (found != null)
+        {
+            for (Facility facility : found.facilities())
+            {
+                if (facility.prefix() == null
+                        && facility.labels().labelled())
+                {
+                    facilities.add(facility);
+                }
+            }
+        }
+        return new SecurityLabels(settings.intake(intake), facilities, null,
+                null);
     }
 
     /**
@@ -111,7 +157,31 @@ public final class SecurityLabels
      */
     public SecurityLabels withSource(LabelSource inferring)
     {
-        return new SecurityLabels(floor, inferring);
+        return new SecurityLabels(floor, facilities, rule, inferring);
+    }
+
+    /**
+     * The same floor, telling a record's facility from its output by a
+     * set's rule.
+     *
+     * @param telling the rule, from the set's manifest; null for none
+     * @return the floor
+     */
+    public SecurityLabels withRule(FacilityRule telling)
+    {
+        return new SecurityLabels(floor, facilities, telling, source);
+    }
+
+    /**
+     * Whether facilities with labels are configured that no record could
+     * be told from: the set's manifest names no rule. Their records would
+     * get only the intake's labels, so the stage refuses start.
+     *
+     * @return true if so
+     */
+    public boolean facilitiesUntold()
+    {
+        return !facilities.isEmpty() && rule == null;
     }
 
     /**
@@ -131,7 +201,8 @@ public final class SecurityLabels
      */
     public boolean applies()
     {
-        return floor.labelled() || source != null;
+        return floor.labelled() || !facilities.isEmpty() && rule != null
+                || source != null;
     }
 
     /**
@@ -149,21 +220,29 @@ public final class SecurityLabels
     /**
      * A short digest of the floor, for the stage's version, which says
      * what made an output: the first 12 hex digits of the SHA-256 of its
-     * codes ({@link Labels#codes}).
+     * codes ({@link Labels#codes}), then, if there are any, each
+     * facility's key and codes, a line each.
      *
-     * @return the digest; null if the floor has no labels
+     * @return the digest; null if neither the floor nor a facility has
+     *         labels
      */
     public String digest()
     {
-        if (!floor.labelled())
+        if (!floor.labelled() && facilities.isEmpty())
         {
             return null;
+        }
+        StringBuilder text = new StringBuilder(floor.codes());
+        for (Facility facility : facilities)
+        {
+            text.append('\n').append(facility.key()).append(' ')
+                    .append(facility.labels().codes());
         }
         try
         {
             return HexFormat.of().formatHex(MessageDigest
                     .getInstance("SHA-256")
-                    .digest(floor.codes().getBytes(UTF_8)))
+                    .digest(text.toString().getBytes(UTF_8)))
                     .substring(0, 12);
         }
         catch (NoSuchAlgorithmException missing)
@@ -175,14 +254,17 @@ public final class SecurityLabels
     /**
      * A record's output, labelled.
      *
-     * @param bytes   the output, as stored: the same array if nothing
-     *                changed
-     * @param row     what its row holds in plain: the high-water
-     *                confidentiality and the policy codes of every
-     *                resource
-     * @param changed whether a label was added or raised
+     * @param bytes      the output, as stored: the same array if nothing
+     *                   changed
+     * @param row        what its row holds in plain: the high-water
+     *                   confidentiality and the policy codes of every
+     *                   resource
+     * @param changed    whether a label was added or raised
+     * @param facilities how many of the intake's facilities the record was
+     *                   told to be from
      */
-    public record Labelled(byte[] bytes, RowLabels row, boolean changed)
+    public record Labelled(byte[] bytes, RowLabels row, boolean changed,
+            int facilities)
     {
     }
 
@@ -222,6 +304,21 @@ public final class SecurityLabels
         List<ObjectNode> resources = resources(root);
         boolean changed = false;
         Map<Integer, Labels> inferred = inferred(root);
+        Labels least = floor;
+        int told = 0;
+        if (rule != null && !facilities.isEmpty())
+        {
+            Set<FacilityRule.Identifier> from = rule.identifiers(root);
+            for (Facility facility : facilities)
+            {
+                if (from.contains(new FacilityRule.Identifier(
+                        facility.system(), facility.value())))
+                {
+                    least = LabelSettings.combined(least, facility.labels());
+                    told++;
+                }
+            }
+        }
         for (int i = 0; i < resources.size(); i++)
         {
             ObjectNode resource = resources.get(i);
@@ -230,8 +327,8 @@ public final class SecurityLabels
                 continue;
             }
             Labels more = inferred.get(i);
-            Labels labels = more == null ? floor
-                    : LabelSettings.combined(more, floor);
+            Labels labels = more == null ? least
+                    : LabelSettings.combined(more, least);
             changed |= label(resource, labels);
         }
         String high = highest(root);
@@ -265,7 +362,8 @@ public final class SecurityLabels
             }
         }
         RowLabels row = new RowLabels(high, policy);
-        return new Labelled(changed ? write(root) : output, row, changed);
+        return new Labelled(changed ? write(root) : output, row, changed,
+                told);
     }
 
     /**

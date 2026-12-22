@@ -2996,6 +2996,10 @@ needed the user are decided in §17.10.10; the rest is proposed.
     "makes": { "contentType": "application/fhir+json", "mapping": "fhir-r4/us-core-6.1" } }
   ```
 
+  It may add `sourceFormat` and `provenanceProfile`, for the Provenance the stage adds (TRANSFORM-PROVENANCE.md
+  §2.6, §2.8), and `facility`, where its output says which facility a record is from: `custodian` or
+  `managing-organization` (DS4P-TAGGING.md §5.2). The US Core set names all three; nothing else is allowed.
+
 - **A set must be deterministic:** the same input gives the same output, byte for byte. The US Core set is (no
   clock, random or UUID calls: resource IDs are hashes of content, and the bundle's timestamp is the document's).
   The stage can't check this; a set that isn't shows up as `record.conflict` (§14.3) and in reprocess runs that

@@ -2,8 +2,9 @@
 
 Status: **Choices T1–T8 decided by the user 2026-12-21, as recommended (§4), with the SLS's place (§5.3). DS1
 built 2026-12-21** (the setting, the pinned list, the start checks and the label ledger: DESIGN.md (jw)). **DS2
-built 2026-12-21** (the floor at transform, `policy` on the row, the empty `LabelSource` step: DESIGN.md (jx));
-DS3–DS6 to build, then the lockbox (DESIGN.md (jv)). Written after the
+built 2026-12-21** (the floor at transform, `policy` on the row, the empty `LabelSource` step: DESIGN.md (jx)).
+**DS3 built in part 2026-12-21:** facilities told from the content (DESIGN.md (jy)); landing prefixes wait on a
+decision (§5.2). DS4–DS6 to build, then the lockbox (DESIGN.md (jv)). Written after the
 user's "Write the design doc", as item 9 of SOAK-TESTS.md §4 phase 2, after the access log (AL1–AL6) and before
 the lockbox (LOCKBOX.md, LB1–LB8), which needs its labels.
 
@@ -143,6 +144,34 @@ Each set's manifest names where its facility is (T3):
 The transform stage reads the field from the mapped output, not the source, so it works for any format a set
 maps. Matching is on system and value exactly. A landing prefix is matched against the item's object key, known
 at every stage from its origin. When both match, both apply.
+
+**As built (DS3, DESIGN.md (jy)):**
+
+- **The manifest field** is `facility`, naming a rule (`FacilityRule` in connector-core): `custodian`, the
+  Organization the Composition's `custodian` references, else, when it has no identifier, the organizations of
+  the Composition's authors (an Organization, a PractitionerRole's `organization` or a Device's `owner`); or
+  `managing-organization`, the Organization each Patient's `managingOrganization` references, for a set with no
+  Composition. The US Core set names `custodian` (mapping's `mapping.set.facility`); the kit checks the field as
+  the stage does. References are resolved within the output: by an entry's `fullUrl`, by `<type>/<id>`, or a
+  contained resource's `#<id>`.
+- **A CSV kit set** maps its facility column to the Patient's managing organization and names
+  `managing-organization`, rather than the stage reading a column itself: the value then has its system, the
+  column counts as read in coverage, and the stage stays format-blind (WSTL-SET-KIT.md §6). The template maps none.
+- **A record from a facility** gets the facility's labels added to the intake's (T2), on every resource as the
+  floor's; a record from two (two identifiers of its custodian) gets both. A record from no configured facility,
+  or whose output names none, gets the intake's labels only, and a failed record's row the intake's, since it
+  has no output to tell the facility by.
+- **A set that can't tell them:** an intake with facilities told by organization, under a set whose manifest
+  names no rule, refuses start (the stage and the admin commands alike), naming the setting and no identifier.
+- **The version:** each facility's key and codes join the floor's digest; an intake without facilities keeps
+  DS2's digest.
+
+**Landing prefixes: not built.** The design assumed an item's object key is known at every stage. It isn't: landing
+keeps only its keyed hash and its name encrypted (STAGES.md §5.3.2: keys often hold names or MRNs), and the
+producer's reference reaches a record stage only with the item's end, which can come after its records. A prefix
+must therefore be matched at landing and the match carried with every record to transform, and kept on the row so
+a reprocessed record keeps it. That is a change to the item and record messages and the records table, waiting on
+the user's decision; until then a facility given by `prefix` is read and checked but labels nothing at transform.
 
 ### 5.3 Applying the floor (transform)
 
@@ -349,7 +378,7 @@ code doesn't already give.
 |---|---|---|
 | DS1 | The `sdh.labels` setting, the pinned code list, the start checks (§5.6), `labels.configured` and `labels.changed`, the settings digest. **Built 2026-12-21** (DESIGN.md (jw)), with `labels.lowering_refused` and `labels-lowering` (T5) | settings parsing and refusals; each check and its waiver; the digest compared: `LabelSettingsTest`, `ComplianceRulesTest`, `LabelLedgerTest` |
 | DS2 | `SecurityLabels` and the floor at transform (§5.3), with `policy` on the row (§5.5); the empty `LabelSource` step for a later SLS. **Built 2026-12-21** (DESIGN.md (jx)), with `TRANSFORM_LABELS_FAILED` and the stage's intake named by setting | `SecurityLabelsTest`, `RecordStageProcessorTest`, `MappingTransformTest` (the floor on the 20 test documents), `ComplianceRulesTest`: a stub `LabelSource`'s labels kept, raised by the floor, never lowered, and its failure failing the record; a document labelled lower than the floor raised; a section labelling down stopped at the floor; sensitivity never on the Bundle; a failed record's row labelled; every baseline unchanged without the setting |
-| DS3 | Facilities: the manifest field, US Core's custodian and author, the kit's column, landing prefixes (§5.2) | a regional feed with two facilities and an unknown one; both kinds matching |
+| DS3 | Facilities: the manifest field, US Core's custodian and author, the kit's column, landing prefixes (§5.2). **Built 2026-12-21 but for landing prefixes** (DESIGN.md (jy)), the kit's column as a mapped managing organization | a regional feed with two facilities and an unknown one; both matching; the author when the custodian has none: `SecurityLabelsTest`; one facility of mapping's test documents labelled, the rest byte for byte unchanged: `MappingTransformTest`; the field: `WstlSetTest`, mapping's `SetManifestTest`; an untold facility refusing start: `TransformConfigurationTest` |
 | DS4 | Every stage: the intake's declaration at split and convert, their rows' `policy`, the tier-0 views refusing (§5.4) | a declared CSV intake refused in `shape` at split and convert |
 | DS5 | A CSV kit set's own label column (T8), under the floor | a row's `R` kept, a row's `N` raised |
 | DS6 | Buyer docs (CONFIGURATION.md, INTAKE-ONBOARDING.md, CLEARINGHOUSE-PART2.md, HIPAA.md §8.1 item 10, AUDIT-EVENTS.md, WSTL-SET-KIT.md); a sandbox run | the sandbox with a Part 2 intake and a regional feed: labels on gold, `policy` filtered, tier-0 refusals at every stage, a lowering audited |

@@ -108,7 +108,7 @@ volume takes the image's `/work`, owned by 10001.
 
 ```
 my-set/
-  wstl-set.json        name, version, reads, makes (as STAGES.md §17.10.2)
+  wstl-set.json        name, version, reads, makes (as STAGES.md §17.10.2); facility, optional (§6)
   main.wstl            the entry point, and any files it imports
   tables/              code tables, CSV (§5)
   cases/<name>/        one per case: input.json (record JSON, as add-case makes it), expected.json, source name
@@ -187,6 +187,35 @@ templates' files into a workspace. A set imports the helpers by name; they are o
 
 The templates are FHIR R4 sets, one per input kind, not tied to one country's profile: a working set with cases
 that `check` passes, which a delivery team changes rather than starts from nothing.
+
+**Facilities** (DS4P-TAGGING.md §5.2, built 2026-12-21, DESIGN.md (jy)): a buyer may give one facility of a feed
+security labels of its own, such as a behavioural health clinic within a regional feed, told by its organization's
+identifier. The transform stage reads that identifier from the set's output, never from the source, so a set that
+can tell it says where in its manifest: `"facility": "managing-organization"` for a set with no Composition, such
+as a CSV set, which maps the extract's facility column to the Patient's managing organization. With the field, the
+stage reads the identifiers of that Organization; without it, an intake whose facilities are told by organization
+doesn't start, as their records would go without their labels. For the template, with the column at position 10:
+
+```
+def FacilityId(row) kit::Field(row, 10)
+def FacilityIdAt(row) kit::At(row, 10, "facility")
+def FacilitySystem() "urn:oid:2.999.1.2"
+
+entry: arrayOf(kit::Entry(Patient($root)), kit::Entry(Facility($root)), kit::Entry(Result($root)))
+
+def Facility(row) {
+  resourceType: "Organization"
+  id: kit::Id("Organization", FacilityId(row))
+  identifier[]: {
+    system: FacilitySystem()
+    value: kit::Required(FacilityId(row), FacilityIdAt(row))
+  }
+}
+```
+
+and, in `Patient`, `managingOrganization: kit::Ref("Organization", FacilityId(row))`. The column is then read, so
+coverage passes, and the system and value are what the buyer's setting names (`sdh.labels.intakes.<intake>.
+facilities[n].organization`). The template doesn't map a facility: its sample extract has no such column.
 
 ## 7. The handover bundle
 

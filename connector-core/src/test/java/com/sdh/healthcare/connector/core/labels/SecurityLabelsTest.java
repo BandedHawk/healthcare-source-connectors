@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,16 @@ class SecurityLabelsTest
 
     /** ActCode's. */
     private static final String ACT = LabelCodes.ACT_CODE_SYSTEM;
+
+    /** The regional feed's name. */
+    private static final String REGIONAL = "regional-feed";
+
+    /** Its settings' prefix. */
+    private static final String PREFIX = "sdh.labels.intakes." + REGIONAL
+            + ".";
+
+    /** The facilities' identifier system. */
+    private static final String SYSTEM = "urn:oid:2.16.840.1.113883.19.5";
 
     /** Reads what the floor wrote. */
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -284,6 +295,226 @@ class SecurityLabelsTest
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> RowLabels.policyCodes("ETH"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * A regional feed with two facilities told by organization and one by
+     * prefix: each document's facility is its custodian's, else its
+     * author's organization's (a PractitionerRole's); one from neither
+     * facility, or from an unknown one, gets the intake's labels only
+     * (here none, so it is left as it came); one whose custodian is both
+     * gets both; the author is looked at only when the custodian has no
+     * identifier (DS4P-TAGGING.md §5.2).
+     *
+     * @throws Exception if the output can't be read
+     */
+    @Test
+    void tellsEachDocumentsFacilityByItsCustodianElseItsAuthor()
+            throws Exception
+    {
+        SecurityLabels labels = SecurityLabels.of(regional(), REGIONAL)
+                .withRule(FacilityRule.CUSTODIAN);
+        assertThat(labels.applies()).isTrue();
+        assertThat(labels.rowFloor().labelled()).isFalse();
+
+        SecurityLabels.Labelled custodian = labels.apply(
+                document(ids("BH-01"), "HIV-02"));
+        assertThat(custodian.facilities()).isEqualTo(1);
+        assertThat(custodian.row().confidentiality()).isEqualTo("R");
+        JsonNode read = JSON.readTree(custodian.bytes());
+        assertThat(labels(read.at("/entry/4/resource")))
+                .contains(ACT + "|BH").doesNotContain(ACT + "|HIV");
+
+        SecurityLabels.Labelled author = labels.apply(
+                document("[]", "HIV-02"));
+        assertThat(author.facilities()).isEqualTo(1);
+        assertThat(labels(JSON.readTree(author.bytes())
+                .at("/entry/4/resource"))).contains(ACT + "|HIV");
+
+        byte[] unknown = document(ids("ORG-X"), "ORG-Y");
+        SecurityLabels.Labelled neither = labels.apply(unknown);
+        assertThat(neither.facilities()).isZero();
+        assertThat(neither.changed()).isFalse();
+        assertThat(neither.bytes()).isSameAs(unknown);
+
+        SecurityLabels.Labelled both = labels.apply(
+                document(ids("BH-01", "HIV-02"), null));
+        assertThat(both.facilities()).isEqualTo(2);
+        assertThat(labels(JSON.readTree(both.bytes())
+                .at("/entry/4/resource")))
+                .contains(ACT + "|BH", ACT + "|HIV");
+    }
+
+    /**
+     * A set with no Composition, such as a CSV kit set, tells the facility
+     * by the Patient's managing organization; a record that names none
+     * gets the intake's labels, which add to a facility's.
+     *
+     * @throws Exception if the output can't be read
+     */
+    @Test
+    void tellsTheFacilityByThePatientsManagingOrganization()
+            throws Exception
+    {
+        Map<String, String> settings = settings();
+        settings.put(PREFIX + "confidentiality", "N");
+        settings.put(PREFIX + "policy[0]", "HIPAAPsyNotes");
+        settings.put(PREFIX + "reason", "a regional feed");
+        SecurityLabels labels = SecurityLabels.of(LabelSettings
+                .parse(settings).settings(), REGIONAL)
+                .withRule(FacilityRule.MANAGING_ORGANIZATION);
+        String row = "{\"resourceType\":\"Bundle\",\"type\":"
+                + "\"collection\",\"entry\":["
+                + "{\"fullUrl\":\"urn:uuid:p\",\"resource\":{"
+                + "\"resourceType\":\"Patient\",\"managingOrganization\":"
+                + "{\"reference\":\"Organization/f\"}}},"
+                + "{\"fullUrl\":\"urn:uuid:f\",\"resource\":{"
+                + "\"resourceType\":\"Organization\",\"id\":\"f\","
+                + "\"identifier\":" + ids("BH-01") + "}}]}";
+        SecurityLabels.Labelled told = labels.apply(row.getBytes(UTF_8));
+        assertThat(told.facilities()).isEqualTo(1);
+        JsonNode patient = JSON.readTree(told.bytes())
+                .at("/entry/0/resource");
+        assertThat(labels(patient)).contains(V3C + "|R", ACT + "|BH",
+                ACT + "|HIPAAPsyNotes");
+        assertThat(told.row().policy()).containsExactly("HIPAAPsyNotes");
+
+        SecurityLabels.Labelled untold = labels.apply(row.replace(
+                "Organization/f", "Organization/elsewhere")
+                .getBytes(UTF_8));
+        assertThat(untold.facilities()).isZero();
+        assertThat(labels(JSON.readTree(untold.bytes())
+                .at("/entry/0/resource"))).contains(V3C + "|N")
+                .doesNotContain(ACT + "|BH");
+    }
+
+    /**
+     * Facilities with labels need a rule to be told by, or the stage
+     * refuses start; they join the digest, which, without them, is the
+     * floor's alone, as before; a facility told by prefix isn't the
+     * transform stage's to tell, and a facility without labels adds
+     * nothing.
+     */
+    @Test
+    void facilitiesNeedARuleAndJoinTheDigest()
+    {
+        SecurityLabels untold = SecurityLabels.of(regional(), REGIONAL);
+        assertThat(untold.facilitiesUntold()).isTrue();
+        assertThat(untold.applies()).isFalse();
+        assertThat(untold.withRule(FacilityRule.CUSTODIAN)
+                .facilitiesUntold()).isFalse();
+        assertThat(untold.digest()).matches("[0-9a-f]{12}");
+
+        Map<String, String> settings = settings();
+        settings.keySet().removeIf(name -> name.contains("facilities[0]")
+                || name.contains("facilities[1]"));
+        SecurityLabels prefixOnly = SecurityLabels.of(LabelSettings
+                .parse(settings).settings(), REGIONAL);
+        assertThat(prefixOnly.facilitiesUntold()).isFalse();
+        assertThat(prefixOnly.digest()).isNull();
+
+        settings.putAll(Map.of(PREFIX + "confidentiality", "R",
+                PREFIX + "reason", "a regional feed"));
+        SecurityLabels intakeOnly = SecurityLabels.of(LabelSettings
+                .parse(settings).settings(), REGIONAL);
+        assertThat(intakeOnly.digest()).isEqualTo(new SecurityLabels(
+                intakeOnly.floor(), null).digest());
+        assertThat(SecurityLabels.of(regional(), "elsewhere").digest())
+                .isNull();
+        assertThat(FacilityRule.of("custodian"))
+                .isEqualTo(FacilityRule.CUSTODIAN);
+        assertThat(FacilityRule.of(null)).isNull();
+        assertThatThrownBy(() -> FacilityRule.of("folder"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * The regional feed's settings: no labels of its own; a behavioural
+     * health facility and an HIV clinic told by organization, and a
+     * facility told by prefix.
+     *
+     * @return the settings, to change
+     */
+    private static Map<String, String> settings()
+    {
+        Map<String, String> settings = new TreeMap<>();
+        settings.put(PREFIX + "declared", "none");
+        String[][] facilities = {{"BH-01", "BH"}, {"HIV-02", "HIV"}};
+        for (int i = 0; i < facilities.length; i++)
+        {
+            String at = PREFIX + "facilities[" + i + "].";
+            settings.put(at + "organization.system", SYSTEM);
+            settings.put(at + "organization.value", facilities[i][0]);
+            settings.put(at + "declared", "specialty");
+            settings.put(at + "confidentiality", "R");
+            settings.put(at + "sensitivity[0]", facilities[i][1]);
+            settings.put(at + "reason", "a specialty clinic");
+        }
+        settings.put(PREFIX + "facilities[2].prefix", "inbound/other/");
+        settings.put(PREFIX + "facilities[2].confidentiality", "V");
+        settings.put(PREFIX + "facilities[2].reason", "told by folder");
+        return settings;
+    }
+
+    /**
+     * The regional feed's labels, read.
+     *
+     * @return them
+     */
+    private static LabelSettings regional()
+    {
+        LabelSettings.Parsed parsed = LabelSettings.parse(settings());
+        assertThat(parsed.malformed()).isEmpty();
+        return parsed.settings();
+    }
+
+    /**
+     * Identifiers of the test system, as JSON.
+     *
+     * @param values their values
+     * @return the array
+     */
+    private static String ids(String... values)
+    {
+        List<String> each = new ArrayList<>();
+        for (String value : values)
+        {
+            each.add("{\"system\":\"" + SYSTEM + "\",\"value\":\""
+                    + value + "\"}");
+        }
+        return "[" + String.join(",", each) + "]";
+    }
+
+    /**
+     * A document whose Composition's custodian is an Organization and
+     * whose author is a PractitionerRole of another, referenced by full
+     * URL and by type and id, then an Observation (entry 4).
+     *
+     * @param custodian the custodian's identifiers, as JSON
+     * @param author    the author's organization's identifier value; null
+     *                  for an organization with none
+     * @return its JSON
+     */
+    private static byte[] document(String custodian, String author)
+    {
+        return ("{\"resourceType\":\"Bundle\",\"type\":\"document\","
+                + "\"entry\":["
+                + "{\"fullUrl\":\"urn:uuid:c\",\"resource\":{"
+                + "\"resourceType\":\"Composition\",\"custodian\":"
+                + "{\"reference\":\"urn:uuid:o\"},\"author\":["
+                + "{\"reference\":\"urn:uuid:r\"}]}},"
+                + "{\"fullUrl\":\"urn:uuid:o\",\"resource\":{"
+                + "\"resourceType\":\"Organization\",\"identifier\":"
+                + custodian + "}},"
+                + "{\"fullUrl\":\"urn:uuid:r\",\"resource\":{"
+                + "\"resourceType\":\"PractitionerRole\",\"organization\":"
+                + "{\"reference\":\"Organization/a\"}}},"
+                + "{\"fullUrl\":\"urn:uuid:a\",\"resource\":{"
+                + "\"resourceType\":\"Organization\",\"id\":\"a\","
+                + "\"identifier\":" + (author == null ? "[]" : ids(author))
+                + "}},"
+                + "{\"resource\":{\"resourceType\":\"Observation\"}}]}")
+                .getBytes(UTF_8);
     }
 
     /**
