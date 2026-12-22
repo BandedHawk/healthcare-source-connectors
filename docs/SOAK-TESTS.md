@@ -93,7 +93,10 @@ need to see, so observability waits for them:
 5. **The access log naming the patient** (PHIPA s. 10.1): designed, choices confirmed (DESIGN.md (jf)); AL1–AL6
    built 2026-12-21 (DESIGN.md (jp)–(ju)); the sandbox run with `ontario-phipa` on passed 2026-12-21.
 6. **PHIPA's lockbox, built:** whatever item 4 finds. **LB1 built 2026-12-22** (DESIGN.md (kd)), after LOCKBOX.md was
-   aligned with the DS4P tagging as built; LB2–LB8 next.
+   aligned with the DS4P tagging as built; **LB3 built 2026-12-22** (DESIGN.md (ke)), with blocks set at the source
+   (option 2) and the buyers' guide [security/PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md); LB2 and LB4–LB8
+   next. **Then, once all the privacy handling is done** (Part 2, the lockbox, the data boundary), review what privacy
+   means for CSV buyers (KNOWN-GAPS.md, "CSV privacy review").
 7. **The data boundary** (DATA-BOUNDARY.md, B1–B8): a boundary setting and its compliance check, recovery
    inside it, and access origin audited.
 8. **FIPS 140 mode on BC-FIPS and BCFKS:** estimated 2026-12-17, if the user decides it's in.

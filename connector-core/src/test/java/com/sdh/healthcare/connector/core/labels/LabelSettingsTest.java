@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.core.labels;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -112,6 +113,30 @@ class LabelSettingsTest
         assertThat(labels.part2Gaps()).isEmpty();
         assertThat(labels.specialtyGaps()).isEmpty();
         assertThat(labels.missingReasons()).isEmpty();
+    }
+
+    /**
+     * What an intake declares Part 2, for a reader: the intake itself, and
+     * its prefix facilities by digest; not a facility told by organization,
+     * which isn't on the row; nothing for an intake not set.
+     */
+    @Test
+    void tellsAReaderWhatIsDeclaredPart2()
+    {
+        Map<String, String> settings = example();
+        settings.put(REGIONAL + "facilities[0].declared", "part2");
+        settings.put(REGIONAL + "facilities[1].declared", "part2");
+        LabelSettings labels = read(settings);
+
+        assertThat(labels.part2Sources("clinic-sud"))
+                .isEqualTo(new LabelSettings.Part2Sources(true, List.of()));
+        LabelSettings.Part2Sources regional =
+                labels.part2Sources("regional-feed");
+        assertThat(regional.intake()).isFalse();
+        assertThat(regional.facilities()).containsExactly(labels.intakes()
+                .get("regional-feed").facilities().get(1).digest());
+        assertThat(labels.part2Sources("elsewhere"))
+                .isEqualTo(new LabelSettings.Part2Sources(false, List.of()));
     }
 
     /** No setting, no labels: nothing is malformed. */

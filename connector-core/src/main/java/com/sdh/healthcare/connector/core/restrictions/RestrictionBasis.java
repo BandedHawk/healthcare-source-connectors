@@ -50,7 +50,17 @@ public enum RestrictionBasis
     EU_EHDS_8("eu-ehds-8", Systems.OWN, "eu-ehds-8", false),
 
     /** The right to opt out of access (EHDS Art. 10). */
-    EU_EHDS_10("eu-ehds-10", Systems.OWN, "eu-ehds-10", false);
+    EU_EHDS_10("eu-ehds-10", Systems.OWN, "eu-ehds-10", false),
+
+    /**
+     * The person's consent directive opening a record its source blocked,
+     * a refrain saying it is not to be disclosed without one or without
+     * the person's authorization ({@code NODSCLCD}, {@code NODSCLCDS},
+     * {@code NOAUTH}): a permit (LOCKBOX.md §6.3, DESIGN.md (ke)). A Part 2
+     * consent opens such a record too.
+     */
+    CONSENT_DIRECTIVE("consent-directive", Systems.OWN, "consent-directive",
+            true);
 
     /** The product's own code system for the bases HL7 has no code for. */
     public static final String SYSTEM =

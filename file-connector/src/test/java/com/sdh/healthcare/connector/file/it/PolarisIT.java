@@ -444,7 +444,7 @@ class PolarisIT
         assertThat(FATAL).isEmpty();
 
         // Downstream, with its own REST client.
-        try (QueueReader reader = QueueReader.builder()
+        try (QueueReader reader = QueueReader.builder().unrestricted()
                 .recipientKey("downstream-2026", KEYS.recipient.getPrivate())
                 .trustedSigner("connector-2026",
                         (ECPublicKey) KEYS.signing.getPublic())

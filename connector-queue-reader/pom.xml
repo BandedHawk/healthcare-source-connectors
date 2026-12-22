@@ -35,6 +35,11 @@
       <groupId>org.apache.iceberg</groupId>
       <artifactId>iceberg-parquet</artifactId>
     </dependency>
+    <!-- The lockbox reads the register's scopes and filters Bundles. -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
     <!-- The audit of records read goes to the sdh.audit log by default. -->
     <dependency>
       <groupId>org.slf4j</groupId>

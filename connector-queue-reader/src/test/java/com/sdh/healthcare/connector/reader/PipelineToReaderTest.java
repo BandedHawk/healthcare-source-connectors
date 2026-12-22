@@ -142,7 +142,7 @@ class PipelineToReaderTest
                     UUID.randomUUID(), lease);
         }
 
-        try (QueueReader reader = QueueReader.builder()
+        try (QueueReader reader = QueueReader.builder().unrestricted()
                 .recipientKey("downstream-2026", recipient.getPrivate())
                 .trustedSigner("connector-2026",
                         (ECPublicKey) signer.getPublic())

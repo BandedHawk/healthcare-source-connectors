@@ -207,7 +207,7 @@ class ConvertStageTest
                 "memory://wh-" + UUID.randomUUID()));
         splitRecords = IngestTables.splitRecords(catalog, NS);
         records = IngestTables.sharedRecords(catalog, NS);
-        reader = QueueReader.builder().catalog(catalog)
+        reader = QueueReader.builder().unrestricted().catalog(catalog)
                 .expectedCatalogName("prod").keyProvider(kms).build();
         schema = "convert_test_" + SCHEMAS.incrementAndGet();
         registry = new StageRegistry(postgres.getPostgresDatabase(), schema,

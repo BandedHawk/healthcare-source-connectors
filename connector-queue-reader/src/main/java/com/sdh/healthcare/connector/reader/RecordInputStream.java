@@ -11,10 +11,12 @@ import static com.sdh.healthcare.connector.contract.table.RecordsTable.BDK_WRAPP
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.CHUNK_COUNT;
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.CHUNK_INDEX;
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.CIPHERTEXT;
+import static com.sdh.healthcare.connector.contract.table.RecordsTable.FACILITY;
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.ITEM_ID;
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.INGESTED_AT;
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.KEK_REF;
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.PLAINTEXT_LENGTH;
+import static com.sdh.healthcare.connector.contract.table.RecordsTable.POLICY;
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.RECORD_ID;
 import static com.sdh.healthcare.connector.contract.table.RecordsTable.SEQ;
 
@@ -29,6 +31,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -47,7 +50,10 @@ import org.apache.iceberg.io.CloseableIterable;
 
 /**
  * Streams one record: reads its chunk rows, by position in its data file
- * or by scan, puts them in order and decrypts them one at a time.
+ * or by scan, puts them in order and decrypts them one at a time. Its row's
+ * plain labels, {@code policy} and {@code facility}, are read before any
+ * chunk is decrypted or any key unwrapped, for the lockbox to decide by
+ * (LOCKBOX.md §6.4a).
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -55,10 +61,13 @@ import org.apache.iceberg.io.CloseableIterable;
 final class RecordInputStream extends InputStream
 {
 
-    /** The columns a record is read with. */
+    /** The columns a record is read with, besides its labels. */
     private static final List<String> COLUMNS = List.of(RECORD_ID, ITEM_ID,
             SEQ, CHUNK_INDEX, CHUNK_COUNT, PLAINTEXT_LENGTH, CIPHERTEXT,
             BDK_WRAPPED, KEK_REF, BATCH_ID);
+
+    /** The plain label columns, read where the table has them. */
+    private static final List<String> LABELS = List.of(POLICY, FACILITY);
 
     /** What {@link #check} returns for a row of another copy. */
     private static final int OTHER_COPY = -1;
@@ -99,6 +108,15 @@ final class RecordInputStream extends InputStream
     /** Whether the scan has returned any row. */
     private boolean sawRows;
 
+    /** The first row, read ahead for its labels; null once used. */
+    private Record first;
+
+    /** The row's {@code policy} column; null for none. */
+    private final String policy;
+
+    /** The row's {@code facility} column; null for none. */
+    private final String facility;
+
     /**
      * Starts reading a record's rows: by position in its data file when its
      * location says which (PERFORMANCE.md §3.2), otherwise by scan.
@@ -112,11 +130,86 @@ final class RecordInputStream extends InputStream
     {
         this.location = location;
         this.keys = keys;
-        List<Record> positioned = byPosition(table, location);
+        List<String> columns = columns(table);
+        List<Record> positioned = byPosition(table, location, columns);
         this.rows = positioned != null
                 ? CloseableIterable.withNoopClose(positioned)
-                : scan(table, location);
+                : scan(table, location, columns);
         this.rowIterator = rows.iterator();
+        this.first = rowIterator.hasNext() ? rowIterator.next() : null;
+        this.policy = label(first, POLICY);
+        this.facility = label(first, FACILITY);
+    }
+
+    /**
+     * The columns to read from a table: the label columns too, where it has
+     * them, since a table made before them hasn't.
+     *
+     * @param table the records table
+     * @return the columns
+     */
+    private static List<String> columns(Table table)
+    {
+        List<String> columns = new ArrayList<>(COLUMNS);
+        for (String label : LABELS)
+        {
+            if (table.schema().findField(label) != null)
+            {
+                columns.add(label);
+            }
+        }
+        return columns;
+    }
+
+    /**
+     * A label column of a row.
+     *
+     * @param row  the row; null for none
+     * @param name the column
+     * @return its value; null if there is none, or the row hasn't it
+     */
+    private static String label(Record row, String name)
+    {
+        return row == null || row.struct().field(name) == null ? null
+                : (String) row.getField(name);
+    }
+
+    /**
+     * The record's {@code policy} column: its policy codes and any refrain
+     * that blocks it at its source.
+     *
+     * @return the column; null for none
+     * @throws RecordNotFoundException if the record isn't in the table
+     */
+    String policy()
+    {
+        found();
+        return policy;
+    }
+
+    /**
+     * The record's {@code facility} column.
+     *
+     * @return the column; null for none
+     * @throws RecordNotFoundException if the record isn't in the table
+     */
+    String facility()
+    {
+        found();
+        return facility;
+    }
+
+    /**
+     * Fails if the record has no rows.
+     *
+     * @throws RecordNotFoundException if so
+     */
+    private void found()
+    {
+        if (first == null && !sawRows)
+        {
+            throw new RecordNotFoundException();
+        }
     }
 
     /**
@@ -124,13 +217,14 @@ final class RecordInputStream extends InputStream
      *
      * @param table    the records table
      * @param location where the record is
+     * @param columns  the columns to read
      * @return its rows; null if the location gives no file, or the file is
      *         gone (compacted and expired, PERFORMANCE.md §3.3) or its rows
      *         there are another record's, when the record is found by scan
      * @throws UncheckedIOException if the file can't be read
      */
     private static List<Record> byPosition(Table table,
-            RecordLocation location)
+            RecordLocation location, List<String> columns)
     {
         StorageRef storage = location.storage();
         if (!storage.hasFile())
@@ -141,7 +235,7 @@ final class RecordInputStream extends InputStream
         {
             List<Record> found = DataFileRows.read(table.io(),
                     table.schema(), storage.file(), storage.fileSize(),
-                    storage.firstRow(), location.chunkCount(), COLUMNS);
+                    storage.firstRow(), location.chunkCount(), columns);
             if (found.size() != location.chunkCount())
             {
                 return null;
@@ -171,10 +265,11 @@ final class RecordInputStream extends InputStream
      *
      * @param table    the records table
      * @param location where the record is
+     * @param columns  the columns to read
      * @return the scan
      */
     private static CloseableIterable<Record> scan(Table table,
-            RecordLocation location)
+            RecordLocation location, List<String> columns)
     {
         long dayStart = TimeUnit.SECONDS.toMicros(location.storage()
                 .ingestedDate().atStartOfDay(ZoneOffset.UTC).toEpochSecond());
@@ -189,7 +284,7 @@ final class RecordInputStream extends InputStream
                         dayStart + TimeUnit.DAYS.toMicros(1)));
         return IcebergGenerics.read(table)
                 .where(filter)
-                .select(COLUMNS)
+                .select(columns)
                 .build();
     }
 
@@ -273,7 +368,13 @@ final class RecordInputStream extends InputStream
             byte[] stored = ahead.remove(nextIndex);
             while (stored == null)
             {
-                if (!rowIterator.hasNext())
+                Record row;
+                if (first != null)
+                {
+                    row = first;
+                    first = null;
+                }
+                else if (!rowIterator.hasNext())
                 {
                     if (!sawRows)
                     {
@@ -281,7 +382,10 @@ final class RecordInputStream extends InputStream
                     }
                     throw new ChunkIntegrityException("Record incomplete");
                 }
-                Record row = rowIterator.next();
+                else
+                {
+                    row = rowIterator.next();
+                }
                 sawRows = true;
                 int index = check(row);
                 if (index == OTHER_COPY)

@@ -694,6 +694,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         try (QueueReader reader = QueueReader.builder()
                 .catalog(tables().sinkCatalog())
                 .keyProvider(keys().wrap())
+                // An operator view: the register applies at LB4.
+                .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -781,6 +783,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         try (QueueReader reader = QueueReader.builder()
                 .catalog(tables().sinkCatalog())
                 .keyProvider(keys().wrap())
+                // An operator view: the register applies at LB4.
+                .unrestricted()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -881,6 +885,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .catalog(tables().sourceCatalog())
                 .expectedCatalogName(source.catalogName())
                 .keyProvider(keys().wrap())
+                // An operator view: the register applies at LB4.
+                .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -965,6 +971,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .catalog(tables().sourceCatalog())
                 .expectedCatalogName(source.catalogName())
                 .keyProvider(keys().wrap())
+                // An operator view: the register applies at LB4.
+                .unrestricted()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -1346,6 +1354,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         try (QueueReader reader = QueueReader.builder()
                 .catalog(tables().sinkCatalog())
                 .keyProvider(keys().wrap())
+                // An operator view: the register applies at LB4.
+                .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -1474,6 +1484,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .catalog(tables().sourceCatalog())
                 .expectedCatalogName(source.catalogName())
                 .keyProvider(keys().wrap())
+                // An operator view: the register applies at LB4.
+                .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build();

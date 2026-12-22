@@ -300,6 +300,49 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (ke), built: step LB3 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Use option 2 ...
+Build LB3". **Source blocks, option 2:** of the options discussed (buyer-named policy codes, as (kd)'s alignment had
+written but never built; HL7's no-disclosure refrains; confidentiality `V`; a source declared blocked; deferring), the
+user chose the refrains: a record carrying `NOAUTH`, `NODSCLCD` or `NODSCLCDS` is closed as a Part 2 record is. They
+are handling codes, which DS4P-TAGGING.md T1 kept sealed, so T1 is amended: these three, and only these, go in plain
+in the gold row's `policy` column (`LabelCodes.block`, `plain`; `RowLabels.blocked`; `SecurityLabels`, `RowLabels.of`
+for an intake's or facility's `handling`, and the transformer's `MappingTransform.policy`), so a reader holds the
+record back before decrypting it. A C-CDA sender's DS4P refrains therefore block today; a CSV row can't yet (no
+handling helper in the kit). The permit that opens one is a consent directive, a basis of the product's own
+(`RestrictionBasis.CONSENT_DIRECTIVE`, `consent-directive`), or a Part 2 consent. `V` was rejected because the floor
+raises a Bundle to its resources' highest, and a declared source because OLIS blocks records, not sources.
+**`QueueReader`** (connector-queue-reader, which now declares Jackson): every reader outside the stages says
+`restrictions(dataSource, schema)` (a login holding `restrictions_reader_<p>`, with a purpose) or `unrestricted()`,
+else it doesn't build; `identifier(system, value)` names it as Consents do; `notice(PHIPA|NONE)`; `part2(boolean)`
+(off until counsel answers, L9); `part2Sources(intake, facilities)`, from the reader's `sdh.labels`
+(`LabelSettings.part2Sources`, new). `RecordInputStream` reads the first row's `policy` and `facility` before any
+key is unwrapped; `Lockbox` reads the register's rows for the record (resolving and active, the columns LB1 granted)
+and decides as LOCKBOX.md §6.4 "As built in LB3" says: a deny by recipient and purpose, lifted only by an exception
+naming the reader with no data scope (a mixed one isn't applied: more held back, never less); a resolving version
+holds back all; a closed record opens only by a permit listing the reader's purpose. Deviation recorded there: a
+deny listing several purposes applies to a reader declaring any (R4 reads "all at once", which would fail open for a
+one-purpose reader). `BundleFilter` leaves entries out with their references, the narrative of what referred to
+them, empty sections, orphaned Provenance and the signature; it holds back whole a record that isn't a Bundle, ends
+empty, carries a document, or exceeds 256 MiB. `open()` returns `Opened(content, partial, part2)`; withheld whole is
+`RecordRestrictedException` (`PHIPA`) or `RecordNotFoundException` (`NONE`); the register down is
+`RestrictionsUnavailableException`. `ReadAudit.RecordRead` gains `outcome` and `restrictions` (an 8-argument
+constructor kept), sent by `TelemetryReadAudit` as `sdh.outcome` and `sdh.restrictions` (new `Attr`). The
+`resources` column's format is set here for LB2: `all`, or a JSON array of entries by `fullUrl` or `Type/id`.
+**Operator views** (convert, transform, split admin) are built `unrestricted()` until LB4 gives them the register,
+so for now they refuse only blocked and (once on) Part 2 records. **Buyers' guide** (D25,
+[security/PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md)): what labels and restrictions each do, blocks, the options
+by source format, CSV's five approaches (a pipeline per sender, intake labels, folder facilities, an organization
+facility, row label columns) and what a restriction needs of a CSV set, the reader's settings, limits; and, as the
+user asked, **a review of privacy for CSV buyers once the privacy handling is complete** (KNOWN-GAPS.md row,
+SOAK-TESTS.md item 6). **Not yet:** nothing writes `sdh_restricted_record` (LB2), so a person's restriction holds
+nothing back; the start checks (`restrictions-*`, LB7); `restriction.accessed` (LB7). Tests: `LockboxTest` (13,
+through a login holding only the reader role), `BundleFilterTest` (6), `QueueReaderLockboxTest` (5, on gold rows),
+and in core `SecurityLabelsTest`, `LabelSettingsTest`, `ConsentProfileTest` (a consent directive is a permit only),
+in the transformer `MappingTransformTest` (blocks taken, other handling codes not). Docs: LOCKBOX.md (status, §6.1
+`resources`, §6.2, §6.3, §6.4 as built, §9), DS4P-TAGGING.md T1, HIPAA-OPERATIONS.md §2.5, AUDIT-EVENTS.md,
+UPGRADES.md §3.13, KNOWN-GAPS.md, SOAK-TESTS.md, security/README.md (D25). The transformer repo changes too
+(`MappingTransform.policy`, its tests, and `GoldCheck`'s readers marked `unrestricted()`).
+
 Revision 2026-12-22 (kd), built: step LB1 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Align, then LB1", the
 first of the lockbox. **Aligned first:** LOCKBOX.md was written before the DS4P tagging, so it now says (§6.4a) how
 a reader tells a Part 2 record before decrypting: the gold row's `policy` names `42CFRPart2`, or the pipeline's

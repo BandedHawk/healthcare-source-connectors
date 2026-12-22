@@ -39,6 +39,10 @@ public final class TelemetryReadAudit implements ReadAudit
                         .with(Attr.SEQ, read.seq())
                         .with(Attr.RECORD_ID, read.recordId())
                         .with(Attr.TABLE, read.namespace() + "."
-                                + read.table()));
+                                + read.table())
+                        .with(Attr.OUTCOME, read.outcome())
+                        .with(Attr.RESTRICTIONS, read.restrictions()
+                                .isEmpty() ? null
+                                : String.join(",", read.restrictions())));
     }
 }

@@ -83,6 +83,18 @@ public final class LabelCodes
             NO_REDISCLOSURE, "NORDSCLW", "NORDSLCD", "NORELINK", "NOREUSE",
             "NOVIP", "ORCON");
 
+    /**
+     * The refrain codes that block a record at its source: no disclosure
+     * without the person's authorization ({@code NOAUTH}) or consent
+     * directive ({@code NODSCLCD}, {@code NODSCLCDS}). Unlike the other
+     * handling codes they are kept in plain in the row's {@code policy}
+     * column, beside the policy codes, so a reader withholds the record
+     * before decrypting it (LOCKBOX.md §6.3; DS4P-TAGGING.md T1 as
+     * amended in DESIGN.md (ke)).
+     */
+    private static final Set<String> BLOCK = Set.of("NOAUTH", "NODSCLCD",
+            "NODSCLCDS");
+
     /** Not instantiated: this class only has static methods. */
     private LabelCodes()
     {
@@ -155,6 +167,30 @@ public final class LabelCodes
     public static Set<String> policies()
     {
         return POLICY;
+    }
+
+    /**
+     * Whether a code blocks a record at its source.
+     *
+     * @param code the code
+     * @return true if it is {@code NOAUTH}, {@code NODSCLCD} or
+     *         {@code NODSCLCDS}
+     */
+    public static boolean block(String code)
+    {
+        return BLOCK.contains(code);
+    }
+
+    /**
+     * Whether a code is kept in plain in the row's {@code policy} column:
+     * a policy code, or one that blocks the record at its source.
+     *
+     * @param code the code
+     * @return true if it is either
+     */
+    public static boolean plain(String code)
+    {
+        return POLICY.contains(code) || BLOCK.contains(code);
     }
 
     /**

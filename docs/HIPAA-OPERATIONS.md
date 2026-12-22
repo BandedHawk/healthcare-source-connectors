@@ -145,12 +145,24 @@ QueueReader.builder()
         .auditAs("claims-service")        // a service account, never a person
         .purpose("HPAYMT")                // HL7 purpose of use: TREAT, HPAYMT, HOPERAT, PUBHLTH, ...
         .audit(new TelemetryReadAudit())  // or leave out: the sdh.audit log
+        .restrictions(register, "sdh_transform")  // the lockbox; or .unrestricted()
+        .identifier("urn:ietf:rfc:3986", "urn:example:reader:claims")
         ...
 ```
+
+- **Every reader says whether the lockbox applies** (LOCKBOX.md §6.4, built 2026-12-22), or it doesn't build:
+  `restrictions(...)`, as a login holding the pipeline's `restrictions_reader_<p>` role, with its purpose, or
+  `unrestricted()` for a pipeline where no one's restriction or consent is kept. With the register, a record a
+  person's restriction covers for the reader comes without what it covers, or not at all; a record its source blocked
+  (`NOAUTH`, `NODSCLCD`, `NODSCLCDS`) goes only where a consent opens it, and to no unrestricted reader. The
+  options for each kind of source, and every reader setting, are in
+  [security/PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md).
 
 - The data consumer owner chooses the reader name and the purpose, and registers both with the privacy official.
 - A reader for anything other than treatment, payment or operations (public health, research, law enforcement) must
   say so in its purpose, because those reads may need an accounting (§4.3).
+- Each read is audited with what the reader got (`outcome`: `read`, `partial`, `restricted`) and the restrictions
+  that held any back, never the patient.
 - By default each read goes to the application's `sdh.audit` log; with `TelemetryReadAudit` it goes through the
   application's own OpenTelemetry SDK and, if it installs one, a `JdbcAuditJournal`. Either way the application's
   owner sends it to the SIEM and keeps it.

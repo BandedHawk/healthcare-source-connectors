@@ -59,6 +59,10 @@ class SecurityLabelsTest
             new TreeSet<>(Set.of(LabelCodes.NO_REDISCLOSURE)),
             "a Part 2 program");
 
+    /** A Part 2 row, as an intake declared Part 2 gives it. */
+    static final RowLabels PART2_ROW = new RowLabels("R",
+            new TreeSet<>(Set.of(LabelCodes.PART2)));
+
     /** Created by JUnit. */
     SecurityLabelsTest()
     {
@@ -338,6 +342,36 @@ class SecurityLabelsTest
     }
 
     /**
+     * A refrain blocking a record at its source is kept in plain in the
+     * row's policy column (LOCKBOX.md §6.3): a sender's on a resource, and
+     * the floor's when the intake declares one; the other handling codes
+     * stay in the record.
+     *
+     * @throws Exception if the output can't be read
+     */
+    @Test
+    void keepsSourceBlocksInTheRowsPolicy() throws Exception
+    {
+        Labels normal = new Labels(Declaration.NONE, "N", new TreeSet<>(),
+                new TreeSet<>(), new TreeSet<>(), "a regional feed");
+        SecurityLabels.Labelled sent = new SecurityLabels(normal, null)
+                .apply(row("R", "NOAUTH"));
+        assertThat(sent.row().policy()).containsExactly("NOAUTH");
+        assertThat(sent.row().blocked()).isTrue();
+        assertThat(sent.row().part2()).isFalse();
+
+        Labels blocked = new Labels(Declaration.NONE, "R", new TreeSet<>(),
+                new TreeSet<>(), new TreeSet<>(Set.of("NODSCLCDS",
+                        "NORDSCLCDS")), "an OLIS-like feed");
+        SecurityLabels floor = new SecurityLabels(blocked, null);
+        assertThat(floor.rowFloor().policy()).containsExactly("NODSCLCDS");
+        assertThat(floor.apply(row("N", null)).row().policyText())
+                .isEqualTo("NODSCLCDS");
+        assertThat(PART2_ROW.part2()).isTrue();
+        assertThat(PART2_ROW.blocked()).isFalse();
+    }
+
+    /**
      * The row's labels combine by the floor's rule, write their policy
      * codes sorted with commas, and refuse a code not of its kind.
      */
@@ -356,6 +390,10 @@ class SecurityLabelsTest
         assertThatThrownBy(() -> new RowLabels("X", null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> RowLabels.policyCodes("ETH"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(RowLabels.policyCodes("42CFRPart2,NODSCLCDS"))
+                .containsExactly("42CFRPart2", "NODSCLCDS");
+        assertThatThrownBy(() -> RowLabels.policyCodes("NORDSCLCDS"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

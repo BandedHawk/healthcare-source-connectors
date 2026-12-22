@@ -19,7 +19,9 @@ import java.util.TreeSet;
  * @param confidentiality the most restrictive confidentiality code,
  *                        {@code U} to {@code V}; null for none
  * @param policy          the privacy-law and policy codes, such as
- *                        {@code 42CFRPart2}; empty for none
+ *                        {@code 42CFRPart2}, and the refrains that block
+ *                        the record at its source ({@link
+ *                        LabelCodes#block}); empty for none
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -53,7 +55,7 @@ public record RowLabels(String confidentiality, SortedSet<String> policy)
         {
             for (String code : policy)
             {
-                if (!LabelCodes.policy(code))
+                if (!LabelCodes.plain(code))
                 {
                     throw new IllegalArgumentException("not a policy code");
                 }
@@ -65,14 +67,23 @@ public record RowLabels(String confidentiality, SortedSet<String> policy)
 
     /**
      * The least a record's row holds by its configured labels: their
-     * confidentiality and policy codes.
+     * confidentiality and policy codes, and any of their handling codes
+     * that block the record at its source.
      *
      * @param labels the labels
      * @return the row's labels
      */
     public static RowLabels of(Labels labels)
     {
-        return new RowLabels(labels.confidentiality(), labels.policy());
+        SortedSet<String> codes = new TreeSet<>(labels.policy());
+        for (String code : labels.handling())
+        {
+            if (LabelCodes.block(code))
+            {
+                codes.add(code);
+            }
+        }
+        return new RowLabels(labels.confidentiality(), codes);
     }
 
     /**
@@ -87,6 +98,28 @@ public record RowLabels(String confidentiality, SortedSet<String> policy)
     {
         return LabelCodes.rank(confidentiality) >= LabelCodes.rank("R")
                 || !policy.isEmpty();
+    }
+
+    /**
+     * Whether the record is blocked at its source: a refrain says it is
+     * not to be disclosed without the person's authorization or consent
+     * directive (LOCKBOX.md §6.3).
+     *
+     * @return true if so
+     */
+    public boolean blocked()
+    {
+        return policy.stream().anyMatch(LabelCodes::block);
+    }
+
+    /**
+     * Whether the record is labelled Part 2 ({@code 42CFRPart2}).
+     *
+     * @return true if so
+     */
+    public boolean part2()
+    {
+        return policy.contains(LabelCodes.PART2);
     }
 
     /**
@@ -136,7 +169,8 @@ public record RowLabels(String confidentiality, SortedSet<String> policy)
      *
      * @param text the column; null or blank for none
      * @return the codes
-     * @throws IllegalArgumentException if a code isn't a policy code
+     * @throws IllegalArgumentException if a code isn't one the column
+     *                                  holds
      */
     public static SortedSet<String> policyCodes(String text)
     {
@@ -147,7 +181,7 @@ public record RowLabels(String confidentiality, SortedSet<String> policy)
         }
         for (String code : text.split(SEPARATOR))
         {
-            if (!LabelCodes.policy(code.strip()))
+            if (!LabelCodes.plain(code.strip()))
             {
                 throw new IllegalArgumentException("not a policy code");
             }

@@ -247,6 +247,12 @@ public enum Attr
     OUTCOME("sdh.outcome"),
 
     /**
+     * The restrictions that held back some of a record read, each
+     * {@code <id>/<version>} (LOCKBOX.md §6.7); never the patient.
+     */
+    RESTRICTIONS("sdh.restrictions"),
+
+    /**
      * Whether a reprocess's output is the same as what it supersedes, by
      * digest (STAGES.md §15.8.2).
      */

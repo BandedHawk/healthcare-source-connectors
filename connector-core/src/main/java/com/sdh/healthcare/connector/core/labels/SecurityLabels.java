@@ -409,12 +409,12 @@ public final class SecurityLabels
             }
         }
         SortedSet<String> policy = new TreeSet<>(codes(root,
-                LabelCodes::policy));
+                LabelCodes::plain));
         for (ObjectNode resource : resources)
         {
             if (resource != null)
             {
-                policy.addAll(codes(resource, LabelCodes::policy));
+                policy.addAll(codes(resource, LabelCodes::plain));
             }
         }
         RowLabels row = new RowLabels(high, policy);

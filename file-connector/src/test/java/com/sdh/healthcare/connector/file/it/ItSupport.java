@@ -240,7 +240,7 @@ final class ItSupport
     static QueueReader convertReader(TestKeys keys, Catalog catalog,
             KeyProvider wrap)
     {
-        return QueueReader.builder()
+        return QueueReader.builder().unrestricted()
                 .recipientKey(TestKeys.READER_KID, keys.reader.getPrivate())
                 .trustedSigner(TestKeys.CONVERT_SIGNER_KID,
                         (ECPublicKey) keys.convertSigning.getPublic())

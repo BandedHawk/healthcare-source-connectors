@@ -109,7 +109,7 @@ class ConvertProcessorTest
                 "memory://wh-" + UUID.randomUUID()));
         splitRecords = IngestTables.splitRecords(catalog, NS);
         records = IngestTables.sharedRecords(catalog, NS);
-        reader = QueueReader.builder().catalog(catalog)
+        reader = QueueReader.builder().unrestricted().catalog(catalog)
                 .expectedCatalogName("prod").keyProvider(kms).build();
     }
 

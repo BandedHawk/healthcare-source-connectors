@@ -235,14 +235,16 @@ public final class RecordsTable
 
     /**
      * The record's privacy-law and policy codes (DS4P-TAGGING.md T1,
-     * §5.5): v3 ActCode codes such as {@code 42CFRPart2}, sorted and
+     * §5.5): v3 ActCode codes such as {@code 42CFRPart2}, and the three
+     * refrains that block it at its source ({@code NOAUTH},
+     * {@code NODSCLCD}, {@code NODSCLCDS}: LOCKBOX.md §6.3), sorted and
      * separated by commas, kept in plain so that readers, and the lockbox,
      * can filter rows before decrypting them; null if it has none. At the
      * transform stage, those of every resource of the output after the
      * configured floor, or the intake's for a record stored as it came.
-     * Only these and {@link #CONFIDENTIALITY}: sensitivity and handling
-     * codes would say what the record holds, so they stay in the encrypted
-     * record.
+     * Only these and {@link #CONFIDENTIALITY}: sensitivity and the other
+     * handling codes would say what the record holds, so they stay in the
+     * encrypted record.
      */
     public static final String POLICY = "policy";
 

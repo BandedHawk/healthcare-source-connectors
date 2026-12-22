@@ -112,7 +112,8 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.operation_id` | a long operation's ID in the control API's record | a UUID |
 | `sdh.operator` | who ran an operator command, or submitted a correction | an account name or principal |
 | `sdh.overlap_until` | when an old message key stops being accepted (KEYS.md §5) | an ISO-8601 time |
-| `sdh.outcome` | what came of an operation or an object reprocessed | per event: `stored`, `failed`, `plaintext`, `sealed`, `intact`, `list`, `find`, `awaiting-approval`; for settings, `first`, `same`, `changed`, `added`, `removed` |
+| `sdh.outcome` | what came of an operation or an object reprocessed | per event: `stored`, `failed`, `plaintext`, `sealed`, `intact`, `list`, `find`, `awaiting-approval`; for settings, `first`, `same`, `changed`, `added`, `removed`; for a record read, `read`, `partial`, `restricted` |
+| `sdh.restrictions` | the restrictions that held back some of a record read | each `<id>/<version>`, comma-separated; never the patient |
 | `sdh.parts` | sealed parts a control API answer sent | a number |
 | `sdh.paused` | whether a stage is paused | `true`, `false` |
 | `sdh.period` | an accounting period, by its start ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §10) | an ISO-8601 instant |
@@ -320,7 +321,7 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | Event | Sev | Emitted by | Fields | Meaning |
 |---|---|---|---|---|
 | `access_log.produced` | I | the transform stage's `access-log` (CLI or control API) | `stage`, `kind` (`patient` or `span`), `format` (`phipa` or `balp`, the form given), `item_id` (the run's ID, under which the people it showed are recorded in the transform stage's register), `count` (rows), `rows` (people shown), `recipient_key`; `operator`, `requested_by`, `approved_by`, `ticket`, `operation_id`, `action_reason` when given | an access log was produced and sealed (ACCESS-LOG.md §6.3). It names no patient; a later log of a patient it showed lists it as a view. **Review:** each against a request on the privacy official's log; each `span` against its ticket |
-| `reader.record_read` | I | `connector-queue-reader` (`TelemetryReadAudit`) | `reader`, `purpose`, `table`, `item_id`, `seq`, `record_id` | a gold record was read and decrypted outside the stages (HIPAA.md §4.3). **Review:** a reader not registered, or a purpose not expected |
+| `reader.record_read` | I | `connector-queue-reader` (`TelemetryReadAudit`) | `reader`, `purpose`, `table`, `item_id`, `seq`, `record_id`, `outcome` (`read`, `partial`: some resources held back by the lockbox; `restricted`: none of it given), `restrictions` (for `partial` and `restricted`, each `<id>/<version>` that held some back; absent for a record closed by its labels that nothing opened) | a gold record was read outside the stages (HIPAA.md §4.3), or the lockbox refused it, before anything was decrypted (LOCKBOX.md §6.4). No patient is named. **Review:** a reader not registered, or a purpose not expected; refusals to a reader that should have been let in |
 
 ## 5. Landing events
 

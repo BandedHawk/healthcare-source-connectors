@@ -427,6 +427,18 @@ operation (LB2, LB6); `sdh.crypto.keys.restrictions-kek` (KEYS.md) is needed the
 register's two tables, `sdh_restriction` and `sdh_restricted_record`, are left in the transform stage's schema, and
 the release before neither reads nor minds them.
 
+### 3.13 Taking the release that applies the lockbox to readers
+
+From this release (DESIGN.md (ke), LOCKBOX.md LB3), every application that reads gold with
+`connector-queue-reader` must say whether the lockbox applies to it, or `build()` fails: `restrictions(dataSource,
+schema)` with its `purpose`, as a login given `restrictions_reader_<p>` (§3.12), or `unrestricted()`. Change each
+reader before taking the library; the stages' own readers need nothing. Two things change for every reader,
+restricted or not: a record its source blocked (`NOAUTH`, `NODSCLCD`, `NODSCLCDS` on the record) is held back unless a
+consent opens it (`RecordRestrictedException`), and `reader.record_read` gains `outcome` and `restrictions`. Records
+written before this release carry no block codes on their rows, so they read as before until reprocessed. The
+transform stage keeps the three codes on the rows it writes from now on. Going back: the release before ignores the
+codes in `policy`, and its readers don't apply the register.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

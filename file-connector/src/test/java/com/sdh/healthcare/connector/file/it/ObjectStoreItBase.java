@@ -232,7 +232,7 @@ abstract class ObjectStoreItBase
         ItSupport.split(runtime, landing, FATAL, good, bad);
         assertThat(FATAL).isEmpty();
 
-        try (QueueReader reader = QueueReader.builder()
+        try (QueueReader reader = QueueReader.builder().unrestricted()
                 .recipientKey("downstream-2026",
                         fixture.keys().recipient.getPrivate())
                 .trustedSigner("connector-2026",

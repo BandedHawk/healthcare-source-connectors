@@ -591,6 +591,8 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
                 row.ingestedDate(), snapshot, row.kekRef());
         try (QueueReader reader = QueueReader.builder().catalog(catalog())
                 .keyProvider(keys().wrap())
+                // An operator view: the register applies at LB4.
+                .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -687,6 +689,8 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
                 where.row().kekRef());
         try (QueueReader reader = QueueReader.builder().catalog(catalog())
                 .keyProvider(keys().wrap())
+                // An operator view: the register applies at LB4.
+                .unrestricted()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())

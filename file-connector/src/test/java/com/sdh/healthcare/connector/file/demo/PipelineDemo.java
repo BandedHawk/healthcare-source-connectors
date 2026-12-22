@@ -851,7 +851,7 @@ class PipelineDemo
                 new CommonSettings.Gcp(null),
                 new CommonSettings.Vault(null, null, null, "transit", null),
                 null, null);
-        try (QueueReader reader = QueueReader.builder()
+        try (QueueReader reader = QueueReader.builder().unrestricted()
                 .recipientKey(TestKeys.READER_KID, keys.reader.getPrivate())
                 .trustedSigner(TestKeys.CONVERT_SIGNER_KID,
                         (ECPublicKey) keys.convertSigning.getPublic())

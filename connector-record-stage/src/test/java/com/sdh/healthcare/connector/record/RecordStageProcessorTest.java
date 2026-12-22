@@ -154,7 +154,7 @@ class RecordStageProcessorTest
         splitRecords = IngestTables.splitRecords(catalog, NS);
         records = IngestTables.sharedRecords(catalog, NS);
         gold = IngestTables.shared(catalog, NS, GOLD);
-        reader = QueueReader.builder().catalog(catalog)
+        reader = QueueReader.builder().unrestricted().catalog(catalog)
                 .expectedCatalogName("prod").keyProvider(kms).build();
     }
 

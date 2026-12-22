@@ -7,13 +7,16 @@
 package com.sdh.healthcare.connector.contract.audit;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
  * Where a reader's decryptions of stored records are recorded (HIPAA.md
  * §4.3, accounting of disclosures; §3.1, audit controls): who read which
- * record, from which table, and why. A record names no content: its IDs,
- * its table, and the reader's own name and purpose code.
+ * record, from which table, and why, and what the lockbox let through
+ * (LOCKBOX.md §6.7). A record names no content: its IDs, its table, the
+ * reader's own name and purpose code, and the IDs of the restrictions that
+ * held any of it back, never the patient.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -34,12 +37,70 @@ public interface ReadAudit
      * @param itemId    the item the record is of
      * @param seq       its number in the item
      * @param recordId  its ID, keyed over its content
-     * @param namespace the table's namespace
-     * @param table     the table
+     * @param namespace    the table's namespace
+     * @param table        the table
+     * @param outcome      {@link #READ} for the whole record,
+     *                     {@link #PARTIAL} for it without the resources a
+     *                     restriction covers, {@link #RESTRICTED} for none
+     *                     of it
+     * @param restrictions the restrictions that held some of it back, each
+     *                     {@code <id>/<version>}; empty for none, and for
+     *                     a record closed by its labels (Part 2, a block
+     *                     at its source) that nothing opened
      */
     record RecordRead(Instant at, String reader, String purpose, UUID itemId,
-            long seq, String recordId, String namespace, String table)
+            long seq, String recordId, String namespace, String table,
+            String outcome, List<String> restrictions)
     {
+
+        /** The whole record was read. */
+        public static final String READ = "read";
+
+        /** Read without some of its resources. */
+        public static final String PARTIAL = "partial";
+
+        /** None of it was read. */
+        public static final String RESTRICTED = "restricted";
+
+        /**
+         * Keeps the restrictions unchangeable.
+         *
+         * @param at           as in the record, above
+         * @param reader       as in the record, above
+         * @param purpose      as in the record, above
+         * @param itemId       as in the record, above
+         * @param seq          as in the record, above
+         * @param recordId     as in the record, above
+         * @param namespace    as in the record, above
+         * @param table        as in the record, above
+         * @param outcome      as in the record, above
+         * @param restrictions as in the record, above; null for none
+         */
+        public RecordRead
+        {
+            restrictions = restrictions == null ? List.of()
+                    : List.copyOf(restrictions);
+        }
+
+        /**
+         * A whole record read.
+         *
+         * @param at        when it was opened
+         * @param reader    who read it
+         * @param purpose   why; null if not given
+         * @param itemId    the item the record is of
+         * @param seq       its number in the item
+         * @param recordId  its ID
+         * @param namespace the table's namespace
+         * @param table     the table
+         */
+        public RecordRead(Instant at, String reader, String purpose,
+                UUID itemId, long seq, String recordId, String namespace,
+                String table)
+        {
+            this(at, reader, purpose, itemId, seq, recordId, namespace,
+                    table, READ, List.of());
+        }
     }
 
     /**

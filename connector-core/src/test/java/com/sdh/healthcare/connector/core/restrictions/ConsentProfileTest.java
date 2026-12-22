@@ -205,7 +205,8 @@ class ConsentProfileTest
 
     /**
      * A Part 2 consent is a permit; the same rule on a deny is a § 2.26
-     * restriction; paid in full takes HL7's two codes.
+     * restriction; paid in full takes HL7's two codes; a consent directive
+     * is a permit only.
      */
     @Test
     void tellsTheBasisFromTheRuleAndType()
@@ -236,6 +237,20 @@ class ConsentProfileTest
             assertThat(read(paid).restriction().basis())
                     .isEqualTo(RestrictionBasis.HIPAA_164_522_PAID_IN_FULL);
         }
+
+        ObjectNode directive = lockbox();
+        coding((ObjectNode) directive.path("policyRule"),
+                RestrictionBasis.SYSTEM, "consent-directive");
+        ((ObjectNode) directive.path("provision")).put("type", "permit");
+        ((ObjectNode) directive.path("provision").path("provision").get(0))
+                .put("type", "deny");
+        assertThat(read(directive).restriction().basis())
+                .isEqualTo(RestrictionBasis.CONSENT_DIRECTIVE);
+        ((ObjectNode) directive.path("provision")).put("type", "deny");
+        ((ObjectNode) directive.path("provision").path("provision").get(0))
+                .put("type", "permit");
+        assertThat(read(directive).refusal())
+                .isEqualTo(ConsentRefusal.UNKNOWN_BASIS);
     }
 
     /** A specific document, a data period and a security label are read. */

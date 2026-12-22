@@ -15,21 +15,27 @@ import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordInSt
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordLocation;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.security.PrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
+import javax.sql.DataSource;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -46,6 +52,11 @@ import org.slf4j.LoggerFactory;
  *     .catalog(icebergCatalog)
  *     // Needs unwrap rights on the records KEK only.
  *     .keyProvider(kmsKeyProvider)
+ *     .auditAs("svc-fhir-load")
+ *     .purpose("TREAT")
+ *     // The lockbox: as the pipeline's restrictions_reader_<p> login.
+ *     .restrictions(registerDataSource, "sdh_transform")
+ *     .identifier("urn:ietf:rfc:3986", "urn:sdh:reader:fhir-load")
  *     .build();
  *
  * ConnectorMessage message = reader.decode(brokerMessageBody);
@@ -70,6 +81,19 @@ import org.slf4j.LoggerFactory;
  * journal instead, such as connector-core's {@code TelemetryReadAudit}. A
  * stage reading its own input, whose processing is audited already, says
  * so with {@link Builder#withinStage}.
+ * <p>
+ * <b>The lockbox</b> (LOCKBOX.md §6.4): every other reader says whether it
+ * applies, with {@link Builder#restrictions} (the restrictions register,
+ * and the reader's purpose) or {@link Builder#unrestricted}. Before
+ * anything is decrypted, a record a person's restriction covers for this
+ * reader comes without the resources it covers, or not at all
+ * ({@link RecordRestrictedException}); so does a record closed by its
+ * labels, a Part 2 record once {@link Builder#part2} is on, or one its
+ * source blocked, unless a consent in the register opens it to this
+ * reader. An unrestricted reader gets no closed record. The register
+ * unreadable: {@link RestrictionsUnavailableException}, never the record.
+ * {@link #open} says whether anything was left out; {@link Builder#notice}
+ * sets what the record shows of it.
  * <p>
  * The message envelope, encryption, chunk layout and table layout are all
  * handled here. Consumers see only the message records and the record
@@ -100,6 +124,12 @@ public final class QueueReader implements AutoCloseable
     /** A reader's name: a service account or similar, never a person's. */
     private static final Pattern READER_NAME =
             Pattern.compile("[A-Za-z0-9._@+:/-]{1,128}");
+
+    /**
+     * The largest record the lockbox will leave resources out of: a larger
+     * one it would filter is held back whole.
+     */
+    static final int FILTER_LIMIT = 256 * 1024 * 1024;
 
     /** A purpose of use: a code, never free text. */
     private static final Pattern PURPOSE_CODE =
@@ -140,6 +170,12 @@ public final class QueueReader implements AutoCloseable
     /** Why, for the audit; null if not given. */
     private final String purpose;
 
+    /** What the lockbox lets through; null for a stage's own reads. */
+    private final Lockbox lockbox;
+
+    /** What a record shows of what was held back. */
+    private final Notice notice;
+
     /**
      * The message IDs decoded most recently by {@link #decodeNew}, oldest
      * first; guarded by itself.
@@ -173,10 +209,28 @@ public final class QueueReader implements AutoCloseable
      * Creates a reader from a builder's settings.
      *
      * @param builder the settings
-     * @throws NullPointerException if the catalog or key provider is missing
+     * @throws NullPointerException     if the catalog or key provider is
+     *                                  missing
+     * @throws IllegalStateException    if a reader outside the stages
+     *                                  doesn't say whether the lockbox
+     *                                  applies, or the register is given
+     *                                  without a purpose
+     * @throws IllegalArgumentException if the register's schema isn't a
+     *                                  plain name
      */
     private QueueReader(Builder builder)
     {
+        if (!builder.withinStage && builder.restricted == null)
+        {
+            throw new IllegalStateException("Say whether the lockbox"
+                    + " applies: restrictions(...) or unrestricted()");
+        }
+        this.lockbox = builder.withinStage ? null
+                : new Lockbox(builder.register, builder.schema,
+                        builder.identifiers, builder.purpose,
+                        builder.part2Handling, builder.part2Intake,
+                        builder.part2Facilities);
+        this.notice = builder.notice;
         this.opener = builder.recipients.isEmpty()
                 && builder.signers.isEmpty() ? null
                 : new MessageOpener(builder.recipients, builder.signers,
@@ -270,8 +324,12 @@ public final class QueueReader implements AutoCloseable
      *
      * @param message the message announcing the record
      * @return a stream of the record's plaintext
-     * @throws RecordNotFoundException if the record is not (or no longer)
-     *                                  in the table
+     * @throws RecordNotFoundException          if the record is not (or no
+     *                                          longer) in the table
+     * @throws RecordRestrictedException        if the lockbox holds all of
+     *                                          it back
+     * @throws RestrictionsUnavailableException if the register can't be
+     *                                          read
      * @see #openRecord(RecordLocation)
      */
     public InputStream openRecord(RecordInStorage message)
@@ -286,26 +344,186 @@ public final class QueueReader implements AutoCloseable
      * decrypted chunk (8 MiB) in memory, plus any chunks the scan returns
      * ahead of order.
      *
-     * The read is audited once the record is found, before any of it is
-     * decrypted.
+     * The read is audited once the record is found and the lockbox has
+     * decided, before any of it is decrypted; for a record it leaves
+     * resources out of, once they are left out, which needs the whole
+     * record in memory.
      *
      * @param location where the record is: from its message, or made from
      *                 a stored row by a stage
-     * @return a stream of the record's plaintext
-     * @throws RecordNotFoundException if the record is not (or no longer)
-     *                                  in the table
+     * @return a stream of the record's plaintext, as the lockbox lets this
+     *         reader have it
+     * @throws RecordNotFoundException          if the record is not (or no
+     *                                          longer) in the table; for a
+     *                                          reader set to
+     *                                          {@link Notice#NONE}, also
+     *                                          if the lockbox holds all of
+     *                                          it back
+     * @throws RecordRestrictedException        if the lockbox holds all of
+     *                                          it back
+     * @throws RestrictionsUnavailableException if the register can't be
+     *                                          read
      */
     public InputStream openRecord(RecordLocation location)
     {
+        Access access = access(location, FILTER_LIMIT);
+        return access.stream() != null ? access.stream()
+                : new ByteArrayInputStream(access.opened().content());
+    }
+
+    /**
+     * Reads a whole record into memory, as the lockbox lets this reader
+     * have it, and says whether anything was left out.
+     *
+     * @param location where the record is
+     * @param maxBytes the largest record to read
+     * @return the record, and what was done to it
+     * @throws IllegalArgumentException         if the record is larger
+     *                                          than {@code maxBytes}
+     * @throws UncheckedIOException             if the record can't be read
+     * @throws RecordNotFoundException          as for
+     *                                          {@link #openRecord}
+     * @throws RecordRestrictedException        as for
+     *                                          {@link #openRecord}
+     * @throws RestrictionsUnavailableException as for
+     *                                          {@link #openRecord}
+     */
+    public Opened open(RecordLocation location, int maxBytes)
+    {
+        if (location.plaintextLength() > maxBytes)
+        {
+            throw new IllegalArgumentException(
+                    "Record is larger than maxBytes");
+        }
+        Access access = access(location, maxBytes);
+        if (access.stream() == null)
+        {
+            return access.opened();
+        }
+        try (InputStream input = access.stream())
+        {
+            return new Opened(input.readAllBytes(), false, false);
+        }
+        catch (IOException error)
+        {
+            throw new UncheckedIOException(error);
+        }
+    }
+
+    /**
+     * Opens a record as the lockbox lets this reader have it, and audits
+     * the read.
+     *
+     * @param location where the record is
+     * @param limit    the largest record to leave resources out of
+     * @return the record as stored, to stream; or as filtered, in memory
+     */
+    private Access access(RecordLocation location, int limit)
+    {
         Table table = table(location.storage());
+        RecordInputStream stream = RecordInputStream.open(table, location,
+                keys);
+        if (lockbox == null)
+        {
+            audit(location, ReadAudit.RecordRead.READ, List.of());
+            return new Access(stream, null);
+        }
+        Lockbox.Decision decision;
+        try
+        {
+            decision = lockbox.decide(location.recordId(), stream.policy(),
+                    stream.facility(), Instant.now());
+        }
+        catch (RuntimeException failure)
+        {
+            quietly(stream);
+            throw failure;
+        }
+        if (decision.clear())
+        {
+            audit(location, ReadAudit.RecordRead.READ, List.of());
+            return new Access(stream, null);
+        }
+        if (decision.whole() || location.plaintextLength() > limit)
+        {
+            quietly(stream);
+            audit(location, ReadAudit.RecordRead.RESTRICTED,
+                    decision.restrictions());
+            throw withheld();
+        }
+        byte[] stored;
+        try (InputStream input = stream)
+        {
+            stored = input.readAllBytes();
+        }
+        catch (IOException error)
+        {
+            throw new UncheckedIOException(error);
+        }
+        Optional<BundleFilter.Filtered> filtered = BundleFilter.apply(stored,
+                decision.denied(), decision.only(), notice == Notice.PHIPA,
+                decision.part2());
+        Arrays.fill(stored, (byte) 0);
+        if (filtered.isEmpty())
+        {
+            audit(location, ReadAudit.RecordRead.RESTRICTED,
+                    decision.restrictions());
+            throw withheld();
+        }
+        boolean partial = filtered.get().partial();
+        audit(location, partial ? ReadAudit.RecordRead.PARTIAL
+                : ReadAudit.RecordRead.READ,
+                partial ? decision.restrictions() : List.of());
+        return new Access(null, new Opened(filtered.get().content(), partial,
+                decision.part2()));
+    }
+
+    /**
+     * Records a read, if this reader's reads are audited.
+     *
+     * @param location     the record
+     * @param outcome      what the reader got of it
+     * @param restrictions the restrictions that held some of it back
+     */
+    private void audit(RecordLocation location, String outcome,
+            List<String> restrictions)
+    {
         if (audit != null)
         {
             audit.recorded(new ReadAudit.RecordRead(Instant.now(), reader,
                     purpose, location.itemId(), location.seq(),
                     location.recordId(), location.storage().namespace(),
-                    location.storage().table()));
+                    location.storage().table(), outcome, restrictions));
         }
-        return RecordInputStream.open(table, location, keys);
+    }
+
+    /**
+     * What a reader gets for a record held back whole: the notice, or for
+     * {@link Notice#NONE} no sign that it is there.
+     *
+     * @return the exception
+     */
+    private RuntimeException withheld()
+    {
+        return notice == Notice.PHIPA ? new RecordRestrictedException()
+                : new RecordNotFoundException();
+    }
+
+    /**
+     * Closes a stream, ignoring a failure.
+     *
+     * @param stream the stream
+     */
+    private static void quietly(InputStream stream)
+    {
+        try
+        {
+            stream.close();
+        }
+        catch (IOException ignored)
+        {
+            // Nothing was read from it.
+        }
     }
 
     /**
@@ -329,26 +547,16 @@ public final class QueueReader implements AutoCloseable
      *
      * @param location where the record is
      * @param maxBytes the largest record to read
-     * @return the record's plaintext
+     * @return the record's plaintext, as the lockbox lets this reader have
+     *         it
      * @throws IllegalArgumentException if the record is larger than
      *                                  {@code maxBytes}
      * @throws UncheckedIOException     if the record can't be read
+     * @see #open(RecordLocation, int)
      */
     public byte[] readRecord(RecordLocation location, int maxBytes)
     {
-        if (location.plaintextLength() > maxBytes)
-        {
-            throw new IllegalArgumentException(
-                    "Record is larger than maxBytes");
-        }
-        try (InputStream input = openRecord(location))
-        {
-            return input.readAllBytes();
-        }
-        catch (IOException error)
-        {
-            throw new UncheckedIOException(error);
-        }
+        return open(location, maxBytes).content();
     }
 
     /**
@@ -409,6 +617,52 @@ public final class QueueReader implements AutoCloseable
         tables.clear();
     }
 
+    /**
+     * What a record shows of what the lockbox held back (LOCKBOX.md L6,
+     * §6.5).
+     */
+    public enum Notice
+    {
+
+        /**
+         * Marked incomplete: a record with resources left out carries
+         * {@code REDACTED} in its Bundle's {@code meta.security}, and one
+         * held back whole raises {@link RecordRestrictedException}; never
+         * what was left out or why (PHIPA ss. 20(3), 38(2), 50(2)).
+         */
+        PHIPA,
+
+        /**
+         * No sign: nothing is marked, and a record held back whole is
+         * reported as not found (EHDS Art. 8).
+         */
+        NONE
+    }
+
+    /**
+     * A record as the lockbox let a reader have it.
+     *
+     * @param content the record
+     * @param partial whether resources were left out of it
+     * @param part2   whether it is a Part 2 record a consent opened: it
+     *                carries the policy {@code 42CFRPart2} and the refrain
+     *                {@code NORDSCLCDS}, and the reader's system attaches
+     *                the statement 42 CFR 2.32 requires
+     */
+    public record Opened(byte[] content, boolean partial, boolean part2)
+    {
+    }
+
+    /**
+     * A record opened: as stored, to stream, or as filtered, in memory.
+     *
+     * @param stream the stream; null if filtered
+     * @param opened the filtered record; null if streamed
+     */
+    private record Access(InputStream stream, Opened opened)
+    {
+    }
+
     /** Collects a reader's keys, catalog and settings. */
     public static final class Builder
     {
@@ -448,6 +702,33 @@ public final class QueueReader implements AutoCloseable
 
         /** Whether this is a stage reading its own input, unaudited. */
         private boolean withinStage;
+
+        /**
+         * Whether the lockbox's register applies: null until said, false
+         * for an unrestricted reader.
+         */
+        private Boolean restricted;
+
+        /** The restrictions register; null for none. */
+        private DataSource register;
+
+        /** The schema that holds it. */
+        private String schema;
+
+        /** The reader's own identifiers, each {@code system|value}. */
+        private final Set<String> identifiers = new TreeSet<>();
+
+        /** What a record shows of what was held back. */
+        private Notice notice = Notice.PHIPA;
+
+        /** Whether Part 2 records are closed. */
+        private boolean part2Handling;
+
+        /** Whether the pipeline's intake is declared Part 2. */
+        private boolean part2Intake;
+
+        /** The digests of the prefix facilities declared Part 2. */
+        private final Set<String> part2Facilities = new TreeSet<>();
 
         /**
          * Creates a builder with no keys and the default cache size.
@@ -642,6 +923,123 @@ public final class QueueReader implements AutoCloseable
         }
 
         /**
+         * Applies the lockbox through its register (LOCKBOX.md §6.1): the
+         * reader's login must hold the pipeline's
+         * {@code restrictions_reader_<p>} role, and the reader must say
+         * its {@link #purpose}. Required, or {@link #unrestricted}, for any
+         * reader outside the stages.
+         *
+         * @param register the register's database, as the reader's login
+         * @param schema   the transform stage's schema, which holds it
+         * @return this builder
+         * @throws IllegalStateException if {@link #unrestricted} was said
+         */
+        public Builder restrictions(DataSource register, String schema)
+        {
+            if (Boolean.FALSE.equals(restricted))
+            {
+                throw new IllegalStateException(
+                        "The reader was said to be unrestricted");
+            }
+            this.register = Objects.requireNonNull(register, "register");
+            this.schema = schema;
+            this.restricted = true;
+            return this;
+        }
+
+        /**
+         * Says the register doesn't apply: for a pipeline where no one's
+         * restriction or consent is kept. Closed records (Part 2 once
+         * {@link #part2} is on, and those blocked at their source) are
+         * still held back, since nothing can open them.
+         *
+         * @return this builder
+         * @throws IllegalStateException if {@link #restrictions} was given
+         */
+        public Builder unrestricted()
+        {
+            if (Boolean.TRUE.equals(restricted))
+            {
+                throw new IllegalStateException(
+                        "The reader was given the register");
+            }
+            this.restricted = false;
+            return this;
+        }
+
+        /**
+         * Adds an identifier of the reader's own, as a Consent names a
+         * recipient: its registered {@code Device}, or its organization.
+         * A reader with none is held to every restriction that names any
+         * recipient, and opened by no consent that does.
+         *
+         * @param system the identifier's system
+         * @param value  its value
+         * @return this builder
+         * @throws IllegalArgumentException if either is blank, or the
+         *                                  system holds {@code |}
+         */
+        public Builder identifier(String system, String value)
+        {
+            if (system == null || system.isBlank() || system.contains("|")
+                    || value == null || value.isBlank())
+            {
+                throw new IllegalArgumentException("An identifier needs a"
+                        + " system, without |, and a value");
+            }
+            identifiers.add(system + "|" + value);
+            return this;
+        }
+
+        /**
+         * Sets what a record shows of what the lockbox held back (default
+         * {@link Notice#PHIPA}).
+         *
+         * @param notice the notice
+         * @return this builder
+         */
+        public Builder notice(Notice notice)
+        {
+            this.notice = Objects.requireNonNull(notice, "notice");
+            return this;
+        }
+
+        /**
+         * Closes Part 2 records (LOCKBOX.md L9): off by default, and on
+         * only once counsel has confirmed the pipeline's role (LOCKBOX.md
+         * §8). A record is Part 2 if its row names {@code 42CFRPart2},
+         * or by {@link #part2Sources}.
+         *
+         * @param handling whether Part 2 records are closed
+         * @return this builder
+         */
+        public Builder part2(boolean handling)
+        {
+            this.part2Handling = handling;
+            return this;
+        }
+
+        /**
+         * Says what the reader's copy of {@code sdh.labels} declares Part
+         * 2 (LOCKBOX.md §6.4a), so records in gold from before a
+         * declaration are told too: connector-core's
+         * {@code LabelSettings.part2Sources} gives both.
+         *
+         * @param intake     whether the pipeline's intake is declared Part 2
+         * @param facilities the digests of the prefix facilities declared
+         *                   Part 2, as the rows' {@code facility} holds them
+         * @return this builder
+         */
+        public Builder part2Sources(boolean intake,
+                Collection<String> facilities)
+        {
+            this.part2Intake = intake;
+            this.part2Facilities.clear();
+            this.part2Facilities.addAll(facilities);
+            return this;
+        }
+
+        /**
          * Builds the reader. Without a recipient key or trusted signer it
          * only reads records, for a stage whose own worker opens the
          * messages; {@link QueueReader#decode} then refuses.
@@ -650,7 +1048,14 @@ public final class QueueReader implements AutoCloseable
          * @throws NullPointerException     if the catalog or key provider
          *                                  is missing
          * @throws IllegalArgumentException if only one of a recipient key
-         *                                  and a trusted signer is given
+         *                                  and a trusted signer is given,
+         *                                  or the register's schema isn't
+         *                                  a plain name
+         * @throws IllegalStateException    if a reader outside the stages
+         *                                  says neither
+         *                                  {@link #restrictions} nor
+         *                                  {@link #unrestricted}, or gives
+         *                                  the register and no purpose
          */
         public QueueReader build()
         {

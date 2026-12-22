@@ -5,7 +5,9 @@ condition in L9; not built** (DESIGN.md (jo)). Build LB1–LB8 after the access 
 the DS4P tagging as built** (DS1–DS6, DESIGN.md (jv)–(kc)): how a record is told to be Part 2 (L9, §6.4a), labels
 against a person's restriction (§6.4a), a source block (§6.3), and records in gold from before a declaration
 (§6.4a), after the user's "Align, then LB1". **LB1 built 2026-12-22** (DESIGN.md (kd)): the register's tables, its
-KEK, its readers' role, the Consent profile and its refusals (§6.1, §6.2 as built).
+KEK, its readers' role, the Consent profile and its refusals (§6.1, §6.2 as built). **LB3 built 2026-12-22**
+(DESIGN.md (ke)): `QueueReader` applies restrictions and closed records (§6.4 as built), and a source block is one of
+three HL7 refrain codes kept in plain on the row (§6.3, decided by the user as option 2).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -313,7 +315,7 @@ pipeline (ACCESS-LOG.md §6.1). Built in LB1 as `sdh_restriction` and `sdh_restr
 |---|---|
 | `restriction_id`, `version` | the restriction |
 | `record_id`, `generation` | the gold record, as messages name it |
-| `resources` | the resource IDs covered within the record, or `all` |
+| `resources` | the entries covered within the record, or `all`. As built in LB3: `all`, or a JSON array of the Bundle entries covered, each its `fullUrl` or `Type/id`, as `QueueReader` reads it; anything else it reads as `all` (fail closed). Written by LB2's matching, after a data-scoped exception has taken out what it lets through |
 | `found_at`, `found_by` | when, and whether it was found from the patient index (stored records) or at transform (new ones) |
 
 Neither table holds content. `restricted_record` reveals that a record is restricted, so only `QueueReader`, the
@@ -356,9 +358,10 @@ A FHIR R4 `Consent` (§10), validated before it is taken:
 **As built in LB1** (`ConsentProfile`, connector-core): also `action` limited to `access`, `use` and `disclose`
 (consentaction; `collect` and `correct` aren't the product's to limit), `code` to LOINC document types, a
 `securityLabel` to the pinned lists (DS4P-TAGGING.md T6), a `category` required (R4), a modifier extension refused
-(its meaning can't be known), and bounds: 64 KiB, 32 identifiers of the person, 64 entries in a list. A date with
-no time is read in UTC, an end up to the start of the next day, month or year. Each refusal names its reason
-(`ConsentRefusal`: 27 of them) and where, never a value.
+(its meaning can't be known), and bounds: 64 KiB, 32 identifiers of the person, 64 entries in a list. A date with no
+time is read in UTC, an end up to the start of the next day, month or year. Each refusal names its reason
+(`ConsentRefusal`: 27 of them) and where, never a value. LB3 adds a `permit` basis of the product's own,
+`consent-directive`, for a consent that opens a record its source blocked (§6.3).
 
 FHIR's Canadian sample cases for withholding or withdrawing consent are a domain (lab, imaging), a specific record, a
 provider organisation, an individual within one, and records authored by an organisation. The register carries all
@@ -392,11 +395,17 @@ than to gold. **By an operator:** `restrictions add|withdraw|list` and `POST /re
   reader it does, and records the result (`restriction.tested`). A failure leaves the restriction `resolving` (fail
   closed) and alerts.
 - **A block set in the source,** as OLIS's record-level block is set in the order or result message, arrives as a
-  label on the record, not as a Consent: a policy code in the gold row's `policy` column (DS4P-TAGGING.md T1). It
-  is enforced as a restriction with no end, which no withdrawal removes. Which codes are blocks is the buyer's
-  setting, `sdh.restrictions.block-policies` (none by default; `42CFRPart2` is never one, L9 handles it), since no
-  HL7 code says "blocked at source" and no MVP format carries OLIS's flag (HL7 v2 is future work). Decided in the
-  alignment, for the user to check.
+  label on the record, not as a Consent: one of HL7's three refrains against disclosure, `NOAUTH` (not without the
+  person's authorization), `NODSCLCD` and `NODSCLCDS` (not without their consent directive). **Decided by the user
+  2026-12-22 as option 2** (DESIGN.md (ke)), replacing the buyer-named policy codes the alignment had proposed
+  (`sdh.restrictions.block-policies`, never built): those are handling codes, which DS4P-TAGGING.md T1 keeps inside
+  the record, so T1 is amended to keep these three, and only these, in plain in the gold row's `policy` column
+  beside the policy codes. A blocked record is closed as a Part 2 record is: held back from every reader, opened
+  only by a `permit` that names the reader, of the basis `consent-directive` (the product's own code, added for
+  it) or a Part 2 consent, or by an override (§6.6). No withdrawal removes the block itself. Confidentiality `V` was
+  rejected as the signal (the floor raises a Bundle to its resources' highest, so it would hold back far too much),
+  and so was a whole source declared blocked (OLIS blocks a record, not a source). HL7 v2, which carries OLIS's own
+  flag, is future work; a C-CDA sender's DS4P refrains block today, as do an intake's or facility's `handling`.
 
 ### 6.4 The exits
 
@@ -452,6 +461,37 @@ held those resources.
 
 A record a Part 2 `permit` opens carries the refrain `NORDSCLCDS` (no redisclosure without the person's consent
 directive) and the policy `42CFRPart2`, and the reader attaches the § 2.32 statement's text.
+
+**As built in LB3** (DESIGN.md (ke); `Lockbox`, `BundleFilter` and `QueueReader` in connector-queue-reader):
+
+- **Every reader outside the stages says whether the lockbox applies:** `restrictions(dataSource, schema)`, as a login
+  holding `restrictions_reader_<p>`, with a declared `purpose` (else it doesn't build), or `unrestricted()`. The
+  reader's own identifiers (`identifier(system, value)`) are what a Consent's recipients are matched against; a
+  reader with none is held to every restriction that names any recipient and opened by no consent that does.
+- **Before anything is decrypted,** the reader reads the row's `policy` and `facility` and the register's rows for
+  the record (resolving and active versions), and decides:
+  - a `deny` in force applies to a reader it names (or any, if it names none) for a purpose it lists (or any). A
+    nested `permit` naming the reader by recipient or purpose, with no data scope, lifts it; one scoped by data as
+    well isn't applied by the reader, so it holds back more, never less. R4's "all purposes at once" reading is not
+    used for a deny: a deny listing several purposes applies to a reader declaring any of them (fail closed);
+  - a version still `resolving` holds back the whole record from every reader;
+  - a closed record (Part 2 once `part2(true)`, or blocked at its source) needs a `permit` that lists the reader's
+    purpose (a permit listing none opens nothing, so no legal-proceedings reader gets one without a specific
+    consent) and names the reader or no recipient; for Part 2, a Part 2 consent. Its `resources` limit what it
+    opens.
+- **What the reader gets:** the record as stored, streamed, if nothing applies; otherwise, in memory, without the
+  entries held back, every reference to them (by `fullUrl`, `Type/id` or absolute URL), the narrative of whatever
+  referred to one, a Composition section left empty, a Provenance left with no target, and the Bundle's signature.
+  A record that isn't a Bundle, has nothing left, carries a document (`Binary`, `Media`, an attachment with data or
+  a URL) or is over 256 MiB is held back whole. `open(location, maxBytes)` returns it with `partial` and `part2`.
+- **The notice:** `notice(PHIPA)` (the default) adds `REDACTED` and raises `RecordRestrictedException` for a record
+  held back whole; `notice(NONE)` adds nothing and raises `RecordNotFoundException`. The Bundle's own
+  confidentiality is left as stored, the highest of what it held.
+- **The register unreadable:** `RestrictionsUnavailableException`, and no read audited.
+- **The audit:** `reader.record_read` gains `outcome` (`read`, `partial`, `restricted`) and `restrictions` (each
+  `<id>/<version>` that held some of it back), for a partial or a refusal.
+- **A reader without the register** gets no closed record, and others as stored. Operator views are built
+  `unrestricted()` until LB4 applies the register to them.
 
 This is sender-side enforcement in the terms of HL7's FHIR DS4P guide (§10): the sender filters, and labels what it
 sends. That guide has the sender decline a receiver whose labelling capabilities don't match. Here the equivalent is
@@ -578,7 +618,7 @@ default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 |---|---|---|
 | LB1 | The register's tables, `restrictions-kek`, row security; the Consent profile and its validation. **Built 2026-12-22** (DESIGN.md (kd)) | refused Consents, one for each reason; versions and withdrawal. `ConsentProfileTest` (9), `RestrictionRegisterTest` (7) |
 | LB2 | Matching: through the patient index for stored records, at transform for new ones, `resolving` and its second pass; each restriction's test | a restriction made mid-batch; a record found by both passes once; a test that fails keeps it `resolving` |
-| LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed; Part 2 told from the row and the reader's `sdh.labels` (§6.4a); source blocks | each basis against each reader setting; the register down; a Part 2 record by policy, by intake, by prefix facility, and one from before its declaration |
+| LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed; Part 2 told from the row and the reader's `sdh.labels` (§6.4a); source blocks. **Built 2026-12-22** (DESIGN.md (ke)): `LockboxTest` 13, `BundleFilterTest` 6, `QueueReaderLockboxTest` 5 | each basis against each reader setting; the register down; a Part 2 record by policy, by intake, by prefix facility, and one from before its declaration |
 | LB4 | Operator views refused; the person's own request let through | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant |
 | LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list | single-person and four-eyes grounds; the paid-in-full refusal |
 | LB6 | The consent intake and the control operation under `consent.manage` | a signed feed, an unsigned one refused; full set and changes |

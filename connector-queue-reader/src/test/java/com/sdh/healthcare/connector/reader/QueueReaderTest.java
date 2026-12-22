@@ -125,7 +125,7 @@ class QueueReaderTest
      */
     QueueReader reader()
     {
-        return QueueReader.builder()
+        return QueueReader.builder().unrestricted()
                 .recipientKey("downstream-2026", recipient.getPrivate())
                 .trustedSigner("connector-2026",
                         (ECPublicKey) signer.getPublic())
@@ -277,7 +277,7 @@ class QueueReaderTest
             assertThat(reader.decode(bodies.get(0)))
                     .isEqualTo(first);
         }
-        try (QueueReader small = QueueReader.builder()
+        try (QueueReader small = QueueReader.builder().unrestricted()
                 .recipientKey("downstream-2026", recipient.getPrivate())
                 .trustedSigner("connector-2026",
                         (ECPublicKey) signer.getPublic())
@@ -338,7 +338,7 @@ class QueueReaderTest
         List<byte[]> first = ingest(itemId, small, large);
         ingest(itemId, small, large);
         try (QueueReader reader = reader();
-                QueueReader recordsOnly = QueueReader.builder()
+                QueueReader recordsOnly = QueueReader.builder().unrestricted()
                         .catalog(catalog)
                         .keyProvider(kms)
                         .build())
@@ -375,7 +375,8 @@ class QueueReaderTest
         {
             message = (RecordStored) reader.decode(bodies.getFirst());
         }
-        try (QueueReader named = QueueReader.builder().catalog(catalog)
+        try (QueueReader named = QueueReader.builder().unrestricted()
+                .catalog(catalog)
                 .keyProvider(kms).auditAs("svc-fhir-loader")
                 .purpose("TREAT").audit(reads::add).build();
                 QueueReader stage = QueueReader.builder().catalog(catalog)
@@ -399,7 +400,7 @@ class QueueReaderTest
         });
         assertThatThrownBy(() -> QueueReader.builder().auditAs("Jane Doe"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> QueueReader.builder()
+        assertThatThrownBy(() -> QueueReader.builder().unrestricted()
                 .purpose("for the patient's appeal"))
                 .isInstanceOf(IllegalArgumentException.class);
     }

@@ -257,6 +257,59 @@ public record LabelSettings(SortedMap<String, IntakeLabels> intakes)
     }
 
     /**
+     * What these settings declare Part 2 for one intake, as a reader gives
+     * them to {@code QueueReader.Builder.part2Sources} (LOCKBOX.md
+     * §6.4a): whether the intake is, and the digests of its prefix
+     * facilities that are, as the rows' {@code facility} column holds
+     * them. An organization facility isn't on the row, so it isn't here:
+     * its records need a reprocess (DS4P-TAGGING.md §5.8).
+     *
+     * @param intake the intake's name, as landing names it
+     * @return what is declared Part 2; nothing for an intake not set
+     */
+    public Part2Sources part2Sources(String intake)
+    {
+        IntakeLabels labels = intakes.get(intake);
+        if (labels == null)
+        {
+            return new Part2Sources(false, List.of());
+        }
+        List<String> facilities = new ArrayList<>();
+        for (Facility facility : labels.facilities())
+        {
+            if (facility.prefix() != null
+                    && facility.labels().declared() == Declaration.PART2)
+            {
+                facilities.add(facility.digest());
+            }
+        }
+        return new Part2Sources(
+                labels.labels().declared() == Declaration.PART2,
+                facilities);
+    }
+
+    /**
+     * What an intake's settings declare Part 2.
+     *
+     * @param intake     whether the intake is
+     * @param facilities the digests of its prefix facilities that are
+     */
+    public record Part2Sources(boolean intake, List<String> facilities)
+    {
+
+        /**
+         * Keeps the facilities unchangeable.
+         *
+         * @param intake     as in the record, above
+         * @param facilities as in the record, above
+         */
+        public Part2Sources
+        {
+            facilities = List.copyOf(facilities);
+        }
+    }
+
+    /**
      * The settings an intake or facility declared {@code part2} lacks
      * ({@code labels-part2}): {@code 42CFRPart2}, {@code NORDSCLCDS} or
      * confidentiality of at least {@code R}. A facility's labels count
