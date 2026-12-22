@@ -970,6 +970,30 @@ The data consumer owner gives each reader the `gold-reader` grant only for the p
 records its purpose needs. Each pipeline has its own keys, so a reader of one can't read another (HIPAA.md §8.1
 item 9).
 
+### 4.3 Requests to restrict use or disclosure (§ 164.522, 42 CFR Part 2, PHIPA lockbox)
+
+A person may ask that their records not be used or disclosed, to some recipients or all: an agreed restriction under
+§ 164.522(a), a Part 2 restriction or consent, a lockbox under PHIPA, or a restriction under GDPR Art. 18 or EHDS
+Art. 8. The pipeline holds them in its restrictions register at the transform stage, and every reader of gold and
+every operator view applies them (LOCKBOX.md).
+
+**The covered entity's part, which the product doesn't do:**
+
+- **Deciding whether to agree.** Under § 164.522(a)(1)(ii) a covered entity need not agree to most requests, but
+  must agree to one not to disclose to a health plan what the person paid for in full (§ 164.522(a)(1)(vi)). Under
+  PHIPA the custodian must act on an express instruction, within the limits the Act gives.
+- **Checking who is asking** (a substitute decision-maker, a personal representative), helping word a request the
+  pipeline can carry out (§5.5 of the runbook lists what it can't), and confirming it to the person.
+- **Documenting it** (§ 164.522(a)(3), § 164.530(j)): the request, the decision and its date, in the covered
+  entity's own records. The register keeps what it was sent, and every version, for as long as the records it
+  covers (RETENTION.md).
+- **Ending it** when the person asks, or as § 164.522(a)(2) lets the covered entity, and telling the person.
+
+**The pipeline's part:** the custodian's consent system sends each restriction as a signed FHIR Consent, or the
+consent desk adds it by hand (`consent.manage`). It holds back what it finds at once, and is `active` about an hour
+later, once tested. Every step is in [PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) §5. A restriction limits use and
+disclosure by others, not the person's own access: §4.1's lookup and the access log are let through.
+
 ## 5. Emergency access: break-glass restore (§ 164.312(a)(2)(ii))
 
 `restore` on the split stage decrypts a landed item from bronze, checks its digest, and writes it out. It is the way
@@ -1002,6 +1026,12 @@ to get a source document back when the pipeline can't process it.
 
 `status` and the audit commands work when the KMS can't be reached; `restore` needs it.
 
+**Break-glass and the lockbox are separate.** A break-glass restore of an item any of whose records a person's
+restriction holds back is refused, sealed or plaintext, with `outcome` `lockboxed`; so are a debug case's tier 1 and
+2 views of it. The way to such a record in an emergency is a lockbox override, on a ground the restriction's basis
+gives, for one named person and a few hours, reviewed afterwards ([PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) §6). A
+break-glass approver can't grant one: it needs `restriction.override`, and four eyes on some grounds.
+
 ## 6. Security incidents and breaches (§ 164.308(a)(6), Subpart D)
 
 1. **Detect:** the SIEM reviews (§3.1), `audit-verify` (§3.2), the platform's own alerts.
@@ -1015,6 +1045,21 @@ to get a source document back when the pipeline can't process it.
 5. **Notify:** the covered entity's notices (§§ 164.404–408), or, for a business associate, notice to the covered
    entity within 60 days (§ 164.410). Keep the audit export, the `audit-verify` result and the KMS logs: § 164.414(b)
    puts the burden of proof on the operator.
+
+**Incidents particular to labels and the lockbox** ([PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) §8):
+
+- **An override whose ground doesn't hold up** at its review: a use of PHI the restriction forbade. Treat it as a
+  possible breach from step 2, with the grant's audit events (`restriction.overridden`, the reads under it) as the
+  scope. PHIPA s. 12(2) has its own notice, and Part 2 records the breach rule § 2.16 applies to them
+  since 2024; the privacy official decides with counsel.
+- **The consent feed's signing key exposed:** remove it from the signers at once (runbook §7.4), and check every
+  file it signed since the exposure against the consent system's own record. A forged file could only add or
+  withdraw restrictions: a withdrawal it made may have let records out, and is assessed as above.
+- **A feed or facility found to be Part 2 or specialty after its records reached gold, undeclared:** its records
+  went to readers without those labels. Declare it (runbook §7.1), find who read them (`reader.record_read`), and
+  assess as above.
+- **The register out of reach** (`SdhRestrictionsUnavailable`): readers refuse every record. An availability
+  incident, not a disclosure (§7).
 
 ### 6.1 Rotating a KEK and re-keying what is stored (§ 164.308(a)(6), § 164.312(a)(2)(iv))
 
@@ -1581,6 +1626,11 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
   4. Kept: the item's failures (codes and states, without operators' reasons), the landing ledger (sizes and keyed
      digests, without the item's SHA-256), the registry's IDs and the audit journal. Copies already delivered (a FHIR server, a reader's store) are the receiver's to purge.
 - **Audit journal:** §3.3; its archive, §3.4.
+- **The lockbox's register** (at the transform stage, where `sdh.crypto.keys.restrictions-kek` is set): keep each
+  restriction, withdrawn ones too, for as long as any record it covers, and then as long as the audit journal
+  (LOCKBOX.md §6.9). Retention of the tables doesn't reach it. **A purge doesn't yet remove the register's rows for
+  the purged item's records** (record IDs and what of them a restriction covers, no content; KNOWN-GAPS.md): note
+  the purge's ticket against the restriction, in the covered entity's records.
 - **End of contract, or a pipeline retired:**
   1. Export what the covered entity must get back, through its readers.
   2. Run `audit-verify --archive` on every stage, and keep the result. The audit archive stays, locked, to the end
@@ -1604,6 +1654,12 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
      The platform administrator destroys the stages' inbox key pairs and their passphrases, and the data
      consumer owner the gold readers' key pair, which open what is left on the broker's topics
      ([security/KEYS.md](security/KEYS.md) §7).
+     **Also the lockbox's and the access log's keys,** `restrictions-kek` and `access-subjects-kek`, where they
+     were set: the transform stage's erasure doesn't drop the restrictions register or the consent feed's sealed
+     files, and doesn't list `restrictions-kek` in its certificate (KNOWN-GAPS.md). Destroying the key makes the
+     Consents unreadable; the register's plain columns (keyed digests of the people, what each restriction
+     covers) go with the Postgres schemas in step 5. The consent system's signing key is the custodian's to
+     retire.
   5. The platform administrator deletes the buckets, the Postgres schemas and the topics, and records the
      provider's media destruction terms (NIST SP 800-88). Not the audit archive's bucket: its lock keeps it to the
      end of its period, and the lifecycle rule removes its copies then.

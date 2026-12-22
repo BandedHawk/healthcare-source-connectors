@@ -890,7 +890,9 @@ or password) goes with the change record. KEYS.md §2 lists every key; §4 the p
 
 **Step 1, the KMS keys,** as the custodians' role, assumed with MFA. `keys/` makes the three KEKs (symmetric,
 rotation yearly) and the four stages' signing keys (`ECC_NIST_P256`, sign only), with policies that name the
-stages' roles (they must exist: `platform/` first) and leave out the account root:
+stages' roles (they must exist: `platform/` first) and leave out the account root. A pipeline that keeps the access
+log or the lockbox (`sdh.compliance.jurisdictions` set) needs two more KEKs, `access-subjects` and `restrictions`:
+set `privacy_keks = true` in `terraform.tfvars` (added 2026-12-22, not yet applied on the test account):
 
 The custodians' role reads no IAM and has no S3 of its own (on the test account, the permission set
 `AWSKeyManagementServicePowerUser`): `keys/` takes the stages' roles from `platform/`'s output, and its state is in
@@ -1162,6 +1164,14 @@ the signature at every start. The rest stays as the reference has it, except, ea
   (`sdh.accounting.key`, `alias/sdh-${PIPELINE}-accounting`, §4.3), which closes each period with a signed report
   kept in the audit bucket: **its Object Lock retention must be at least six years** (2,190 days), or the buyer's
   longer rule;
+- **security labels and the lockbox,** if the pipeline needs them (PRIVACY-RUNBOOK.md §3, in that order): the
+  jurisdictions on the transform stage; `sdh.crypto.keys.restrictions-kek` (`alias/sdh-${PIPELINE}-restrictions`)
+  on the transform stage and its control Deployment; `restrictions-schema` uncommented on split and convert (the
+  reference's `postgres-layout.sql` already grants their logins the register's reader role); `sdh.labels` the same
+  on the three stages. For a consent feed: a prefix the consent system alone writes (in a bucket of the buyer's or
+  the custodian's, the transform role given read on that prefix only), the consent system's public key in a
+  Secret mounted for `consent-feed.signers`, and `consent-feed` uncommented. Each gold reader's login is
+  granted `restrictions_reader_${PIPELINE}`;
 - **`network-policies.yaml`'s `to-platform`** keeps its ports: the collector in `sdh-infra` is the only platform
   service in the cluster here, and §5.3 adds what RDS, MSK and S3 need.
 

@@ -4,6 +4,10 @@
 #   alias/sdh-<pipeline>-landed-items        symmetric KEK   landing wraps and unwraps; splitter unwraps
 #   alias/sdh-<pipeline>-records             symmetric KEK   splitter and convert wrap and unwrap; transform unwraps
 #   alias/sdh-<pipeline>-fhir                symmetric KEK   transform wraps and unwraps; gold readers unwrap
+#   alias/sdh-<pipeline>-access-subjects     symmetric KEK   with privacy_keks: splitter and transform wrap and
+#                                            unwrap the access log's subject register (ACCESS-LOG.md §5)
+#   alias/sdh-<pipeline>-restrictions        symmetric KEK   with privacy_keks: transform (and its control API)
+#                                            seals the lockbox register's Consents (LOCKBOX.md §6.1)
 #   alias/sdh-<pipeline>-<stage>-signing     ECC_NIST_P256, SIGN_VERIFY, for landing, splitter, convert, transform:
 #                                            that stage alone signs
 #   alias/sdh-<pipeline>-accounting          ECC_NIST_P256, SIGN_VERIFY: the landing node alone signs a closed
@@ -51,6 +55,12 @@ locals {
     records      = { wrap = [local.role.splitter, local.role.convert], unwrap = [local.role.transform] }
     fhir         = { wrap = [local.role.transform], unwrap = var.gold_reader_role_arns }
   }
+  # The access log's and the lockbox's keys (PRIVACY-RUNBOOK.md §3), when the pipeline keeps either. No reader of
+  # gold needs them: readers read the register's plain columns through restrictions_reader_<p>, never a Consent.
+  privacy_keks = !var.privacy_keks ? {} : {
+    access-subjects = { wrap = [local.role.splitter, local.role.transform], unwrap = [] }
+    restrictions    = { wrap = [local.role.transform], unwrap = [] }
+  }
 
   # DeleteAlias, so that destroying keys/ removes its aliases. Without it they outlive the keys by the 30-day
   # deletion window, and a new keys/ can't take the names (the AWS install test, 2026-12-02). Removing an alias
@@ -70,7 +80,7 @@ locals {
 }
 
 resource "aws_kms_key" "kek" {
-  for_each                 = local.keks
+  for_each                 = merge(local.keks, local.privacy_keks)
   description              = "sdh-${var.pipeline}: ${each.key} KEK"
   key_usage                = "ENCRYPT_DECRYPT"
   customer_master_key_spec = "SYMMETRIC_DEFAULT"

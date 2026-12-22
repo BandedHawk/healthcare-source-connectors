@@ -144,7 +144,11 @@ another pipeline's key, bucket or topic (try it from a debug pod with the restri
 4. **The WSTL set** for the transform stage, in an immutable ConfigMap named for its digest, pinned in
    `sdh.transform.wstl-digest` or signed by a key in `sdh.transform.wstl-signers`, or both (UPGRADES.md (D12)
    §3.4).
-5. **Record the baseline:** the manifests and settings in a Git repository the deployers can't rewrite (protected
+5. **Security labels and the lockbox,** where the privacy official has decided a feed's labels or the pipeline
+   keeps people's restrictions: the keys, settings, consent feed and readers of
+   [PRIVACY-RUNBOOK.md](../PRIVACY-RUNBOOK.md) §3, and its test restriction for a test patient, added, seen
+   `active` and withdrawn.
+6. **Record the baseline:** the manifests and settings in a Git repository the deployers can't rewrite (protected
    branches, reviewed merges); each stage's `GET /api/v1/settings` and `GET /api/v1/version` saved with the change
    record. Changes from here on go through that repository (UPGRADES.md §3.5).
 
@@ -227,7 +231,9 @@ official.
    the pen test, the accepted risks.
 2. **The asset inventory and network map** current and dated.
 3. **The runbooks in place** for the operators: HIPAA-OPERATIONS.md (daily, weekly, incidents, requests from
-   individuals), UPGRADES.md for changes, RETENTION.md (D9) for removals.
+   individuals), UPGRADES.md for changes, RETENTION.md (D9) for removals, ACCOUNTING-RUNBOOK.md for the daily
+   accounting, and PRIVACY-RUNBOOK.md (D26) where labels or the lockbox are used: the consent desk, the override
+   requesters and the reviewers named.
 4. **Incident readiness:** who is called, how, and in what order, written down and tried once (a tabletop
    exercise); the vendor's security contact; the cloud provider's support plan.
 5. **Access reviewed:** the permission mapping, the break-glass accounts sealed, the deployers' build-time rights

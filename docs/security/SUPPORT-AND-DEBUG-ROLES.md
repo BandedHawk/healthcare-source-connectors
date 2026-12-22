@@ -52,6 +52,18 @@ sdh:
       "[debug.approve]": [sdh-debug-approvers]
 ```
 
+**The lockbox's groups,** where the pipeline keeps people's restrictions (PRIVACY-RUNBOOK.md §1), mapped on the
+transform stage, which holds the register:
+
+| Group | Permissions | Who |
+|---|---|---|
+| `sdh-consent-desk` | `consent.manage` | the privacy official's delegates who add, withdraw and follow up restrictions |
+| `sdh-override-requesters` | `restriction.override` | clinicians and staff who may ask to see a restricted record on a ground the law gives |
+| `sdh-override-reviewers` | `restriction.review` | the privacy official and delegates: approve four-eyes grants, revoke, review |
+
+Keep requesters and reviewers apart where the organization's size allows; the product refuses a reviewer who asked
+for the grant or holds it. Never put a vendor engineer in any of them.
+
 - **Every member needs a sealing key,** registered by a `keys.admin` who isn't them (IDENTITY.md §5): tier 0 and,
   later, tier 1 and 2 results are sealed to it. Give a vendor engineer's key the case's expected length, not a year.
 - **Keep the vendor's engineers in a group of their own,** though its permissions are the debuggers': it is how an
@@ -106,6 +118,11 @@ and by the approvals they give:
 **By default the vendor has no role.** The product sends nothing to the vendor, and the vendor's support needs no
 access to the buyer's environment ([VENDOR-COMMITMENTS.md](VENDOR-COMMITMENTS.md) §1.3): the buyer sends a support
 bundle, which holds no PHI, and works from tier 0 itself. Nothing in the product changes that.
+
+**A record a person's restriction holds back stays closed to every debugger,** the vendor's included: tier 0, 1
+and 2 views, lineage, replay and restore are refused for it, under any debug grant. Only a lockbox override opens
+it, and no vendor engineer is ever given one. A fault in such a record is diagnosed from its shape after the
+restriction is lifted by the person, or on a synthetic copy (DEBUG-ACCESS.md).
 
 A buyer may decide that a fault needs the vendor's engineer to see what tier 0 can't. This is **access-based
 support** (VENDOR-COMMITMENTS.md §1.3): the buyer still operates the pipeline and holds the keys, and gives the

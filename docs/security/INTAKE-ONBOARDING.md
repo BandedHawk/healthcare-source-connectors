@@ -156,6 +156,26 @@ When a sender stops, or a credential is to be replaced:
    inventory.
 4. Keep what was landed under the retention schedule (RETENTION.md); offboarding deletes nothing.
 
+## 7. The consent system as a sender
+
+The custodian's consent system sends people's restrictions to the transform stage, not to an intake: no landing,
+no WSTL set ([PRIVACY-RUNBOOK.md](../PRIVACY-RUNBOOK.md) §3, §5.1). It still gets a change ticket and the
+security official's approval.
+
+1. **The prefix:** a bucket prefix the consent system alone may write, which the transform stage's identity may
+   read (and delete, only if `delete` is to be on). Not a folder of any intake.
+2. **The key:** the consent system makes a signing key pair and gives its public key and fingerprint; the
+   operator puts it in the signers' PEM file, from a secret (KEYS.md §2).
+3. **The settings:** `sdh.stage.consent-feed` on the transform stage (CONFIGURATION.md), and a restart.
+4. **A first test file:** a Bundle with one Consent for a test patient, signed. `GET /api/v1/consent-feed` shows it
+   `taken`; `GET /api/v1/restrictions` shows the restriction, which goes `active` within about an hour. Then a
+   withdrawal of it, the same way.
+5. **Who on the consent system's side** answers for a refused file, an absence in a full set, and a key's
+   replacement.
+
+**Offboarding it:** remove its key from the signers, its write right on the prefix, and the settings. Restrictions
+it sent stay in force until withdrawn: decide with the privacy official who sends their withdrawals from then on.
+
 ## Findings
 
 - **Not yet followed with a real sender:** each step comes from the settings and tests (the push intake's mTLS,

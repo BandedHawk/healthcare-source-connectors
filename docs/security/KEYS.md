@@ -62,6 +62,7 @@ Everything stored is under a KEK: destroying a pipeline's KEKs makes all it stor
 | **Gold readers' key pair** | EC P-256 or RSA | the data consumer owner | the readers' own secret store | readers open the transform stage's messages | the transform stage's `recipient`; the reader's `recipientKey` |
 | **An operator's key pair** | EC P-256 or P-384, or RSA ≥ 3072 bits | the operator, on a managed workstation | the private half on the workstation alone | the stage seals PHI results to the public half | registered in `sdh_operator_keys` (`/operator-keys`); the CLI reads it from standard input |
 | **The producer's key pair** | EC P-256 or RSA | the producer | the producer | the landing and convert stages seal results to it | `sdh.results.recipient` |
+| **The consent system's signing key** | ECDSA P-256, RSA or Ed25519 | the custodian's consent system | the consent system | it signs each consent feed file (a detached signature); the transform stage checks with the public half ([PRIVACY-RUNBOOK.md](../PRIVACY-RUNBOOK.md) §5.1) | `sdh.stage.consent-feed.signers` (a PEM file, from a secret; several keys while rotating) |
 | **Batch data key** | AES-256, random | the stage, per commit batch | wrapped by the KEK, in each chunk row (`bdk_wrapped`, `kek_ref`) | per-record keys are derived from it (HKDF-SHA256) | — |
 | **ID key** | 256-bit HMAC secret, random | the stage, at its first start | wrapped by the stage's KEK, in the output table's property `sdh.id-key` | record IDs, keyed hashes (the landing ledger, the transform stage's patient index, the access log's subject register) | — |
 | **Ephemeral agreement key** | EC P-256 | the sealing stage | memory | one ECDH-ES agreement for up to 10,000 messages or 60 s | `sdh.crypto.jose.agreement-messages`, `-lifetime` |
@@ -114,6 +115,10 @@ these, per pipeline, and nothing more:
 | Gold readers | — | — | `Decrypt` | — (they check signatures with the public key they are given) |
 | Key custodians | administration only | administration only | administration only | administration only |
 
+- **The access log's and the lockbox's KEKs,** where kept (the reference keys module's `privacy_keks`): split and
+  transform `Encrypt` and `Decrypt` with the access-subjects KEK; transform alone, with its control API, with the
+  restrictions KEK. No gold reader needs either: a reader reads the register's plain columns through its database
+  role, never a Consent.
 - **A rotation adds a key, for a while:** the stage's identity needs `Encrypt` and `Decrypt` on the new KEK, and
   every reader of its tables `Decrypt` on it, before the rotation; the old KEK's grants stay until the re-key is
   done (HIPAA-OPERATIONS.md §6.1).
@@ -205,6 +210,8 @@ The PoC (`deploy/aws/terraform/persistent/`) is for synthetic data and differs f
 | **Gold readers' key pair** | The reader accepts several keys while the transform stage moves to the new one (`recipientKey` more than once, DESIGN.md §10.2) | On suspicion, when a reader's owner changes, or on schedule |
 | **An operator's key pair** | Another key admin registers the new public key (at most a year's expiry), and revokes the old | Yearly at least: registration enforces it |
 | **The producer's key pair** | The producer gives its new public key and fingerprint; the stages' `results.recipient` change at a restart | The producer's schedule |
+| **The consent system's signing key** | The new public key is added to the signers' PEM file beside the old, the consent system switches, then the old is removed (PRIVACY-RUNBOOK.md §7.4) | The custodian's schedule, or on suspicion |
+| **The restrictions KEK** | The KMS's automatic rotation, as for any KEK. Moving the register to a different key isn't supported yet: `rekey` doesn't reach it (KNOWN-GAPS.md). New Consents are sealed under a new key once set, and the old must stay usable for those sealed before | Automatic |
 | **Batch data keys, agreement keys** | New for every batch, and every 10,000 messages or 60 s | Always |
 | **ID keys** | **Never.** Record IDs, and so downstream deduplication, depend on it. A re-key rewraps it under the new KEK. | — |
 
@@ -288,6 +295,8 @@ overlap was removed, a later document was opened with the new key alone.
   - the gold readers' key pair, with the data consumer owner;
   - where the access log was on, `access-subjects-kek`, which split's and transform's certificates name in `keks`,
     once the buyer has taken its last copy of the log (ACCESS-LOG.md §7);
+  - where the lockbox was kept, `restrictions-kek`, which the transform stage's certificate doesn't name: its
+    erasure leaves the register (HIPAA-OPERATIONS.md §8, step 4);
   - the signing keys' exported public halves need no destruction, but keep them with the audit archive so the
     erasure certificates and seals can still be checked.
 - **The ID keys** are in their tables' properties and go with the tables. Wrapped under the KEKs, a copy in a backup

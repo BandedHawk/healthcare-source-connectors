@@ -39,3 +39,12 @@ variable "gold_reader_role_arns" {
   type        = list(string)
   default     = []
 }
+
+variable "privacy_keks" {
+  description = <<-EOT
+    Makes the access-subjects and restrictions KEKs, for a pipeline under sdh.compliance.jurisdictions that keeps the
+    access log or the lockbox (KEYS.md §2; PRIVACY-RUNBOOK.md §3). Destroyed with the rest at a contract's end.
+  EOT
+  type        = bool
+  default     = false
+}
