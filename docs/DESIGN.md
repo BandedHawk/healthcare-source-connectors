@@ -300,6 +300,22 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (ka), built: step DS5 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start DS5".
+A CSV kit set keeps a row's own security labels (T8). The kit's helper library (mapping, `wstl-set-templates`,
+`csv-row/lib/kit.wstl`) gains `kit::Confidentiality`, `kit::Sensitivity` and `kit::Policy`: each turns one column's
+code into a `meta.security` entry (v3 Confidentiality, or v3 ActCode), an empty column none, and fails a code
+outside the pinned lists with a rule of its own, `KIT-6`, `KIT-7` or `KIT-8` (a rule ID is given at one place only),
+at the column, quoting no value; the template's `rules.json` lists them. The helpers hold copies of the sensitivity
+and policy lists as patterns, so the transform stage's `KitLabelCodesTest` reads the bundled library and checks
+they equal `LabelCodes`, through two new read-only accessors (`LabelCodes.sensitivities()`, `policies()`). The stage
+is otherwise unchanged: its floor already keeps a sender's codes and raises a lower confidentiality (§5.3), so a
+column can only add to the buyer's labels. Checking at the kit rather than at the stage was chosen so that a set's
+`check` refuses a wrong code in its cases, and so that sender codes in C-CDA documents outside the list are not
+newly failed. The template maps no label column, its sample having none; WSTL-SET-KIT.md §6 shows how. Tests:
+`SecurityLabelsTest` (+1: a CSV row's collection Bundle, `R` and a policy code kept under an `N` floor, `N` raised
+to a Part 2 floor), mapping's `TemplatesTest` (+1), `KitLabelCodesTest` (new), `WstlSetToolTest` (9 rules listed);
+connector-core 497, transform-stage 172 and wstl-set-templates pass.
+
 Revision 2026-12-21 (jz), built: step DS4 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, with the landing prefixes (jy)
 left, after the user's "Build landing-prefix facilities as part of DS4 now". **Landing prefixes:** split matches the
 intake's prefixes against the item's original name, which it already decrypts for the item's end (`LandedRefs

@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -96,6 +97,67 @@ class SecurityLabelsTest
             }
         }
         assertThat(out.at("/entry/1/resource/id").asText()).isEqualTo("p");
+    }
+
+    /**
+     * A CSV row's own labels, as the WSTL set kit's helpers map them onto
+     * each resource of a collection Bundle (DS4P-TAGGING.md T8), sit under
+     * the floor: a row marked {@code R} with a policy code of its own keeps
+     * both under an {@code N} floor, the Bundle taking its high-water mark;
+     * a row marked {@code N} under an {@code R} floor is raised to it.
+     *
+     * @throws Exception if the output can't be read
+     */
+    @Test
+    void keepsACsvRowsOwnLabelsAndRaisesThemToTheFloor() throws Exception
+    {
+        Labels normal = new Labels(Declaration.NONE, "N", new TreeSet<>(),
+                new TreeSet<>(), new TreeSet<>(), "a regional feed");
+        SecurityLabels.Labelled kept = new SecurityLabels(normal, null)
+                .apply(row("R", "HIPAAPsyNotes"));
+        assertThat(kept.row()).isEqualTo(new RowLabels("R",
+                new TreeSet<>(Set.of("HIPAAPsyNotes"))));
+        JsonNode out = JSON.readTree(kept.bytes());
+        assertThat(confidentiality(out)).containsExactly("R");
+        for (int i = 0; i < 2; i++)
+        {
+            assertThat(labels(out.at("/entry/" + i + "/resource")))
+                    .containsExactlyInAnyOrder(V3C + "|R",
+                            ACT + "|HIPAAPsyNotes");
+        }
+
+        SecurityLabels.Labelled raised = new SecurityLabels(PART2, null)
+                .apply(row("N", null));
+        assertThat(raised.changed()).isTrue();
+        assertThat(raised.row().confidentiality()).isEqualTo("R");
+        JsonNode up = JSON.readTree(raised.bytes());
+        for (int i = 0; i < 2; i++)
+        {
+            assertThat(confidentiality(up.at("/entry/" + i + "/resource")))
+                    .containsExactly("R");
+        }
+    }
+
+    /**
+     * A CSV row as the kit's template maps it, a collection Bundle of a
+     * Patient and an Observation, each labelled by the row's own columns.
+     *
+     * @param confidentiality the row's confidentiality code
+     * @param policy          its policy code; null for none
+     * @return its JSON
+     */
+    private static byte[] row(String confidentiality, String policy)
+    {
+        String meta = "\"meta\":{\"security\":[{\"system\":\"" + V3C
+                + "\",\"code\":\"" + confidentiality + "\"}"
+                + (policy == null ? "" : ",{\"system\":\"" + ACT
+                        + "\",\"code\":\"" + policy + "\"}")
+                + "]}";
+        return ("{\"resourceType\":\"Bundle\",\"type\":\"collection\","
+                + "\"entry\":[{\"resource\":{\"resourceType\":\"Patient\","
+                + "\"id\":\"p\"," + meta + "}},{\"resource\":{\"resourceType\":"
+                + "\"Observation\",\"id\":\"o\"," + meta + "}}]}")
+                .getBytes(StandardCharsets.UTF_8);
     }
 
     /**

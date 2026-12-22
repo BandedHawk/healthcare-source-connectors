@@ -136,6 +136,28 @@ public final class LabelCodes
     }
 
     /**
+     * The sensitivity codes, for a copy elsewhere to be checked against,
+     * such as the WSTL set kit's (DS4P-TAGGING.md T8).
+     *
+     * @return them, unmodifiable
+     */
+    public static Set<String> sensitivities()
+    {
+        return SENSITIVITY;
+    }
+
+    /**
+     * The policy codes, for a copy elsewhere to be checked against, such as
+     * the WSTL set kit's (DS4P-TAGGING.md T8).
+     *
+     * @return them, unmodifiable
+     */
+    public static Set<String> policies()
+    {
+        return POLICY;
+    }
+
+    /**
      * Whether a code is a handling code.
      *
      * @param code the code

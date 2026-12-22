@@ -181,7 +181,7 @@ templates' files into a workspace. A set imports the helpers by name; they are o
 - **Code-table lookup** (§5).
 - **Failures:** raising a data check's failure with a code and the input's position, quoting no value (the
   runtime's `CheckPlugin`, which the stage already reads). Each check names a stable rule ID
-  (`check::ruleError("LAB-1", ...)`; the helpers' own are `KIT-1` to `KIT-5`), which the set's `rules.json` lists
+  (`check::ruleError("LAB-1", ...)`; the helpers' own are `KIT-1` to `KIT-8`), which the set's `rules.json` lists
   with a summary; a pipeline keeps the rule ID, severity and position of an issue, never its message, and `check`
   fails a set whose checks and catalogue disagree (`rules.disagree`; built 2026-12-13, DESIGN.md (im)).
 
@@ -216,6 +216,28 @@ def Facility(row) {
 and, in `Patient`, `managingOrganization: kit::Ref("Organization", FacilityId(row))`. The column is then read, so
 coverage passes, and the system and value are what the buyer's setting names (`sdh.labels.intakes.<intake>.
 facilities[n].organization`). The template doesn't map a facility: its sample extract has no such column.
+
+**A row's own labels** (DS4P-TAGGING.md T8, built 2026-12-21, DESIGN.md (ka)): an extract that marks its own rows,
+such as a column holding `R` for a restricted result, or a sensitivity or policy code, keeps those markings. The
+helpers `kit::Confidentiality`, `kit::Sensitivity` and `kit::Policy` each turn one column's code into an entry of
+a resource's `meta.security`; an empty column gives none. Give every resource the row makes the same labels:
+
+```
+def LabelsOf(row) {
+  security[]: kit::Confidentiality(kit::Field(row, 11), kit::At(row, 11, "confidentiality"))
+  security[]: kit::Sensitivity(kit::Field(row, 12), kit::At(row, 12, "sensitivity"))
+  security[]: kit::Policy(kit::Field(row, 13), kit::At(row, 13, "policy"))
+}
+```
+
+and `meta: LabelsOf(row)` in `Patient` and in `Result`. A code outside the lists the stage checks against
+(`hl7.terminology.r4#5.0.0`, DS4P-TAGGING.md T6) fails the row, quoting no value: `KIT-6` for confidentiality
+(only `U`, `L`, `M`, `N`, `R`, `V`), `KIT-7` for sensitivity, `KIT-8` for policy; the template's `rules.json`
+lists all three, so a set made from it needs no change to use them. One code a column; an extract with two
+sensitivity codes a row maps two columns. The transform stage then applies the intake's floor over them (§5.3 of
+DS4P-TAGGING.md): a row's codes are kept, and its confidentiality is raised to the floor's if lower, so a column
+can add to what the buyer configured but never take away. A local code (`restricted`, `Y`) goes through a code
+table (§5) to the HL7 code first. The template maps none: its sample extract has no such columns.
 
 ## 7. The handover bundle
 
