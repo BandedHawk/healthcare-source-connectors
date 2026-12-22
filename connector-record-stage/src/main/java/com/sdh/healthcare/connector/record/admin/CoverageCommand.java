@@ -313,6 +313,13 @@ public final class CoverageCommand<P extends RecordStageSettings>
         int records = 0;
         for (UUID item : items)
         {
+            if (context.lockboxed(item, null))
+            {
+                // A person's restriction holds one of its records back
+                // (LOCKBOX.md §6.4): not read at all, and counted refused.
+                sum.leaveOutRestricted();
+                continue;
+            }
             CoverageReport report = new CoverageReport(versions);
             int mapped = context.cover(item, null, report);
             if (mapped > 0)

@@ -42,11 +42,14 @@ public interface ReadAudit
      * @param outcome      {@link #READ} for the whole record,
      *                     {@link #PARTIAL} for it without the resources a
      *                     restriction covers, {@link #RESTRICTED} for none
-     *                     of it
+     *                     of it, {@link #OVERRIDDEN} for what an override
+     *                     grant opened
      * @param restrictions the restrictions that held some of it back, each
      *                     {@code <id>/<version>}; empty for none, and for
      *                     a record closed by its labels (Part 2, a block
-     *                     at its source) that nothing opened
+     *                     at its source) that nothing opened; for
+     *                     {@link #OVERRIDDEN}, the grants that opened it,
+     *                     each {@code override/<id>}
      */
     record RecordRead(Instant at, String reader, String purpose, UUID itemId,
             long seq, String recordId, String namespace, String table,
@@ -61,6 +64,12 @@ public interface ReadAudit
 
         /** None of it was read. */
         public static final String RESTRICTED = "restricted";
+
+        /**
+         * Read under a lockbox override grant (LOCKBOX.md §6.6): what a
+         * restriction or the record's labels would have held back.
+         */
+        public static final String OVERRIDDEN = "overridden";
 
         /**
          * Keeps the restrictions unchangeable.

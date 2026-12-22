@@ -564,11 +564,13 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
      * held back.
      */
     @Override
-    public boolean lockboxed(UUID itemId, Long seq)
+    public RestrictedRecords.Decision lockbox(UUID itemId, Long seq,
+            String principal)
     {
         String schema = properties.stage().restrictionsSchema();
-        return schema != null && new RestrictedRecords(database.dataSource(),
-                schema).held(itemId, seq);
+        return schema == null ? RestrictedRecords.Decision.OPEN
+                : new RestrictedRecords(database.dataSource(), schema)
+                        .decide(itemId, seq, principal);
     }
 
     /**

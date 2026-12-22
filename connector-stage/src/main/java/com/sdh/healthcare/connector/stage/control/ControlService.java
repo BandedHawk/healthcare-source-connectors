@@ -54,6 +54,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -564,7 +565,10 @@ public final class ControlService implements AutoCloseable
     {
         ControlRoute route = call.route();
         String requestId = UUID.randomUUID().toString();
-        Caller who = new Caller(call.caller().getName(), auth);
+        Caller who = new Caller(call.caller().getName(), auth,
+                call.caller() instanceof JwtAuthenticationToken token
+                        ? token.getToken().getClaimAsInstant("auth_time")
+                        : null);
         AuditRecord audit = new AuditRecord(who.principal());
         audit.add(Attr.AUTH, auth.name().toLowerCase(Locale.ROOT));
         audit.add(Attr.REQUEST_ID, requestId);

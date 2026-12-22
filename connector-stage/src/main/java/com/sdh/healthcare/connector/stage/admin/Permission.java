@@ -80,7 +80,21 @@ public enum Permission
      * its receipts of what the buyer's FHIR server did with them
      * (PIPELINE-ACCOUNTING.md §15): for the loader's service identity only.
      */
-    ACCOUNTING_DELIVER("accounting.deliver");
+    ACCOUNTING_DELIVER("accounting.deliver"),
+
+    /**
+     * Asks for a lockbox override grant (LOCKBOX.md §6.6): one on consent
+     * or an emergency is in force at once, the caller having signed in
+     * again; any other waits for a second person.
+     */
+    RESTRICTION_OVERRIDE("restriction.override"),
+
+    /**
+     * Approves, refuses and revokes lockbox override grants, and reviews
+     * them afterwards from the custodian's review list (LOCKBOX.md §6.6):
+     * the privacy official's.
+     */
+    RESTRICTION_REVIEW("restriction.review");
 
     /** The permission's name, as the customer's settings give it. */
     private final String key;

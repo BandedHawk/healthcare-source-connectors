@@ -462,7 +462,7 @@ public final class QueueReader implements AutoCloseable
         }
         Optional<BundleFilter.Filtered> filtered = BundleFilter.apply(stored,
                 decision.denied(), decision.only(), notice == Notice.PHIPA,
-                decision.part2());
+                decision.part2(), decision.refrain());
         Arrays.fill(stored, (byte) 0);
         if (filtered.isEmpty())
         {
@@ -471,9 +471,18 @@ public final class QueueReader implements AutoCloseable
             throw withheld();
         }
         boolean partial = filtered.get().partial();
-        audit(location, partial ? ReadAudit.RecordRead.PARTIAL
-                : ReadAudit.RecordRead.READ,
-                partial ? decision.restrictions() : List.of());
+        if (!decision.overrides().isEmpty())
+        {
+            audit(location, ReadAudit.RecordRead.OVERRIDDEN,
+                    decision.overrides().stream()
+                            .map(id -> "override/" + id).toList());
+        }
+        else
+        {
+            audit(location, partial ? ReadAudit.RecordRead.PARTIAL
+                    : ReadAudit.RecordRead.READ,
+                    partial ? decision.restrictions() : List.of());
+        }
         return new Access(null, new Opened(filtered.get().content(), partial,
                 decision.part2()));
     }

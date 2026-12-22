@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.record;
 
 import com.sdh.healthcare.connector.core.restrictions.RecordCoverage;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionOverrides;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
@@ -90,6 +91,9 @@ public final class RestrictionPasses
     /** The time. */
     private final Clock clock;
 
+    /** The override grants to end at their time; null for none. */
+    private RestrictionOverrides overrides;
+
     /**
      * Passes over a stage's records.
      *
@@ -121,6 +125,19 @@ public final class RestrictionPasses
     }
 
     /**
+     * Also ends the override grants whose time is up, each run, telling
+     * each end once ({@code restriction.override_ended}).
+     *
+     * @param grants the grants
+     * @return this
+     */
+    public RestrictionPasses endingOverrides(RestrictionOverrides grants)
+    {
+        this.overrides = grants;
+        return this;
+    }
+
+    /**
      * Runs once: a pass for each restriction due one, then the test of each
      * matched twice.
      *
@@ -129,6 +146,17 @@ public final class RestrictionPasses
      */
     public void run() throws Exception
     {
+        if (overrides != null)
+        {
+            // The override grants whose time is up (LOCKBOX.md §6.6).
+            for (RestrictionOverrides.Override ended : overrides.expire())
+            {
+                Telemetry.get().audit("restriction.override_ended",
+                        Fields.of(Attr.OVERRIDE_ID, ended.id())
+                                .with(Attr.OUTCOME, "expired")
+                                .with(Attr.GROUND, ended.ground().wire()));
+            }
+        }
         for (RestrictionRegister.Resolving resolving
                 : register.resolving(RESTRICTIONS_A_RUN))
         {

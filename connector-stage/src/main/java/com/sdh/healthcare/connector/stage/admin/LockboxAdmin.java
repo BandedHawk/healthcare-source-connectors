@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage.admin;
 
+import com.sdh.healthcare.connector.core.restrictions.RestrictedRecords;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -34,24 +35,45 @@ public interface LockboxAdmin
             Permission.PHI_BREAK_GLASS);
 
     /**
-     * Whether a person's restriction holds a record back from operators.
-     * A stage that holds or reads no register holds nothing back.
+     * What an operator may see of a record, by the restrictions holding it
+     * back and the operator's override grants (LOCKBOX.md §6.6). A stage
+     * that holds or reads no register holds nothing back.
      *
-     * @param itemId the record's item
-     * @param seq    its number in the item; null for any of the item's
-     *               records, for a view of the whole item
-     * @return true if it is held back
+     * @param itemId    the record's item
+     * @param seq       its number in the item; null for any of the item's
+     *                  records, for a view of the whole item
+     * @param principal the operator; null to ask after no grant
+     * @return the decision
      * @throws Exception if the register can't be read: the view is then
      *                   refused
      */
+    default RestrictedRecords.Decision lockbox(UUID itemId, Long seq,
+            String principal) throws Exception
+    {
+        return RestrictedRecords.Decision.OPEN;
+    }
+
+    /**
+     * Whether a person's restriction holds a record back from operators,
+     * whatever grants they hold: for views over many records, which a
+     * grant, made for one person's record, doesn't open.
+     *
+     * @param itemId the record's item
+     * @param seq    its number in the item; null for any of the item's
+     *               records
+     * @return true if it is held back
+     * @throws Exception if the register can't be read
+     */
     default boolean lockboxed(UUID itemId, Long seq) throws Exception
     {
-        return false;
+        return lockbox(itemId, seq, null).held();
     }
 
     /**
      * Refuses a view of a record a person's restriction holds back, before
-     * it is read; the refusal is audited, without naming the restriction.
+     * it is read, unless the operator's override grants open it; the
+     * refusal is audited, without naming the restriction, and a view a
+     * grant opened names the grants.
      *
      * @param context the stage
      * @param audit   the operation's audit record
@@ -64,7 +86,14 @@ public interface LockboxAdmin
     static void refuseHeld(LockboxAdmin context, AuditRecord audit,
             UUID itemId, Long seq) throws Exception
     {
-        if (context.lockboxed(itemId, seq))
+        RestrictedRecords.Decision decision = context.lockbox(itemId, seq,
+                audit.operator());
+        if (!decision.overrides().isEmpty())
+        {
+            audit.add(Attr.OVERRIDE_ID, String.join(",",
+                    decision.overrides()));
+        }
+        if (decision.held())
         {
             audit.add(Attr.OUTCOME, "lockboxed");
             throw new IllegalStateException("A person's restriction holds"

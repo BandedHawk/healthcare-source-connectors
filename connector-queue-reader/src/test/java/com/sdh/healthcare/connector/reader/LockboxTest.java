@@ -13,7 +13,9 @@ import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
 import com.sdh.healthcare.connector.core.TestPostgres;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.labels.LabelCodes;
+import com.sdh.healthcare.connector.core.restrictions.OverrideGround;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionBasis;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionOverrides;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -27,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import javax.crypto.KeyGenerator;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
@@ -238,6 +241,42 @@ class LockboxTest
      * @param identifier the identifier, {@code system|value}
      * @return the JSON
      */
+    /**
+     * Keeps a reader's override grant in force for an hour.
+     *
+     * @param reader      the reader's identifier
+     * @param restriction the restriction it overrides; null for one opening
+     *                    {@link #RECORD}
+     * @param ground      its ground
+     * @return its ID
+     * @throws SQLException if the table can't be written
+     */
+    String grant(String reader, String restriction, String ground)
+            throws SQLException
+    {
+        UUID id = UUID.randomUUID();
+        try (Connection connection = database.getConnection();
+             PreparedStatement grant = connection.prepareStatement(
+                     "INSERT INTO " + schema + "." + Lockbox.OVERRIDES
+                     + " (id, restriction_id, records, grantee_kind,"
+                     + " grantee, ground, length_minutes, reason,"
+                     + " requested_by, requested_at, approve_by, state,"
+                     + " until) VALUES (?, ?, ?, 'reader', ?, ?, 60, 'r',"
+                     + " 'dave', now(), now(), 'active', now() + interval"
+                     + " '1 hour')"))
+        {
+            grant.setObject(1, id);
+            grant.setString(2, restriction);
+            grant.setArray(3, connection.createArrayOf("text",
+                    restriction == null ? new String[] {RECORD}
+                            : new String[0]));
+            grant.setString(4, reader);
+            grant.setString(5, ground);
+            grant.executeUpdate();
+        }
+        return id.toString();
+    }
+
     static String recipient(String identifier)
     {
         return "{\"type\":\"IRCP\",\"identifier\":\"" + identifier + "\"}";
@@ -484,6 +523,41 @@ class LockboxTest
         assertThat(opened.clear()).isTrue();
     }
 
+    /**
+     * A reader's grant over a deny lets through what the deny held back;
+     * one opening a closed record opens it only on a ground that opens its
+     * kind; another reader's grant does nothing (LOCKBOX.md §6.6).
+     *
+     * @throws SQLException if the register can't be written
+     */
+    @Test
+    void opensWhatTheReadersOwnGrantsOverride() throws SQLException
+    {
+        deny("r-all", "{\"type\":\"deny\"}", Lockbox.ALL);
+        grant(OTHER, "r-all", "express-consent");
+        assertThat(reader(false).decide(RECORD, null, null, now).whole())
+                .isTrue();
+
+        String overriding = grant(SELF, "r-all", "emergency-treatment");
+        Lockbox.Decision opened = reader(false).decide(RECORD, null, null,
+                now);
+        assertThat(opened.whole()).isFalse();
+        assertThat(opened.denied()).isEmpty();
+        assertThat(opened.overrides()).containsExactly(overriding);
+        assertThat(opened.refrain()).isTrue();
+        assertThat(opened.clear()).isFalse();
+
+        grant(SELF, null, "express-consent");
+        assertThat(reader(true).decide(RECORD, "42CFRPart2", null, now)
+                .whole()).isTrue();
+        String blocked = grant(SELF, null, "medical-emergency");
+        Lockbox.Decision part2 = reader(true).decide(RECORD, "42CFRPart2",
+                null, now);
+        assertThat(part2.whole()).isFalse();
+        assertThat(part2.part2()).isTrue();
+        assertThat(part2.overrides()).contains(blocked);
+    }
+
     /** An unrestricted reader gets no closed record, and others as stored. */
     @Test
     void givesAnUnrestrictedReaderNoClosedRecord()
@@ -547,5 +621,13 @@ class LockboxTest
                 .isEqualTo(RestrictionRegister.RESTRICTIONS);
         assertThat(Lockbox.RESTRICTED_RECORDS)
                 .isEqualTo(RestrictionRegister.RESTRICTED_RECORDS);
+        assertThat(Lockbox.OVERRIDES).isEqualTo(RestrictionOverrides.TABLE);
+        assertThat(Lockbox.OPEN_BLOCKED).isEqualTo(OverrideGround.OPEN_BLOCKED
+                .stream().map(OverrideGround::wire).collect(
+                        Collectors.toSet()));
+        assertThat(OverrideGround.of(Lockbox.MEDICAL_EMERGENCY).opens(true))
+                .isTrue();
+        assertThat(OverrideGround.of(Lockbox.EMERGENCY_TREATMENT).refrain())
+                .isTrue();
     }
 }

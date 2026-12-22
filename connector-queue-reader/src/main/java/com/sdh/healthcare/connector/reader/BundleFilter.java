@@ -81,11 +81,15 @@ final class BundleFilter
      * @param part2    whether it is a Part 2 record opened by consent, to
      *                 carry the policy {@code 42CFRPart2} and the refrain
      *                 {@code NORDSCLCDS}
+     * @param refrain  whether it carries {@code NORDSCLCDS}, opened by an
+     *                 override grant on emergency treatment (LOCKBOX.md
+     *                 §6.6)
      * @return the record as the reader gets it; empty if it is to be held
      *         back whole
      */
     static Optional<Filtered> apply(byte[] record, Set<String> left,
-            Set<String> only, boolean redacted, boolean part2)
+            Set<String> only, boolean redacted, boolean part2,
+            boolean refrain)
     {
         ObjectNode root;
         try
@@ -147,6 +151,9 @@ final class BundleFilter
         if (part2)
         {
             label(root, ACT_CODE, Lockbox.PART2);
+        }
+        if (part2 || refrain)
+        {
             label(root, ACT_CODE, NO_REDISCLOSURE);
         }
         try

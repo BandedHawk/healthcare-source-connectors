@@ -54,7 +54,7 @@ public interface Operation<C, Q, R>
         UNDECLARED,
 
         /**
-         * Asks {@link LockboxAdmin#lockboxed} before it shows a record, and
+         * Asks {@link LockboxAdmin#lockbox} before it shows a record, and
          * refuses or leaves out one a person's restriction holds back.
          */
         ASKS,

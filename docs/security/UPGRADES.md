@@ -458,6 +458,16 @@ LB6, so no row lacks the two columns. Then set `sdh.stage.restrictions-schema` o
 (CONFIGURATION.md). Going back: the columns and the role are left, and the release before neither reads nor minds
 them.
 
+### 3.16 Taking the release that adds lockbox override grants
+
+From this release (DESIGN.md (kh), LOCKBOX.md LB5), a transform stage given `sdh.crypto.keys.restrictions-kek` adds
+`sdh_restriction_override` beside the register at its next start, and grants its plain columns to
+`restrictions_reader_<p>`; nothing else changes. Map the new permissions `restriction.override` and
+`restriction.review` to roles (`sdh.control.permissions`, IDENTITY.md §4.1) only once the privacy official is ready to
+review grants. A reader of gold on this release audits `outcome` `overridden` for a record a grant opened; a log
+consumer that knows only `read`, `partial` and `restricted` should take it. Going back: the table is left; the release
+before neither reads nor minds it, and its grants then open nothing.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

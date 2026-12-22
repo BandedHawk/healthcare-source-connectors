@@ -314,6 +314,8 @@ public final class RestrictionRegister
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                     + " sdh_restricted_record_item ON " + restrictedRecords()
                     + " (item_id, seq)");
+            // The override grants (LB5, §6.6), beside the register.
+            RestrictionOverrides.create(statement, schema);
             grantReaders(connection, statement);
         }
         catch (SQLException failure)
@@ -325,7 +327,8 @@ public final class RestrictionRegister
 
     /**
      * Lets each role given the schema and marked {@value #READER} read the
-     * covered records and the restrictions' plain columns.
+     * covered records, the restrictions' plain columns and the override
+     * grants' (who holds each, for what, never why).
      *
      * @param connection the connection
      * @param statement  a statement on it
@@ -362,6 +365,9 @@ public final class RestrictionRegister
                     + " TO " + role);
             statement.execute("GRANT SELECT (" + READER_COLUMNS + ") ON "
                     + restrictions() + " TO " + role);
+            statement.execute("GRANT SELECT ("
+                    + RestrictionOverrides.READER_COLUMNS + ") ON " + schema
+                    + "." + RestrictionOverrides.TABLE + " TO " + role);
         }
     }
 

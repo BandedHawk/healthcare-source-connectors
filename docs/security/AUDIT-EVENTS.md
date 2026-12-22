@@ -65,6 +65,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.auth` | how the operator's name was proved | `jwt`, `mtls` (control API), `cli` |
 | `sdh.attempts` | how many times workers have claimed a record | a number |
 | `sdh.audit_seq` | an event's number in its journal chain, on its exported copy (§1) | from 1 |
+| `sdh.basis` | the basis of the restriction a lockbox override grant overrides (LOCKBOX.md §6.1) | such as `ontario-phipa`, `gdpr-18` |
 | `sdh.broker_message_id` | where a received message is on the broker | such as `topic/partition/offset`; never its content |
 | `sdh.bytes` | a size | bytes |
 | `sdh.case_id` | a debug case (DEBUG-ACCESS.md §6) | a UUID |
@@ -73,6 +74,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.check` | a compliance check | a check ID ([CONFIGURATION.md](CONFIGURATION.md) §1) |
 | `sdh.category` | whose a declined failure is to fix (STAGES.md §15.9) | `producer`, `set`, `pipeline`, `other` |
 | `sdh.claims` | records or items a stage's pods hold claims on | a number |
+| `sdh.consent_from` | who gave the consent a lockbox override grant records (LOCKBOX.md §6.6) | `person`, `substitute-decision-maker` |
 | `sdh.control_scope` | what a pause, key or removal applies to | a stage's deployment, `<stage>/<connector ID>` |
 | `sdh.copy_id` | an item that is an exact copy of an earlier one | a UUID |
 | `sdh.correction` | an operator's correction's number for its failure | a number |
@@ -91,6 +93,8 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.grant_id` | a grant in a debug case (DEBUG-ACCESS.md §7) | a UUID |
 | `sdh.grant_phase` | the phase of a debug case a grant is for | `diagnose`, `fix-check`, `verify` |
 | `sdh.grantee` | the principal a debug grant is for | a principal |
+| `sdh.grantee_kind` | whom a lockbox override grant is for | `operator`, `reader` |
+| `sdh.ground` | the ground a lockbox override grant is made on (LOCKBOX.md §6.6) | such as `express-consent`, `emergency-treatment` |
 | `sdh.idempotent_replay` | the action was answered from its first answer, a retry with the same idempotency key | `true` |
 | `sdh.intake` | a landing intake, by its configured name | such as `claims-sftp`; never a path or host |
 | `sdh.item_id` | an item | a UUIDv7 |
@@ -106,6 +110,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.let_in_by` | how a stage's release was let in | such as `drained` |
 | `sdh.lineage` | where an object stands in its line of processing | such as `g2 r1.3` (STAGES.md §15.8.2) |
 | `sdh.message_type` | a message's type | such as `item.result` |
+| `sdh.minutes` | how long a grant lasts | minutes |
 | `sdh.objects` | stored objects removed | a number |
 | `sdh.offset` | a byte offset in the item | a number |
 | `sdh.open_count` | an item's failures still open | a number |
@@ -113,6 +118,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.operator` | who ran an operator command, or submitted a correction | an account name or principal |
 | `sdh.overlap_until` | when an old message key stops being accepted (KEYS.md §5) | an ISO-8601 time |
 | `sdh.outcome` | what came of an operation or an object reprocessed | per event: `stored`, `failed`, `plaintext`, `sealed`, `intact`, `list`, `find`, `awaiting-approval`; for an operator view refused by the lockbox, `lockboxed`; for settings, `first`, `same`, `changed`, `added`, `removed`; for a record read, `read`, `partial`, `restricted`; for a restriction's pass, `first`, `second`; for its test, `passed`, `ended`, `failed` |
+| `sdh.override_id` | a lockbox override grant (LOCKBOX.md §6.6): the grant made, or the grants that opened a view or a read | a UUID, or a list of them |
 | `sdh.restrictions` | the restrictions that held back some of a record read, or the one a pass or test was for | each `<id>/<version>`, comma-separated; never the patient |
 | `sdh.parts` | sealed parts a control API answer sent | a number |
 | `sdh.paused` | whether a stage is paused | `true`, `false` |
@@ -324,6 +330,8 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | `reader.record_read` | I | `connector-queue-reader` (`TelemetryReadAudit`) | `reader`, `purpose`, `table`, `item_id`, `seq`, `record_id`, `outcome` (`read`, `partial`: some resources held back by the lockbox; `restricted`: none of it given), `restrictions` (for `partial` and `restricted`, each `<id>/<version>` that held some back; absent for a record closed by its labels that nothing opened) | a gold record was read outside the stages (HIPAA.md §4.3), or the lockbox refused it, before anything was decrypted (LOCKBOX.md §6.4). No patient is named. **Review:** a reader not registered, or a purpose not expected; refusals to a reader that should have been let in |
 | `restriction.matched` | I | `connector-record-stage` (`RestrictionPasses`), the transform stage | `restrictions` (the version, `<id>/<version>`), `outcome` (`first`, `second`: which pass over the patient index), `count` (gold records it was found to cover some of) | a pass over stored records for a restriction still resolving (LOCKBOX.md §6.3). No patient or record is named. **Review:** a count far from what the custodian expects for the person; a restriction with no second pass after two maintenance intervals |
 | `restriction.tested` | I; W if it failed | `connector-record-stage` (`RestrictionPasses`), the transform stage | `restrictions`, `outcome` (`passed`: made active; `ended`: its period over, made active with nothing to decide; `failed`: left resolving, its records still held back from every reader, and tried again within minutes) | a restriction matched twice was tested as a reader it covers would see it (LOCKBOX.md §6.3). **Review:** every `failed`: the restriction contradicts itself (an exception lifting it for the reader it names) or the matching and the reader disagree |
+| `restriction.overridden` | W | `connector-record-stage` (`OverrideCommands`), the transform stage | `override_id`, `ground`, `basis` (for a restriction), `grantee_kind`, `grantee`, `minutes`, `operator` (who put it in force), `consent_from` (on consent). No patient named. **Review:** the custodian's privacy official, for the notices the law gives (PHIPA s. 55.7(7), 42 CFR 2.51(c), EHDS Art. 11(5)); each grant stays on the review list until reviewed |
+| `restriction.override_ended` | I | `connector-record-stage` (`OverrideCommands`, `RestrictionPasses`), the transform stage | `override_id`, `ground`, `outcome` (`revoked`, `expired`) |
 
 ## 5. Landing events
 
@@ -441,6 +449,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `debug-cases`, `debug-case` | control API only | | `case_id` (one case), `count` (cases listed) |
 | `debug-case-open`, `debug-case-approve`, `debug-case-reject`, `debug-case-review`, `debug-case-waive`, `debug-case-close` | control API only | the case's own: approved by someone other than its opener (DEBUG-ACCESS.md §7) | `case_id`, `ticket`, `count` (items, on opening; grants, on closing), `check` (`debug-separate-verifier`, on a waiver); a refusal's `decision` is the case's code (`not-for-yourself`, `separation-of-duties`, `attestation-owed`, `case-not-open`, …). **Review:** each opening against its ticket; each waiver; each case closed, with its summary, against the ticket (HIPAA-OPERATIONS.md §9) |
 | `debug-grant-request`, `debug-grant-approve`, `debug-grant-reject`, `debug-grant-revoke`, `debug-grant-attest` | control API only | the grant's own: not by its grantee; tier 2 not by whoever asked | `case_id`, `grant_id`, `grantee`, `tier`, `grant_phase`, `state`; `count` (reads under the grant, on attesting). **Review:** each grant approved; each ended grant that read something has its attestation (DEBUG-ACCESS.md §9) |
+| `overrides`, `override-request`, `override-approve`, `override-reject`, `override-revoke`, `override-review` | transform; control API only | the grant's own, on grounds other than consent and the emergencies: neither who asked nor the grantee approves; nor do they review | `override_id`, `ground`, `grantee_kind`, `grantee`, `state`; `count` (grants listed). No patient named. **Review:** every grant on the review list (LOCKBOX.md §6.6) |
 
 ### 6.2 Through the CLI: `admin.<command>`
 

@@ -83,6 +83,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                       to ask before showing a record (§6.4); unset on
  *                       a pipeline that keeps no register, and on the
  *                       transform stage, which reads its own
+ * @param consentOverrideMax at the transform stage, how long a lockbox
+ *                       override grant on consent may last (LOCKBOX.md
+ *                       §6.6): 8 hours by default, at most 7 days
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -101,7 +104,8 @@ public record StageProperties(ReceiveProperties input,
         @DefaultValue Commit commit, @DefaultValue Duties duties,
         @DefaultValue Retention retention, String readyAddress,
         Integer identityColumn, @DefaultValue AccessLog accessLog,
-        String restrictionsSchema)
+        String restrictionsSchema,
+        @DefaultValue("8h") Duration consentOverrideMax)
 {
 
     /**
@@ -149,6 +153,15 @@ public record StageProperties(ReceiveProperties input,
         }
         restrictionsSchema = restrictionsSchema == null
                 || restrictionsSchema.isEmpty() ? null : restrictionsSchema;
+        consentOverrideMax = consentOverrideMax == null
+                ? Duration.ofHours(8) : consentOverrideMax;
+        if (consentOverrideMax.compareTo(Duration.ofMinutes(15)) < 0
+                || consentOverrideMax.compareTo(Duration.ofDays(7)) > 0)
+        {
+            throw new IllegalArgumentException(
+                    "sdh.stage.consent-override-max must be 15 minutes to 7"
+                    + " days");
+        }
         commit = commit == null ? new Commit(false, Duration.ZERO) : commit;
         duties = duties == null ? Duties.ANY : duties;
         retention = retention == null ? Retention.FOREVER : retention;

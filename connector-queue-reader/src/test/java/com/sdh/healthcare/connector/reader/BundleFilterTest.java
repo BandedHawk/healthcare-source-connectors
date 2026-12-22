@@ -117,7 +117,7 @@ class BundleFilterTest
             boolean part2)
     {
         return BundleFilter.apply(bundle.toString().getBytes(
-                StandardCharsets.UTF_8), left, only, redacted, part2);
+                StandardCharsets.UTF_8), left, only, redacted, part2, false);
     }
 
     /**
@@ -253,7 +253,8 @@ class BundleFilterTest
     void holdsBackWhatCannotBeFiltered()
     {
         assertThat(BundleFilter.apply("<ClinicalDocument/>".getBytes(
-                StandardCharsets.UTF_8), Set.of("x"), null, true, false))
+                StandardCharsets.UTF_8), Set.of("x"), null, true, false,
+                false))
                 .isEmpty();
         ObjectNode patient = JSON.createObjectNode().put("resourceType",
                 "Patient");

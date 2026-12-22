@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.stage.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sdh.healthcare.connector.core.restrictions.RestrictedRecords;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import java.io.PrintStream;
 import java.util.ArrayList;
@@ -81,7 +82,8 @@ class OperatorViewsTest
 
     /**
      * A record held back is refused before it is read, audited without
-     * naming the restriction; one not held back passes.
+     * naming the restriction; one not held back passes; one an override
+     * grant opens to the operator passes, audited with the grant.
      *
      * @throws Exception if the check fails
      */
@@ -89,12 +91,21 @@ class OperatorViewsTest
     void aHeldRecordIsRefused() throws Exception
     {
         UUID held = UUID.randomUUID();
+        UUID overridden = UUID.randomUUID();
         LockboxAdmin context = new LockboxAdmin()
         {
             @Override
-            public boolean lockboxed(UUID itemId, Long seq)
+            public RestrictedRecords.Decision lockbox(UUID itemId, Long seq,
+                    String principal)
             {
-                return held.equals(itemId) && (seq == null || seq == 2L);
+                if (overridden.equals(itemId))
+                {
+                    return new RestrictedRecords.Decision(false,
+                            List.of("grant-1"));
+                }
+                return held.equals(itemId) && (seq == null || seq == 2L)
+                        ? RestrictedRecords.Decision.HELD
+                        : RestrictedRecords.Decision.OPEN;
             }
         };
         AuditRecord audit = new AuditRecord("operator");
@@ -109,6 +120,13 @@ class OperatorViewsTest
                 .hasMessageContaining("restriction holds");
         assertThat(audit.fields().toStrings())
                 .containsEntry(Attr.OUTCOME.key(), "lockboxed");
+
+        AuditRecord opened = new AuditRecord("operator");
+        LockboxAdmin.refuseHeld(context, opened, overridden, null);
+        assertThat(opened.fields().toStrings())
+                .containsEntry(Attr.OVERRIDE_ID.key(), "grant-1")
+                .doesNotContainKey(Attr.OUTCOME.key());
+        assertThat(context.lockboxed(held, null)).isTrue();
     }
 
     /**

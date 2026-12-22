@@ -252,7 +252,41 @@ public record ControlRoute(String method, String path, String operation,
         all.addAll(sealed());
         all.addAll(keys());
         all.addAll(debug());
+        all.addAll(overrides());
         return all;
+    }
+
+    /**
+     * The lockbox's override grants' routes (LOCKBOX.md §6.6, LB5): the
+     * transform stage's, which holds the register.
+     *
+     * @return them
+     */
+    public static List<ControlRoute> overrides()
+    {
+        String grants = "/restriction-overrides";
+        Map<String, String> one = Map.of("overrideId", "override");
+        return List.of(
+                query(grants, "overrides", Map.of("unreviewed",
+                        "unreviewed", "limit", "limit"), Map.of()),
+                action("POST", grants, "override-request", Map.of(
+                        "restriction", "restriction", "records", "records",
+                        "granteeKind", "grantee-kind", "grantee", "grantee",
+                        "ground", "ground", "minutes", "minutes",
+                        "consentFrom", "consent-from"), Map.of(), Set.of(),
+                        Input.REASON),
+                action("POST", grants + "/{overrideId}/approve",
+                        "override-approve", one, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", grants + "/{overrideId}/reject",
+                        "override-reject", one, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", grants + "/{overrideId}/revoke",
+                        "override-revoke", one, Map.of(), Set.of(),
+                        Input.NONE),
+                action("POST", grants + "/{overrideId}/review",
+                        "override-review", one, Map.of(), Set.of(),
+                        Input.NONE));
     }
 
     /**

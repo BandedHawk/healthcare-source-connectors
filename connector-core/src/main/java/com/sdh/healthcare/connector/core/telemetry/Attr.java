@@ -253,6 +253,30 @@ public enum Attr
     RESTRICTIONS("sdh.restrictions"),
 
     /**
+     * A lockbox override grant (LOCKBOX.md §6.6): the grant made, or, on a
+     * view or read it opened, the grants that opened it.
+     */
+    OVERRIDE_ID("sdh.override_id"),
+
+    /** The ground an override grant is made on (LOCKBOX.md §6.6). */
+    GROUND("sdh.ground"),
+
+    /** The basis of the restriction an override grant overrides. */
+    BASIS("sdh.basis"),
+
+    /** Whom an override grant is for: {@code operator} or {@code reader}. */
+    GRANTEE_KIND("sdh.grantee_kind"),
+
+    /**
+     * Who gave the consent an override grant records: {@code person} or
+     * {@code substitute-decision-maker}.
+     */
+    CONSENT_FROM("sdh.consent_from"),
+
+    /** How long a grant lasts, in minutes. */
+    MINUTES("sdh.minutes"),
+
+    /**
      * Whether a reprocess's output is the same as what it supersedes, by
      * digest (STAGES.md §15.8.2).
      */

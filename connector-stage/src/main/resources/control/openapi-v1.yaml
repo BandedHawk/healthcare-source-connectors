@@ -2392,6 +2392,164 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/DebugGrant"}
         default: {$ref: "#/components/responses/Problem"}
+  /restriction-overrides:
+    get:
+      operationId: overrides
+      summary: The lockbox's override grants, newest first, or the review list
+      description: >-
+        At the transform stage, which holds the register (LOCKBOX.md §6.6).
+        Permission `restriction.review`. With `unreviewed`, the custodian's
+        review list: the grants that were in force and aren't reviewed yet.
+        No grant names the person a restriction protects.
+      parameters:
+        - name: unreviewed
+          in: query
+          schema: {type: boolean, default: false}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        "200":
+          description: The grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  overrides:
+                    type: array
+                    items: {$ref: "#/components/schemas/RestrictionOverride"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      operationId: overrideRequest
+      summary: Asks for a lockbox override grant
+      description: >-
+        For one operator, or one reader of gold by one of its identifiers,
+        over one restriction, or, for a reader, opening up to 100 gold
+        records closed by their labels (LOCKBOX.md §6.6). Permission
+        `restriction.override`. On consent or an emergency the grant is in
+        force at once, the caller having signed in within five minutes (an
+        OIDC token's `auth_time`, or a client certificate); on any other
+        ground it waits for someone else with `restriction.review`. Refused
+        for a ground the restriction's basis doesn't give, and always for a
+        health plan's paid-in-full restriction.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [granteeKind, grantee, ground, minutes]
+                  properties:
+                    restriction: {type: string}
+                    records:
+                      type: array
+                      maxItems: 100
+                      items: {type: string}
+                    granteeKind: {type: string, enum: [operator, reader]}
+                    grantee: {type: string}
+                    ground:
+                      type: string
+                      enum: [express-consent, risk-of-harm-to-individual,
+                        risk-of-harm-to-others, emergency-treatment,
+                        medical-emergency, consent, legal-claims,
+                        rights-of-another, public-interest,
+                        compelling-legitimate-grounds, vital-interests]
+                    minutes: {type: integer, minimum: 15}
+                    consentFrom:
+                      type: string
+                      enum: [person, substitute-decision-maker]
+      responses:
+        "200":
+          description: The grant, in force or waiting for approval.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RestrictionOverride"}
+        default: {$ref: "#/components/responses/Problem"}
+  /restriction-overrides/{overrideId}/approve:
+    post:
+      operationId: overrideApprove
+      summary: Puts a grant waiting for a second person in force
+      description: >-
+        Permission `restriction.review`, by neither who asked nor the
+        grantee.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: overrideId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RestrictionOverride"}
+        default: {$ref: "#/components/responses/Problem"}
+  /restriction-overrides/{overrideId}/reject:
+    post:
+      operationId: overrideReject
+      summary: Refuses a grant waiting for a second person
+      description: >-
+        Permission `restriction.review`, by neither who asked nor the
+        grantee.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: overrideId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RestrictionOverride"}
+        default: {$ref: "#/components/responses/Problem"}
+  /restriction-overrides/{overrideId}/revoke:
+    post:
+      operationId: overrideRevoke
+      summary: Ends a grant in force early
+      description: >-
+        Permission `restriction.review`. Emits
+        `restriction.override_ended`.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: overrideId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RestrictionOverride"}
+        default: {$ref: "#/components/responses/Problem"}
+  /restriction-overrides/{overrideId}/review:
+    post:
+      operationId: overrideReview
+      summary: Records a grant's review afterwards
+      description: >-
+        From the custodian's review list. Permission `restriction.review`,
+        by neither who asked nor the grantee.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+        - name: overrideId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: As it now stands.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RestrictionOverride"}
+        default: {$ref: "#/components/responses/Problem"}
   /openapi.yaml:
     get:
       operationId: openapi
@@ -2614,6 +2772,31 @@ components:
           description: >-
             Once closed: the case, and every grant with every read under it
             (`readList`), its attestation, and each waiver.
+    RestrictionOverride:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        restriction: {type: string, nullable: true}
+        records: {type: array, items: {type: string}}
+        granteeKind: {type: string, enum: [operator, reader]}
+        grantee: {type: string}
+        ground: {type: string}
+        basis: {type: string, nullable: true}
+        consentFrom: {type: string, nullable: true}
+        minutes: {type: integer}
+        reason: {type: string}
+        state:
+          type: string
+          enum: [awaiting-approval, active, rejected, revoked, expired]
+        requestedBy: {type: string}
+        requestedAt: {type: string, format: date-time}
+        decidedBy: {type: string, nullable: true}
+        decidedAt: {type: string, format: date-time, nullable: true}
+        until: {type: string, format: date-time, nullable: true}
+        endedBy: {type: string, nullable: true}
+        endedAt: {type: string, format: date-time, nullable: true}
+        reviewedBy: {type: string, nullable: true}
+        reviewedAt: {type: string, format: date-time, nullable: true}
     DebugGrant:
       type: object
       properties:

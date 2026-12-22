@@ -32,6 +32,7 @@ import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.pipeline.QueuedCommits;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
 import com.sdh.healthcare.connector.core.restrictions.RecordCoverage;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionOverrides;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
@@ -781,7 +782,9 @@ public final class RecordStageRuntime implements AutoCloseable
         opened.add(gold);
         return new RestrictionPasses(register, coverage, patients,
                 tables.sink(), gold, dataSource, stage.registrySchema(), gap,
-                clock);
+                clock).endingOverrides(new RestrictionOverrides(dataSource,
+                        stage.registrySchema(), register,
+                        stage.consentOverrideMax()));
     }
 
     /**

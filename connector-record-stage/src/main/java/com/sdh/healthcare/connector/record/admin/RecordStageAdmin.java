@@ -30,6 +30,8 @@ import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
 import com.sdh.healthcare.connector.core.restrictions.RestrictedRecords;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionOverrides;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessCategories;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
@@ -248,6 +250,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         commands.add(new CoverageCommand<>());
         commands.add(new LineageCommand<>());
         commands.add(new ReplayCommand<>());
+        commands.addAll(OverrideCommands.<P>all());
         commands.addAll(KeyCommands.<RecordStageAdmin<P>>all());
         commands.addAll(DataCommands.<RecordStageAdmin<P>>all());
         commands.addAll(RestoreCommands.<RecordStageAdmin<P>>all());
@@ -737,7 +740,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
      * convert stage. A stage with neither holds nothing back.
      */
     @Override
-    public boolean lockboxed(UUID itemId, Long seq)
+    public RestrictedRecords.Decision lockbox(UUID itemId, Long seq,
+            String principal)
     {
         String schema = settings.stage().restrictionsSchema();
         String kek = settings.crypto().keys().restrictionsKek();
@@ -746,8 +750,37 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         {
             schema = settings.stage().registrySchema();
         }
-        return schema != null && new RestrictedRecords(database.dataSource(),
-                schema).held(itemId, seq);
+        return schema == null ? RestrictedRecords.Decision.OPEN
+                : new RestrictedRecords(database.dataSource(), schema)
+                        .decide(itemId, seq, principal);
+    }
+
+    /**
+     * The lockbox's override grants (LOCKBOX.md §6.6), beside the register
+     * this transform stage holds.
+     *
+     * @return them
+     * @throws IllegalStateException if this isn't a transform stage given
+     *                               {@code sdh.crypto.keys.restrictions-kek}
+     * @throws Exception             if the stage's keys can't be read
+     */
+    RestrictionOverrides overrides() throws Exception
+    {
+        String kek = settings.crypto().keys().restrictionsKek();
+        if (messages != StageMessages.TRANSFORM || kek == null
+                || kek.isBlank())
+        {
+            throw new IllegalStateException("Override grants are made at"
+                    + " the transform stage, which holds the lockbox's"
+                    + " register (sdh.crypto.keys.restrictions-kek)");
+        }
+        String schema = settings.stage().registrySchema();
+        RestrictionRegister register = new RestrictionRegister(
+                writing.dataSource(), schema, keys().wrap(),
+                () -> kek.strip(), new RecordIds(IdKeys.load(
+                        tables().existingSink().table(), keys().wrap())));
+        return new RestrictionOverrides(writing.dataSource(), schema,
+                register, settings.stage().consentOverrideMax());
     }
 
     /**
@@ -928,13 +961,6 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 if (restricted.contains(each.message().seq()))
                 {
                     report.restrict();
-                }
-                if (lockboxed(itemId, each.message().seq()))
-                {
-                    // A person's restriction holds it back (LOCKBOX.md
-                    // §6.4): not read at all, and the report refused.
-                    report.restrict();
-                    continue;
                 }
                 byte[] bytes = reader.readRecord(each.message(),
                         (int) Math.min(Integer.MAX_VALUE - 8,

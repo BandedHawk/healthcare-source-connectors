@@ -11,7 +11,9 @@ three HL7 refrain codes kept in plain on the row (§6.3, decided by the user as 
 (DESIGN.md (kf)): the transform stage matches each record it stores, and two passes over the patient index find
 stored ones, before a restriction is tested and made active (§6.3 as built). **LB4 built 2026-12-22** (DESIGN.md
 (kg)): every stage's operator views refuse a record a person's restriction holds back, at every form it takes, and
-every command that reads PHI says how it stands to the lockbox (§6.4 as built).
+every command that reads PHI says how it stands to the lockbox (§6.4 as built). **LB5 built 2026-12-22** (DESIGN.md
+(kh)): override grants for one operator or reader, on the grounds each basis gives, one person after signing in again
+or four eyes, reviewed afterwards (§6.6 as built).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -467,7 +469,7 @@ reads its own register; split and convert read it through `restrictions_reader_<
 |---|---|
 | `export` (a failure), `shape`, `coverage` (one record) | refused before the record is read; audited `outcome` `lockboxed` |
 | `shape`, `coverage` over a span | held records left out unread and counted with the refused (`refused_count`) |
-| `lineage`, `replay` (debug tiers 1 and 2) | refused, even under a debug grant, until LB5's override grants |
+| `lineage`, `replay` (debug tiers 1 and 2) | refused, even under a debug grant; opened to an operator by an override grant over every restriction covering the record (§6.6) |
 | `find-items` | held records left out unread and unlisted, counted in `refused_count` |
 | `restore` (split: the source file) | refused if any record split from the file is held back |
 | `patients`, `access-log` | let through: the person's own request |
@@ -585,6 +587,27 @@ recommended people be told while they weren't. A grant can never override a `hip
 to a health plan. Each grant emits `restriction.overridden` (no patient named) and puts the case on the custodian's
 review list, so the custodian can give the notices the law gives it (s. 55.7(7), § 2.51(c), Art. 11(5)).
 
+**As built in LB5** (DESIGN.md (kh)). Grants are the transform stage's control API operations, not a CLI command:
+`override-request` (permission `restriction.override`), then `override-approve` or `override-reject`,
+`override-revoke`, `override-review` and `overrides` (`?unreviewed=true` for the review list), all
+`restriction.review`. They are kept beside the register, where readers of gold can find the ones naming them; a
+debug grant stays no override.
+
+| Asked | As built |
+|---|---|
+| Grantee | an operator (control API principal) or a reader (one of its identifiers, `system|value`) |
+| Over | one restriction (a deny), or, for a reader only, up to 100 gold records closed by their labels |
+| Grounds per basis | as the table above; `gdpr-21` also takes `legal-claims` and `compelling-legitimate-grounds` (Art. 21(1)) |
+| A closed record | Part 2 opens on `medical-emergency`; a source's block on consent or an emergency |
+| One person | consent and the emergencies, in force at once if the caller signed in within five minutes (OIDC `auth_time`) or used a client certificate; never the CLI |
+| Four eyes | every other ground: waits up to a day for someone with `restriction.review` who neither asked nor is the grantee |
+| Lengths | 15 minutes at least; consent up to `sdh.stage.consent-override-max` (8 h, at most 7 days); emergencies 4 h; other grounds 24 h |
+| Refused | a permit, a ground the basis doesn't give, any ground on `hipaa-164.522-paid-in-full` |
+| A reader | a deny its grant overrides holds nothing back; a closed record opens; `emergency-treatment` adds `NORDSCLCDS`; audited `outcome` `overridden` |
+| An operator | a held record opens if every deny covering it is overridden for them; spans and `find-items` stay held |
+| Audit | `restriction.overridden` (W) when in force, `restriction.override_ended` when revoked or expired; no patient named |
+| Review list | grants that were in force and aren't reviewed, until reviewed by neither who asked nor the grantee |
+
 ### 6.7 Audit events and the access log
 
 New events, with no patient named in any of them (AUDIT-EVENTS.md §1):
@@ -685,7 +708,7 @@ default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 | LB2 | Matching: through the patient index for stored records, at transform for new ones, `resolving` and its second pass; each restriction's test. **Built 2026-12-22** (DESIGN.md (kf)): `RecordCoverageTest` 6, `RestrictionPassesTest` 3, `RestrictionCheckTest` 3, `RestrictionRegisterTest` +1 | a restriction made mid-batch; a record found by both passes once; a test that fails keeps it `resolving` |
 | LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed; Part 2 told from the row and the reader's `sdh.labels` (§6.4a); source blocks. **Built 2026-12-22** (DESIGN.md (ke)): `LockboxTest` 13, `BundleFilterTest` 6, `QueueReaderLockboxTest` 5 | each basis against each reader setting; the register down; a Part 2 record by policy, by intake, by prefix facility, and one from before its declaration |
 | LB4 | Operator views refused; the person's own request let through. **Built 2026-12-22** (DESIGN.md (kg)): `OperatorViewsTest` 4 (connector-stage) and 1 in each of the record stages, split and landing; `RestrictionRegisterTest` +1 | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant (with a grant at LB5) |
-| LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list | single-person and four-eyes grounds; the paid-in-full refusal |
+| LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list. **Built 2026-12-22** (DESIGN.md (kh)): `RestrictionOverridesTest` 7, `LockboxTest` +1, `CallerTest` 2, `OperatorViewsTest` +1 | single-person and four-eyes grounds; the paid-in-full refusal |
 | LB6 | The consent intake and the control operation under `consent.manage` | a signed feed, an unsigned one refused; full set and changes |
 | LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md; the `restriction-basis` CodeSystem published in the FHIR package (a new package version, signed and hosted as TRANSFORM-PROVENANCE.md says) | `ComplianceRulesTest` per check; the package's compatibility test |
 | LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load | nothing read that a restriction covered; no record lost; accounting balanced |

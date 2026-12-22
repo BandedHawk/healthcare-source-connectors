@@ -18,8 +18,10 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -93,6 +95,27 @@ final class Lockbox
     /** The register's covered records table. */
     static final String RESTRICTED_RECORDS = "sdh_restricted_record";
 
+    /**
+     * The override grants' table, beside the register (connector-core's
+     * {@code RestrictionOverrides}, which this library doesn't take).
+     */
+    static final String OVERRIDES = "sdh_restriction_override";
+
+    /** The ground that opens a Part 2 record (42 CFR 2.51). */
+    static final String MEDICAL_EMERGENCY = "medical-emergency";
+
+    /**
+     * The grounds that open a record its source blocked, as
+     * connector-core's {@code OverrideGround.OPEN_BLOCKED}; a test keeps
+     * the two the same.
+     */
+    static final Set<String> OPEN_BLOCKED = Set.of("express-consent",
+            "risk-of-harm-to-individual", "risk-of-harm-to-others",
+            "emergency-treatment", MEDICAL_EMERGENCY, "vital-interests");
+
+    /** The ground whose grant asks the reader not to disclose further. */
+    static final String EMERGENCY_TREATMENT = "emergency-treatment";
+
     /** A plain schema name. */
     private static final Pattern SCHEMA =
             Pattern.compile("[a-z_][a-z0-9_]{0,62}");
@@ -112,6 +135,9 @@ final class Lockbox
 
     /** The query for a record's restrictions; null without a register. */
     private final String query;
+
+    /** The transform stage's schema; null without a register. */
+    private final String schema;
 
     /** The reader's identifiers, each {@code system|value}. */
     private final Set<String> identifiers;
@@ -199,6 +225,7 @@ final class Lockbox
             }
         }
         this.register = register;
+        this.schema = register == null ? null : schema;
         this.query = register == null ? null : """
                 SELECT r.restriction_id, r.version, r.status, r.kind,
                        r.basis, r.scope, r.effective_at, r.ended_at,
@@ -239,6 +266,31 @@ final class Lockbox
         boolean blocked = codes.stream().anyMatch(BLOCK::contains);
         List<Covering> coverings = register == null ? List.of()
                 : coverings(recordId);
+        boolean closed = part2 || blocked;
+        // The reader's override grants (LOCKBOX.md §6.6, LB5): over a
+        // restriction, which then holds nothing back from it; or opening
+        // this record, closed by its labels, on a ground that opens it.
+        Map<String, String[]> overriding = new HashMap<>();
+        String[] opening = null;
+        if (register != null && (closed
+                || coverings.stream().anyMatch(Covering::deny)))
+        {
+            for (String[] grant : grants(recordId, coverings))
+            {
+                if (grant[1] != null)
+                {
+                    overriding.putIfAbsent(grant[1], grant);
+                }
+                else if (closed && opening == null && (part2
+                        ? MEDICAL_EMERGENCY.equals(grant[2])
+                        : OPEN_BLOCKED.contains(grant[2])))
+                {
+                    opening = grant;
+                }
+            }
+        }
+        Set<String> grantsUsed = new TreeSet<>();
+        boolean refrain = false;
 
         List<String> holding = new ArrayList<>();
         Set<String> denied = new TreeSet<>();
@@ -247,6 +299,14 @@ final class Lockbox
         boolean openedAll = false;
         for (Covering covering : coverings)
         {
+            String[] grant = covering.deny() ? overriding.get(
+                    restrictionOf(covering.id())) : null;
+            if (grant != null)
+            {
+                grantsUsed.add(grant[0]);
+                refrain |= EMERGENCY_TREATMENT.equals(grant[2]);
+                continue;
+            }
             if (covering.deny())
             {
                 if (covering.resolving())
@@ -284,11 +344,18 @@ final class Lockbox
                 }
             }
         }
-        boolean closed = part2 || blocked;
+        if (opening != null && !openedAll)
+        {
+            openedAll = true;
+            grantsUsed.add(opening[0]);
+            refrain |= EMERGENCY_TREATMENT.equals(opening[2]);
+        }
         boolean shut = closed && !openedAll && opened.isEmpty();
-        return new Decision(whole || shut, denied,
+        boolean held = whole || shut;
+        return new Decision(held, denied,
                 closed && !openedAll ? opened : null, part2 && !shut,
-                holding);
+                holding, held ? List.of() : List.copyOf(grantsUsed),
+                refrain && !held);
     }
 
     /**
@@ -351,6 +418,68 @@ final class Lockbox
             throw new RestrictionsUnavailableException(failure);
         }
         return found;
+    }
+
+    /**
+     * The reader's override grants in force over the deny restrictions
+     * covering a record, or opening it.
+     *
+     * @param recordId  the record
+     * @param coverings the restrictions covering it
+     * @return each grant as {@code {id, restriction or null, ground}}
+     * @throws RestrictionsUnavailableException if they can't be read
+     */
+    private List<String[]> grants(String recordId, List<Covering> coverings)
+    {
+        Set<String> ids = new TreeSet<>();
+        for (Covering covering : coverings)
+        {
+            if (covering.deny())
+            {
+                ids.add(restrictionOf(covering.id()));
+            }
+        }
+        List<String[]> found = new ArrayList<>();
+        try (Connection connection = register.getConnection();
+             PreparedStatement select = connection.prepareStatement(
+                     "SELECT id, restriction_id, ground FROM " + schema + "."
+                     + OVERRIDES + " WHERE grantee_kind = 'reader' AND"
+                     + " grantee = ANY (?) AND state = 'active' AND until >"
+                     + " now() AND (restriction_id = ANY (?) OR ? = ANY"
+                     + " (records))"))
+        {
+            select.setQueryTimeout(TIMEOUT);
+            select.setArray(1, connection.createArrayOf("text",
+                    identifiers.toArray()));
+            select.setArray(2, connection.createArrayOf("text",
+                    ids.toArray()));
+            select.setString(3, recordId);
+            try (ResultSet rows = select.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(new String[] {rows.getString(1),
+                        rows.getString(2), rows.getString(3)});
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new RestrictionsUnavailableException(failure);
+        }
+        return found;
+    }
+
+    /**
+     * A restriction's ID, from a version's {@code <id>/<version>}.
+     *
+     * @param version the version
+     * @return the restriction's ID
+     */
+    static String restrictionOf(String version)
+    {
+        int slash = version.lastIndexOf('/');
+        return slash < 0 ? version : version.substring(0, slash);
     }
 
     /**
@@ -639,9 +768,15 @@ final class Lockbox
      *                     statement
      * @param restrictions the restrictions holding some of it back, each
      *                     {@code <id>/<version>}
+     * @param overrides    the reader's override grants that opened what
+     *                     would have been held back, by ID; empty for none
+     * @param refrain      whether what is opened carries {@code
+     *                     NORDSCLCDS}, as a grant on emergency treatment
+     *                     asks (45 CFR 164.522(a)(1)(iv))
      */
     record Decision(boolean whole, Set<String> denied, Set<String> only,
-            boolean part2, List<String> restrictions)
+            boolean part2, List<String> restrictions, List<String> overrides,
+            boolean refrain)
     {
 
         /**
@@ -652,12 +787,15 @@ final class Lockbox
          * @param only         as in the record, above
          * @param part2        as in the record, above
          * @param restrictions as in the record, above
+         * @param overrides    as in the record, above
+         * @param refrain      as in the record, above
          */
         Decision
         {
             denied = Set.copyOf(denied);
             only = only == null ? null : Set.copyOf(only);
             restrictions = List.copyOf(restrictions);
+            overrides = List.copyOf(overrides);
         }
 
         /**
@@ -667,7 +805,8 @@ final class Lockbox
          */
         boolean clear()
         {
-            return !whole && denied.isEmpty() && only == null && !part2;
+            return !whole && denied.isEmpty() && only == null && !part2
+                    && overrides.isEmpty();
         }
     }
 

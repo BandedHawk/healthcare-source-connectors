@@ -300,6 +300,44 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (kh), built: step LB5 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Start LB5". **Override
+grants** (LOCKBOX.md §6.6 as built) are kept beside the register, in the transform stage's schema
+(`sdh_restriction_override`, `RestrictionOverrides`, connector-core), not in the control API's debug-case tables:
+readers of gold must find a grant naming them, and they reach only the register's tables, through
+`restrictions_reader_<p>` (now also given the grants' plain columns). The machinery follows DA5's (DEBUG-ACCESS.md §7:
+states, a 1-day wait for approval, a reason, approval and review by neither who asked nor the grantee) but is its own:
+a debug grant is still no override. A grant is for one **operator** (a control API principal) or one **reader** (one
+of its identifiers, `system|value`), over one **restriction** (a deny; a permit holds nothing back) or, for a reader
+only, up to 100 **records** closed by their labels (an operator's view of those stays a debug grant's). **Grounds**
+(`OverrideGround`) are as §6.6 has them per basis, with two judgment calls: `gdpr-21` takes `legal-claims` and
+`compelling-legitimate-grounds` (Art. 21(1)), and the grounds that open a record its source blocked (`OPEN_BLOCKED`)
+are consent and the emergencies, since no basis names a source's block; a Part 2 record opens only on
+`medical-emergency` (§ 2.51). A paid-in-full restriction is never overridden. **One person** puts a grant on consent
+or an emergency in force at once, but only having **signed in again** (L7): an OIDC token whose `auth_time` is within
+five minutes (`Caller.signedInAgain`, `ControlService` keeps the claim), or a client certificate, taken as a fresh
+proof each call; never the CLI, whose operator is only asserted, so all six operations refuse it. Lengths: 15 minutes
+at least; consent grounds up to `sdh.stage.consent-override-max` (new, default 8 h, at most 7 days), emergencies up to
+4 h, other grounds up to 24 h. **Operations** (transform stage, control API only; `OverrideCommands`): `overrides`
+(`--unreviewed`: the custodian's review list), `override-request` (permission `restriction.override`, new),
+`override-approve`, `override-reject`, `override-revoke`, `override-review` (`restriction.review`, new; the privacy
+official's). They read no record (`Operation.Lockbox.NO_RECORD_CONTENT`). **Operator views** now ask
+`LockboxAdmin.lockbox(itemId, seq, principal)`: a held record opens only if every deny covering it is overridden for
+that principal (`RestrictedRecords.decide`), audited with the grants' `override_id`; spans and `find-items` ask for no
+one and stay held. **Readers** (`Lockbox`, queue-reader, which copies the table name and the opening grounds, a test
+keeping the copies the same) skip a deny the reader's grant overrides and open a closed record on a grant whose ground
+opens it; `emergency-treatment` adds the refrain `NORDSCLCDS` (§ 164.522(a)(1)(iv)); the read is audited `outcome`
+`overridden` (new, `ReadAudit.RecordRead.OVERRIDDEN`) with the grants as `override/<id>`. **Audit:** each grant in
+force emits `restriction.overridden` (W; ground, basis, grantee, minutes, who put it in force, who consented; no
+patient named); each end `restriction.override_ended` (`revoked`, or `expired` from the restriction duty, which also
+lapses grants never approved). Tests: `RestrictionOverridesTest` 7 (single-person needs signing in again; grounds per
+basis, paid in full, lengths; four eyes and review by a third; expiry and lapse; opening closed records to readers
+only; an operator's view opened to the grantee only), `LockboxTest` +1 and its copy check, `CallerTest` 2,
+`OperatorViewsTest` +1 (record stage). Docs: LOCKBOX.md (status, §6.6 as built, §9), CONFIGURATION.md, IDENTITY.md
+§4.1 (the two permissions), AUDIT-EVENTS.md (the events, operations and the `overridden` read), UPGRADES.md §3.16,
+DEBUG-ACCESS.md, KNOWN-GAPS.md, SOAK-TESTS.md, the OpenAPI description. Not yet: restrictions into the register (LB6),
+the notices to the person or the IPC, which stay the custodian's (the review list is what they are given from), the
+sandbox (LB8).
+
 Revision 2026-12-22 (kg), built: step LB4 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Start LB4". **Operator
 views** ask the register before they show a record: `RestrictedRecords` (connector-core) answers whether a deny that
 is resolving, or active and in force, covers a record, found by its item and its number in the item, or any record of
