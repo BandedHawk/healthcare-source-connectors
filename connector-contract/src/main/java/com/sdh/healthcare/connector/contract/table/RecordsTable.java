@@ -233,6 +233,19 @@ public final class RecordsTable
      */
     public static final String ISSUE_COUNT = "issue_count";
 
+    /**
+     * The record's privacy-law and policy codes (DS4P-TAGGING.md T1,
+     * §5.5): v3 ActCode codes such as {@code 42CFRPart2}, sorted and
+     * separated by commas, kept in plain so that readers, and the lockbox,
+     * can filter rows before decrypting them; null if it has none. At the
+     * transform stage, those of every resource of the output after the
+     * configured floor, or the intake's for a record stored as it came.
+     * Only these and {@link #CONFIDENTIALITY}: sensitivity and handling
+     * codes would say what the record holds, so they stay in the encrypted
+     * record.
+     */
+    public static final String POLICY = "policy";
+
     /** The table's columns, with their Iceberg field ids. */
     public static final Schema SCHEMA = new Schema(
             required(1, RECORD_ID, Types.StringType.get()),
@@ -295,7 +308,10 @@ public final class RecordsTable
                     "the step's issues: severity, rule ID, line and column"
                             + " each, no message"),
             optional(37, ISSUE_COUNT, Types.IntegerType.get(),
-                    "how many issues the step raised, kept or not"));
+                    "how many issues the step raised, kept or not"),
+            optional(38, POLICY, Types.StringType.get(),
+                    "the record's v3 policy codes, such as 42CFRPart2,"
+                            + " by commas; null if none"));
 
     /** The partitioning: by the day each row was written. */
     public static final PartitionSpec SPEC =

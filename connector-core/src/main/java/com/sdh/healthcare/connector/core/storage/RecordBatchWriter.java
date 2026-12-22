@@ -20,6 +20,7 @@ import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.contract.crypto.RecordCrypto;
 import com.sdh.healthcare.connector.contract.crypto.WrappedKey;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.labels.RowLabels;
 import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitRecord;
 import com.sdh.healthcare.connector.core.split.SeekableByteSource;
@@ -207,6 +208,18 @@ public final class RecordBatchWriter implements AutoCloseable
     /** Each labelled record's confidentiality code (HIPAA.md P9). */
     private final Map<Placed, String> confidentialities = new HashMap<>();
 
+    /**
+     * Each labelled record's policy codes, as its row keeps them
+     * (DS4P-TAGGING.md §5.5).
+     */
+    private final Map<Placed, String> policies = new HashMap<>();
+
+    /**
+     * Whether the table has {@code policy}: a table its stage hasn't
+     * upgraded yet doesn't, and its rows go without.
+     */
+    private final boolean keepsPolicy;
+
     /** The records' IDs given ahead, by place. */
     private final Map<Placed, String> recordIds = new HashMap<>();
 
@@ -286,6 +299,7 @@ public final class RecordBatchWriter implements AutoCloseable
                 table.schema().findField(ITEM_SHA256) != null;
         this.keepsIssues = table.schema().findField(ISSUES) != null
                 && table.schema().findField(ISSUE_COUNT) != null;
+        this.keepsPolicy = table.schema().findField(POLICY) != null;
 
         String location = table.locationProvider().newDataLocation(
                 table.spec(), partition,
@@ -398,6 +412,28 @@ public final class RecordBatchWriter implements AutoCloseable
             return;
         }
         recordIds.put(new Placed(itemId, seq), recordId);
+    }
+
+    /**
+     * Gives a record's policy codes, kept on its rows ({@code policy},
+     * DS4P-TAGGING.md §5.5).
+     *
+     * @param itemId the record's item
+     * @param seq    its number in the item
+     * @param codes  the codes, as {@link RowLabels#policyText} writes them;
+     *               null for none, which clears what an earlier record of
+     *               its place in the batch was given
+     * @throws IllegalArgumentException if a code isn't a policy code
+     */
+    public void policy(UUID itemId, long seq, String codes)
+    {
+        RowLabels.policyCodes(codes);
+        if (codes == null || codes.isBlank())
+        {
+            policies.remove(new Placed(itemId, seq));
+            return;
+        }
+        policies.put(new Placed(itemId, seq), codes);
     }
 
     /**
@@ -943,6 +979,11 @@ public final class RecordBatchWriter implements AutoCloseable
         row.setField(RUN_ID, cause == null ? null : cause[1]);
         row.setField(CONFIDENTIALITY, confidentialities.get(
                 new Placed(record.itemId(), record.seq())));
+        if (keepsPolicy)
+        {
+            row.setField(POLICY, policies.get(
+                    new Placed(record.itemId(), record.seq())));
+        }
         if (keepsLandedAt)
         {
             row.setField(LANDED_AT, landedTimes.get(record.itemId()));

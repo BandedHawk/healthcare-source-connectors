@@ -498,6 +498,7 @@ class ComplianceRulesTest
         transform.put(regional + "declared", "specialty");
         transform.put(regional + "confidentiality", "R");
         transform.put(regional + "reason", "behavioural health");
+        transform.put("sdh.telemetry.pipeline", "clinic-sud");
         Map<String, String> split = new TreeMap<>(transform);
         split.remove("sdh.transform.wstl");
         split.put("sdh.split.format", "ccda");
@@ -526,6 +527,40 @@ class ComplianceRulesTest
         Outcome outcome = ComplianceRules.evaluate(transform, SAFE_JVM);
         assertThat(outcome.refused()).isEmpty();
         assertThat(outcome.waived()).hasSize(2);
+    }
+
+    /**
+     * A transform stage with labels configured must name its intake, whose
+     * labels it applies, under every profile and with no waiver: by
+     * {@code sdh.landing.intake} or the pipeline's name. A stage that
+     * isn't a transform stage isn't asked (DS4P-TAGGING.md §5.3).
+     */
+    @Test
+    void aLabelledTransformMustNameItsIntake()
+    {
+        String sud = "sdh.labels.intakes.clinic-sud.";
+        Map<String, String> transform = passing();
+        transform.put("sdh.transform.wstl", "/etc/sdh/wstl/set.tar.gz");
+        transform.put("sdh.transform.wstl-digest", "ab".repeat(32));
+        transform.put(sud + "confidentiality", "R");
+        transform.put(sud + "reason", "a restricted feed");
+        Map<String, String> off = new TreeMap<>(transform);
+        off.put("sdh.compliance.profile", "none");
+        Finding unnamed = new Finding(ComplianceCheck.LABELS_CODES,
+                "sdh.telemetry.pipeline");
+
+        assertThat(refused(transform)).containsExactly(unnamed);
+        assertThat(ComplianceRules.evaluate(off, SAFE_JVM).refused())
+                .containsExactly(unnamed);
+        Map<String, String> split = new TreeMap<>(transform);
+        split.remove("sdh.transform.wstl");
+        assertThat(refused(split)).isEmpty();
+
+        transform.put("sdh.landing.intake", "other-feed");
+        assertThat(refused(transform)).isEmpty();
+        transform.remove("sdh.landing.intake");
+        transform.put("sdh.telemetry.pipeline", "clinic-sud");
+        assertThat(refused(transform)).isEmpty();
     }
 
     /**

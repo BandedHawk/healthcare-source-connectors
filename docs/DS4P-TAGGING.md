@@ -1,8 +1,9 @@
 # Enforced DS4P tagging: labels a feed or facility must carry
 
 Status: **Choices T1–T8 decided by the user 2026-12-21, as recommended (§4), with the SLS's place (§5.3). DS1
-built 2026-12-21** (the setting, the pinned list, the start checks and the label ledger: DESIGN.md (jw)); DS2–DS6
-to build, then the lockbox (DESIGN.md (jv)). Written after the
+built 2026-12-21** (the setting, the pinned list, the start checks and the label ledger: DESIGN.md (jw)). **DS2
+built 2026-12-21** (the floor at transform, `policy` on the row, the empty `LabelSource` step: DESIGN.md (jx));
+DS3–DS6 to build, then the lockbox (DESIGN.md (jv)). Written after the
 user's "Write the design doc", as item 9 of SOAK-TESTS.md §4 phase 2, after the access log (AL1–AL6) and before
 the lockbox (LOCKBOX.md, LB1–LB8), which needs its labels.
 
@@ -162,6 +163,26 @@ record the floor changed counts in `sdh.labels.applied` by intake.
 
 A failed record has no resources to label. Its row still gets the intake's `policy` and confidentiality, so a
 failed Part 2 record is as restricted as a stored one.
+
+**As built (DS2, DESIGN.md (jx)):**
+
+- **Which intake:** a pipeline is one intake (DEPLOYMENT.md), so a stage applies the labels of its own: the one
+  `sdh.landing.intake` names, else `sdh.telemetry.pipeline`, which the reference deployment makes the same. A
+  transform stage with labels configured that can name neither refuses start (`labels-codes`, §5.6), since its
+  records would otherwise go unlabelled.
+- **Every row, made or failed:** the record-stage library adds the intake's confidentiality and policy codes to
+  every row by T2's rule (`RecordTransform.rowLabels`), so a record stored as it came, failed or with nothing to
+  apply, is as restricted as one the set made, whatever the set did.
+- **An output the floor can't label** (not a FHIR resource or Bundle, or `meta.security` not a list) fails
+  `TRANSFORM_LABELS_FAILED` and is kept as it came, its row labelled as above; so does one a label source can't
+  answer for, or gives a code outside the pinned list.
+- **The version:** a floor with labels joins the stage's settings digest (and the Provenance's), so outputs made
+  under it carry a version of their own; a stage without one keeps its version and its outputs byte for byte.
+- **The Provenance resource** the stage adds after the floor (TRANSFORM-PROVENANCE.md) carries the record's
+  confidentiality, as before, and none of the floor's other codes: it describes the transformation, not the
+  patient.
+- **The row's `policy`** holds the codes sorted and separated by commas. Without a floor, it holds the policy codes
+  the set itself labelled the output with, if any.
 
 **Where a security labelling service goes (user, 2026-12-21):** an SLS, which infers sensitivity from clinical
 codes, follows right after semantic standardization. In this pipeline that is the transform stage's mapping, where
@@ -327,7 +348,7 @@ code doesn't already give.
 | Step | What | Tests |
 |---|---|---|
 | DS1 | The `sdh.labels` setting, the pinned code list, the start checks (§5.6), `labels.configured` and `labels.changed`, the settings digest. **Built 2026-12-21** (DESIGN.md (jw)), with `labels.lowering_refused` and `labels-lowering` (T5) | settings parsing and refusals; each check and its waiver; the digest compared: `LabelSettingsTest`, `ComplianceRulesTest`, `LabelLedgerTest` |
-| DS2 | `SecurityLabels` and the floor at transform (§5.3), with `policy` on the row (§5.5); the empty `LabelSource` step for a later SLS | a stub `LabelSource`'s labels kept, raised by the floor, never lowered, and its failure failing the record; a document labelled lower than the floor raised; a section labelling down stopped at the floor; sensitivity never on the Bundle; a failed record's row labelled; every baseline unchanged without the setting |
+| DS2 | `SecurityLabels` and the floor at transform (§5.3), with `policy` on the row (§5.5); the empty `LabelSource` step for a later SLS. **Built 2026-12-21** (DESIGN.md (jx)), with `TRANSFORM_LABELS_FAILED` and the stage's intake named by setting | `SecurityLabelsTest`, `RecordStageProcessorTest`, `MappingTransformTest` (the floor on the 20 test documents), `ComplianceRulesTest`: a stub `LabelSource`'s labels kept, raised by the floor, never lowered, and its failure failing the record; a document labelled lower than the floor raised; a section labelling down stopped at the floor; sensitivity never on the Bundle; a failed record's row labelled; every baseline unchanged without the setting |
 | DS3 | Facilities: the manifest field, US Core's custodian and author, the kit's column, landing prefixes (§5.2) | a regional feed with two facilities and an unknown one; both kinds matching |
 | DS4 | Every stage: the intake's declaration at split and convert, their rows' `policy`, the tier-0 views refusing (§5.4) | a declared CSV intake refused in `shape` at split and convert |
 | DS5 | A CSV kit set's own label column (T8), under the floor | a row's `R` kept, a row's `N` raised |

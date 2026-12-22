@@ -15,6 +15,7 @@ import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.Representation;
+import com.sdh.healthcare.connector.core.labels.RowLabels;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
 import java.util.List;
 import java.util.Locale;
@@ -30,7 +31,9 @@ import java.util.TreeSet;
  * column 3 of the record, as a mapping's issue gives it, and one that says
  * {@code nowhere} fails with no place; one that says {@code boom} throws.
  * One that finishes its outputs ends each with {@link #FINISH} and keeps
- * whether an earlier output was given to it.
+ * whether an earlier output was given to it. One that says {@code secret}
+ * is labelled V with the policy code {@code HIPAAPsyNotes}; one given a
+ * floor holds it on every row ({@link #rowLabels}).
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -56,6 +59,9 @@ final class UpperTransform implements RecordTransform
     /** Whether it finishes its outputs. */
     private final boolean finishes;
 
+    /** The least labels every row holds. */
+    private final RowLabels floor;
+
     /**
      * A transform for a stage.
      *
@@ -74,8 +80,27 @@ final class UpperTransform implements RecordTransform
      */
     UpperTransform(StageMessages messages, boolean finishes)
     {
+        this(messages, finishes, RowLabels.NONE);
+    }
+
+    /**
+     * A transform for a stage whose every row holds labels at least.
+     *
+     * @param messages the stage's messages
+     * @param finishes whether it finishes its outputs
+     * @param floor    the labels every row holds at least
+     */
+    UpperTransform(StageMessages messages, boolean finishes, RowLabels floor)
+    {
         this.messages = messages;
         this.finishes = finishes;
+        this.floor = floor;
+    }
+
+    @Override
+    public RowLabels rowLabels(RecordInStorage input)
+    {
+        return floor;
     }
 
     @Override
@@ -195,6 +220,13 @@ final class UpperTransform implements RecordTransform
         {
             return new Result.Made(bytes.clone(), new Representation(
                     "application/fhir+json", MAPPING), null);
+        }
+        if (text.contains("secret"))
+        {
+            return new Result.Made(text.toUpperCase(Locale.ROOT)
+                    .getBytes(UTF_8), new Representation(
+                            Representation.JSON, MAPPING), "V",
+                    new TreeSet<>(List.of("HIPAAPsyNotes")), List.of());
         }
         // Labelled as a mapping labels its output: "restricted" in the
         // record makes it R.

@@ -56,6 +56,14 @@ public record LabelSettings(SortedMap<String, IntakeLabels> intakes)
     /** The longest reason, as for a waiver's. */
     public static final int MAX_REASON = 200;
 
+    /**
+     * The settings that name a stage's intake, the first set winning: the
+     * landing intake the splitter reads ({@code sdh.landing.intake}), else
+     * the pipeline's name, which the reference deployment makes the same.
+     */
+    public static final List<String> STAGE_INTAKE =
+            List.of("sdh.landing.intake", "sdh.telemetry.pipeline");
+
     /** No labels configured. */
     public static final LabelSettings NONE =
             new LabelSettings(new TreeMap<>());
@@ -164,6 +172,39 @@ public record LabelSettings(SortedMap<String, IntakeLabels> intakes)
         return entries().values().stream()
                 .flatMap(each -> each.values().stream())
                 .anyMatch(Labels::labelled);
+    }
+
+    /**
+     * An intake's own labels.
+     *
+     * @param name the intake's name; null for none
+     * @return its labels; {@link Labels#NONE} if it has none
+     */
+    public Labels intake(String name)
+    {
+        IntakeLabels found = name == null ? null : intakes.get(name);
+        return found == null ? Labels.NONE : found.labels();
+    }
+
+    /**
+     * The intake a stage's records come through, whose labels apply to
+     * them: a pipeline is one intake (DEPLOYMENT.md), named by the first
+     * of {@link #STAGE_INTAKE} that is set.
+     *
+     * @param settings the stage's settings, by canonical name
+     * @return the intake's name; null if none is set
+     */
+    public static String stageIntake(Map<String, String> settings)
+    {
+        for (String name : STAGE_INTAKE)
+        {
+            String value = settings.get(name);
+            if (value != null && !value.isBlank())
+            {
+                return value.strip();
+            }
+        }
+        return null;
     }
 
     /**

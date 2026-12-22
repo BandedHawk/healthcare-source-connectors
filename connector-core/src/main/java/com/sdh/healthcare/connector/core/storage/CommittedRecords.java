@@ -30,6 +30,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -38,6 +39,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -141,6 +143,9 @@ public final class CommittedRecords
      *                        ({@link RecordIssue}); empty if none, or the
      *                        table has no such column yet
      * @param issueCount      how many it raised, kept or not
+     * @param policy          its policy codes, such as {@code 42CFRPart2}
+     *                        (DS4P-TAGGING.md §5.5); empty if it has none,
+     *                        or the table has no such column yet
      */
     public record Row(String recordId, long seq, long sourceOffset,
             long sourceLength, String format, String contentType,
@@ -149,16 +154,67 @@ public final class CommittedRecords
             RecordOrigin origin, SourcePosition errorAt, String stageVersion,
             String correctionOf, Lineage lineage, String cause, String runId,
             String confidentiality, Instant landedAt, String itemSha256,
-            List<RecordIssue> issues, int issueCount)
+            List<RecordIssue> issues, int issueCount,
+            SortedSet<String> policy)
     {
 
         /**
-         * Reads no lineage as the first, and no issues as none.
+         * Reads no lineage as the first, and no issues or policy codes as
+         * none.
          */
         public Row
         {
             lineage = Lineage.orFirst(lineage);
             issues = issues == null ? List.of() : List.copyOf(issues);
+            policy = policy == null ? Collections.emptySortedSet()
+                    : Collections.unmodifiableSortedSet(
+                            new TreeSet<>(policy));
+        }
+
+        /**
+         * A row that keeps no policy codes.
+         *
+         * @param recordId        as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param mapping         as in the record, above
+         * @param errorCode       as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param ingestedDate    as in the record, above
+         * @param kekRef          as in the record, above
+         * @param origin          as in the record, above
+         * @param errorAt         as in the record, above
+         * @param stageVersion    as in the record, above
+         * @param correctionOf    as in the record, above
+         * @param lineage         as in the record, above
+         * @param cause           as in the record, above
+         * @param runId           as in the record, above
+         * @param confidentiality as in the record, above
+         * @param landedAt        as in the record, above
+         * @param itemSha256      as in the record, above
+         * @param issues          as in the record, above
+         * @param issueCount      as in the record, above
+         */
+        public Row(String recordId, long seq, long sourceOffset,
+                long sourceLength, String format, String contentType,
+                String mapping, String errorCode, long plaintextLength,
+                int chunkCount, LocalDate ingestedDate, String kekRef,
+                RecordOrigin origin, SourcePosition errorAt,
+                String stageVersion, String correctionOf, Lineage lineage,
+                String cause, String runId, String confidentiality,
+                Instant landedAt, String itemSha256,
+                List<RecordIssue> issues, int issueCount)
+        {
+            this(recordId, seq, sourceOffset, sourceLength, format,
+                    contentType, mapping, errorCode, plaintextLength,
+                    chunkCount, ingestedDate, kekRef, origin, errorAt,
+                    stageVersion, correctionOf, lineage, cause, runId,
+                    confidentiality, landedAt, itemSha256, issues,
+                    issueCount, null);
         }
 
         /**
@@ -369,7 +425,7 @@ public final class CommittedRecords
         List<String> columns = new ArrayList<>(Arrays.asList(ROW_COLUMNS));
         for (String optional : List.of(CORRECTION_OF, GENERATION, LINE,
                 CAUSE, RUN_ID, CONFIDENTIALITY, LANDED_AT, ITEM_SHA256,
-                ISSUES, ISSUE_COUNT))
+                ISSUES, ISSUE_COUNT, POLICY))
         {
             if (table.schema().findField(optional) != null)
             {
@@ -1164,7 +1220,32 @@ public final class CommittedRecords
                         : RecordIssue.decode((String) row.getField(ISSUES)),
                 row.struct().field(ISSUE_COUNT) == null
                         || row.getField(ISSUE_COUNT) == null ? 0
-                        : (Integer) row.getField(ISSUE_COUNT));
+                        : (Integer) row.getField(ISSUE_COUNT),
+                row.struct().field(POLICY) == null ? null
+                        : policy((String) row.getField(POLICY)));
+    }
+
+    /**
+     * Reads a row's {@code policy} column as written, a code a later
+     * release knows included.
+     *
+     * @param text the column; null for none
+     * @return the codes
+     */
+    private static SortedSet<String> policy(String text)
+    {
+        SortedSet<String> codes = new TreeSet<>();
+        if (text != null)
+        {
+            for (String code : text.split(","))
+            {
+                if (!code.isBlank())
+                {
+                    codes.add(code.strip());
+                }
+            }
+        }
+        return codes;
     }
 
     /**

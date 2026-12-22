@@ -300,6 +300,45 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jx), built: step DS2 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start DS2".
+**The floor:** connector-core's `SecurityLabels` applies an intake's configured labels to a record's FHIR output after
+the mapping and outside it (§5.3): on every resource (each entry's of a Bundle, or a lone resource) the
+confidentiality in `meta.security` is raised to the floor's or added, and the floor's sensitivity, policy and handling
+codes not already there are added, with their system and no display; a sender's label is never removed or lowered, so
+the mapping's labelling down (ff) stops at the floor; the Bundle and the Composition then take the high-water
+confidentiality, and the Bundle gets no sensitivity or handling code. JSON is read and written with Jackson (now a
+direct dependency of connector-core), decimals exact, and an output the floor didn't change is kept byte for byte.
+**The extension point:** `LabelSource`, a step before the floor for a later security labelling service, empty by
+default: it is given a copy of the output, its labels are added by T2's rule and checked against the pinned list, and
+a source that throws, or gives a code outside the list, fails the record. **The transform stage**
+(healthcare-data-transformer, `MappingTransform.withLabels`, wired by `TransformConfiguration.labels`) applies the
+floor of its own intake: a pipeline is one intake, named by `sdh.landing.intake`, else `sdh.telemetry.pipeline`
+(`LabelSettings.stageIntake`); a transform stage with labels configured that can name neither refuses start under
+every profile (`labels-codes`, on `sdh.telemetry.pipeline`). An output the floor can't label (not a FHIR resource or
+Bundle, or `meta` or `meta.security` of the wrong kind) fails with the new `TRANSFORM_LABELS_FAILED`, logged
+`transform.labels_failed` naming no value. A floor with labels joins the stage's settings digest, so the version (and
+the Provenance plan's settings digest) changes with it; with none, versions and outputs are unchanged.
+`sdh.labels.applied{intake}` counts records the floor changed. The Provenance resource the stage adds afterwards
+carries the record's confidentiality only, as before. The admin commands' and control API's step
+(`TransformAdmin.step`) applies the same floor, read from the command's settings, so its version stays the workers' (a
+control API whose version differs is held for good, as found 2026-12-19). **The row:** the records table gains
+`policy` (field 38, optional, added to existing tables at start), the privacy-law and policy codes (v3 ActCode, such
+as `42CFRPart2`) of every resource after the floor, sorted, by commas (`RowLabels`); without a floor, those the set
+labelled. `RecordTransform.Result.Made` carries `policy`; `RecordTransform.rowLabels` gives the intake's least labels,
+which the record-stage library adds to every row by T2's rule, so a failed record, or one stored as it came, is as
+restricted as a made one (`RecordBatchWriter.policy`, `CommittedRecords.Row.policy`, shown by the lineage view).
+Tests: `SecurityLabelsTest` (9: a document labelled lower raised; a section labelling down stopped at the floor, a
+higher one kept; nothing added twice and the same bytes at the floor; decimals kept; a stub source's labels kept,
+raised, never lowered, on a copy; a failing or wrong source failing the record, naming no value; outputs it can't
+label; digests and row labels), `LabelSettingsTest` (+1, the stage's intake), `RecordStageProcessorTest` (+2: every
+row holds the intake's labels, made or failed; without a floor, the output's own policy codes), `MappingTransformTest`
+(+2: the floor on mapping's 20 test documents, the Bundle only the high-water confidentiality, the version;
+`TRANSFORM_LABELS_FAILED`), `ComplianceRulesTest` (+1, the intake named), `TransformAdminTest` (+1, a command's step
+has the workers' version). Docs: DS4P-TAGGING.md (status, §5.3 as built, §8), STAGES.md §17.10.3,
+DATA-FAULT-RUNBOOK.md, the transform README's failure codes, CONFIGURATION.md, SOAK-TESTS.md item 9, KNOWN-GAPS.md.
+Not yet: facilities (DS3), split's and convert's rows and tier-0 views (DS4), CSV label columns (DS5), a sandbox run
+(DS6).
+
 Revision 2026-12-21 (jw), built: step DS1 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start DS1".
 **The setting:** `sdh.labels.intakes.<intake>` with `declared` (`part2`, `specialty`, `none`), `confidentiality`,
 `sensitivity`, `policy`, `handling`, `reason` and `facilities` (each by `organization.system`/`.value` or `prefix`),

@@ -343,6 +343,33 @@ class LabelSettingsTest
         assertThat(both.sensitivity()).containsExactly("BH", "ETH");
     }
 
+    /**
+     * A stage's intake is named by {@code sdh.landing.intake}, else by the
+     * pipeline's name; its labels are its own, and an intake not
+     * configured, or none, has none.
+     */
+    @Test
+    void aStagesIntakeAndItsLabelsAreFound()
+    {
+        Map<String, String> settings = example();
+        assertThat(LabelSettings.stageIntake(settings)).isNull();
+        settings.put("sdh.telemetry.pipeline", "clinic-sud");
+        assertThat(LabelSettings.stageIntake(settings))
+                .isEqualTo("clinic-sud");
+        settings.put("sdh.landing.intake", " regional-feed ");
+        assertThat(LabelSettings.stageIntake(settings))
+                .isEqualTo("regional-feed");
+
+        LabelSettings labels = read(settings);
+        assertThat(labels.intake("clinic-sud").declared())
+                .isEqualTo(Declaration.PART2);
+        assertThat(labels.intake("regional-feed").labelled()).isFalse();
+        assertThat(labels.intake("claims")).isEqualTo(Labels.NONE);
+        assertThat(labels.intake(null)).isEqualTo(Labels.NONE);
+        assertThat(SecurityLabels.of(labels, "clinic-sud").floor())
+                .isEqualTo(labels.intake("clinic-sud"));
+    }
+
     /** The pinned list is US Core 6.1.0's terminology release. */
     @Test
     void theListIsPinned()

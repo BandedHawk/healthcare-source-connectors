@@ -3031,7 +3031,9 @@ needed the user are decided in §17.10.10; the rest is proposed.
   a pod it kills counts an attempt (rule 2).
 
 Five new codes in `ErrorCode` (`connector-core`): `TRANSFORM_UNSUPPORTED`, `TRANSFORM_SKIPPED`,
-`TRANSFORM_TOO_LARGE`, `TRANSFORM_CHECK_FAILED` and `TRANSFORM_FAILED`.
+`TRANSFORM_TOO_LARGE`, `TRANSFORM_CHECK_FAILED` and `TRANSFORM_FAILED`. A sixth since 2026-12-21 (DESIGN.md (jx)):
+`TRANSFORM_LABELS_FAILED`, a bundle the floor of the intake's security labels can't be applied to
+(DS4P-TAGGING.md §5.3), kept as it came with its row labelled as the intake's.
 
 #### 17.10.4 A failure's issue, and diagnosing it (revised 2026-11-10, with the user)
 

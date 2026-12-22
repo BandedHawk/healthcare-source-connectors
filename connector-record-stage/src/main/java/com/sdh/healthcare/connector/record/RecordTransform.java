@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.convert.Representation;
+import com.sdh.healthcare.connector.core.labels.RowLabels;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
 import com.sdh.healthcare.connector.stage.admin.ReplayAdmin;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
@@ -91,31 +92,57 @@ public interface RecordTransform
          *                        code (U, L, M, N, R or V), kept in plain on
          *                        its row for readers to filter by (HIPAA.md
          *                        §11.1 P9); null if it isn't labelled
+         * @param policy          the output's privacy-law and policy codes,
+         *                        such as {@code 42CFRPart2}, kept in plain
+         *                        on its row (DS4P-TAGGING.md §5.5); empty
+         *                        if none
          * @param issues          the warnings the step raised on the record,
          *                        their places in the record, kept on its row
          *                        with no message ({@link RecordIssue});
          *                        empty if none
          */
         record Made(byte[] bytes, Representation representation,
-                String confidentiality, List<RecordIssue> issues)
-                implements Result
+                String confidentiality, SortedSet<String> policy,
+                List<RecordIssue> issues) implements Result
         {
 
             /**
-             * Checks the confidentiality code.
+             * Checks the codes.
              *
-             * @throws IllegalArgumentException if it isn't one of U, L, M, N,
-             *                                  R and V
+             * @throws IllegalArgumentException if the confidentiality isn't
+             *                                  one of U, L, M, N, R and V,
+             *                                  or a policy code isn't one
              */
             public Made
             {
-                if (confidentiality != null
-                        && !confidentiality.matches("[ULMNRV]"))
-                {
-                    throw new IllegalArgumentException(
-                            "not a v3 confidentiality code");
-                }
+                policy = new RowLabels(confidentiality, policy).policy();
                 issues = issues == null ? List.of() : List.copyOf(issues);
+            }
+
+            /**
+             * An output with no policy codes.
+             *
+             * @param bytes           what to store
+             * @param representation  what the bytes are, and the mapping
+             *                        that made them
+             * @param confidentiality its confidentiality code; null if it
+             *                        isn't labelled
+             * @param issues          the warnings the step raised on it
+             */
+            public Made(byte[] bytes, Representation representation,
+                    String confidentiality, List<RecordIssue> issues)
+            {
+                this(bytes, representation, confidentiality, null, issues);
+            }
+
+            /**
+             * The labels its row holds in plain.
+             *
+             * @return its confidentiality and policy codes
+             */
+            public RowLabels labels()
+            {
+                return new RowLabels(confidentiality, policy);
             }
 
             /**
@@ -130,7 +157,8 @@ public interface RecordTransform
             public Made(byte[] bytes, Representation representation,
                     String confidentiality)
             {
-                this(bytes, representation, confidentiality, List.of());
+                this(bytes, representation, confidentiality, null,
+                        List.of());
             }
 
             /**
@@ -142,7 +170,7 @@ public interface RecordTransform
              */
             public Made(byte[] bytes, Representation representation)
             {
-                this(bytes, representation, null, List.of());
+                this(bytes, representation, null, null, List.of());
             }
         }
 
@@ -302,6 +330,21 @@ public interface RecordTransform
      * @return the output, or why there is none
      */
     Result apply(RecordInStorage input, byte[] bytes);
+
+    /**
+     * The least labels every row of a record holds in plain, made or
+     * failed (DS4P-TAGGING.md §5.3): those of the intake it came through.
+     * The library adds them to every row, by the floor's rule, so a record
+     * stored as it came, failed or with nothing to apply, is as restricted
+     * as one the step made.
+     *
+     * @param input the record's message
+     * @return the labels; {@link RowLabels#NONE} unless overridden
+     */
+    default RowLabels rowLabels(RecordInStorage input)
+    {
+        return RowLabels.NONE;
+    }
 
     /**
      * The error a record is failed with when {@link #apply} throws.

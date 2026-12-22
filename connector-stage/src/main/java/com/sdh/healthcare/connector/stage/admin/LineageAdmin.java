@@ -99,6 +99,8 @@ public interface LineageAdmin extends FailureAdmin
         about.put("runId", row.runId());
         about.put("correctionOf", row.correctionOf());
         about.put("confidentiality", row.confidentiality());
+        about.put("policy", row.policy().isEmpty() ? null
+                : String.join(",", row.policy()));
         about.put("sourceOffset", row.sourceOffset());
         about.put("sourceLength", row.sourceLength());
         about.put("ingestedDate", row.ingestedDate() == null ? null

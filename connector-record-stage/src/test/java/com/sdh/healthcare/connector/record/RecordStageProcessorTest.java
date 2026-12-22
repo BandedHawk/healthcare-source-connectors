@@ -33,6 +33,8 @@ import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.labels.LabelCodes;
+import com.sdh.healthcare.connector.core.labels.RowLabels;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
 import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
@@ -59,6 +61,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import javax.crypto.KeyGenerator;
 import org.apache.iceberg.AppendFiles;
@@ -768,6 +772,61 @@ class RecordStageProcessorTest
                         CommittedRecords.Row::confidentiality)
                 .containsExactly(tuple(0L, "R"), tuple(1L, null),
                         tuple(2L, null));
+    }
+
+    /**
+     * With its intake's labels as the floor (DS4P-TAGGING.md §5.3), every
+     * row holds the floor's confidentiality and policy codes at least, in
+     * plain: an output labelled lower is raised, one labelled higher keeps
+     * its own with both policies, one not labelled takes the floor's, and
+     * a failed record, stored as it came, is as restricted as a made one.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void holdsTheIntakesLabelsOnEveryRowMadeOrFailed() throws Exception
+    {
+        RecordStageProcessor floored = new RecordStageProcessor(
+                new UpperTransform(StageMessages.TRANSFORM, false,
+                        new RowLabels("R", new TreeSet<>(
+                                List.of(LabelCodes.PART2)))),
+                reader, new RecordStageProcessor.Tables(
+                        table("records", records),
+                        new RecordStageProcessor.Sink(table(GOLD, gold),
+                                kms, KEK, new RecordIds(new byte[32])),
+                        null),
+                64L << 20, null, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        run(floored, converted("{\"low\":1}", "{\"secret\":2}",
+                "{\"bad\":3}"));
+        gold.refresh();
+        assertThat(CommittedRecords.all(gold, item))
+                .extracting(CommittedRecords.Row::seq,
+                        CommittedRecords.Row::confidentiality,
+                        CommittedRecords.Row::policy)
+                .containsExactly(
+                        tuple(0L, "R", Set.of(LabelCodes.PART2)),
+                        tuple(1L, "V", Set.of(LabelCodes.PART2,
+                                "HIPAAPsyNotes")),
+                        tuple(2L, "R", Set.of(LabelCodes.PART2)));
+    }
+
+    /**
+     * Without a floor, a row holds the output's own policy codes only, and
+     * a failed record none.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void holdsTheOutputsOwnPolicyCodesWithoutAFloor() throws Exception
+    {
+        run(transform(), converted("{\"secret\":1}", "{\"bad\":2}"));
+        gold.refresh();
+        assertThat(CommittedRecords.all(gold, item))
+                .extracting(CommittedRecords.Row::seq,
+                        CommittedRecords.Row::confidentiality,
+                        CommittedRecords.Row::policy)
+                .containsExactly(tuple(0L, "V", Set.of("HIPAAPsyNotes")),
+                        tuple(1L, null, Set.of()));
     }
 
     /**

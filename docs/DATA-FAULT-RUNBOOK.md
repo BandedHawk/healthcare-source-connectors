@@ -318,6 +318,7 @@ nothing.
 | `TRANSFORM_UNSUPPORTED` | Not JSON, or an input mapping the set doesn't read | Configuration: the wrong set for the intake |
 | `TRANSFORM_TOO_LARGE` | Larger than `sdh.transform.max-bytes` | A limit |
 | `TRANSFORM_SKIPPED` | Tried three times; a pod stopped each time | Memory or the platform |
+| `TRANSFORM_LABELS_FAILED` | The intake's configured security labels couldn't be applied to what the set made (DS4P-TAGGING.md §5.3) | The set: an output that isn't FHIR, or labels not in FHIR's form |
 
 **And the silent kind:** an item mapped with no failure, but a field dropped, a resource made twice, or a value in
 the wrong place. Found by a reader downstream (§6).

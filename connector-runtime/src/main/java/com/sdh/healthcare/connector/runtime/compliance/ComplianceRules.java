@@ -672,16 +672,28 @@ public final class ComplianceRules
      * The security label setting's malformed parts ({@code labels-codes},
      * DS4P-TAGGING.md §5.6): refused under every profile, and never
      * waived, since a mistyped code is never right. Every stage reads the
-     * setting, so every stage checks it.
+     * setting, so every stage checks it. A transform stage, which applies
+     * the labels of its own intake, must also be able to name it
+     * ({@link LabelSettings#STAGE_INTAKE}) when any are configured, or a
+     * declared intake's records would go unlabelled.
      *
      * @param settings the settings
      * @return a finding for each malformed setting, by name
      */
     static List<Finding> labelsMalformed(Map<String, String> settings)
     {
-        return LabelSettings.parse(settings).malformed().stream()
+        LabelSettings.Parsed parsed = LabelSettings.parse(settings);
+        List<Finding> found = new ArrayList<>(parsed.malformed().stream()
                 .map(name -> new Finding(ComplianceCheck.LABELS_CODES, name))
-                .toList();
+                .toList());
+        if (!settings.getOrDefault(WSTL, "").isBlank()
+                && parsed.settings().any()
+                && LabelSettings.stageIntake(settings) == null)
+        {
+            found.add(new Finding(ComplianceCheck.LABELS_CODES,
+                    LabelSettings.STAGE_INTAKE.getLast()));
+        }
+        return found;
     }
 
     /**

@@ -177,6 +177,12 @@ public final class Telemetry
     /** The issues raised on records stored, by stage, rule and severity. */
     private final LongCounter recordIssues;
 
+    /**
+     * Records whose labels the configured floor added to or raised, by
+     * intake (DS4P-TAGGING.md §5.9).
+     */
+    private final LongCounter labelsApplied;
+
     /** How long commits take, in seconds, by table. */
     private final DoubleHistogram commitDuration;
 
@@ -304,6 +310,11 @@ public final class Telemetry
         recordsFailed = meter.counterBuilder("sdh.records.failed")
                 .setDescription("Records stored in their original form after"
                         + " failing conversion, by error code")
+                .build();
+        labelsApplied = meter.counterBuilder("sdh.labels.applied")
+                .setUnit("{record}")
+                .setDescription("Records whose security labels the"
+                        + " configured floor added to or raised, by intake")
                 .build();
         recordIssues = meter.counterBuilder("sdh.records.issues")
                 .setUnit("{issue}")
@@ -711,6 +722,17 @@ public final class Telemetry
             duplicatesSkipped.add(count,
                     Fields.of(Attr.INTAKE, intake).toAttributes());
         }
+    }
+
+    /**
+     * Counts a record whose security labels the configured floor added to
+     * or raised (DS4P-TAGGING.md §5.9).
+     *
+     * @param intake the intake it came in through
+     */
+    public void labelsApplied(String intake)
+    {
+        labelsApplied.add(1, Fields.of(Attr.INTAKE, intake).toAttributes());
     }
 
     /**

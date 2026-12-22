@@ -318,6 +318,16 @@ public enum ErrorCode
     TRANSFORM_FAILED,
 
     /**
+     * The record's configured security labels couldn't be applied to what
+     * the set made (DS4P-TAGGING.md §5.3): the output isn't a FHIR
+     * resource or Bundle, its labels aren't in FHIR's form, or the label
+     * source couldn't answer for it. It is stored in gold as it came, its
+     * row labelled with its intake's confidentiality and policy codes, so
+     * nothing reaches gold short of its labels.
+     */
+    TRANSFORM_LABELS_FAILED,
+
+    /**
      * A stage had already stored a record, and produced different output
      * for it when it came again: the converter or the mapping changed
      * between the two. No longer raised: since 2026-11-08 a record received

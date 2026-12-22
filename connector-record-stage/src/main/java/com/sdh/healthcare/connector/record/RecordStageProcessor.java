@@ -25,6 +25,7 @@ import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
+import com.sdh.healthcare.connector.core.labels.RowLabels;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
 import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitRecord;
@@ -54,13 +55,16 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -149,6 +153,8 @@ public final class RecordStageProcessor
      * @param confidentiality the output's confidentiality code, kept on
      *                       its row (HIPAA.md §11.1 P9); null if it isn't
      *                       labelled, or is stored as it came
+     * @param policy         the output's policy codes, kept on its row
+     *                       (DS4P-TAGGING.md §5.5); empty if none
      * @param recordId       its record ID, when made from other bytes than
      *                       those stored: the step's own output, before
      *                       the step finished it, so the same output has
@@ -163,14 +169,18 @@ public final class RecordStageProcessor
             Representation representation, ErrorCode error,
             long errorPosition, SourcePosition errorAt, String correctionOf,
             ConnectorMessage.Cause cause, String confidentiality,
-            String recordId, List<RecordIssue> issues)
+            SortedSet<String> policy, String recordId,
+            List<RecordIssue> issues)
     {
 
         /**
-         * Checks the issues: none is null.
+         * Checks the issues, none null, and reads no policy codes as none.
          */
         public Prepared
         {
+            policy = policy == null ? Collections.emptySortedSet()
+                    : Collections.unmodifiableSortedSet(
+                            new TreeSet<>(policy));
             issues = issues == null ? List.of() : List.copyOf(issues);
         }
 
@@ -200,8 +210,8 @@ public final class RecordStageProcessor
                 String confidentiality, String recordId)
         {
             this(input, bytes, representation, error, errorPosition,
-                    errorAt, correctionOf, cause, confidentiality, recordId,
-                    List.of());
+                    errorAt, correctionOf, cause, confidentiality, null,
+                    recordId, List.of());
         }
 
         /**
@@ -265,7 +275,7 @@ public final class RecordStageProcessor
         {
             return new Prepared(input, bytes, representation, error,
                     errorPosition, errorAt, of, cause, confidentiality,
-                    recordId, issues);
+                    policy, recordId, issues);
         }
 
         /**
@@ -278,7 +288,7 @@ public final class RecordStageProcessor
         {
             return new Prepared(input, bytes, representation, error,
                     errorPosition, errorAt, correctionOf, why,
-                    confidentiality, recordId, issues);
+                    confidentiality, policy, recordId, issues);
         }
     }
 
@@ -928,7 +938,8 @@ public final class RecordStageProcessor
                         digest, cause, correctionOf);
                 yield new StageOutput<>(digest, false, new Prepared(input,
                         finished.bytes(), made.representation(), null, -1,
-                        null, null, null, made.confidentiality(), recordId,
+                        null, null, null, made.confidentiality(),
+                        made.policy(), recordId,
                         inItem(input, made.issues())),
                         null, finished.provenance()).naming(null, found);
             }
@@ -936,7 +947,7 @@ public final class RecordStageProcessor
                     new Prepared(input, raw, transform.asIs(input),
                             failed.code(), Math.max(0, failed.position()),
                             failedAt(input, raw, failed), null, null, null,
-                            null, inItem(input, failed.issues())),
+                            null, null, inItem(input, failed.issues())),
                     digest(raw, failed.code(), null));
         };
         return output.identity() != null ? output
@@ -1349,7 +1360,12 @@ public final class RecordStageProcessor
         // Each given, or cleared, for every record: two of one place may
         // be in a batch.
         writer.correction(itemId, seq, prepared.correctionOf());
-        writer.confidentiality(itemId, seq, prepared.confidentiality());
+        // The intake's labels on every row, made or stored as it came
+        // (DS4P-TAGGING.md §5.3).
+        RowLabels labels = new RowLabels(prepared.confidentiality(),
+                prepared.policy()).combined(transform.rowLabels(input));
+        writer.confidentiality(itemId, seq, labels.confidentiality());
+        writer.policy(itemId, seq, labels.policyText());
         writer.issues(itemId, seq, prepared.issues());
         writer.recordId(itemId, seq, prepared.recordId());
         if (prepared.cause() != null)
