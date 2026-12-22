@@ -316,6 +316,7 @@ public final class RestrictionRegister
                     + " (item_id, seq)");
             // The override grants (LB5, §6.6), beside the register.
             RestrictionOverrides.create(statement, schema);
+            ConsentFeedLedger.create(statement, schema);
             grantReaders(connection, statement);
         }
         catch (SQLException failure)
@@ -612,6 +613,46 @@ public final class RestrictionRegister
     }
 
     /**
+     * The restrictions the consent feed made that are in force: those
+     * whose latest version came from the feed and is resolving or active.
+     * A full set that leaves one out is reported, never withdrawn
+     * (LOCKBOX.md §6.2, LB6).
+     *
+     * @return their names
+     * @throws IllegalStateException if the register can't be read
+     */
+    public Set<String> fromFeed()
+    {
+        Set<String> found = new LinkedHashSet<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT restriction_id FROM " + restrictions()
+                     + " WHERE (restriction_id, version) IN (SELECT"
+                     + " restriction_id, max(version) FROM "
+                     + restrictions() + " GROUP BY restriction_id)"
+                     + " AND source = 'feed' AND status IN (?, ?)"
+                     + " ORDER BY restriction_id"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, RESOLVING);
+            query.setString(2, ACTIVE);
+            try (ResultSet rows = query.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(rows.getString(1));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+        return found;
+    }
+
+    /**
      * The latest version of each restriction whose patient has one of the
      * keys given, made as the patient index makes them.
      *
@@ -822,18 +863,48 @@ public final class RestrictionRegister
      */
     public List<Resolving> resolving(int limit)
     {
+        return resolving(" ORDER BY received_at, restriction_id LIMIT "
+                + Math.max(1, Math.min(limit, MAX_LIST)), null);
+    }
+
+    /**
+     * A restriction's version still resolving, if it has one.
+     *
+     * @param id the restriction's name
+     * @return the version; empty if none is resolving
+     * @throws IllegalStateException if the register can't be read
+     */
+    public Optional<Resolving> resolving(String id)
+    {
+        List<Resolving> found = resolving(" AND restriction_id = ?", id);
+        return found.isEmpty() ? Optional.empty()
+                : Optional.of(found.getFirst());
+    }
+
+    /**
+     * The versions resolving.
+     *
+     * @param rest what follows the status in the query
+     * @param id   its one parameter; null for none
+     * @return the versions
+     * @throws IllegalStateException if the register can't be read
+     */
+    private List<Resolving> resolving(String rest, String id)
+    {
         List<Resolving> found = new ArrayList<>();
         try (Connection connection = dataSource.getConnection();
              PreparedStatement query = connection.prepareStatement(
                      "SELECT restriction_id, version, kind, basis, scope,"
                      + " subject_key, passes, matched_at, effective_at,"
                      + " ended_at FROM "
-                     + restrictions() + " WHERE status = ?"
-                     + " ORDER BY received_at, restriction_id LIMIT "
-                     + Math.max(1, Math.min(limit, MAX_LIST))))
+                     + restrictions() + " WHERE status = ?" + rest))
         {
             query.setQueryTimeout(TIMEOUT);
             query.setString(1, RESOLVING);
+            if (id != null)
+            {
+                query.setString(2, id);
+            }
             try (ResultSet rows = query.executeQuery())
             {
                 while (rows.next())
@@ -871,6 +942,42 @@ public final class RestrictionRegister
         update("UPDATE " + restrictions() + " SET passes = passes + 1,"
                 + " matched_at = ? WHERE restriction_id = ? AND version = ?"
                 + " AND status = ?", id, version, timestamp(at));
+    }
+
+    /**
+     * Notes a pass over stored records ended, if no other pass has been
+     * noted since it started: a first pass run at receipt and one run by
+     * the duty at the same time are counted once, so the second pass still
+     * waits its gap after the first.
+     *
+     * @param id      the restriction's name
+     * @param version the version
+     * @param passes  the passes noted when this one started
+     * @param at      when it started
+     * @return whether it was noted
+     * @throws IllegalStateException if the register can't be written
+     */
+    public boolean passed(String id, int version, int passes, Instant at)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement update = connection.prepareStatement(
+                     "UPDATE " + restrictions() + " SET passes = passes + 1,"
+                     + " matched_at = ? WHERE restriction_id = ? AND"
+                     + " version = ? AND status = ? AND passes = ?"))
+        {
+            update.setQueryTimeout(TIMEOUT);
+            update.setTimestamp(1, timestamp(at));
+            update.setString(2, id);
+            update.setInt(3, version);
+            update.setString(4, RESOLVING);
+            update.setInt(5, passes);
+            return update.executeUpdate() == 1;
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
     }
 
     /**

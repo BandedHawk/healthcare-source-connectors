@@ -13,7 +13,9 @@ stored ones, before a restriction is tested and made active (§6.3 as built). **
 (kg)): every stage's operator views refuse a record a person's restriction holds back, at every form it takes, and
 every command that reads PHI says how it stands to the lockbox (§6.4 as built). **LB5 built 2026-12-22** (DESIGN.md
 (kh)): override grants for one operator or reader, on the grounds each basis gives, one person after signing in again
-or four eyes, reviewed afterwards (§6.6 as built).
+or four eyes, reviewed afterwards (§6.6 as built). **LB6 built 2026-12-22** (DESIGN.md (ki)): restrictions reach the
+register from the custodian's signed feed, read by the transform stage, and from an operator under `consent.manage`,
+each new one passed over at once (§6.2 as built).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -382,6 +384,27 @@ an intake of its own kind, `consent`. It is stored and processed like any intake
 than to gold. **By an operator:** `restrictions add|withdraw|list` and `POST /restrictions`, under `consent.manage`
 (L10), with the Consent on standard input.
 
+**As built in LB6** (DESIGN.md (ki); the user's choices of 2026-12-22). **Not an intake:** a pipeline serves one
+intake and keeps its register in its own database, so a consent intake would be a second pipeline. Instead **the
+transform stage reads the feed itself**, `sdh.stage.consent-feed`, in its restriction duty (one pod, under the lease):
+each `<name>.json` under the custodian's prefix, with a **detached signature** `<name>.json.sig` beside it (as WSTL
+sets are signed: `cosign sign-blob` or `openssl dgst -sha256 -sign`; ECDSA P-256, RSA or Ed25519; base64 or DER),
+checked against a PEM file of trusted keys. A file is read whole (64 MiB at most), known by its SHA-256 and taken
+once: **kept sealed** under `restrictions-kek` in the stage's own schema (`sdh_consent_feed`, chunked) before any of
+it is taken, so what the register holds can always be traced to the file, and a stage stopped part way finishes from
+its copy. Each entry is checked against the profile and taken with source `feed`; one refused is counted by its reason
+and the rest taken. A file unsigned after `settle`, signed by no trusted key, too large or not a Bundle is refused,
+noted and left where it is; a signature sent later is tried. A Bundle of type `searchset` is a **full set**: the
+feed's restrictions in force it leaves out are **reported** (`consent_feed.absent`, and a count on the file), **never
+withdrawn**: a short or faulty export must not lift a person's restriction without anyone deciding to. A withdrawal is
+an `inactive` Consent, from the feed or an operator. **By an operator** (`ConsentCommands`; CLI and control API):
+`restrictions`, `restriction-add` (the Consent on standard input, or as `consent` in the body of `POST
+/restrictions`), `restriction-withdraw` (`POST /restrictions/withdraw`; takes the latest Consent as `inactive`) and
+`consent-feed` (the files read), all under `consent.manage`. **Each new restriction's first pass runs as it is
+received**, by the feed or the operation, so the second follows one interval later rather than two; a guarded count
+keeps a pass run at once and the duty's from both counting. Limits: a full set must be one file, and the feed is read
+from an object store only (no push or SFTP yet; KNOWN-GAPS.md).
+
 ### 6.3 Matching records
 
 - **Records already in gold:** when a version is made active, the transform stage finds its records through the
@@ -709,7 +732,7 @@ default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 | LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed; Part 2 told from the row and the reader's `sdh.labels` (§6.4a); source blocks. **Built 2026-12-22** (DESIGN.md (ke)): `LockboxTest` 13, `BundleFilterTest` 6, `QueueReaderLockboxTest` 5 | each basis against each reader setting; the register down; a Part 2 record by policy, by intake, by prefix facility, and one from before its declaration |
 | LB4 | Operator views refused; the person's own request let through. **Built 2026-12-22** (DESIGN.md (kg)): `OperatorViewsTest` 4 (connector-stage) and 1 in each of the record stages, split and landing; `RestrictionRegisterTest` +1 | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant (with a grant at LB5) |
 | LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list. **Built 2026-12-22** (DESIGN.md (kh)): `RestrictionOverridesTest` 7, `LockboxTest` +1, `CallerTest` 2, `OperatorViewsTest` +1 | single-person and four-eyes grounds; the paid-in-full refusal |
-| LB6 | The consent intake and the control operation under `consent.manage` | a signed feed, an unsigned one refused; full set and changes |
+| LB6 | The consent intake and the control operation under `consent.manage`. **Built 2026-12-22** (DESIGN.md (ki)), as the transform stage's own read of the feed: `ConsentFeedTest` 4, `ConsentFeedLedgerTest` 2, `DetachedSignatureTest` 3, `RestrictionPassesTest` +1, `OperatorViewsTest` +1 | a signed feed, an unsigned one refused; full set and changes |
 | LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md; the `restriction-basis` CodeSystem published in the FHIR package (a new package version, signed and hosted as TRANSFORM-PROVENANCE.md says) | `ComplianceRulesTest` per check; the package's compatibility test |
 | LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load | nothing read that a restriction covered; no record lost; accounting balanced |
 

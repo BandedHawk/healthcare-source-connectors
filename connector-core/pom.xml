@@ -193,6 +193,8 @@
                 <include>com/sdh/healthcare/connector/core/TestPostgres*</include>
                 <include>com/sdh/healthcare/connector/core/maintenance/ListingFileIO*</include>
                 <include>com/sdh/healthcare/connector/core/maintenance/VersionedFileIO*</include>
+                <include>com/sdh/healthcare/connector/core/restrictions/ConsentSamples*</include>
+                <include>com/sdh/healthcare/connector/core/restrictions/ConsentProfileTest*</include>
               </includes>
             </configuration>
           </execution>

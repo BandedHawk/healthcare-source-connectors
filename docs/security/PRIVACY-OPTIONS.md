@@ -5,10 +5,11 @@ privacy of a record, and how a buyer gets that for each kind of source: C-CDA, w
 documents, and CSV, which has no privacy fields of its own. Written 2026-12-22 (DESIGN.md (ke)). The design is in
 [DS4P-TAGGING.md](../DS4P-TAGGING.md) (labels) and [LOCKBOX.md](../LOCKBOX.md) (restrictions).
 
-**Where the build stands:** labels are built and tried on the sandbox (DS1–DS6). Readers enforce restrictions and
-labels (LOCKBOX.md LB3). The register keeps Consents (LB1), but nothing yet finds the records a restriction covers
-(LB2), so **a person's restriction holds nothing back until LB2 is built**. Part 2 records are closed only once
-counsel has answered (LOCKBOX.md L9). The intake for Consents, overrides and operator views come later (LB4–LB6).
+**Where the build stands:** labels are built and tried on the sandbox (DS1–DS6). The lockbox is built through LB6:
+the register keeps Consents (LB1), finds the records each covers (LB2), readers and operator views hold them back
+(LB3, LB4), overrides are granted on the grounds each basis gives (LB5), and restrictions arrive from a signed feed or
+an operator (LB6, §8). Its checks and alerts (LB7) and its runs on the sandbox and AWS (LB8) are still to come. Part 2
+records are closed only once counsel has answered (LOCKBOX.md L9).
 
 ## 1. Two things restrict a record
 
@@ -156,6 +157,7 @@ QueueReader.builder()
 - **A record carrying its source document** (a `DocumentReference` with data, a `Binary`) is held back whole when
   anything in it is restricted: the document may hold what was left out.
 - **Records stored before an organization facility's declaration** keep their earlier labels until reprocessed.
+- **A consent feed's full set must be one file** (64 MiB), and the feed is read from an object store only (§8).
 
 ## 7. To review once the privacy work is done
 
@@ -164,3 +166,29 @@ the privacy handling is complete (Part 2 handling switched on, the lockbox LB2�
 guide and the CSV path are to be reviewed together: what privacy means for a CSV buyer, which of the options above
 the kit and the product should make easier or the default, and whether row-level handling codes are needed
 (KNOWN-GAPS.md, "CSV privacy review"; SOAK-TESTS.md).
+
+## 8. Sending restrictions to the pipeline
+
+A person's restriction reaches the register in one of two ways (LOCKBOX.md §6.2), whatever the source format:
+
+- **The custodian's consent system sends a signed feed** to a bucket prefix of its own, set in
+  `sdh.stage.consent-feed` (CONFIGURATION.md). Each file is a FHIR R4 Bundle of Consents, `<name>.json`, with a
+  detached signature beside it, `<name>.json.sig`. Sign with a key whose public half the buyer gives the stage:
+
+  ```bash
+  openssl dgst -sha256 -sign consent-signer.key -out feed-0001.json.sig feed-0001.json
+  ```
+
+  or `cosign sign-blob --key consent-signer.key --output-signature feed-0001.json.sig feed-0001.json`. Put the
+  signature first, or within `settle` (5 minutes) of the file; a file still unsigned then is refused, and taken once
+  its signature arrives. A Bundle of type `collection` or `transaction` is a set of **changes**; one of type
+  `searchset` is the **full set** of the consent system's restrictions, and any restriction the feed sent before that
+  it leaves out is **reported, never withdrawn**. To withdraw one, send its Consent with `status` `inactive`.
+- **An operator adds or withdraws one by hand**, with permission `consent.manage`: `restriction-add` with the Consent
+  on standard input (or `POST /restrictions`), `restriction-withdraw --restriction <system|value>`.
+
+Either way the Consent must meet the profile (LOCKBOX.md §6.2): a refused one is counted, and named only by its
+reason. A new restriction is `resolving` at first: it holds records back at once, and becomes `active` once its second
+pass over stored records is done, one `sdh.maintenance.interval` later. The `consent-feed` operation lists the files
+read, taken or refused, and what each did. The events to watch are `consent_feed.refused` and `consent_feed.absent`
+(AUDIT-EVENTS.md): the first is a restriction not yet in force, the second one the consent system may no longer hold.

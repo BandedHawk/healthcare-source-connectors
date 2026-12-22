@@ -405,4 +405,38 @@ class RestrictionPassesTest
                 .isEqualTo(RestrictionRegister.RESOLVING);
         assertThat(register.resolving(10).getFirst().passes()).isEqualTo(2);
     }
+
+    /**
+     * A restriction's first pass run as it is received holds its stored
+     * records back at once; the duty then counts it, waits the gap, and
+     * runs only the second; a pass noted twice from one start is counted
+     * once (LB6).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void runsTheFirstPassAtReceiptAndCountsItOnce() throws Exception
+    {
+        String before = store(transform(null), ALICE.formatted(1), BOB)
+                .get(0);
+        register.receive(aliceRestricted("urn:x|lock-3", List.of(),
+                List.of()), "operator", "test");
+        RestrictionRegister.Resolving received = register.resolving(
+                "urn:x|lock-3").orElseThrow();
+
+        assertThat(passes(NOW).firstPass("urn:x|lock-3")).contains(1);
+        assertThat(covered()).containsExactly(Map.entry(before,
+                RestrictionRegister.BY_INDEX));
+        assertThat(passes(NOW).firstPass("urn:x|lock-3")).isEmpty();
+        assertThat(register.passed("urn:x|lock-3", received.version(),
+                received.passes(), NOW)).isFalse();
+
+        passes(NOW.plus(Duration.ofMinutes(5))).run();
+        assertThat(register.resolving("urn:x|lock-3").orElseThrow()
+                .passes()).isEqualTo(1);
+        passes(NOW.plus(GAP)).run();
+        assertThat(register.latest("urn:x|lock-3").orElseThrow().status())
+                .isEqualTo(RestrictionRegister.ACTIVE);
+        assertThat(passes(NOW).firstPass("urn:x|unknown")).isEmpty();
+    }
 }

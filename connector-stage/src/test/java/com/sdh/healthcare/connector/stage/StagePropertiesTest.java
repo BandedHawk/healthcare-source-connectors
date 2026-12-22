@@ -88,7 +88,7 @@ class StagePropertiesTest
                         null),
                 new StageProperties.TableSettings(null, null, null, null,
                         null), true, null, null, null, null, null, null,
-                null, null);
+                null, null, null);
     }
 
     /** The input is checked as any receiver's, named by the stage. */

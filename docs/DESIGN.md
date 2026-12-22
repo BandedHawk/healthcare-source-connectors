@@ -300,6 +300,45 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (ki), built: step LB6 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Start LB6".
+**Restrictions reach the register** two ways (LOCKBOX.md §6.2 as built). **The custodian's signed feed is read by the
+transform stage itself**, not sent through a consent intake: the user first chose the pipeline route, then, told that
+a pipeline serves one intake and keeps its register in its own database (so a consent intake would be a pipeline of
+its own, and a second intake would undo the one-intake rule split, labels and accounting rest on), chose "Transform
+reads it, keeps a copy". `ConsentFeed` (record stage) runs in the restriction duty, before the passes, on one pod
+under the lease. It reads `sdh.stage.consent-feed.location` through Iceberg `FileIO` (as the audit archive does;
+landing's intake sources are bound to its lease, readiness and landed-items table), listing `<name>.json` files and
+their **detached signatures** `<name>.json.sig` (`DetachedSignature`, connector-core, ported from the WSTL sets'
+`SetSignature`: ECDSA P-256, RSA, Ed25519; base64 or DER; a PEM file of trusted keys, several while one is
+replaced), the user's choice. A file is read whole, at most 64 MiB, and known by its SHA-256: taken once, **kept
+sealed** under `restrictions-kek` (`ConsentFeedLedger`: `sdh_consent_feed` and its 8 MiB chunks in
+`sdh_consent_feed_chunk`, beside the register) **before** any Consent is taken, so the register can always be traced
+to a file and a stage stopped part way finishes from the copy (`taking`), what was taken already left unchanged. Each
+entry is parsed one at a time, checked by `ConsentProfile`, and taken with source `feed` and the feed's `name`; a
+refused entry is counted by its reason, never quoted, and the rest taken. A file unsigned after `settle` (5 min),
+signed by no trusted key, too large or not a Bundle is refused, noted without its bytes and left in place; a refusal
+for the signature is keyed by it too, so a signature sent later is tried. **A full set** is a Bundle of type
+`searchset` (judgment call: FHIR has no "full set" type, and a search result is the nearest), and the user chose
+**report, never withdraw**: the feed's restrictions in force that it leaves out (`RestrictionRegister.fromFeed`) are
+counted on the file and named, the first 100, in `consent_feed.absent`; only an `inactive` Consent or an operator
+withdraws. **By an operator** (`ConsentCommands`; permission `consent.manage`, new; the CLI allowed, as L10 has it,
+since adding a restriction only holds more back): `restrictions`, `restriction-add` (standard input, or `consent` in
+the body of `POST /restrictions`, `ControlRoute.Input.CONSENT`), `restriction-withdraw` (`POST
+/restrictions/withdraw`, the name in the body as it holds slashes; takes the latest sealed Consent as `inactive`) and
+`consent-feed` (the ledger, never a Consent). **The first pass runs as each new version is received**
+(`RestrictionPasses.firstPass`), so the gap before the second is one interval, not two; the duty and the receipt are
+kept from both counting it by a guarded `passed(id, version, passes, at)` that counts only from the count it read.
+**Audit:** `restriction.received` (now also from the feed), `consent_feed.taken` (W when entries were refused or a
+full set left some out), `consent_feed.refused`, `consent_feed.absent`; attributes `sdh.feed_id`, `sdh.signer`,
+`sdh.changed_count`, `sdh.absent_count`. Tests: `ConsentFeedTest` 4 (a signed file taken once and kept, an entry
+refused; unsigned waits then refused, a late signature taken, a key not trusted and a non-Bundle refused; a full set's
+absence reported and nothing withdrawn; a withdrawal), `ConsentFeedLedgerTest` 2, `DetachedSignatureTest` 3,
+`RestrictionPassesTest` +1, `OperatorViewsTest` +1. Docs: LOCKBOX.md (status, §6.2 as built, §9), CONFIGURATION.md,
+IDENTITY.md §4.1, AUDIT-EVENTS.md, UPGRADES.md §3.17, PRIVACY-OPTIONS.md §8 (signing the feed), KNOWN-GAPS.md,
+SOAK-TESTS.md, the OpenAPI description, the reference transform config. **Limits:** a full set must be one file; the
+feed is read from an object store only (no push or SFTP). Not yet: checks at start and alerts (LB7), the sandbox
+(LB8).
+
 Revision 2026-12-22 (kh), built: step LB5 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Start LB5". **Override
 grants** (LOCKBOX.md §6.6 as built) are kept beside the register, in the transform stage's schema
 (`sdh_restriction_override`, `RestrictionOverrides`, connector-core), not in the control API's debug-case tables:

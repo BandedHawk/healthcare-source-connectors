@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import javax.sql.DataSource;
 import org.apache.iceberg.Table;
 import org.slf4j.Logger;
@@ -94,6 +95,9 @@ public final class RestrictionPasses
     /** The override grants to end at their time; null for none. */
     private RestrictionOverrides overrides;
 
+    /** The consent feed read before each run; null for none. */
+    private ConsentFeed feed;
+
     /**
      * Passes over a stage's records.
      *
@@ -138,6 +142,20 @@ public final class RestrictionPasses
     }
 
     /**
+     * Also reads the custodian's consent feed before each run's passes
+     * (LOCKBOX.md §6.2, LB6), so that what it takes is passed over in the
+     * same run.
+     *
+     * @param consents the feed
+     * @return this
+     */
+    public RestrictionPasses feedingFrom(ConsentFeed consents)
+    {
+        this.feed = consents;
+        return this;
+    }
+
+    /**
      * Runs once: a pass for each restriction due one, then the test of each
      * matched twice.
      *
@@ -164,14 +182,7 @@ public final class RestrictionPasses
             if (resolving.passes() == 0 || resolving.passes() == 1
                     && !now.isBefore(resolving.matchedAt().plus(gap)))
             {
-                int found = pass(resolving);
-                register.passed(resolving.id(), resolving.version(), now);
-                Telemetry.get().audit("restriction.matched",
-                        Fields.of(Attr.RESTRICTIONS, name(resolving))
-                                .with(Attr.OUTCOME, resolving.passes() == 0
-                                        ? "first" : "second")
-                                .with(Attr.COUNT, found));
-                if (resolving.passes() == 0)
+                if (!match(resolving, now) || resolving.passes() == 0)
                 {
                     continue;
                 }
@@ -182,6 +193,70 @@ public final class RestrictionPasses
             }
             test(resolving);
         }
+    }
+
+    /**
+     * Runs a restriction's first pass at once, as it is received, so that
+     * its stored records are held back from then rather than from the
+     * duty's next run (LOCKBOX.md §6.3, LB6). A version already passed, or
+     * passed by the duty meanwhile, is left to the duty.
+     *
+     * @param id the restriction's name
+     * @return the gold records it was found to cover; empty if no first
+     *         pass was run and noted here
+     * @throws Exception if the index, gold or the register can't be read
+     */
+    public Optional<Integer> firstPass(String id) throws Exception
+    {
+        Optional<RestrictionRegister.Resolving> resolving =
+                register.resolving(id);
+        if (resolving.isEmpty() || resolving.get().passes() != 0)
+        {
+            return Optional.empty();
+        }
+        int[] found = new int[1];
+        return matched(resolving.get(), clock.instant(), found)
+                ? Optional.of(found[0]) : Optional.empty();
+    }
+
+    /**
+     * Runs a pass and notes it, if no other pass was noted meanwhile.
+     *
+     * @param resolving the restriction, as it stood
+     * @param now       when the pass starts
+     * @return whether it was noted
+     * @throws Exception if the index, gold or the register can't be read
+     */
+    private boolean match(RestrictionRegister.Resolving resolving,
+            Instant now) throws Exception
+    {
+        return matched(resolving, now, new int[1]);
+    }
+
+    /**
+     * Runs a pass, notes it if no other pass was noted meanwhile, and
+     * tells it ({@code restriction.matched}).
+     *
+     * @param resolving the restriction, as it stood
+     * @param now       when the pass starts
+     * @param found     set to the records it was found to cover
+     * @return whether it was noted
+     * @throws Exception if the index, gold or the register can't be read
+     */
+    private boolean matched(RestrictionRegister.Resolving resolving,
+            Instant now, int[] found) throws Exception
+    {
+        found[0] = pass(resolving);
+        if (!register.passed(resolving.id(), resolving.version(),
+                resolving.passes(), now))
+        {
+            return false;
+        }
+        Telemetry.get().audit("restriction.matched", Fields.of(
+                Attr.RESTRICTIONS, name(resolving)).with(Attr.OUTCOME,
+                        resolving.passes() == 0 ? "first" : "second")
+                .with(Attr.COUNT, found[0]));
+        return true;
     }
 
     /**
@@ -287,6 +362,10 @@ public final class RestrictionPasses
      */
     public void runAsDuty() throws InterruptedException
     {
+        if (feed != null)
+        {
+            feed.runAsDuty();
+        }
         try
         {
             run();

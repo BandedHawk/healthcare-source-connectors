@@ -22,6 +22,7 @@ import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseKeeper;
 import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
+import com.sdh.healthcare.connector.core.crypto.DetachedSignature;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
@@ -31,6 +32,7 @@ import com.sdh.healthcare.connector.core.maintenance.Rekey;
 import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.pipeline.QueuedCommits;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
+import com.sdh.healthcare.connector.core.restrictions.ConsentFeedLedger;
 import com.sdh.healthcare.connector.core.restrictions.RecordCoverage;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionOverrides;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
@@ -41,6 +43,7 @@ import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.reader.QueueReader;
 import com.sdh.healthcare.connector.record.BacklogWatch;
+import com.sdh.healthcare.connector.record.ConsentFeed;
 import com.sdh.healthcare.connector.record.RecordReconciler;
 import com.sdh.healthcare.connector.record.RecordStageProcessor;
 import com.sdh.healthcare.connector.record.RecordTable;
@@ -85,6 +88,7 @@ import com.sdh.healthcare.connector.stage.StageReceiver;
 import com.sdh.healthcare.connector.stage.StageRegistry;
 import com.sdh.healthcare.connector.stage.StageWorker;
 import com.zaxxer.hikari.HikariDataSource;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -98,7 +102,11 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.apache.camel.CamelContext;
+import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.io.ResolvingFileIO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -763,6 +771,12 @@ public final class RecordStageRuntime implements AutoCloseable
         String kek = settings.crypto().keys().restrictionsKek();
         if (patients == null || kek == null || kek.isBlank())
         {
+            if (stage.consentFeed().enabled())
+            {
+                throw new IllegalStateException("sdh.stage.consent-feed is"
+                        + " read into the lockbox's register: the transform"
+                        + " stage needs sdh.crypto.keys.restrictions-kek");
+            }
             return null;
         }
         RestrictionRegister register = new RestrictionRegister(dataSource,
@@ -780,11 +794,27 @@ public final class RecordStageRuntime implements AutoCloseable
                 .withinStage()
                 .build();
         opened.add(gold);
-        return new RestrictionPasses(register, coverage, patients,
-                tables.sink(), gold, dataSource, stage.registrySchema(), gap,
-                clock).endingOverrides(new RestrictionOverrides(dataSource,
-                        stage.registrySchema(), register,
-                        stage.consentOverrideMax()));
+        RestrictionPasses passes = new RestrictionPasses(register, coverage,
+                patients, tables.sink(), gold, dataSource,
+                stage.registrySchema(), gap, clock).endingOverrides(
+                        new RestrictionOverrides(dataSource,
+                                stage.registrySchema(), register,
+                                stage.consentOverrideMax()));
+        StageProperties.ConsentFeed feed = stage.consentFeed();
+        if (feed.enabled())
+        {
+            FileIO io = CatalogUtil.loadFileIO(feed.properties()
+                    .getOrDefault(CatalogProperties.FILE_IO_IMPL,
+                            ResolvingFileIO.class.getName()),
+                    feed.properties(), null);
+            opened.add(io);
+            passes.feedingFrom(new ConsentFeed(io, feed.location(),
+                    DetachedSignature.signers(Path.of(feed.signers())),
+                    feed.name(), feed.settle(), feed.delete(), register,
+                    new ConsentFeedLedger(dataSource, stage.registrySchema(),
+                            keys.wrap(), () -> kek), passes, clock));
+        }
+        return passes;
     }
 
     /**

@@ -2550,6 +2550,117 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RestrictionOverride"}
         default: {$ref: "#/components/responses/Problem"}
+  /consent-feed:
+    get:
+      operationId: consentFeed
+      summary: The files the custodian's consent feed sent, newest first
+      description: >-
+        At the transform stage (LOCKBOX.md §6.2). Permission
+        `consent.manage`. Each file taken or refused (unsigned, a signature
+        no trusted key makes, too large, not a Bundle), with what it did:
+        Consents held, changed, refused by the profile, and, for a full set,
+        the feed's restrictions in force it left out, which are reported,
+        never withdrawn. No Consent is answered.
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        "200":
+          description: The files.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files:
+                    type: array
+                    items: {$ref: "#/components/schemas/ConsentFeedFile"}
+        default: {$ref: "#/components/responses/Problem"}
+  /restrictions:
+    get:
+      operationId: restrictions
+      summary: The lockbox's restrictions, the latest version of each
+      description: >-
+        At the transform stage, which holds the register (LOCKBOX.md §6.1).
+        Permission `consent.manage`. Neither a restriction's scope nor its
+        Consent is answered: they may name the person.
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        "200":
+          description: The restrictions, newest received first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  restrictions:
+                    type: array
+                    items: {$ref: "#/components/schemas/Restriction"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      operationId: restrictionAdd
+      summary: Adds or changes a person's restriction from a FHIR R4 Consent
+      description: >-
+        For a custodian whose consent system doesn't feed the pipeline
+        (LOCKBOX.md §6.2). Permission `consent.manage`. The Consent is
+        checked against the profile and refused by its reason and where,
+        never a value. A new version's first pass over stored records runs
+        at once, so its records are held back from then; a Consent with
+        `status` `inactive` withdraws it.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [consent]
+                  properties:
+                    consent:
+                      type: object
+                      description: A FHIR R4 Consent, at most 64 KiB.
+      responses:
+        "200":
+          description: What it changed.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RestrictionReceived"}
+        default: {$ref: "#/components/responses/Problem"}
+  /restrictions/withdraw:
+    post:
+      operationId: restrictionWithdraw
+      summary: Withdraws a person's restriction by its name
+      description: >-
+        As its own Consent made `inactive` (LOCKBOX.md §6.2). Permission
+        `consent.manage`. A restriction is named `system|value`, from the
+        Consent's identifier, so it is given in the body.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [restriction]
+                  properties:
+                    restriction: {type: string, maxLength: 512}
+      responses:
+        "200":
+          description: What it changed.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RestrictionReceived"}
+        default: {$ref: "#/components/responses/Problem"}
   /openapi.yaml:
     get:
       operationId: openapi
@@ -2772,6 +2883,52 @@ components:
           description: >-
             Once closed: the case, and every grant with every read under it
             (`readList`), its attestation, and each waiver.
+    ConsentFeedFile:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        state: {type: string, enum: [taking, taken, refused]}
+        refusal:
+          type: string
+          nullable: true
+          enum: [unsigned, bad_signature, too_large, not_a_bundle]
+        signer: {type: string, nullable: true}
+        fullSet: {type: boolean}
+        consents: {type: integer}
+        changed: {type: integer}
+        refused: {type: integer}
+        absent: {type: integer}
+        receivedAt: {type: string, format: date-time}
+    Restriction:
+      type: object
+      properties:
+        restriction: {type: string}
+        version: {type: integer}
+        status:
+          type: string
+          enum: [resolving, active, superseded, withdrawn]
+        kind: {type: string, enum: [deny, permit]}
+        basis: {type: string}
+        source: {type: string, enum: [feed, operator]}
+        receivedBy: {type: string}
+        receivedAt: {type: string, format: date-time}
+        effectiveAt: {type: string, format: date-time, nullable: true}
+        endedAt: {type: string, format: date-time, nullable: true}
+        withdrawnAt: {type: string, format: date-time, nullable: true}
+    RestrictionReceived:
+      type: object
+      properties:
+        restriction: {type: string}
+        version: {type: integer}
+        change:
+          type: string
+          enum: [new_version, unchanged, withdrawn, already_withdrawn,
+            unknown]
+        firstPass:
+          type: integer
+          nullable: true
+          description: The gold records its first pass found it to cover.
     RestrictionOverride:
       type: object
       properties:

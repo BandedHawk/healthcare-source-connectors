@@ -57,6 +57,10 @@ sdh:
     # As long as kafka-topics.sh keeps this stage's input topic (QUEUE_RETENTION, 30d): checked against the
     # registry's retention, if one is set (DEPLOYMENT.md, "Registry retention"). The registry is kept for ever here.
     retention: { queue-retention: 30d }
+    # The lockbox's consent feed (LOCKBOX.md §6.2), once sdh.crypto.keys.restrictions-kek is set: consent-feed with
+    # a location (the custodian's own bucket prefix), its store's properties, the signers' PEM file from a secret and
+    # the consent system's name (CONFIGURATION.md; PRIVACY-OPTIONS.md §8). Unset, restrictions come only from an
+    # operator with consent.manage.
     source:
       catalog-name: sdh
       namespace: ${PIPELINE}

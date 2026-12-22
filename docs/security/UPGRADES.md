@@ -468,6 +468,15 @@ review grants. A reader of gold on this release audits `outcome` `overridden` fo
 consumer that knows only `read`, `partial` and `restricted` should take it. Going back: the table is left; the release
 before neither reads nor minds it, and its grants then open nothing.
 
+### 3.17 Taking the release that adds the consent feed and operation
+
+From this release (DESIGN.md (ki), LOCKBOX.md LB6), a transform stage given `sdh.crypto.keys.restrictions-kek` adds
+`sdh_consent_feed` and `sdh_consent_feed_chunk` beside the register at its next start; nothing is read until
+`sdh.stage.consent-feed.location` is set. Map the new permission `consent.manage` (IDENTITY.md §4.1) to the role that
+adds and withdraws restrictions by hand: until then only the feed can. A log consumer will see the new events
+`restriction.received`, `consent_feed.taken`, `consent_feed.refused` and `consent_feed.absent`. Going back: the tables
+are left; the release before neither reads nor minds them, and restrictions already in the register keep working.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

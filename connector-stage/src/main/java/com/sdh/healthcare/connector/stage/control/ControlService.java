@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.stage.control;
 
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
+import com.sdh.healthcare.connector.core.restrictions.ConsentProfile;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.stage.StageReleases;
@@ -1799,11 +1800,41 @@ public final class ControlService implements AutoCloseable
             }
             case RECEIPTS -> input = receipts(fields.remove(
                     ControlRoute.RECEIPTS));
+            case CONSENT -> input = consent(fields.remove(
+                    ControlRoute.CONSENT));
             case NONE ->
             {
             }
         }
         return new Body(fields, text, input, sealTo);
+    }
+
+    /**
+     * A FHIR {@code Consent} as the command reads it: its JSON. It names a
+     * person, so a refusal never repeats any of it.
+     *
+     * @param value the field's value
+     * @return its JSON, UTF-8
+     * @throws AdminArgs.UsageException if it isn't a JSON object, or is
+     *                                  larger than a Consent may be
+     */
+    private static byte[] consent(Object value)
+    {
+        if (!(value instanceof Map<?, ?> object))
+        {
+            throw new AdminArgs.UsageException("consent must be a FHIR R4"
+                    + " Consent, a JSON object");
+        }
+        Map<String, Object> fields = new LinkedHashMap<>();
+        object.forEach((name, field) -> fields.put(String.valueOf(name),
+                field));
+        byte[] json = JSONObjectUtils.toJSONString(fields).getBytes(UTF_8);
+        if (json.length > ConsentProfile.MAX_BYTES)
+        {
+            throw new AdminArgs.UsageException("consent is larger than a"
+                    + " Consent may be (LOCKBOX.md §6.2)");
+        }
+        return json;
     }
 
     /**

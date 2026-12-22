@@ -59,6 +59,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 
 | Key | What it is | Values |
 |---|---|---|
+| `sdh.absent_count` | of a consent feed's full set, the feed's restrictions in force it left out: reported, never withdrawn (LOCKBOX.md §6.2) | a number |
 | `sdh.action` | what an operator asked of an item | `RESUME`, `CLOSE` for a held split item (STAGES.md §15.6e) |
 | `sdh.action_reason` | why a control API action was asked for, as its caller typed it | checked text, ≤ 200 characters (§1) |
 | `sdh.approved_by` | the second principal who approved a four-eyes operation | a principal |
@@ -71,6 +72,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.case_id` | a debug case (DEBUG-ACCESS.md §6) | a UUID |
 | `sdh.cause` | why an object was made again | `reprocess`, `correction` |
 | `sdh.chain_id` | the journal chain an event is in, on its exported copy (§1) | a UUID |
+| `sdh.changed_count` | of a consent feed file, the Consents that changed the register (LOCKBOX.md §6.2) | a number |
 | `sdh.check` | a compliance check | a check ID ([CONFIGURATION.md](CONFIGURATION.md) §1) |
 | `sdh.category` | whose a declined failure is to fix (STAGES.md §15.9) | `producer`, `set`, `pipeline`, `other` |
 | `sdh.claims` | records or items a stage's pods hold claims on | a number |
@@ -86,6 +88,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.error_code` | what went wrong | an `ErrorCode` name (DESIGN.md §6.4) |
 | `sdh.facility` | how a configured facility is told (DS4P-TAGGING.md §5.2), or, on `labels.facility_unknown`, the digest a record named | `organization <system>\|<value>` or `prefix <prefix>`, as configured; `prefix-` and 16 hex digits for a digest |
 | `sdh.failed_count` | an item's records that failed, stored as they were | a number |
+| `sdh.feed_id` | a consent feed file's ID in the transform stage's ledger (LOCKBOX.md §6.2) | a UUID |
 | `sdh.files` | data files rewritten or removed | a number |
 | `sdh.format` | the item's format | `ccda`, `x12`, `csv`, … |
 | `sdh.from_state` | the state a failure was changed from | a failure state (STAGES.md §15.3) |
@@ -150,6 +153,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.setting` | a setting or JVM option, by name | such as `sdh.crypto.wrap-provider`; never its value |
 | `sdh.settings_digest` | a process's settings at its start, the values `GET /settings` hides left out | SHA-256, hex; the same at two starts means the same settings |
 | `sdh.sighting` | which sighting of its source an item was, as the ledger keys it | hex: a hash of the reference hash, size and version. Two items from one source with different ones came from different versions |
+| `sdh.signer` | the key that signed a consent feed file (LOCKBOX.md §6.2) | `sha256:` and 16 hex digits |
 | `sdh.snapshot_id` | an Iceberg snapshot of a table an intake reads | a number |
 | `sdh.source_ref` | where an item came from, as its keyed hash, which the landing tables hold too | hex; two items with the same one came from the same path, key or message ID. Never the reference itself |
 | `sdh.stage` | the stage | `intake`, `split`, `archive`, `convert`, `transform` |
@@ -328,6 +332,10 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 |---|---|---|---|---|
 | `access_log.produced` | I | the transform stage's `access-log` (CLI or control API) | `stage`, `kind` (`patient` or `span`), `format` (`phipa` or `balp`, the form given), `item_id` (the run's ID, under which the people it showed are recorded in the transform stage's register), `count` (rows), `rows` (people shown), `recipient_key`; `operator`, `requested_by`, `approved_by`, `ticket`, `operation_id`, `action_reason` when given | an access log was produced and sealed (ACCESS-LOG.md §6.3). It names no patient; a later log of a patient it showed lists it as a view. **Review:** each against a request on the privacy official's log; each `span` against its ticket |
 | `reader.record_read` | I | `connector-queue-reader` (`TelemetryReadAudit`) | `reader`, `purpose`, `table`, `item_id`, `seq`, `record_id`, `outcome` (`read`, `partial`: some resources held back by the lockbox; `restricted`: none of it given), `restrictions` (for `partial` and `restricted`, each `<id>/<version>` that held some back; absent for a record closed by its labels that nothing opened) | a gold record was read outside the stages (HIPAA.md §4.3), or the lockbox refused it, before anything was decrypted (LOCKBOX.md §6.4). No patient is named. **Review:** a reader not registered, or a purpose not expected; refusals to a reader that should have been let in |
+| `restriction.received` | I | `connector-record-stage` (`ConsentCommands`, `ConsentFeed`), the transform stage | `restrictions` (`<id>/<version>`), `outcome` (`new_version`, `unchanged`, `withdrawn`, `already_withdrawn`, `unknown`), `intake` (`operator`, or the consent feed's name, `sdh.stage.consent-feed.name`), `operator` (who added it by hand). No patient named |
+| `consent_feed.taken` | I; W if the profile refused a Consent or a full set left restrictions out | `connector-record-stage` (`ConsentFeed`), the transform stage | `feed_id`, `intake` (the feed's name), `objects` (the file's name), `signer`, `count` (Consents), `changed_count`, `refused_count`, `error_code` (the profile's refusals, by code), `outcome` (`full_set`, `changes`), `absent_count` (a full set). No Consent quoted, no patient named |
+| `consent_feed.refused` | W | `connector-record-stage` (`ConsentFeed`), the transform stage | `feed_id`, `intake`, `objects`, `outcome` (`unsigned`: no signature within `sdh.stage.consent-feed.settle`; `bad_signature`: none the trusted keys make; `too_large`; `not_a_bundle`). The file is left where it is. **Review:** a refused file is a restriction not yet in force |
+| `consent_feed.absent` | W | `connector-record-stage` (`ConsentFeed`), the transform stage | `feed_id`, `absent_count`, `restrictions` (the first 100 names). Reported, never withdrawn (LOCKBOX.md §6.2). **Review:** each is withdrawn by an `inactive` Consent or `restriction-withdraw`, or the feed corrected |
 | `restriction.matched` | I | `connector-record-stage` (`RestrictionPasses`), the transform stage | `restrictions` (the version, `<id>/<version>`), `outcome` (`first`, `second`: which pass over the patient index), `count` (gold records it was found to cover some of) | a pass over stored records for a restriction still resolving (LOCKBOX.md §6.3). No patient or record is named. **Review:** a count far from what the custodian expects for the person; a restriction with no second pass after two maintenance intervals |
 | `restriction.tested` | I; W if it failed | `connector-record-stage` (`RestrictionPasses`), the transform stage | `restrictions`, `outcome` (`passed`: made active; `ended`: its period over, made active with nothing to decide; `failed`: left resolving, its records still held back from every reader, and tried again within minutes) | a restriction matched twice was tested as a reader it covers would see it (LOCKBOX.md §6.3). **Review:** every `failed`: the restriction contradicts itself (an exception lifting it for the reader it names) or the matching and the reader disagree |
 | `restriction.overridden` | W | `connector-record-stage` (`OverrideCommands`), the transform stage | `override_id`, `ground`, `basis` (for a restriction), `grantee_kind`, `grantee`, `minutes`, `operator` (who put it in force), `consent_from` (on consent). No patient named. **Review:** the custodian's privacy official, for the notices the law gives (PHIPA s. 55.7(7), 42 CFR 2.51(c), EHDS Art. 11(5)); each grant stays on the review list until reviewed |
@@ -450,6 +458,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `debug-case-open`, `debug-case-approve`, `debug-case-reject`, `debug-case-review`, `debug-case-waive`, `debug-case-close` | control API only | the case's own: approved by someone other than its opener (DEBUG-ACCESS.md §7) | `case_id`, `ticket`, `count` (items, on opening; grants, on closing), `check` (`debug-separate-verifier`, on a waiver); a refusal's `decision` is the case's code (`not-for-yourself`, `separation-of-duties`, `attestation-owed`, `case-not-open`, …). **Review:** each opening against its ticket; each waiver; each case closed, with its summary, against the ticket (HIPAA-OPERATIONS.md §9) |
 | `debug-grant-request`, `debug-grant-approve`, `debug-grant-reject`, `debug-grant-revoke`, `debug-grant-attest` | control API only | the grant's own: not by its grantee; tier 2 not by whoever asked | `case_id`, `grant_id`, `grantee`, `tier`, `grant_phase`, `state`; `count` (reads under the grant, on attesting). **Review:** each grant approved; each ended grant that read something has its attestation (DEBUG-ACCESS.md §9) |
 | `overrides`, `override-request`, `override-approve`, `override-reject`, `override-revoke`, `override-review` | transform; control API only | the grant's own, on grounds other than consent and the emergencies: neither who asked nor the grantee approves; nor do they review | `override_id`, `ground`, `grantee_kind`, `grantee`, `state`; `count` (grants listed). No patient named. **Review:** every grant on the review list (LOCKBOX.md §6.6) |
+| `restrictions`, `restriction-add`, `restriction-withdraw`, `consent-feed` | transform | | `restrictions` (the version, `<id>/<version>`), `outcome` (`new_version`, `unchanged`, `withdrawn`, `already_withdrawn`, `unknown`, `refused`), `error_code` (the profile's refusal), `count` (records its first pass found; restrictions listed). No patient named |
 
 ### 6.2 Through the CLI: `admin.<command>`
 

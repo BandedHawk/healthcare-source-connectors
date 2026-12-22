@@ -21,6 +21,7 @@ import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.AuditTrail;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
+import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
 import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
@@ -29,6 +30,8 @@ import com.sdh.healthcare.connector.core.crypto.WrappedRows;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
+import com.sdh.healthcare.connector.core.restrictions.ConsentFeedLedger;
+import com.sdh.healthcare.connector.core.restrictions.RecordCoverage;
 import com.sdh.healthcare.connector.core.restrictions.RestrictedRecords;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionOverrides;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
@@ -42,6 +45,7 @@ import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.reader.QueueReader;
 import com.sdh.healthcare.connector.record.RecordTable;
 import com.sdh.healthcare.connector.record.RecordTransform;
+import com.sdh.healthcare.connector.record.RestrictionPasses;
 import com.sdh.healthcare.connector.record.SourceInputs;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.record.runtime.StageTables;
@@ -251,6 +255,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         commands.add(new LineageCommand<>());
         commands.add(new ReplayCommand<>());
         commands.addAll(OverrideCommands.<P>all());
+        commands.addAll(ConsentCommands.<P>all());
         commands.addAll(KeyCommands.<RecordStageAdmin<P>>all());
         commands.addAll(DataCommands.<RecordStageAdmin<P>>all());
         commands.addAll(RestoreCommands.<RecordStageAdmin<P>>all());
@@ -766,21 +771,95 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
      */
     RestrictionOverrides overrides() throws Exception
     {
+        return new RestrictionOverrides(writing.dataSource(),
+                settings.stage().registrySchema(), restrictionRegister(),
+                settings.stage().consentOverrideMax());
+    }
+
+    /**
+     * The lockbox's register (LOCKBOX.md §6.1), which this transform stage
+     * holds.
+     *
+     * @return it
+     * @throws IllegalStateException if this isn't a transform stage given
+     *                               {@code sdh.crypto.keys.restrictions-kek}
+     * @throws Exception             if the stage's keys can't be read
+     */
+    RestrictionRegister restrictionRegister() throws Exception
+    {
         String kek = settings.crypto().keys().restrictionsKek();
         if (messages != StageMessages.TRANSFORM || kek == null
                 || kek.isBlank())
         {
-            throw new IllegalStateException("Override grants are made at"
-                    + " the transform stage, which holds the lockbox's"
-                    + " register (sdh.crypto.keys.restrictions-kek)");
+            throw new IllegalStateException("The lockbox's register is the"
+                    + " transform stage's, given"
+                    + " sdh.crypto.keys.restrictions-kek");
         }
-        String schema = settings.stage().registrySchema();
-        RestrictionRegister register = new RestrictionRegister(
-                writing.dataSource(), schema, keys().wrap(),
+        return new RestrictionRegister(writing.dataSource(),
+                settings.stage().registrySchema(), keys().wrap(),
                 () -> kek.strip(), new RecordIds(IdKeys.load(
                         tables().existingSink().table(), keys().wrap())));
-        return new RestrictionOverrides(writing.dataSource(), schema,
-                register, settings.stage().consentOverrideMax());
+    }
+
+    /**
+     * The files the custodian's consent feed sent (LOCKBOX.md §6.2).
+     *
+     * @return the ledger, beside the register
+     * @throws IllegalStateException if this isn't a transform stage given
+     *                               {@code sdh.crypto.keys.restrictions-kek}
+     * @throws Exception             if the stage's keys can't be read
+     */
+    ConsentFeedLedger feedLedger() throws Exception
+    {
+        String kek = settings.crypto().keys().restrictionsKek();
+        if (messages != StageMessages.TRANSFORM || kek == null
+                || kek.isBlank())
+        {
+            throw new IllegalStateException("The consent feed is the"
+                    + " transform stage's, given"
+                    + " sdh.crypto.keys.restrictions-kek");
+        }
+        return new ConsentFeedLedger(writing.dataSource(),
+                settings.stage().registrySchema(), keys().wrap(),
+                () -> kek.strip());
+    }
+
+    /**
+     * Runs a restriction's first pass over stored records as it is
+     * received (LOCKBOX.md §6.3, LB6), as the stage's duty would.
+     *
+     * @param register the register
+     * @param id       the restriction's name
+     * @return the gold records it was found to cover; empty if no first
+     *         pass was run here (none resolving, or already passed)
+     * @throws Exception if the index, gold or the register can't be read
+     */
+    Optional<Integer> firstPass(RestrictionRegister register, String id)
+            throws Exception
+    {
+        Optional<Table> patients = tables().existingPatientIndex();
+        if (patients.isEmpty())
+        {
+            return Optional.empty();
+        }
+        RecordTable sink = tables().existingSink();
+        RecordIds ids = new RecordIds(IdKeys.load(sink.table(),
+                keys().wrap()));
+        try (QueueReader gold = QueueReader.builder()
+                .catalog(tables().sinkCatalog())
+                .expectedCatalogName(sink.catalogName())
+                .keyProvider(keys().wrap())
+                // The stage's own matching of what it stored.
+                .withinStage()
+                .build())
+        {
+            return new RestrictionPasses(register, new RecordCoverage(
+                    new DocumentIdentity(ids, null)), patients.get(), sink,
+                    gold, writing.dataSource(),
+                    settings.stage().registrySchema(),
+                    settings.maintenance().interval(), Clock.systemUTC())
+                    .firstPass(id);
+        }
     }
 
     /**

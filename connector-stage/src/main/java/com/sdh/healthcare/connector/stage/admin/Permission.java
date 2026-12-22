@@ -94,7 +94,14 @@ public enum Permission
      * them afterwards from the custodian's review list (LOCKBOX.md §6.6):
      * the privacy official's.
      */
-    RESTRICTION_REVIEW("restriction.review");
+    RESTRICTION_REVIEW("restriction.review"),
+
+    /**
+     * Lists, adds and withdraws a person's restrictions in the lockbox's
+     * register by hand, for a custodian whose consent system doesn't feed
+     * the pipeline (LOCKBOX.md §6.2, L10).
+     */
+    CONSENT_MANAGE("consent.manage");
 
     /** The permission's name, as the customer's settings give it. */
     private final String key;

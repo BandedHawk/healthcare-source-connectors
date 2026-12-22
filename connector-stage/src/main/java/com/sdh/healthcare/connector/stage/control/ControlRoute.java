@@ -79,6 +79,9 @@ public record ControlRoute(String method, String path, String operation,
     /** The field holding a delivery's receipts. */
     public static final String RECEIPTS = "receipts";
 
+    /** The field holding a FHIR {@code Consent} (LOCKBOX.md §6.2). */
+    public static final String CONSENT = "consent";
+
     /** The body field naming the change or incident an operation is for. */
     public static final String TICKET = "ticket";
 
@@ -145,7 +148,14 @@ public record ControlRoute(String method, String path, String operation,
          * each a record ID, accepted or rejected, and the HTTP status, one
          * a line (PIPELINE-ACCOUNTING.md §15).
          */
-        RECEIPTS
+        RECEIPTS,
+
+        /**
+         * A FHIR R4 {@code Consent}, {@value ControlRoute#CONSENT}, a JSON
+         * object, read as the command reads it from standard input
+         * (LOCKBOX.md §6.2).
+         */
+        CONSENT
     }
 
     /**
@@ -253,7 +263,32 @@ public record ControlRoute(String method, String path, String operation,
         all.addAll(keys());
         all.addAll(debug());
         all.addAll(overrides());
+        all.addAll(restrictions());
         return all;
+    }
+
+    /**
+     * The lockbox register's routes for a person's restrictions added by
+     * hand (LOCKBOX.md §6.2, LB6): the transform stage's.
+     *
+     * @return them
+     */
+    public static List<ControlRoute> restrictions()
+    {
+        String restrictions = "/restrictions";
+        return List.of(
+                query(restrictions, "restrictions", Map.of("limit",
+                        "limit"), Map.of()),
+                query("/consent-feed", "consent-feed", Map.of("limit",
+                        "limit"), Map.of()),
+                action("POST", restrictions, "restriction-add", Map.of(),
+                        Map.of(), Set.of(), Input.CONSENT),
+                // A restriction's name, system|value, holds slashes: it
+                // is given in the body.
+                action("POST", restrictions + "/withdraw",
+                        "restriction-withdraw", Map.of("restriction",
+                                "restriction"), Map.of(), Set.of(),
+                        Input.NONE));
     }
 
     /**

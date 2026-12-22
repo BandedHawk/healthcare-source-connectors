@@ -86,6 +86,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param consentOverrideMax at the transform stage, how long a lockbox
  *                       override grant on consent may last (LOCKBOX.md
  *                       §6.6): 8 hours by default, at most 7 days
+ * @param consentFeed    at the transform stage, the custodian's signed
+ *                       feed of Consents for the lockbox's register
+ *                       (LOCKBOX.md §6.2); none by default
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -105,7 +108,8 @@ public record StageProperties(ReceiveProperties input,
         @DefaultValue Retention retention, String readyAddress,
         Integer identityColumn, @DefaultValue AccessLog accessLog,
         String restrictionsSchema,
-        @DefaultValue("8h") Duration consentOverrideMax)
+        @DefaultValue("8h") Duration consentOverrideMax,
+        @DefaultValue ConsentFeed consentFeed)
 {
 
     /**
@@ -166,6 +170,7 @@ public record StageProperties(ReceiveProperties input,
         duties = duties == null ? Duties.ANY : duties;
         retention = retention == null ? Retention.FOREVER : retention;
         accessLog = accessLog == null ? AccessLog.NONE : accessLog;
+        consentFeed = consentFeed == null ? ConsentFeed.NONE : consentFeed;
         for (String schema : accessLog.journals().values())
         {
             if (!SCHEMA.matcher(schema).matches())
@@ -174,6 +179,85 @@ public record StageProperties(ReceiveProperties input,
                         + " sdh.stage.access-log.journals must be a"
                         + " lower-case identifier");
             }
+        }
+    }
+
+    /**
+     * The custodian's signed feed of FHIR R4 Consents, read by the
+     * transform stage into the lockbox's register (LOCKBOX.md §6.2, LB6),
+     * {@code sdh.stage.consent-feed}: each Bundle file {@code <name>.json}
+     * under the location, with its detached signature beside it,
+     * {@code <name>.json.sig}.
+     *
+     * @param location   where, such as {@code s3://consents/feed/}; null
+     *                   or blank for no feed
+     * @param properties the store's file IO settings, as a catalog's
+     *                   ({@code io-impl}, {@code client.region},
+     *                   {@code s3.endpoint}, ...); the location's scheme
+     *                   chooses the IO if {@code io-impl} isn't set
+     * @param signers    a PEM file of the public keys that may sign the
+     *                   feed, one or more
+     * @param name       what the register records the feed's
+     *                   restrictions as received by, such as the consent
+     *                   system's name
+     * @param settle     how long a file waits for its signature before it
+     *                   is refused as unsigned
+     * @param delete     whether a file taken, and its signature, are
+     *                   deleted from the location; the stage keeps its own
+     *                   sealed copy either way
+     */
+    public record ConsentFeed(String location, Map<String, String> properties,
+            String signers, @DefaultValue("consent-feed") String name,
+            @DefaultValue("5m") Duration settle,
+            @DefaultValue("false") boolean delete)
+    {
+
+        /** No feed. */
+        public static final ConsentFeed NONE = new ConsentFeed(null,
+                Map.of(), null, "consent-feed", Duration.ofMinutes(5),
+                false);
+
+        /**
+         * Fills the defaults and checks a feed set has its signers.
+         *
+         * @param location   as in the record, above
+         * @param properties as in the record, above
+         * @param signers    as in the record, above
+         * @param name       as in the record, above
+         * @param settle     as in the record, above
+         * @param delete     as in the record, above
+         * @throws IllegalArgumentException if a feed has no signers, or a
+         *                                  name that isn't 1 to 64 plain
+         *                                  characters
+         */
+        public ConsentFeed
+        {
+            properties = properties == null ? Map.of()
+                    : Map.copyOf(properties);
+            name = name == null || name.isBlank() ? "consent-feed" : name;
+            settle = settle == null ? Duration.ofMinutes(5) : settle;
+            if (location != null && !location.isBlank()
+                    && (signers == null || signers.isBlank()))
+            {
+                throw new IllegalArgumentException("sdh.stage.consent-feed"
+                        + ".signers is required with a location: an"
+                        + " unsigned feed is never taken");
+            }
+            if (!name.matches("[A-Za-z0-9._-]{1,64}"))
+            {
+                throw new IllegalArgumentException("sdh.stage.consent-feed"
+                        + ".name must be 1 to 64 letters, digits, . _ or -");
+            }
+        }
+
+        /**
+         * Whether one is set.
+         *
+         * @return whether it has a location
+         */
+        public boolean enabled()
+        {
+            return location != null && !location.isBlank();
         }
     }
 

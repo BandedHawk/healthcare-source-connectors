@@ -74,4 +74,29 @@ class OperatorViewsTest
         OverrideCommands.controlApiOnly(new Invocation(new Caller("alice",
                 Caller.Auth.MTLS), null, null));
     }
+
+    /**
+     * The register's operations by hand read no record, need
+     * {@code consent.manage}, and answer no scope or Consent (LOCKBOX.md
+     * §6.2, LB6).
+     */
+    @Test
+    void consentOperationsNeedConsentManage()
+    {
+        List<AdminCommand<RecordStageAdmin<RecordStageSettings>>> consents =
+                ConsentCommands.all();
+
+        assertThat(consents).extracting(AdminCommand::name).containsExactly(
+                "restrictions", "restriction-add", "restriction-withdraw",
+                "consent-feed");
+        assertThat(consents).allSatisfy(each -> {
+            Operation<?, ?, ?> operation = (Operation<?, ?, ?>) each;
+            assertThat(operation.permission())
+                    .isEqualTo(Permission.CONSENT_MANAGE);
+            assertThat(operation.lockbox())
+                    .isEqualTo(Operation.Lockbox.NO_RECORD_CONTENT);
+        });
+        assertThat(RecordStageAdmin.commands()).extracting(
+                AdminCommand::name).contains("restriction-add");
+    }
 }

@@ -301,6 +301,27 @@ public enum Attr
     REFUSED_COUNT("sdh.refused_count"),
 
     /**
+     * Of a consent feed file, the Consents that changed the register
+     * (LOCKBOX.md §6.2).
+     */
+    CHANGED_COUNT("sdh.changed_count"),
+
+    /**
+     * Of a consent feed's full set, the feed's restrictions in force it
+     * left out: reported, never withdrawn (LOCKBOX.md §6.2).
+     */
+    ABSENT_COUNT("sdh.absent_count"),
+
+    /** A consent feed file's ID in the stage's ledger (LOCKBOX.md §6.2). */
+    FEED_ID("sdh.feed_id"),
+
+    /**
+     * The fingerprint of the key that signed a consent feed file:
+     * {@code sha256:} and 16 hex digits (LOCKBOX.md §6.2).
+     */
+    SIGNER("sdh.signer"),
+
+    /**
      * The broker's ID of a received message, such as
      * {@code topic/partition/offset} on Kafka: where it is on the queue,
      * never its content.
