@@ -947,9 +947,12 @@ class ItemProcessorTest
      * An item landed under a facility's prefix has the intake's labels and
      * the facility's on every row the split stage writes for it, the
      * facility named by its digest, never its prefix or the item's key;
-     * one landed elsewhere has the intake's alone. Every record message
-     * carries the facility and the stage's label digest, so convert and
-     * transform label it alike (DS4P-TAGGING.md §5.2, §5.4).
+     * one landed elsewhere has the intake's alone, as does a pushed item
+     * whose reference starts with the prefix: a push's reference is its
+     * producer's to choose, so it tells no facility, and the stage warns of
+     * the kind once. Every record message carries the facility and the
+     * stage's label digest, so convert and transform label it alike
+     * (DS4P-TAGGING.md §5.2, §5.4).
      *
      * @throws Exception if the test fails to run
      */
@@ -981,14 +984,47 @@ class ItemProcessorTest
                 null, "inbound/jones.csv", null),
                 offset -> new ByteArrayInputStream(other, (int) offset,
                         other.length));
-        for (LandedItem item : List.of(part2, elsewhere))
+        LandedItem pushed = lander.land(new NewItem(
+                UuidV7.next(System.currentTimeMillis()), ItemKind.PUSH,
+                null, "drop/chosen-by-the-producer", null),
+                offset -> new ByteArrayInputStream(other, (int) offset,
+                        other.length));
+        LandedItem pushedAgain = lander.land(new NewItem(
+                UuidV7.next(System.currentTimeMillis()), ItemKind.PUSH,
+                null, "drop/another", null),
+                offset -> new ByteArrayInputStream(other, (int) offset,
+                        other.length));
+        InMemoryLogRecordExporter events = InMemoryLogRecordExporter.create();
+        try (OpenTelemetrySdk sdk = OpenTelemetrySdk.builder()
+                .setLoggerProvider(SdkLoggerProvider.builder()
+                        .addLogRecordProcessor(
+                                SimpleLogRecordProcessor.create(events))
+                        .build())
+                .build())
         {
-            LandedRefs refs = LandedRefs.of(LandedItemSource.summary(landed,
-                    item.itemId(), null).orElseThrow().row(), keys);
-            assertThat(processor.process(item.itemId(), item.digest(),
-                    () -> LandedItemSource.open(landed, item.itemId(), keys),
-                    lease(), refs).result())
-                    .isEqualTo(ItemProcessor.Result.COMPLETED);
+            Telemetry.install(sdk);
+            for (LandedItem item : List.of(part2, elsewhere, pushed,
+                    pushedAgain))
+            {
+                LandedRefs refs = LandedRefs.of(LandedItemSource.summary(
+                        landed, item.itemId(), null).orElseThrow().row(),
+                        keys);
+                assertThat(processor.process(item.itemId(), item.digest(),
+                        () -> LandedItemSource.open(landed, item.itemId(),
+                                keys), lease(), refs).result())
+                        .isEqualTo(ItemProcessor.Result.COMPLETED);
+            }
+            // Read before the SDK closes, which empties the exporter.
+            assertThat(events.getFinishedLogRecordItems().stream()
+                    .filter(event -> "sdh.audit.labels.prefix_not_applied"
+                            .equals(event.getEventName()))
+                    .map(event -> event.getAttributes().get(
+                            AttributeKey.stringKey("sdh.kind"))))
+                    .containsExactly("push");
+        }
+        finally
+        {
+            Telemetry.install(OpenTelemetry.noop());
         }
 
         records.refresh();
@@ -1001,15 +1037,18 @@ class ItemProcessorTest
                     assertThat(row.policy()).containsExactly("42CFRPart2");
                     assertThat(row.restricted()).isTrue();
                 });
-        assertThat(CommittedRecords.all(records, elsewhere.itemId()))
-                .hasSize(2).allSatisfy(row ->
-                {
-                    assertThat(row.facility()).isNull();
-                    assertThat(row.confidentiality()).isNull();
-                    assertThat(row.restricted()).isFalse();
-                });
+        for (LandedItem item : List.of(elsewhere, pushed, pushedAgain))
+        {
+            assertThat(CommittedRecords.all(records, item.itemId()))
+                    .hasSize(2).allSatisfy(row ->
+                    {
+                        assertThat(row.facility()).isNull();
+                        assertThat(row.confidentiality()).isNull();
+                        assertThat(row.restricted()).isFalse();
+                    });
+        }
         assertThat(messages()).filteredOn(RecordSplit.class::isInstance)
-                .map(RecordSplit.class::cast).hasSize(4)
+                .map(RecordSplit.class::cast).hasSize(8)
                 .allSatisfy(message -> assertThat(message.labelsDigest())
                         .isEqualTo(labels.digest()))
                 .filteredOn(message -> message.itemId()

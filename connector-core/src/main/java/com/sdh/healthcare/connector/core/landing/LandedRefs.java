@@ -50,13 +50,18 @@ import org.apache.iceberg.data.Record;
  * @param recordReplaces  each document's number and the earlier document
  *                        it replaces, as its producer said (STAGES.md
  *                        §15.9); empty if none does
+ * @param kind            what kind of item it is, from its summary row, so
+ *                        split knows whether {@code producerRef} is a path
+ *                        a landing-prefix facility can be told by
+ *                        (DS4P-TAGGING.md §5.2); null if not known
  * @author Jonas Barnett
  * @since 0.1.0
  */
 public record LandedRefs(String producerRef, UUID replaces,
         MessageIndex messageIndex, List<String> messageRefs,
         List<String> messageReplaces, UUID sameAs, Instant landedAt,
-        String itemSha256, SortedMap<Long, RecordRef> recordReplaces)
+        String itemSha256, SortedMap<Long, RecordRef> recordReplaces,
+        ItemKind kind)
 {
 
     /**
@@ -66,6 +71,29 @@ public record LandedRefs(String producerRef, UUID replaces,
     {
         recordReplaces = Collections.unmodifiableSortedMap(new TreeMap<>(
                 recordReplaces == null ? Map.of() : recordReplaces));
+    }
+
+    /**
+     * What landing kept about an item of a kind not known.
+     *
+     * @param producerRef     as in the record, above
+     * @param replaces        as in the record, above
+     * @param messageIndex    as in the record, above
+     * @param messageRefs     as in the record, above
+     * @param messageReplaces as in the record, above
+     * @param sameAs          as in the record, above
+     * @param landedAt        as in the record, above
+     * @param itemSha256      as in the record, above
+     * @param recordReplaces  as in the record, above
+     */
+    public LandedRefs(String producerRef, UUID replaces,
+            MessageIndex messageIndex, List<String> messageRefs,
+            List<String> messageReplaces, UUID sameAs, Instant landedAt,
+            String itemSha256, SortedMap<Long, RecordRef> recordReplaces)
+    {
+        this(producerRef, replaces, messageIndex, messageRefs,
+                messageReplaces, sameAs, landedAt, itemSha256,
+                recordReplaces, null);
     }
 
     /**
@@ -140,7 +168,7 @@ public record LandedRefs(String producerRef, UUID replaces,
     {
         return new LandedRefs(producerRef, replaces, messageIndex,
                 messageRefs, messageReplaces, earlier, landedAt,
-                itemSha256, recordReplaces);
+                itemSha256, recordReplaces, kind);
     }
 
     /**
@@ -170,7 +198,26 @@ public record LandedRefs(String producerRef, UUID replaces,
                 summary.struct().field(LandingTables.RECORD_REPLACES) == null
                         ? null
                         : Replacing.records((String) summary.getField(
-                                LandingTables.RECORD_REPLACES)));
+                                LandingTables.RECORD_REPLACES)),
+                summary.struct().field(LandingTables.KIND) == null
+                        || summary.getField(LandingTables.KIND) == null
+                        ? null
+                        : ItemKind.fromWire((String) summary.getField(
+                                LandingTables.KIND)));
+    }
+
+    /**
+     * Whether the producer's reference is a path in a store, a file's or an
+     * object's, whose folders the store's access control can give to one
+     * writer each, so a landing-prefix facility can be told by it
+     * (DS4P-TAGGING.md §5.2). A push's reference is whatever its producer
+     * sends, and a batch or table file has none of the producer's.
+     *
+     * @return true for a file or an object
+     */
+    public boolean namedByPath()
+    {
+        return kind == ItemKind.FILE || kind == ItemKind.OBJECT;
     }
 
     /**

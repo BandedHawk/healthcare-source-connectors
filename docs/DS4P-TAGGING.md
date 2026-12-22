@@ -175,6 +175,14 @@ records. So:
 
 - **Matched at split.** Split already decrypts the item's original name to send it on with the item's end; it
   matches the intake's prefixes against that name. Landing is unchanged.
+- **Only for files and objects** (DESIGN.md (kb)). The name is a path only for a file from a directory or share
+  and an object from a bucket, whose folders the store's access control can give to one writer each. A push's
+  name is its correlation ID, whatever its producer sends, so a producer could put its records under a facility's
+  labels or keep them out; a message batch or a table's data file has none. Split matches no prefix for those: the
+  item gets the intake's labels alone, and split warns once a kind (`labels.prefix_not_applied`, naming the kind).
+  A facility within a pushed feed is told by organization instead, or given an intake of its own. **The buyer's
+  part:** a prefix tells a facility only as well as the store keeps other writers out of its folder, so each
+  facility's credentials must write to its folder alone.
 - **Carried by digest, not by prefix.** Every record message (`record.split`, `record.stored`,
   `record.transformed`) and every row of the records table (`facility`, field 39) names the facility as `prefix-`
   and 16 hex digits of the SHA-256 of `prefix <prefix>`. A prefix such as `inbound/hiv-clinic/` on every row would

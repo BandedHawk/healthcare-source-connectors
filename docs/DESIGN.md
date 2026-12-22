@@ -300,6 +300,18 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (kb), built: a correction to (jz), after the user's "Fix it first". (jz) matched landing
+prefixes against an item's original name whatever its kind, but only a file's path and an object's key are paths
+whose folders a store can give to one writer each: a push's original name is its correlation ID, which its
+producer chooses, so a producer could put its records under a facility's labels or keep them out, and a message
+batch or table file has none. `LandedRefs` gains the item's `kind`, read from the summary row (`namedByPath()`:
+`FILE` or `OBJECT`); split (`IngestPipeline.facilityOf`) matches a prefix only for those, and for any other kind in
+an intake with prefix facilities gives the intake's labels alone and warns once a kind
+(`labels.prefix_not_applied`, `sdh.kind`). `StageLabels.tellsByPrefix()` says whether there is anything to match.
+Buyer docs say a prefix tells a facility only as well as the store keeps other writers out of its folder.
+Tests: `ItemProcessorTest` (the labelling test gains two pushed items whose names start with the prefix: unlabelled,
+one warning naming `push`).
+
 Revision 2026-12-21 (ka), built: step DS5 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start DS5".
 A CSV kit set keeps a row's own security labels (T8). The kit's helper library (mapping, `wstl-set-templates`,
 `csv-row/lib/kit.wstl`) gains `kit::Confidentiality`, `kit::Sensitivity` and `kit::Policy`: each turns one column's

@@ -108,6 +108,16 @@ public final class StageLabels
     }
 
     /**
+     * Whether the intake has facilities told by prefix.
+     *
+     * @return true if so
+     */
+    public boolean tellsByPrefix()
+    {
+        return !byPrefix.isEmpty();
+    }
+
+    /**
      * The facility an item is from, by its object key or path, as the
      * intake listed it: the one facility whose prefix the reference starts
      * with (prefixes never start one another, as the setting's check

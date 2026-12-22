@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -241,6 +242,12 @@ public final class IngestPipeline implements AutoCloseable
      * (DS4P-TAGGING.md §5.2, §5.4); none until given.
      */
     private volatile StageLabels labels = StageLabels.NONE;
+
+    /**
+     * The kinds of item, by wire name, warned of as not told by prefix
+     * though the intake has prefix facilities: each warned of once.
+     */
+    private final Set<String> notByPath = ConcurrentHashMap.newKeySet();
 
     /** Test hooks between the steps of a batch; none by default. */
     private PipelineHooks hooks = PipelineHooks.NONE;
@@ -1796,8 +1803,7 @@ public final class IngestPipeline implements AutoCloseable
                 refs.replaced(message, record.seq()), version, resolves)
                 .withLandedAt(refs.landedAt())
                 .withItemSha256(refs.itemSha256())
-                .withLabelling(known.facilityOf(refs.producerRef()),
-                        known.digest());
+                .withLabelling(facilityOf(known, refs), known.digest());
     }
 
     /**
@@ -1827,9 +1833,42 @@ public final class IngestPipeline implements AutoCloseable
             LandedRefs refs)
     {
         StageLabels known = labels;
-        String facility = known.facilityOf(refs.producerRef());
+        String facility = facilityOf(known, refs);
         writer.facility(itemId, facility);
         writer.itemLabels(itemId, known.rowLabels(facility));
+    }
+
+    /**
+     * The landing-prefix facility of an item, told only by a file's path or
+     * an object's key (DS4P-TAGGING.md §5.2): a push's reference is
+     * whatever its producer sends, so a producer could put its records
+     * under a facility's labels or keep them out, and a batch or table file
+     * has none. An item of another kind, in an intake with prefix
+     * facilities, gets the intake's labels alone, and is warned of once
+     * for each kind ({@code labels.prefix_not_applied}), naming the kind.
+     *
+     * @param known the stage's labels
+     * @param refs  what landing kept about the item
+     * @return the facility's digest; null for none
+     */
+    private String facilityOf(StageLabels known, LandedRefs refs)
+    {
+        if (!known.tellsByPrefix())
+        {
+            return null;
+        }
+        if (refs.namedByPath())
+        {
+            return known.facilityOf(refs.producerRef());
+        }
+        String kind = refs.kind() == null ? "unknown"
+                : refs.kind().wireName();
+        if (notByPath.add(kind))
+        {
+            Telemetry.get().auditWarn("labels.prefix_not_applied",
+                    Fields.of(Attr.STAGE, "split").with(Attr.KIND, kind));
+        }
+        return null;
     }
 
     /**
