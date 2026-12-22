@@ -7,7 +7,9 @@ against a person's restriction (§6.4a), a source block (§6.3), and records in 
 (§6.4a), after the user's "Align, then LB1". **LB1 built 2026-12-22** (DESIGN.md (kd)): the register's tables, its
 KEK, its readers' role, the Consent profile and its refusals (§6.1, §6.2 as built). **LB3 built 2026-12-22**
 (DESIGN.md (ke)): `QueueReader` applies restrictions and closed records (§6.4 as built), and a source block is one of
-three HL7 refrain codes kept in plain on the row (§6.3, decided by the user as option 2).
+three HL7 refrain codes kept in plain on the row (§6.3, decided by the user as option 2). **LB2 built 2026-12-22**
+(DESIGN.md (kf)): the transform stage matches each record it stores, and two passes over the patient index find
+stored ones, before a restriction is tested and made active (§6.3 as built).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -308,6 +310,7 @@ pipeline (ACCESS-LOG.md §6.1). Built in LB1 as `sdh_restriction` and `sdh_restr
 | `scope` | categories, period of the data, sources, recipients, purposes, in plain: none of them is PHI by itself. A specific document is kept as the identity digests C-CDA and FHIR would give it, never its identifier |
 | `consent` | the Consent resource in full, sealed under the register's own KEK (`sdh.crypto.keys.restrictions-kek`) with a data key of its own, since it names the patient |
 | `source`, `received_by`, `received_at`, `effective_at`, `ended_at`, `withdrawn_at` | where it came from (`feed` or `operator`, and which intake or principal), and when |
+| `passes`, `matched_at`, `tested_at` | added in LB2: the passes over stored records run, when the last started, and when the version was tested and made active |
 
 **`restricted_record`**: the records each version covers, as found.
 
@@ -394,6 +397,39 @@ than to gold. **By an operator:** `restrictions add|withdraw|list` and `POST /re
   opens a sample of the covered records as a reader the restriction covers, and one record it doesn't cover as a
   reader it does, and records the result (`restriction.tested`). A failure leaves the restriction `resolving` (fail
   closed) and alerts.
+- **As built in LB2** (DESIGN.md (kf)), on a transform stage given `sdh.crypto.keys.restrictions-kek`:
+  - **What a restriction covers of a record** (`RecordCoverage`, connector-core): the document's type (`codes`, its
+    Composition's `type`), the document itself (`documents`: the Bundle's identifier, the C-CDA its Composition's
+    `relatesTo` names, or, at transform, the identity of the document it was made from) and its sources (the
+    identifiers of the Organizations its Composition's `custodian` and `author` name) decide whether it is covered at
+    all; resource types (`classes`), labels on a resource or on the Bundle (`labels`) and the time of the data decide
+    which entries. A resource's time is the first of its effective, onset, occurrence, performed, authored, recorded,
+    period, date, issued or created times, else its document's, a partial date standing for its whole year, month or
+    day. Where a record doesn't say what a list asks, a deny covers it and a permit doesn't. An exception naming no
+    reader is taken out; one naming a reader is the reader's (above). Covering every entry is written as `all`; a
+    record that isn't a Bundle, or an entry with no `fullUrl` or `id`, is all a deny's and none of a permit's.
+  - **New records** (`RestrictionMatching`, connector-record-stage): for each FHIR record the batch stores whose
+    patient keys a resolving or active restriction holds, read in the pass that writes the patient index; the rows
+    are written before the patient index and the records. A register that can't be read fails the batch, which is
+    tried again: nothing is stored unmatched.
+  - **Stored records** (`RestrictionPasses`, a duty of the transform stage, every minute on one pod): a first pass as
+    soon as the restriction is seen, a second `sdh.maintenance.interval` (1 hour) after the first started, each
+    through the patient index (every day it holds), reading each record found. A record found twice is written once.
+    Each pass is audited (`restriction.matched`, with how many records, never which).
+  - **The test** (`RestrictionCheck`, connector-queue-reader): after the second pass, up to three covered records and
+    one record the restriction doesn't list are decided as `QueueReader` decides them, the version taken as active,
+    for a reader it covers (its first recipient and purpose, or `TREAT`). A deny must hold back each sampled record
+    and not the other; a permit must open each, closed as its basis closes records, and not the other. Passed, it is
+    made active; failed, it stays resolving, is audited as a warning (`restriction.tested`) and is tested again at the
+    next run. A restriction whose period is over is made active untested. The test decides from the register;
+    `BundleFilter`'s leaving out is tested apart.
+  - **Meanwhile:** a resolving version holds back from every reader each record it has been found to cover. A record
+    not yet found, between a restriction's receipt and its first pass (a minute at most), isn't held back: LB6 runs
+    the first pass as each restriction is received, so a custodian's instruction is matched before the operation
+    returns.
+  - **Limits:** matching is by identifier, exactly (above); a specific document named by its C-CDA `setId` is found
+    only in records stored after the restriction (gold keeps the C-CDA's `id`, in `relatesTo`, not its `setId`);
+    a restriction's scope that can't be read covers all of a record, and a permit's then opens nothing (§6.4).
 - **A block set in the source,** as OLIS's record-level block is set in the order or result message, arrives as a
   label on the record, not as a Consent: one of HL7's three refrains against disclosure, `NOAUTH` (not without the
   person's authorization), `NODSCLCD` and `NODSCLCDS` (not without their consent directive). **Decided by the user
@@ -617,7 +653,7 @@ default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 | Step | What | Tests |
 |---|---|---|
 | LB1 | The register's tables, `restrictions-kek`, row security; the Consent profile and its validation. **Built 2026-12-22** (DESIGN.md (kd)) | refused Consents, one for each reason; versions and withdrawal. `ConsentProfileTest` (9), `RestrictionRegisterTest` (7) |
-| LB2 | Matching: through the patient index for stored records, at transform for new ones, `resolving` and its second pass; each restriction's test | a restriction made mid-batch; a record found by both passes once; a test that fails keeps it `resolving` |
+| LB2 | Matching: through the patient index for stored records, at transform for new ones, `resolving` and its second pass; each restriction's test. **Built 2026-12-22** (DESIGN.md (kf)): `RecordCoverageTest` 6, `RestrictionPassesTest` 3, `RestrictionCheckTest` 3, `RestrictionRegisterTest` +1 | a restriction made mid-batch; a record found by both passes once; a test that fails keeps it `resolving` |
 | LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed; Part 2 told from the row and the reader's `sdh.labels` (§6.4a); source blocks. **Built 2026-12-22** (DESIGN.md (ke)): `LockboxTest` 13, `BundleFilterTest` 6, `QueueReaderLockboxTest` 5 | each basis against each reader setting; the register down; a Part 2 record by policy, by intake, by prefix facility, and one from before its declaration |
 | LB4 | Operator views refused; the person's own request let through | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant |
 | LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list | single-person and four-eyes grounds; the paid-in-full refusal |

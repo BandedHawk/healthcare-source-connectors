@@ -300,6 +300,39 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (kf), built: step LB2 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Carry on with LB2".
+**Matching** runs on a transform stage given `sdh.crypto.keys.restrictions-kek` (`RecordStageRuntime.restrictions`):
+the stage makes or lets in the register at each start, and `RecordCoverage` (connector-core) resolves a scope against
+a gold Bundle as LOCKBOX.md §6.3 "As built in LB2" says (document-level `codes`, `documents`, `sources`; entry-level
+`classes`, `labels`, data time; a doubt covers for a deny, not a permit; exceptions naming no reader taken out). **New
+records:** `RestrictionMatching`, called from `RecordStageProcessor.write` in the pass that keys the patient index,
+asks the register (`covering`, a GIN lookup on the batch record's keys) for resolving and active versions, and the
+rows go in before the access subject register's, the patient index's and the records; a register that can't be read
+fails the batch, which is tried again. **Stored records:** `RestrictionPasses`, a duty in the claim-sweep slot (every
+minute, one pod), runs a first pass when a restriction is seen and a second one maintenance interval after (the
+design's "one maintenance interval", `sdh.maintenance.interval`, 1 hour, longer than any batch), each through
+`PatientIndex.find` and `CommittedRecords.eachFound`, reading records with a `withinStage()` reader of gold; `record`
+writes with `ON CONFLICT DO NOTHING`, so a record found by both passes, or by a pass and at transform, is written
+once. **Test:** `RestrictionCheck` (connector-queue-reader, public, over the package's `Lockbox` with one resolving
+version decided as active, a constructor argument kept off `QueueReader`'s builder so no reader can ask for it)
+samples three covered records and one the register doesn't list; passed, `activate`; failed, the version stays
+resolving, `restriction.tested` is a warning, and it is tested again each run; a version whose period is over is
+activated untested. Register: columns `passes`, `matched_at`, `tested_at` (added at start, UPGRADES.md §3.14);
+`Covering`, `Found`, `Resolving`; `covering`, `record`, `resolving`, `passed`, `activate`, `sample`. Audit:
+`restriction.matched` (`outcome` first or second, `count`), `restriction.tested` (`passed`, `ended`, `failed`).
+**Found and fixed on the way:** LB3's `Lockbox` compared a reader's purpose (a code, such as `TREAT`) with the
+register's (`system|code`), so a deny listing purposes applied to no reader and a permit opened nothing: it now takes
+both forms (`listsPurpose`), and four of `LockboxTest`'s scopes use the stored form; LB3's tests had hand-written bare
+codes. **Meanwhile and limits** (LOCKBOX.md §6.3): a record not yet found before the first pass (a minute at most)
+isn't held back, so LB6 is to run the first pass at receipt; a document named by its C-CDA `setId` is found only in
+records stored after the restriction. Tests: `RecordCoverageTest` (6), `RestrictionPassesTest` (3: matched as stored;
+two passes then active, the record stored between them found by the second; a self-contradicting restriction left
+resolving), `RestrictionCheckTest` (3), `RestrictionRegisterTest` (+1); connector-record-stage now takes
+connector-core's test jar for `TestPostgres`. Docs: LOCKBOX.md (status, §6.1 columns, §6.3 as built, §9),
+CONFIGURATION.md (`restrictions-kek`), UPGRADES.md §3.14, AUDIT-EVENTS.md, KNOWN-GAPS.md, SOAK-TESTS.md. Not yet:
+putting restrictions in the register (LB6), operator views (LB4), the start checks and alerts on a version resolving
+too long (LB7), the sandbox (LB8).
+
 Revision 2026-12-22 (ke), built: step LB3 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Use option 2 ...
 Build LB3". **Source blocks, option 2:** of the options discussed (buyer-named policy codes, as (kd)'s alignment had
 written but never built; HL7's no-disclosure refrains; confidentiality `V`; a source declared blocked; deferring), the

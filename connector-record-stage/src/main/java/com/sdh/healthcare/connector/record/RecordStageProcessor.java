@@ -28,6 +28,7 @@ import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.labels.RowLabels;
 import com.sdh.healthcare.connector.core.labels.StageLabels;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitRecord;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
@@ -449,6 +450,12 @@ public final class RecordStageProcessor
     private volatile AccessSubjects subjects;
 
     /**
+     * Matches each FHIR record stored to the restrictions in force for its
+     * patients (LOCKBOX.md §6.3); null if the stage holds no register.
+     */
+    private volatile RestrictionMatching restrictions;
+
+    /**
      * The intake's labels and its landing-prefix facilities', which every
      * row gets at least, made or failed (DS4P-TAGGING.md §5.4); none until
      * given.
@@ -585,6 +592,18 @@ public final class RecordStageProcessor
     public void setAccessSubjects(AccessSubjects register)
     {
         this.subjects = register;
+    }
+
+    /**
+     * Matches each batch's FHIR records to the restrictions in force for
+     * their patients (LOCKBOX.md §6.3), written before the records are
+     * committed.
+     *
+     * @param matching the matching; null for none
+     */
+    public void setRestrictions(RestrictionMatching matching)
+    {
+        this.restrictions = matching;
     }
 
     /**
@@ -1139,13 +1158,14 @@ public final class RecordStageProcessor
         List<PatientIndex.Entry> named = new ArrayList<>();
         AccessSubjects register = subjects;
         List<AccessSubjects.Entry> about = new ArrayList<>();
+        Matched matched = new Matched(restrictions, new ArrayList<>());
         DataFile file;
         try
         {
             for (StageOutput<Prepared> output : outputs)
             {
                 written.add(write(writer, output.value(), named, register,
-                        about));
+                        about, output.identity(), matched));
             }
             file = writer.finish();
         }
@@ -1157,9 +1177,13 @@ public final class RecordStageProcessor
         {
             writer.close();
         }
-        // The register's and the index's rows first, so no committed
-        // record is missing from either (ACCESS-LOG.md §5.1, DESIGN.md
-        // §11.4).
+        // The restrictions' rows, the register's and the index's first, so
+        // no committed record is readable unmatched or missing from either
+        // (LOCKBOX.md §6.3, ACCESS-LOG.md §5.1, DESIGN.md §11.4).
+        if (matched.matching() != null)
+        {
+            matched.matching().record(matched.found());
+        }
         commitSubjects(register, about, now);
         commitIndex(sink, named, now);
         long snapshotId;
@@ -1362,13 +1386,18 @@ public final class RecordStageProcessor
      * @param named    the batch's records naming patients
      * @param register the access subject register; null for none
      * @param about    the batch's FHIR records and whom each is about
+     * @param identity the identity digest of the document it was made
+     *                 from; null if none
+     * @param matched  the batch's restrictions matched, added to
      * @return the record as written
      * @throws IOException          if it can't be written
      * @throws InterruptedException if interrupted waiting for memory
+     * @throws IllegalStateException if the restrictions can't be read
      */
     private WrittenRecord write(RecordBatchWriter writer, Prepared prepared,
             List<PatientIndex.Entry> named, AccessSubjects register,
-            List<AccessSubjects.Entry> about)
+            List<AccessSubjects.Entry> about, String identity,
+            Matched matched)
             throws IOException, InterruptedException
     {
         RecordInStorage input = prepared.input();
@@ -1418,11 +1447,13 @@ public final class RecordStageProcessor
         {
             Set<String> keys = patientKeys(prepared, prepared.bytes());
             Subject subject = subject(register, prepared, prepared.bytes());
-            return indexed(about(writer.addBytes(itemId, seq,
+            List<RestrictionMatching.Pending> pending = matched.of(keys,
+                    prepared.bytes(), identity);
+            return matched.add(indexed(about(writer.addBytes(itemId, seq,
                     input.format(), place, prepared.bytes(),
                     prepared.representation(), prepared.error(),
                     prepared.errorPosition(), prepared.errorAt()), input,
-                    subject, about), keys, named);
+                    subject, about), keys, named), input, pending);
         }
         int taken = budget.acquire(input.plaintextLength());
         try
@@ -1430,15 +1461,66 @@ public final class RecordStageProcessor
             byte[] bytes = reader.readRecord(input, Integer.MAX_VALUE - 8);
             Set<String> keys = patientKeys(prepared, bytes);
             Subject subject = subject(register, prepared, bytes);
-            return indexed(about(writer.addBytes(itemId, seq,
+            List<RestrictionMatching.Pending> pending = matched.of(keys,
+                    bytes, identity);
+            return matched.add(indexed(about(writer.addBytes(itemId, seq,
                     input.format(), place, bytes, prepared.representation(),
                     prepared.error(), prepared.errorPosition(),
                     prepared.errorAt()), input, subject, about), keys,
-                    named);
+                    named), input, pending);
         }
         finally
         {
             budget.release(taken);
+        }
+    }
+
+    /**
+     * A batch's matching of its records to restrictions.
+     *
+     * @param matching the matching; null if the stage holds no register
+     * @param found    the rows found, added to
+     */
+    private record Matched(RestrictionMatching matching,
+            List<RestrictionRegister.Found> found)
+    {
+
+        /**
+         * What the restrictions in force cover of a record about to be
+         * written: read before the writer clears its bytes.
+         *
+         * @param keys     its patients' keys; empty for none
+         * @param bytes    the record
+         * @param identity its document's identity digest; null if none
+         * @return what each covers; empty for none
+         * @throws IllegalStateException if the register can't be read
+         */
+        List<RestrictionMatching.Pending> of(Set<String> keys, byte[] bytes,
+                String identity)
+        {
+            return matching == null || keys.isEmpty() ? List.of()
+                    : matching.atTransform(keys, bytes, identity);
+        }
+
+        /**
+         * Adds a record's rows once it has its ID.
+         *
+         * @param record  the record as written
+         * @param input   its message
+         * @param pending what each restriction covers of it
+         * @return the record
+         */
+        WrittenRecord add(WrittenRecord record, RecordInStorage input,
+                List<RestrictionMatching.Pending> pending)
+        {
+            if (!pending.isEmpty() && record.error() == null)
+            {
+                Lineage lineage = input.lineage();
+                RestrictionMatching.found(pending, record.recordId(),
+                        lineage == null ? 1 : lineage.generation(),
+                        RestrictionRegister.AT_TRANSFORM, found);
+            }
+            return record;
         }
     }
 

@@ -60,6 +60,13 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- TestPostgres, for the lockbox's register under the matching's tests. -->
+    <dependency>
+      <groupId>com.sdh.healthcare</groupId>
+      <artifactId>connector-core</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
     <!-- Real Postgres binaries, no Docker needed: the registry under the runtime's tests. -->
     <dependency>
       <groupId>io.zonky.test</groupId>

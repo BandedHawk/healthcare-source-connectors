@@ -46,6 +46,13 @@ import org.postgresql.ds.PGSimpleDataSource;
 class LockboxTest
 {
 
+    /**
+     * The v3 ActReason system and its bar, as the register keeps a purpose
+     * ({@code system|code}); the other tests list the code alone.
+     */
+    private static final String AR =
+            "http://terminology.hl7.org/CodeSystem/v3-ActReason|";
+
     /** How many schemas have been handed out. */
     static final AtomicInteger SCHEMAS = new AtomicInteger();
 
@@ -283,7 +290,8 @@ class LockboxTest
     {
         deny("r-other", "{\"type\":\"deny\",\"recipients\":["
                 + recipient(OTHER) + "]}", Lockbox.ALL);
-        deny("r-billing", "{\"type\":\"deny\",\"purposes\":[\"HPAYMT\"]}",
+        deny("r-billing", "{\"type\":\"deny\",\"purposes\":[\"" + AR
+                + "HPAYMT\"]}",
                 Lockbox.ALL);
 
         assertThat(reader(false).decide(RECORD, null, null, now).clear())
@@ -294,7 +302,7 @@ class LockboxTest
                 .containsExactly("r-other/1");
 
         deny("r-self", "{\"type\":\"deny\",\"recipients\":["
-                + recipient(SELF) + "],\"purposes\":[\"TREAT\"]}",
+                + recipient(SELF) + "],\"purposes\":[\"" + AR + "TREAT\"]}",
                 "[\"Observation/1\"]");
         assertThat(reader(false).decide(RECORD, null, null, now).denied())
                 .containsExactly("Observation/1");
@@ -316,7 +324,7 @@ class LockboxTest
                 .isTrue();
 
         deny("r-data", "{\"type\":\"deny\",\"exceptions\":[{\"type\":"
-                + "\"permit\",\"purposes\":[\"TREAT\"],\"classes\":"
+                + "\"permit\",\"purposes\":[\"" + AR + "TREAT\"],\"classes\":"
                 + "[\"Observation\"]}]}", Lockbox.ALL);
         deny("r-everyone", "{\"type\":\"deny\",\"exceptions\":[{\"type\":"
                 + "\"permit\"}]}", Lockbox.ALL);
@@ -425,7 +433,7 @@ class LockboxTest
                 .whole()).isTrue();
 
         permit("p-treat", "part2-consent", "{\"type\":\"permit\","
-                + "\"purposes\":[\"TREAT\",\"HPAYMT\"]}",
+                + "\"purposes\":[\"" + AR + "TREAT\",\"HPAYMT\"]}",
                 "[\"Condition/1\"]");
         Lockbox.Decision opened = reader(true).decide(RECORD, "42CFRPart2",
                 null, now);

@@ -98,6 +98,12 @@ public final class RestrictionRegister
     /** The label of the key of a Consent's digest. */
     static final String CONSENT_LABEL = "restriction-consent";
 
+    /** A record found from the patient index: a stored record. */
+    public static final String BY_INDEX = "index";
+
+    /** A record found at transform: a new record. */
+    public static final String AT_TRANSFORM = "transform";
+
     /** The longest restriction name, a Consent identifier, taken. */
     static final int MAX_ID = 512;
 
@@ -289,6 +295,14 @@ public final class RestrictionRegister
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                     + " sdh_restricted_record_record ON "
                     + restrictedRecords() + " (record_id)");
+            // The matching's passes over stored records (LB2, §6.3).
+            SchemaChanges.apply(statement, "ALTER TABLE " + restrictions()
+                    + " ADD COLUMN IF NOT EXISTS passes integer NOT NULL"
+                    + " DEFAULT 0");
+            SchemaChanges.apply(statement, "ALTER TABLE " + restrictions()
+                    + " ADD COLUMN IF NOT EXISTS matched_at timestamptz");
+            SchemaChanges.apply(statement, "ALTER TABLE " + restrictions()
+                    + " ADD COLUMN IF NOT EXISTS tested_at timestamptz");
             grantReaders(connection, statement);
         }
         catch (SQLException failure)
@@ -622,6 +636,315 @@ public final class RestrictionRegister
                     "Could not read the restrictions register", failure);
         }
         return found;
+    }
+
+    /**
+     * A version in force to be matched to records: resolving or active.
+     *
+     * @param id      the restriction's name
+     * @param version the version
+     * @param scope   what it covers, JSON, as kept
+     */
+    public record Covering(String id, int version, String scope)
+    {
+    }
+
+    /**
+     * A record a version covers, as matching found it.
+     *
+     * @param id         the restriction's name
+     * @param version    the version
+     * @param recordId   the gold record
+     * @param generation the generation of its item, from 1
+     * @param resources  what of it is covered: {@code all}, or a JSON array
+     *                   of its entries ({@link RecordCoverage.Coverage})
+     * @param foundBy    {@link #BY_INDEX} or {@link #AT_TRANSFORM}
+     */
+    public record Found(String id, int version, String recordId,
+            int generation, String resources, String foundBy)
+    {
+    }
+
+    /**
+     * A version still resolving, for the matching's passes.
+     *
+     * @param id          the restriction's name
+     * @param version     the version
+     * @param permit      true if it permits
+     * @param basis       its basis's code
+     * @param scope       what it covers, JSON, as kept
+     * @param subjectKeys its patient's keys, as the patient index keys them
+     * @param passes      the passes over stored records run so far
+     * @param matchedAt   when the last started; null before the first
+     * @param effectiveAt when it applies from
+     * @param endedAt     when its period ends; null for never
+     */
+    public record Resolving(String id, int version, boolean permit,
+            String basis, String scope, List<String> subjectKeys, int passes,
+            Instant matchedAt, Instant effectiveAt, Instant endedAt)
+    {
+
+        /**
+         * Copies the keys.
+         *
+         * @param id          as in the record, above
+         * @param version     as in the record, above
+         * @param permit      as in the record, above
+         * @param basis       as in the record, above
+         * @param scope       as in the record, above
+         * @param subjectKeys as in the record, above
+         * @param passes      as in the record, above
+         * @param matchedAt   as in the record, above
+         * @param effectiveAt as in the record, above
+         * @param endedAt     as in the record, above
+         */
+        public Resolving
+        {
+            subjectKeys = List.copyOf(subjectKeys);
+        }
+    }
+
+    /**
+     * The versions in force whose patient has one of some keys, for the
+     * records the transform stage is storing.
+     *
+     * @param keys the records' patients' keys, as the patient index keys
+     *             them
+     * @return the versions, resolving or active
+     * @throws IllegalStateException if the register can't be read
+     */
+    public List<Covering> covering(Set<String> keys)
+    {
+        List<Covering> found = new ArrayList<>();
+        if (keys.isEmpty())
+        {
+            return found;
+        }
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT restriction_id, version, scope FROM "
+                     + restrictions() + " WHERE status IN (?, ?)"
+                     + " AND subject_key && ?"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, RESOLVING);
+            query.setString(2, ACTIVE);
+            query.setArray(3, connection.createArrayOf("text",
+                    keys.toArray()));
+            try (ResultSet rows = query.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(new Covering(rows.getString(1), rows.getInt(2),
+                            rows.getString(3)));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+        return found;
+    }
+
+    /**
+     * Writes the records versions cover. A record already written for a
+     * version is left as it was, so one found by both passes, or by a
+     * pass and at transform, is written once.
+     *
+     * @param found the records
+     * @throws IllegalStateException if the register can't be written
+     */
+    public void record(List<Found> found)
+    {
+        if (found.isEmpty())
+        {
+            return;
+        }
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement insert = connection.prepareStatement(
+                     "INSERT INTO " + restrictedRecords() + " (restriction_id,"
+                     + " version, record_id, generation, resources, found_at,"
+                     + " found_by) VALUES (?, ?, ?, ?, ?, now(), ?)"
+                     + " ON CONFLICT DO NOTHING"))
+        {
+            insert.setQueryTimeout(TIMEOUT);
+            for (Found each : found)
+            {
+                insert.setString(1, each.id());
+                insert.setInt(2, each.version());
+                insert.setString(3, each.recordId());
+                insert.setInt(4, each.generation());
+                insert.setString(5, each.resources());
+                insert.setString(6, each.foundBy());
+                insert.addBatch();
+            }
+            insert.executeBatch();
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
+    }
+
+    /**
+     * The versions still resolving, oldest received first.
+     *
+     * @param limit the most to list, at most {@value #MAX_LIST}
+     * @return them
+     * @throws IllegalStateException if the register can't be read
+     */
+    public List<Resolving> resolving(int limit)
+    {
+        List<Resolving> found = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT restriction_id, version, kind, basis, scope,"
+                     + " subject_key, passes, matched_at, effective_at,"
+                     + " ended_at FROM "
+                     + restrictions() + " WHERE status = ?"
+                     + " ORDER BY received_at, restriction_id LIMIT "
+                     + Math.max(1, Math.min(limit, MAX_LIST))))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, RESOLVING);
+            try (ResultSet rows = query.executeQuery())
+            {
+                while (rows.next())
+                {
+                    Array keys = rows.getArray(6);
+                    found.add(new Resolving(rows.getString(1), rows.getInt(2),
+                            "permit".equals(rows.getString(3)),
+                            rows.getString(4), rows.getString(5),
+                            Arrays.asList((String[]) keys.getArray()),
+                            rows.getInt(7), instant(rows, 8),
+                            instant(rows, 9), instant(rows, 10)));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+        return found;
+    }
+
+    /**
+     * Notes a pass over stored records ended, for a version still
+     * resolving.
+     *
+     * @param id      the restriction's name
+     * @param version the version
+     * @param at      when the pass started: what it found was stored
+     *                before then
+     * @throws IllegalStateException if the register can't be written
+     */
+    public void passed(String id, int version, Instant at)
+    {
+        update("UPDATE " + restrictions() + " SET passes = passes + 1,"
+                + " matched_at = ? WHERE restriction_id = ? AND version = ?"
+                + " AND status = ?", id, version, timestamp(at));
+    }
+
+    /**
+     * Makes a version active once matched and tested.
+     *
+     * @param id      the restriction's name
+     * @param version the version
+     * @return true if it was resolving and is now active; false if it was
+     *         replaced or withdrawn meanwhile
+     * @throws IllegalStateException if the register can't be written
+     */
+    public boolean activate(String id, int version)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement update = connection.prepareStatement(
+                     "UPDATE " + restrictions() + " SET status = ?,"
+                     + " tested_at = now() WHERE restriction_id = ?"
+                     + " AND version = ? AND status = ?"))
+        {
+            update.setQueryTimeout(TIMEOUT);
+            update.setString(1, ACTIVE);
+            update.setString(2, id);
+            update.setInt(3, version);
+            update.setString(4, RESOLVING);
+            return update.executeUpdate() == 1;
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
+    }
+
+    /**
+     * Some of the records a version covers, for its test.
+     *
+     * @param id      the restriction's name
+     * @param version the version
+     * @param limit   the most to give
+     * @return the records' IDs
+     * @throws IllegalStateException if the register can't be read
+     */
+    public List<String> sample(String id, int version, int limit)
+    {
+        List<String> found = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT DISTINCT record_id FROM " + restrictedRecords()
+                     + " WHERE restriction_id = ? AND version = ?"
+                     + " ORDER BY record_id LIMIT ?"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, id);
+            query.setInt(2, version);
+            query.setInt(3, Math.max(1, limit));
+            try (ResultSet rows = query.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(rows.getString(1));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+        return found;
+    }
+
+    /**
+     * Runs an update of a version that is resolving.
+     *
+     * @param sql     the update: its last three parameters the name, the
+     *                version and the status
+     * @param id      the restriction's name
+     * @param version the version
+     * @param first   the update's first parameter
+     * @throws IllegalStateException if the register can't be written
+     */
+    private void update(String sql, String id, int version, Timestamp first)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement update = connection.prepareStatement(sql))
+        {
+            update.setQueryTimeout(TIMEOUT);
+            update.setTimestamp(1, first);
+            update.setString(2, id);
+            update.setInt(3, version);
+            update.setString(4, RESOLVING);
+            update.executeUpdate();
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
     }
 
     /**

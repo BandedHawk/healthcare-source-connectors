@@ -24,6 +24,7 @@ import java.sql.Statement;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.KeyGenerator;
 import javax.sql.DataSource;
@@ -295,6 +296,70 @@ class RestrictionRegisterTest
                 + records + "', 'SELECT')")).isFalse();
         assertThat(privilege("has_column_privilege('" + other + "', '"
                 + restrictions + "', 'status', 'SELECT')")).isFalse();
+    }
+
+    /**
+     * Matching's queries (LB2): the versions in force for some records'
+     * keys, a record written once however often it is found, the passes
+     * noted, a sample for the test, and a version made active once only.
+     *
+     * @throws Exception if the register can't be read
+     */
+    @Test
+    void matchesWritesARecordOnceAndActivates() throws Exception
+    {
+        Restriction lockbox = restriction(ConsentProfileTest.lockbox());
+        register.receive(lockbox, "operator", "alice");
+        String key = PatientIndex.keyOf(ids, new PatientIdentifiers.Identifier(
+                "urn:oid:2.16.840.1.113883.19.5", "MRN-1"));
+
+        assertThat(register.covering(Set.of(key)))
+                .extracting(RestrictionRegister.Covering::id)
+                .containsExactly(lockbox.id());
+        assertThat(register.covering(Set.of("another-key"))).isEmpty();
+        assertThat(register.covering(Set.of())).isEmpty();
+        RestrictionRegister.Resolving resolving = register.resolving(10)
+                .getFirst();
+        assertThat(resolving.passes()).isZero();
+        assertThat(resolving.matchedAt()).isNull();
+        assertThat(resolving.subjectKeys()).contains(key);
+        assertThat(resolving.basis()).isEqualTo(lockbox.basis().code());
+        assertThat(resolving.effectiveAt()).isNotNull();
+
+        RestrictionRegister.Found found = new RestrictionRegister.Found(
+                lockbox.id(), 1, "record-1", 1, RecordCoverage.ALL,
+                RestrictionRegister.BY_INDEX);
+        register.record(List.of(found, found));
+        register.record(List.of(new RestrictionRegister.Found(lockbox.id(),
+                1, "record-1", 1, "[\"Observation/1\"]",
+                RestrictionRegister.AT_TRANSFORM)));
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("SELECT resources,"
+                     + " found_by FROM " + schema + "."
+                     + RestrictionRegister.RESTRICTED_RECORDS))
+        {
+            assertThat(rows.next()).isTrue();
+            assertThat(rows.getString(1)).isEqualTo(RecordCoverage.ALL);
+            assertThat(rows.getString(2))
+                    .isEqualTo(RestrictionRegister.BY_INDEX);
+            assertThat(rows.next()).isFalse();
+        }
+
+        Instant passed = Instant.parse("2026-12-22T10:00:00Z");
+        register.passed(lockbox.id(), 1, passed);
+        resolving = register.resolving(10).getFirst();
+        assertThat(resolving.passes()).isEqualTo(1);
+        assertThat(resolving.matchedAt()).isEqualTo(passed);
+        assertThat(register.sample(lockbox.id(), 1, 3))
+                .containsExactly("record-1");
+
+        assertThat(register.activate(lockbox.id(), 1)).isTrue();
+        assertThat(register.activate(lockbox.id(), 1)).isFalse();
+        assertThat(register.latest(lockbox.id()).orElseThrow().status())
+                .isEqualTo(RestrictionRegister.ACTIVE);
+        assertThat(register.resolving(10)).isEmpty();
+        assertThat(register.covering(Set.of(key))).hasSize(1);
     }
 
     /** A source other than a feed or an operator is refused. */

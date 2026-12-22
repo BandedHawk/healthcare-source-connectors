@@ -21,6 +21,7 @@ import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseKeeper;
+import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
@@ -30,6 +31,8 @@ import com.sdh.healthcare.connector.core.maintenance.Rekey;
 import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.pipeline.QueuedCommits;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
+import com.sdh.healthcare.connector.core.restrictions.RecordCoverage;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
@@ -41,6 +44,8 @@ import com.sdh.healthcare.connector.record.RecordReconciler;
 import com.sdh.healthcare.connector.record.RecordStageProcessor;
 import com.sdh.healthcare.connector.record.RecordTable;
 import com.sdh.healthcare.connector.record.RecordTransform;
+import com.sdh.healthcare.connector.record.RestrictionMatching;
+import com.sdh.healthcare.connector.record.RestrictionPasses;
 import com.sdh.healthcare.connector.record.ResultReporter;
 import com.sdh.healthcare.connector.record.SourceInputs;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
@@ -56,9 +61,9 @@ import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
 import com.sdh.healthcare.connector.stage.AccountingDuty;
 import com.sdh.healthcare.connector.stage.AccountingSettings;
-import com.sdh.healthcare.connector.stage.DeliveryWatch;
 import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
+import com.sdh.healthcare.connector.stage.DeliveryWatch;
 import com.sdh.healthcare.connector.stage.DrainGate;
 import com.sdh.healthcare.connector.stage.ItemEndResender;
 import com.sdh.healthcare.connector.stage.KekWatch;
@@ -87,8 +92,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.apache.camel.CamelContext;
@@ -449,6 +454,9 @@ public final class RecordStageRuntime implements AutoCloseable
             // The intake's labels on every row and record message, with an
             // item's landing-prefix facility's (DS4P-TAGGING.md §5.4).
             processor.setLabels(LabelLedger.stageLabels());
+            RestrictionPasses passes = restrictions(settings, stage,
+                    dataSource, keys, ids, tables, patients, processor,
+                    maintenance.interval(), clock, opened);
             StageWorker.Reprocessing reprocessing = reprocessing(camel,
                     stage, keys, new ReprocessStore(dataSource,
                             stage.registrySchema(), stageName, DATABASE_WAIT),
@@ -505,11 +513,14 @@ public final class RecordStageRuntime implements AutoCloseable
                     // the ends the stage after has marked missing, sent
                     // again as often, not only after the reconciler
                     // (DESIGN.md (jk)).
-                    StageDuties.Reconciler.both(
+                    StageDuties.Reconciler.both(StageDuties.Reconciler.both(
                             reconciler == null
                                     || !reconcile.claimSweep().isPositive()
                                     ? null : reconciler::sweepExpiredClaims,
                             resender == null ? null : resender::resend),
+                            // The lockbox's passes over stored records
+                            // (LOCKBOX.md §6.3), within minutes.
+                            passes == null ? null : passes::runAsDuty),
                     reconcile.claimSweep().isPositive()
                             ? reconcile.claimSweep()
                             : ItemEndResender.INTERVAL,
@@ -721,6 +732,56 @@ public final class RecordStageRuntime implements AutoCloseable
                 new MessageSealer(keys.messages(), keys.signerKid(),
                         self.inbox(), self.inboxKid()),
                 publisher, self.signerKid());
+    }
+
+    /**
+     * The lockbox's register (LOCKBOX.md §6.1), if the stage is the
+     * transform stage and has the register's KEK: made or let in at each
+     * start, each batch's records matched to it as they are stored, and
+     * the passes over stored records returned for the duties (§6.3).
+     *
+     * @param settings   the stage's settings
+     * @param stage      its properties
+     * @param dataSource connections to its registry
+     * @param keys       its keys, which wrap with the register's KEK
+     * @param ids        the sink's ID key, which keys the patient index
+     * @param tables     its tables
+     * @param patients   the patient index; null if it keeps none
+     * @param processor  matches each batch
+     * @param gap        how long after the first pass the second runs
+     * @param clock      the time
+     * @param opened     closed at shutdown, added to
+     * @return the passes; null if the stage holds no register
+     */
+    static RestrictionPasses restrictions(RecordStageSettings settings,
+            StageProperties stage, DataSource dataSource,
+            KeyMaterial keys, RecordIds ids, StageTables tables,
+            Table patients, RecordStageProcessor processor, Duration gap,
+            Clock clock, List<AutoCloseable> opened)
+    {
+        String kek = settings.crypto().keys().restrictionsKek();
+        if (patients == null || kek == null || kek.isBlank())
+        {
+            return null;
+        }
+        RestrictionRegister register = new RestrictionRegister(dataSource,
+                stage.registrySchema(), keys.wrap(), () -> kek, ids);
+        register.create();
+        RecordCoverage coverage = new RecordCoverage(
+                new DocumentIdentity(ids, null));
+        processor.setRestrictions(new RestrictionMatching(register,
+                coverage));
+        QueueReader gold = QueueReader.builder()
+                .catalog(tables.sinkCatalog())
+                .expectedCatalogName(tables.sink().catalogName())
+                .keyProvider(keys.wrap())
+                // The stage's own processing of what it stored.
+                .withinStage()
+                .build();
+        opened.add(gold);
+        return new RestrictionPasses(register, coverage, patients,
+                tables.sink(), gold, dataSource, stage.registrySchema(), gap,
+                clock);
     }
 
     /**

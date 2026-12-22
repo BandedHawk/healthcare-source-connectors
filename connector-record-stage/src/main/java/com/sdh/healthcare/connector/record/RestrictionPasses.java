@@ -1,0 +1,287 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.record;
+
+import com.sdh.healthcare.connector.core.restrictions.RecordCoverage;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
+import com.sdh.healthcare.connector.core.storage.CommittedRecords;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
+import com.sdh.healthcare.connector.core.storage.PatientIndex;
+import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.core.telemetry.Fields;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import com.sdh.healthcare.connector.reader.QueueReader;
+import com.sdh.healthcare.connector.reader.RestrictionCheck;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import javax.sql.DataSource;
+import org.apache.iceberg.Table;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The transform stage's passes over its stored records for each
+ * restriction still resolving (LOCKBOX.md §6.3), run by the stage's
+ * duties, on one pod at a time.
+ * <p>
+ * The first pass, as soon as the restriction is seen, finds its patient's
+ * records through the patient index, reads each, and writes what the
+ * restriction covers of it. The second, one maintenance interval after
+ * the first started, does the same again, so a record a batch stored while
+ * the restriction was made, which neither that batch's matching nor the
+ * first pass saw, is found; a record found twice is written once. Then the
+ * restriction is tested ({@link RestrictionCheck}) and made active. Until
+ * then it is resolving, and every reader is refused the records it has
+ * been found to cover. A test that fails leaves it resolving, alerts, and
+ * is tried again at the next run.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+public final class RestrictionPasses
+{
+
+    /** The most restrictions one run looks at. */
+    static final int RESTRICTIONS_A_RUN = 50;
+
+    /** The most rows written at once. */
+    static final int ROWS_A_WRITE = 500;
+
+    /** The covered records a test decides. */
+    static final int SAMPLE = 3;
+
+    /** Logs a run that fails, by class only. */
+    private static final Logger LOG =
+            LoggerFactory.getLogger(RestrictionPasses.class);
+
+    /** The register. */
+    private final RestrictionRegister register;
+
+    /** Resolves a scope against a record. */
+    private final RecordCoverage coverage;
+
+    /** The patient index. */
+    private final Table index;
+
+    /** The sink: gold. */
+    private final RecordTable sink;
+
+    /** Reads the sink's records, as the stage's own processing. */
+    private final QueueReader reader;
+
+    /** Connections the test reads the register with. */
+    private final DataSource dataSource;
+
+    /** The transform stage's schema. */
+    private final String schema;
+
+    /** How long after the first pass the second runs. */
+    private final Duration gap;
+
+    /** The time. */
+    private final Clock clock;
+
+    /**
+     * Passes over a stage's records.
+     *
+     * @param register   the register
+     * @param coverage   resolves a scope against a record
+     * @param index      the patient index
+     * @param sink       the sink
+     * @param reader     reads the sink's records, within the stage
+     * @param dataSource connections the test reads the register with
+     * @param schema     the transform stage's schema
+     * @param gap        how long after the first pass the second runs:
+     *                   the maintenance interval, longer than any batch
+     * @param clock      the time
+     */
+    public RestrictionPasses(RestrictionRegister register,
+            RecordCoverage coverage, Table index, RecordTable sink,
+            QueueReader reader, DataSource dataSource, String schema,
+            Duration gap, Clock clock)
+    {
+        this.register = register;
+        this.coverage = coverage;
+        this.index = index;
+        this.sink = sink;
+        this.reader = reader;
+        this.dataSource = dataSource;
+        this.schema = schema;
+        this.gap = gap;
+        this.clock = clock;
+    }
+
+    /**
+     * Runs once: a pass for each restriction due one, then the test of each
+     * matched twice.
+     *
+     * @throws Exception if the register or gold can't be read; it runs
+     *                   again at the next interval
+     */
+    public void run() throws Exception
+    {
+        for (RestrictionRegister.Resolving resolving
+                : register.resolving(RESTRICTIONS_A_RUN))
+        {
+            Instant now = clock.instant();
+            if (resolving.passes() == 0 || resolving.passes() == 1
+                    && !now.isBefore(resolving.matchedAt().plus(gap)))
+            {
+                int found = pass(resolving);
+                register.passed(resolving.id(), resolving.version(), now);
+                Telemetry.get().audit("restriction.matched",
+                        Fields.of(Attr.RESTRICTIONS, name(resolving))
+                                .with(Attr.OUTCOME, resolving.passes() == 0
+                                        ? "first" : "second")
+                                .with(Attr.COUNT, found));
+                if (resolving.passes() == 0)
+                {
+                    continue;
+                }
+            }
+            else if (resolving.passes() < 2)
+            {
+                continue;
+            }
+            test(resolving);
+        }
+    }
+
+    /**
+     * Finds a restriction's records through the patient index and writes
+     * what it covers of each.
+     *
+     * @param resolving the restriction
+     * @return the records it covers some of
+     * @throws Exception if the index, gold or the register can't be read
+     */
+    int pass(RestrictionRegister.Resolving resolving) throws Exception
+    {
+        List<PatientIndex.Found> found = PatientIndex.find(index,
+                new LinkedHashSet<>(resolving.subjectKeys()), null, null);
+        if (found.isEmpty())
+        {
+            return 0;
+        }
+        sink.table().refresh();
+        long snapshot = sink.table().currentSnapshot().snapshotId();
+        List<RestrictionRegister.Found> rows = new ArrayList<>();
+        int[] covered = new int[1];
+        CommittedRecords.eachFound(sink.table(), found, (itemId, row, place) ->
+        {
+            if (row.errorCode() != null
+                    || !PatientIdentifiers.isFhir(row.contentType()))
+            {
+                return;
+            }
+            byte[] bytes = reader.readRecord(sink.location(itemId, row, place,
+                    snapshot), Integer.MAX_VALUE - 8);
+            RecordCoverage.Coverage covers;
+            try
+            {
+                covers = coverage.of(resolving.scope(), bytes, List.of());
+            }
+            finally
+            {
+                Arrays.fill(bytes, (byte) 0);
+            }
+            if (covers.none())
+            {
+                return;
+            }
+            covered[0]++;
+            rows.add(new RestrictionRegister.Found(resolving.id(),
+                    resolving.version(), row.recordId(),
+                    row.lineage() == null ? 1 : row.lineage().generation(),
+                    covers.resources(), RestrictionRegister.BY_INDEX));
+            if (rows.size() >= ROWS_A_WRITE)
+            {
+                register.record(List.copyOf(rows));
+                rows.clear();
+            }
+        });
+        register.record(rows);
+        return covered[0];
+    }
+
+    /**
+     * Tests a restriction matched twice and, if it passes, makes it
+     * active; else leaves it resolving and alerts.
+     *
+     * @param resolving the restriction
+     */
+    void test(RestrictionRegister.Resolving resolving)
+    {
+        Instant now = clock.instant();
+        Instant at = resolving.effectiveAt() != null
+                && resolving.effectiveAt().isAfter(now)
+                        ? resolving.effectiveAt() : now;
+        String outcome;
+        if (resolving.endedAt() != null && !at.isBefore(resolving.endedAt()))
+        {
+            // Its period is over: nothing to decide, nothing it holds.
+            outcome = "ended";
+        }
+        else
+        {
+            RestrictionCheck.Result result = RestrictionCheck.run(dataSource,
+                    schema, resolving.id(), resolving.version(),
+                    resolving.permit(), resolving.basis(), resolving.scope(),
+                    register.sample(resolving.id(), resolving.version(),
+                            SAMPLE), at);
+            outcome = result.ok() ? "passed" : "failed";
+        }
+        Fields fields = Fields.of(Attr.RESTRICTIONS, name(resolving))
+                .with(Attr.OUTCOME, outcome);
+        if ("failed".equals(outcome))
+        {
+            Telemetry.get().auditWarn("restriction.tested", fields);
+            return;
+        }
+        Telemetry.get().audit("restriction.tested", fields);
+        register.activate(resolving.id(), resolving.version());
+    }
+
+    /**
+     * Runs, as a duty: a run that fails is logged by class and tried again
+     * at the next interval.
+     *
+     * @throws InterruptedException if interrupted
+     */
+    public void runAsDuty() throws InterruptedException
+    {
+        try
+        {
+            run();
+        }
+        catch (InterruptedException interrupted)
+        {
+            throw interrupted;
+        }
+        catch (Exception failed)
+        {
+            LOG.warn("restriction.passes_failed error={}",
+                    failed.getClass().getName());
+        }
+    }
+
+    /**
+     * A version's name, as the audit names it.
+     *
+     * @param resolving the version
+     * @return {@code id/version}
+     */
+    private static String name(RestrictionRegister.Resolving resolving)
+    {
+        return resolving.id() + "/" + resolving.version();
+    }
+}

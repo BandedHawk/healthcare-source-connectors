@@ -439,6 +439,15 @@ written before this release carry no block codes on their rows, so they read as 
 transform stage keeps the three codes on the rows it writes from now on. Going back: the release before ignores the
 codes in `policy`, and its readers don't apply the register.
 
+### 3.14 Taking the release that matches restrictions to records
+
+From this release (DESIGN.md (kf), LOCKBOX.md LB2), a transform stage given `sdh.crypto.keys.restrictions-kek` matches
+records to restrictions: it adds three columns to `sdh_restriction` at its next start (`passes`, `matched_at`,
+`tested_at`), reads the register for each record it stores whose patient a restriction names, and fails the batch,
+to be tried again, if the register can't be read. Without the KEK nothing changes. Readers of this release hold a
+purpose a restriction lists in its stored form (`system|code`) to it; before, a restriction listing purposes applied
+to no reader (DESIGN.md (kf)). Going back: the columns are left, and the release before neither reads nor minds them.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

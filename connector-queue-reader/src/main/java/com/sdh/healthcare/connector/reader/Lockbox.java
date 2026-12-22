@@ -77,6 +77,13 @@ final class Lockbox
      */
     static final String CONSENT_DIRECTIVE = "consent-directive";
 
+    /**
+     * The v3 ActReason system, which the register's purposes are from:
+     * each kept as {@code system|code}, while a reader declares the code.
+     */
+    static final String ACT_REASON =
+            "http://terminology.hl7.org/CodeSystem/v3-ActReason";
+
     /** What the {@code resources} column holds for a whole record. */
     static final String ALL = "all";
 
@@ -122,6 +129,13 @@ final class Lockbox
     private final Set<String> part2Facilities;
 
     /**
+     * A version still resolving that is decided as though active, for its
+     * test ({@link RestrictionCheck}), as {@code id/version}; null for
+     * none.
+     */
+    private final String underTest;
+
+    /**
      * Creates the lockbox for a reader.
      *
      * @param register        the register, as the reader's
@@ -145,6 +159,31 @@ final class Lockbox
             Collection<String> identifiers, String purpose,
             boolean part2Handling, boolean part2Intake,
             Collection<String> part2Facilities)
+    {
+        this(register, schema, identifiers, purpose, part2Handling,
+                part2Intake, part2Facilities, null);
+    }
+
+    /**
+     * Applies a register to a reader, deciding one version still resolving
+     * as though active, for its test.
+     *
+     * @param register        connections to the register
+     * @param schema          the transform stage's schema
+     * @param identifiers     the reader's identifiers, {@code system|value}
+     * @param purpose         the reader's purpose
+     * @param part2Handling   whether Part 2 records are closed
+     * @param part2Intake     whether the reader's intake is declared Part 2
+     * @param part2Facilities the digests of facilities declared Part 2
+     * @param underTest       the version, {@code id/version}; null for none
+     * @throws IllegalArgumentException if the schema isn't a plain name
+     * @throws IllegalStateException    if there is a register and no
+     *                                  purpose
+     */
+    Lockbox(DataSource register, String schema,
+            Collection<String> identifiers, String purpose,
+            boolean part2Handling, boolean part2Intake,
+            Collection<String> part2Facilities, String underTest)
     {
         if (register != null)
         {
@@ -173,6 +212,7 @@ final class Lockbox
                 """.formatted(schema, RESTRICTED_RECORDS, RESTRICTIONS);
         this.identifiers = Set.copyOf(identifiers);
         this.purpose = purpose;
+        this.underTest = underTest;
         this.part2Handling = part2Handling;
         this.part2Intake = part2Intake;
         this.part2Facilities = Set.copyOf(part2Facilities);
@@ -293,11 +333,12 @@ final class Lockbox
             {
                 while (rows.next())
                 {
-                    found.add(new Covering(rows.getString(1) + "/"
-                            + rows.getInt(2),
-                            "resolving".equals(rows.getString(3)),
+                    String id = rows.getString(1) + "/" + rows.getInt(2);
+                    found.add(new Covering(id,
+                            "resolving".equals(rows.getString(3))
+                                    && !id.equals(underTest),
                             !"permit".equals(rows.getString(4)),
-                            rows.getString(5), scope(rows.getString(6)),
+                            rows.getString(5), scopeOf(rows.getString(6)),
                             instant(rows.getTimestamp(7)),
                             instant(rows.getTimestamp(8)),
                             resources(rows.getString(9)),
@@ -320,7 +361,7 @@ final class Lockbox
      *         deny then applies to every reader by, and which opens
      *         nothing
      */
-    private static JsonNode scope(String text)
+    static JsonNode scopeOf(String text)
     {
         try
         {
@@ -436,7 +477,7 @@ final class Lockbox
     {
         JsonNode purposes = scope.path("purposes");
         if (scope.has("unreadable") || !purposes.isArray()
-                || purposes.isEmpty() || !listed(scope, "purposes", purpose)
+                || purposes.isEmpty() || !listsPurpose(scope)
                 || !names(scope, false))
         {
             return false;
@@ -494,7 +535,7 @@ final class Lockbox
     {
         JsonNode purposes = scope.path("purposes");
         return !purposes.isArray() || purposes.isEmpty()
-                || listed(scope, "purposes", purpose);
+                || listsPurpose(scope);
     }
 
     /**
@@ -512,7 +553,7 @@ final class Lockbox
         boolean byPurpose = purposes.isArray() && !purposes.isEmpty();
         boolean byRecipient = scope.path("recipients").isArray()
                 && !scope.path("recipients").isEmpty();
-        if (byPurpose && !listed(scope, "purposes", purpose))
+        if (byPurpose && !listsPurpose(scope))
         {
             return false;
         }
@@ -520,18 +561,19 @@ final class Lockbox
     }
 
     /**
-     * Whether a list in a provision holds a value.
+     * Whether a provision lists the reader's purpose: as the register
+     * keeps it, {@code system|code} of v3 ActReason, or the code alone.
      *
      * @param scope the provision
-     * @param field the list
-     * @param value the value
      * @return true if it does
      */
-    private static boolean listed(JsonNode scope, String field, String value)
+    private boolean listsPurpose(JsonNode scope)
     {
-        for (JsonNode listedValue : scope.path(field))
+        for (JsonNode listed : scope.path("purposes"))
         {
-            if (listedValue.asText().equals(value))
+            String text = listed.asText();
+            if (text.equals(purpose) || text.equals(ACT_REASON + "|"
+                    + purpose))
             {
                 return true;
             }
