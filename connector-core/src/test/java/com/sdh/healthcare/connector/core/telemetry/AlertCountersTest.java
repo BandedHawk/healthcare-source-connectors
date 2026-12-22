@@ -14,29 +14,42 @@ import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * The lockbox's counters an alert watches start at 0 (LOCKBOX.md §6.10), so
- * that Prometheus's {@code increase()} sees a pod's first count: the sandbox's
- * check of 2026-12-22 found a pod's refused files never firing
- * {@code SdhConsentFeedRefused}, each series beginning at 1.
+ * The counters an alert watches start at 0, so that Prometheus's {@code
+ * increase()} sees a pod's first count: the sandbox's check of 2026-12-22
+ * found a pod's refused files never firing {@code SdhConsentFeedRefused},
+ * each series beginning at 1 (DESIGN.md (kl)).
  *
  * @author Jonas Barnett
  * @since 0.1.0
  */
-class LockboxCountersTest
+class AlertCountersTest
 {
 
     /** The attribute the feed's counter is kept by. */
     private static final AttributeKey<String> OUTCOME =
             AttributeKey.stringKey("sdh.outcome");
 
+    /** The attribute the revocation counters are kept by. */
+    private static final AttributeKey<String> RESULT =
+            AttributeKey.stringKey("sdh.result");
+
+    /** The attribute the failure counters are kept by. */
+    private static final AttributeKey<String> STAGE =
+            AttributeKey.stringKey("sdh.stage");
+
+    /** The attribute a failed item's counter is kept by. */
+    private static final AttributeKey<String> CODE =
+            AttributeKey.stringKey("sdh.error_code");
+
     /** Creates the tests; JUnit runs each test on a new instance. */
-    LockboxCountersTest()
+    AlertCountersTest()
     {
     }
 
@@ -87,9 +100,47 @@ class LockboxCountersTest
             assertThat(files).containsEntry("taken", 0L)
                     .containsEntry("unsigned", 1L)
                     .containsEntry("bad_signature", 0L);
-            assertThat(points(reader, "sdh.restrictions.unavailable",
-                    AttributeKey.stringKey("sdh.stage")))
+            assertThat(points(reader, "sdh.restrictions.unavailable", STAGE))
                     .containsEntry("transform", 0L);
+        }
+        finally
+        {
+            Telemetry.install(OpenTelemetry.noop());
+        }
+    }
+
+    /**
+     * The revocation and failure counters three alerts watch ({@code
+     * SdhClientRevocationUnavailable}, {@code SdhCrlFetchFailing}, {@code
+     * SdhFailuresRising}) are there at 0 from the start.
+     */
+    @Test
+    void revocationAndFailuresStartAtZero()
+    {
+        InMemoryMetricReader reader = InMemoryMetricReader.create();
+        try (OpenTelemetrySdk sdk = OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder()
+                        .registerMetricReader(reader).build())
+                .build())
+        {
+            Telemetry.install(sdk);
+            Telemetry telemetry = Telemetry.get();
+            telemetry.revocationCountersAtZero("control");
+            telemetry.failuresRecordedAtZero("convert");
+            telemetry.itemsFailedAtZero("split",
+                    EnumSet.allOf(ErrorCode.class));
+            telemetry.crlFetched("control", "failed");
+            assertThat(points(reader, "sdh.tls.revocation_checks", RESULT))
+                    .containsEntry("unavailable_refused", 0L)
+                    .containsEntry("unavailable_allowed", 0L);
+            assertThat(points(reader, "sdh.tls.crl_fetches", RESULT))
+                    .containsEntry("ok", 0L).containsEntry("failed", 1L);
+            assertThat(points(reader, "sdh.stage.failures", STAGE))
+                    .containsEntry("convert", 0L);
+            assertThat(points(reader, "sdh.items.failed", CODE))
+                    .hasSize(ErrorCode.values().length)
+                    .containsEntry(ErrorCode.SOURCE_READ_FAILED.toString(),
+                            0L);
         }
         finally
         {

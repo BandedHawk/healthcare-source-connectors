@@ -329,8 +329,12 @@ stopped first, as a restore stops it (HIPAA-OPERATIONS.md §7); landing is start
 placed, which would otherwise find no room (landing keeps off split's node). **Found in the product:** the counters
 two lockbox alerts watch (`sdh.consent_feed.files`, `sdh.restrictions.unavailable`) began each pod's series at its
 first count, so `increase()` saw nothing and a pod's refused feed file never fired `SdhConsentFeedRefused`; the
-transform stage now starts both at 0 for every outcome (`Telemetry.lockboxCountersAtZero`, `ConsentFeed.OUTCOMES`;
-`LockboxCountersTest`), and the check asks Prometheus that the alert's expression fires.
+transform stage now starts both at 0 for every outcome (`Telemetry.lockboxCountersAtZero`, `ConsentFeed.OUTCOMES`),
+and the check asks Prometheus that the alert's expression fires. Three older alerts had the same flaw and are fixed
+the same way: `SdhClientRevocationUnavailable` and `SdhCrlFetchFailing` (a `RevocationChecker` starts its listener's
+unavailable results and both fetch results at 0, `revocationCountersAtZero`), and `SdhFailuresRising` (a
+`FailureStore` starts its stage's `sdh.stage.failures` at 0, `failuresRecordedAtZero`; the split `ItemProcessor`
+every code at split, and the one each at landing and intake, `itemsFailedAtZero`). `AlertCountersTest`.
 **sandbox.sh:** a port-forward is stopped with its
 kubectl child (`killtree`, `unforward`): killing `minikube kubectl`'s PID left kubectl forwarding to a pod gone,
 answering a probe of the port while refusing every call, in every check that forwarded. **AWS, written, not

@@ -313,6 +313,7 @@ public final class RevocationChecker implements AutoCloseable
         this.listener = listener;
         this.settings = settings;
         this.clock = clock;
+        Telemetry.get().revocationCountersAtZero(listener);
         this.http = HttpClient.newBuilder()
                 .connectTimeout(settings.timeout())
                 .followRedirects(HttpClient.Redirect.NEVER).build();

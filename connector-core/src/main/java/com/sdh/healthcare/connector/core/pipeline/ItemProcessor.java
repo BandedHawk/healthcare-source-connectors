@@ -29,6 +29,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -199,6 +200,13 @@ public final class ItemProcessor
         this.intake = intake;
         this.failures = failures;
         this.corrections = corrections;
+        // The codes and stages failing() names (alerts see a pod's first).
+        Telemetry telemetry = Telemetry.get();
+        telemetry.itemsFailedAtZero("landing",
+                List.of(ErrorCode.SOURCE_READ_FAILED));
+        telemetry.itemsFailedAtZero("intake",
+                List.of(ErrorCode.LIMIT_ITEM_SIZE));
+        telemetry.itemsFailedAtZero(STAGE, EnumSet.allOf(ErrorCode.class));
     }
 
     /**

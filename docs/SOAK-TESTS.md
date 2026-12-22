@@ -164,13 +164,14 @@ with lockbox changes after T, and the lockbox alerts.
 | `accounting-check` | today's period balanced at every stage and gold, the loader's receipts; failed on the two parts that need a past period with gold, which the sandbox has none of (its earlier days took no documents to gold): left to the AWS session's item 1 |
 | harness sandbox level | passed, all 15 scenarios (outages, failover, restore, erasure among them) |
 
-**Found:** the lockbox's alert counters started each pod's series at its first count, so `SdhConsentFeedRefused`
-never fired on a pod's refused file; fixed (DESIGN.md (kl)). Three older alerts watch counters of rare events the
-same way (`SdhClientRevocationUnavailable`, `SdhCrlFetchFailing`, `SdhFailuresRising`) and likely miss a pod's first
-one too (KNOWN-GAPS.md). **Not covered locally:** restrictions made while under load (the checks ran one after
-another, the lockbox's with the gateway holding the transform stage), a register outage seen by the stages
-themselves, four-eyes override grounds (PHIPA's are single-person), a whole-database restore with lockbox changes
-(the harness has no transform stage; AWS drill A3), and an accounting close with gold.
+**Found:** the lockbox's alert counters started each pod's series at its first count, so `SdhConsentFeedRefused` never
+fired on a pod's refused file; fixed (DESIGN.md (kl)). Three older alerts watched counters of rare events the same way
+(`SdhClientRevocationUnavailable`, `SdhCrlFetchFailing`, `SdhFailuresRising`); fixed the same day, by unit test only
+(their firing on the sandbox is left to the AWS session's revocation item). **Not covered locally:** restrictions made
+while under load (the checks ran one after another, the lockbox's with the gateway holding the transform stage), a
+register outage seen by the stages themselves, four-eyes override grounds (PHIPA's are single-person), a
+whole-database restore with lockbox changes (the harness has no transform stage; AWS drill A3), and an accounting
+close with gold.
 
 ## Keeping it up
 

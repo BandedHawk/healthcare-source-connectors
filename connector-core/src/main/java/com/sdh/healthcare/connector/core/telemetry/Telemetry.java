@@ -960,6 +960,62 @@ public final class Telemetry
                 .with(Attr.RESULT, result).toAttributes());
     }
 
+    /**
+     * Starts the revocation counters two alerts watch at 0 for a listener
+     * ({@code SdhClientRevocationUnavailable}, {@code SdhCrlFetchFailing}):
+     * a counter's series otherwise begins at its first count, and
+     * Prometheus's {@code increase()} has no earlier point to measure it
+     * from, so a pod's first unavailable check or failed fetch would never
+     * fire its alert. An unavailable check has no source, so {@code none}.
+     *
+     * @param listener where checks are made, such as {@code control}
+     */
+    public void revocationCountersAtZero(String listener)
+    {
+        for (String result : List.of("unavailable_refused",
+                "unavailable_allowed"))
+        {
+            revocationChecks.add(0, Fields.of(Attr.LISTENER, listener)
+                    .with(Attr.RESULT, result)
+                    .with(Attr.REVOCATION_SOURCE, "none").toAttributes());
+        }
+        for (String result : List.of("ok", "failed"))
+        {
+            crlFetches.add(0, Fields.of(Attr.LISTENER, listener)
+                    .with(Attr.RESULT, result).toAttributes());
+        }
+    }
+
+    /**
+     * Starts the failed-item counter {@code SdhFailuresRising} watches at
+     * 0 for each code an item can fail with in a stage, so a pod's first
+     * failures are in the alert's rate (see {@link
+     * #revocationCountersAtZero}).
+     *
+     * @param stage the stage items fail in, such as {@code split}
+     * @param codes the codes they can fail with there
+     */
+    public void itemsFailedAtZero(String stage, Collection<ErrorCode> codes)
+    {
+        for (ErrorCode code : codes)
+        {
+            itemsFailed.add(0, Fields.of(Attr.ERROR_CODE, code)
+                    .with(Attr.STAGE, stage).toAttributes());
+        }
+    }
+
+    /**
+     * Starts a stage's recorded-failure counter, which {@code
+     * SdhFailuresRising} watches, at 0 (see {@link
+     * #revocationCountersAtZero}).
+     *
+     * @param stage the stage
+     */
+    public void failuresRecordedAtZero(String stage)
+    {
+        failuresRecorded.add(0, Fields.of(Attr.STAGE, stage).toAttributes());
+    }
+
     /** Counts a file processed to the end. */
     public void itemCompleted()
     {

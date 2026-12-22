@@ -302,6 +302,7 @@ public final class FailureStore
         this.events = schema + ".stage_failure_event";
         this.dataSource = dataSource;
         this.stage = stage;
+        Telemetry.get().failuresRecordedAtZero(stage);
         this.queryTimeoutSeconds =
                 (int) Math.max(1, queryTimeout.toSeconds());
     }
