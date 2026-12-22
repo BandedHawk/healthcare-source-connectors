@@ -92,7 +92,8 @@ need to see, so observability waits for them:
    choices (L1–L10) decided 2026-12-21; build LB1–LB8 after the access log's AL6.
 5. **The access log naming the patient** (PHIPA s. 10.1): designed, choices confirmed (DESIGN.md (jf)); AL1–AL6
    built 2026-12-21 (DESIGN.md (jp)–(ju)); the sandbox run with `ontario-phipa` on passed 2026-12-21.
-6. **PHIPA's lockbox, built:** whatever item 4 finds.
+6. **PHIPA's lockbox, built:** whatever item 4 finds. **LB1 built 2026-12-22** (DESIGN.md (kd)), after LOCKBOX.md was
+   aligned with the DS4P tagging as built; LB2–LB8 next.
 7. **The data boundary** (DATA-BOUNDARY.md, B1–B8): a boundary setting and its compliance check, recovery
    inside it, and access origin audited.
 8. **FIPS 140 mode on BC-FIPS and BCFKS:** estimated 2026-12-17, if the user decides it's in.

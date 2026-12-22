@@ -142,6 +142,18 @@ CREATE ROLE :"access_log" NOLOGIN;
 COMMENT ON ROLE :"access_log" IS 'sdh:audit-reader';
 GRANT :"access_log" TO :"fhir";
 GRANT USAGE ON SCHEMA :"landing_schema", :"split_schema", :"convert_schema" TO :"access_log";
+-- The restrictions register's readers (LOCKBOX.md §6.1): the register is in the transform stage's schema, owned by it,
+-- and no other stage reads it. A role of its own, marked as the register's reader, has that schema; the transform
+-- stage grants it SELECT on sdh_restricted_record and on sdh_restriction's plain columns, never the patient's keys or
+-- the sealed Consent, when it makes them (RestrictionRegister). Give it to each gold reader's login (QueueReader,
+-- LOCKBOX.md §6.4), and to no stage. Made here, so a database laid out before gets it from postgres-relayout.sql too.
+\set restrictions_reader restrictions_reader_:pipeline
+SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'restrictions_reader') AS make_restrictions_reader \gset
+\if :make_restrictions_reader
+CREATE ROLE :"restrictions_reader" NOLOGIN;
+\endif
+COMMENT ON ROLE :"restrictions_reader" IS 'sdh:restrictions-reader';
+GRANT USAGE ON SCHEMA :"transform_schema" TO :"restrictions_reader";
 
 -- The pipeline's shared control schema (sdh.control.shared-schema, control-application.yml): every stage's control
 -- API keeps the principals' sealing keys and the debug cases here, so a key registered or a case opened at one stage

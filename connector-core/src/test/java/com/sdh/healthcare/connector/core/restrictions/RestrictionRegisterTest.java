@@ -1,0 +1,330 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.core.restrictions;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
+import com.sdh.healthcare.connector.core.TestPostgres;
+import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
+import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
+import com.sdh.healthcare.connector.core.storage.PatientIndex;
+import java.nio.charset.StandardCharsets;
+import java.sql.Array;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.crypto.KeyGenerator;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Tests {@link RestrictionRegister} on PostgreSQL: versions, withdrawal,
+ * the sealed Consent, the patient's keys, and who may read what
+ * (LOCKBOX.md §9, LB1).
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+class RestrictionRegisterTest
+{
+
+    /** How many schemas have been handed out. */
+    static final AtomicInteger SCHEMAS = new AtomicInteger();
+
+    /** The register's KEK. */
+    static final String KEK = "restrictions/1";
+
+    /** The database. */
+    final DataSource database = TestPostgres.get().getPostgresDatabase();
+
+    /** This test's schema. */
+    final String schema = "restrictions_" + SCHEMAS.incrementAndGet();
+
+    /** The pipeline's ID key. */
+    final RecordIds ids = new RecordIds(new byte[32]);
+
+    /** The register. */
+    RestrictionRegister register;
+
+    /** Creates the tests; JUnit runs each test on a new instance. */
+    RestrictionRegisterTest()
+    {
+    }
+
+    /**
+     * Makes the schema and the register's tables.
+     *
+     * @throws Exception if they can't be made
+     */
+    @BeforeEach
+    void tables() throws Exception
+    {
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.execute("CREATE SCHEMA " + schema);
+        }
+        KeyGenerator generator = KeyGenerator.getInstance("AES");
+        generator.init(256);
+        register = new RestrictionRegister(database, schema,
+                new AesKeyWrapProvider(Map.of(KEK, generator.generateKey())),
+                () -> KEK, ids);
+        register.create();
+    }
+
+    /**
+     * The restriction a Consent gives.
+     *
+     * @param consent the Consent
+     * @return the restriction
+     */
+    static Restriction restriction(ObjectNode consent)
+    {
+        return ConsentProfile.read(consent.toString()
+                .getBytes(StandardCharsets.UTF_8)).restriction();
+    }
+
+    /** A first Consent is version 1, resolving, its Consent sealed. */
+    @Test
+    void keepsAFirstVersionResolvingAndSealed() throws Exception
+    {
+        Restriction lockbox = restriction(ConsentProfileTest.lockbox());
+
+        RestrictionRegister.Received received = register.receive(lockbox,
+                "operator", "alice");
+
+        assertThat(received).isEqualTo(new RestrictionRegister.Received(
+                RestrictionRegister.Change.NEW_VERSION, 1));
+        RestrictionRegister.Version version = register.latest(lockbox.id())
+                .orElseThrow();
+        assertThat(version.status()).isEqualTo(RestrictionRegister.RESOLVING);
+        assertThat(version.basis()).isEqualTo(RestrictionBasis.ONTARIO_PHIPA);
+        assertThat(version.permit()).isFalse();
+        assertThat(version.source()).isEqualTo("operator");
+        assertThat(version.receivedBy()).isEqualTo("alice");
+        assertThat(version.effectiveAt()).isAfterOrEqualTo(
+                version.receivedAt());
+        assertThat(version.inForce(Instant.now())).isTrue();
+        assertThat(register.consent(lockbox.id(), 1)).hasValueSatisfying(
+                consent -> assertThat(consent).isEqualTo(lockbox.consent()));
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet row = statement.executeQuery("SELECT consent::text,"
+                     + " scope FROM " + schema + "."
+                     + RestrictionRegister.RESTRICTIONS))
+        {
+            row.next();
+            assertThat(row.getString(1)).doesNotContain("9876543225");
+            assertThat(row.getString(2)).doesNotContain("9876543225")
+                    .doesNotContain("MRN-1").contains("Observation");
+        }
+    }
+
+    /**
+     * The same Consent again changes nothing; a changed one is version 2,
+     * and version 1 is superseded.
+     */
+    @Test
+    void versionsAChangeAndNotARepeat()
+    {
+        ObjectNode consent = ConsentProfileTest.lockbox();
+        Restriction first = restriction(consent);
+        register.receive(first, "feed", "consents");
+
+        assertThat(register.receive(first, "feed", "consents"))
+                .isEqualTo(new RestrictionRegister.Received(
+                        RestrictionRegister.Change.UNCHANGED, 1));
+        ((ObjectNode) consent.path("provision").path("period"))
+                .put("end", "2027-12-31");
+        assertThat(register.receive(restriction(consent), "feed",
+                "consents")).isEqualTo(new RestrictionRegister.Received(
+                        RestrictionRegister.Change.NEW_VERSION, 2));
+
+        assertThat(register.versions(first.id())).extracting(
+                RestrictionRegister.Version::status).containsExactly(
+                        RestrictionRegister.SUPERSEDED,
+                        RestrictionRegister.RESOLVING);
+        assertThat(register.latest(first.id()).orElseThrow().endedAt())
+                .isEqualTo(Instant.parse("2028-01-01T00:00:00Z"));
+    }
+
+    /**
+     * An inactive Consent withdraws, once; one for a restriction the
+     * register doesn't hold writes nothing; one made active again is a new
+     * version.
+     */
+    @Test
+    void withdrawsOnceAndCanBeMadeAgain()
+    {
+        ObjectNode consent = ConsentProfileTest.lockbox();
+        Restriction active = restriction(consent);
+        consent.put("status", "inactive");
+        Restriction withdrawal = restriction(consent);
+
+        assertThat(register.receive(withdrawal, "feed", "consents"))
+                .isEqualTo(new RestrictionRegister.Received(
+                        RestrictionRegister.Change.UNKNOWN, 0));
+        assertThat(register.versions(active.id())).isEmpty();
+
+        register.receive(active, "feed", "consents");
+        assertThat(register.receive(withdrawal, "feed", "consents"))
+                .isEqualTo(new RestrictionRegister.Received(
+                        RestrictionRegister.Change.WITHDRAWN, 2));
+        assertThat(register.receive(withdrawal, "feed", "consents"))
+                .isEqualTo(new RestrictionRegister.Received(
+                        RestrictionRegister.Change.ALREADY_WITHDRAWN, 2));
+        RestrictionRegister.Version withdrawn = register.latest(active.id())
+                .orElseThrow();
+        assertThat(withdrawn.status()).isEqualTo(RestrictionRegister.WITHDRAWN);
+        assertThat(withdrawn.withdrawnAt()).isNotNull();
+        assertThat(withdrawn.inForce(Instant.now())).isFalse();
+
+        assertThat(register.receive(active, "feed", "consents"))
+                .isEqualTo(new RestrictionRegister.Received(
+                        RestrictionRegister.Change.NEW_VERSION, 3));
+        assertThat(register.versions(active.id())).extracting(
+                RestrictionRegister.Version::status).containsExactly(
+                        RestrictionRegister.SUPERSEDED,
+                        RestrictionRegister.WITHDRAWN,
+                        RestrictionRegister.RESOLVING);
+    }
+
+    /**
+     * The patient is kept as the patient index's keys, so a lookup by any
+     * of their identifiers finds the restriction, and nothing else does.
+     */
+    @Test
+    void findsARestrictionByThePatientIndexKeys() throws Exception
+    {
+        Restriction lockbox = restriction(ConsentProfileTest.lockbox());
+        register.receive(lockbox, "operator", "alice");
+
+        assertThat(register.forPatient(List.of(new Restriction.Identifier(
+                "urn:oid:2.16.840.1.113883.19.5", "MRN-1"))))
+                .extracting(RestrictionRegister.Version::id)
+                .containsExactly(lockbox.id());
+        assertThat(register.forPatient(List.of(new Restriction.Identifier(
+                "urn:oid:2.16.840.1.113883.19.5", "MRN-2")))).isEmpty();
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet row = statement.executeQuery("SELECT subject_key"
+                     + " FROM " + schema + "."
+                     + RestrictionRegister.RESTRICTIONS))
+        {
+            row.next();
+            Array keys = row.getArray(1);
+            assertThat((Object[]) keys.getArray()).contains(
+                    PatientIndex.keyOf(ids, new PatientIdentifiers.Identifier(
+                            "urn:oid:2.16.840.1.113883.19.5", "MRN-1")));
+        }
+    }
+
+    /** A specific document is kept as its identity digests only. */
+    @Test
+    void keepsADocumentAsItsIdentityDigests()
+    {
+        Restriction.Identifier document = new Restriction.Identifier(
+                "urn:oid:2.16.840.1.113883.19.5.99", "doc-1");
+        Restriction.Provision provision = new Restriction.Provision(false,
+                null, null, null, null, List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(document), List.of(),
+                List.of());
+
+        String scope = register.scope(provision);
+
+        assertThat(scope).doesNotContain("doc-1")
+                .doesNotContain("2.16.840.1.113883.19.5.99");
+        DocumentIdentity identity = new DocumentIdentity(ids, null);
+        assertThat(scope).contains(identity.digestOf("ccda",
+                "2.16.840.1.113883.19.5.99", "doc-1").orElseThrow());
+    }
+
+    /**
+     * A role given the schema and marked as the register's reader may read
+     * the covered records and the plain columns, never the patient's keys
+     * or the Consent; a role given the schema but not marked reads nothing.
+     */
+    @Test
+    void letsInOnlyMarkedReadersAndOnlyThePlainColumns() throws Exception
+    {
+        String reader = schema + "_reader";
+        String other = schema + "_other";
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.execute("CREATE ROLE " + reader + " NOLOGIN");
+            statement.execute("CREATE ROLE " + other + " NOLOGIN");
+            statement.execute("COMMENT ON ROLE " + reader + " IS '"
+                    + RestrictionRegister.READER + "'");
+            statement.execute("GRANT USAGE ON SCHEMA " + schema + " TO "
+                    + reader + ", " + other);
+        }
+
+        register.create();
+
+        String restrictions = schema + "." + RestrictionRegister.RESTRICTIONS;
+        String records = schema + "."
+                + RestrictionRegister.RESTRICTED_RECORDS;
+        assertThat(privilege("has_table_privilege('" + reader + "', '"
+                + records + "', 'SELECT')")).isTrue();
+        assertThat(privilege("has_column_privilege('" + reader + "', '"
+                + restrictions + "', 'status', 'SELECT')")).isTrue();
+        for (String hidden : List.of("subject_key", "consent", "bdk_wrapped",
+                "consent_digest", "received_by"))
+        {
+            assertThat(privilege("has_column_privilege('" + reader + "', '"
+                    + restrictions + "', '" + hidden + "', 'SELECT')"))
+                    .as(hidden).isFalse();
+        }
+        assertThat(privilege("has_table_privilege('" + reader + "', '"
+                + records + "', 'INSERT')")).isFalse();
+        assertThat(privilege("has_table_privilege('" + other + "', '"
+                + records + "', 'SELECT')")).isFalse();
+        assertThat(privilege("has_column_privilege('" + other + "', '"
+                + restrictions + "', 'status', 'SELECT')")).isFalse();
+    }
+
+    /** A source other than a feed or an operator is refused. */
+    @Test
+    void refusesAnUnknownSource()
+    {
+        Restriction lockbox = restriction(ConsentProfileTest.lockbox());
+
+        assertThatThrownBy(() -> register.receive(lockbox, "email", "bob"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RestrictionRegister(database,
+                "Bad-Schema", null, () -> KEK, ids))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Asks the database a yes-or-no question.
+     *
+     * @param expression the expression
+     * @return its answer
+     * @throws Exception if it can't be asked
+     */
+    boolean privilege(String expression) throws Exception
+    {
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet row = statement.executeQuery("SELECT " + expression))
+        {
+            row.next();
+            return row.getBoolean(1);
+        }
+    }
+}

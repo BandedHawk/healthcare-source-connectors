@@ -116,6 +116,32 @@ public final class DocumentIdentity
     }
 
     /**
+     * The keyed digest a document of a format would have, given its
+     * identity's two parts as that format's reading gives them: a C-CDA
+     * {@code setId}'s root and extension, a FHIR Bundle identifier's system
+     * and value. For a restriction naming a specific document by its own
+     * identifier (LOCKBOX.md §6.2), so it is matched without being kept.
+     *
+     * @param format the format, such as {@code ccda} or {@code fhir}
+     * @param first  the identity's first part
+     * @param second its second part
+     * @return the digest; empty if both parts are blank, or the identity is
+     *         longer than one is digested
+     */
+    public Optional<String> digestOf(String format, String first,
+            String second)
+    {
+        String found = parts(first, second);
+        if (found == null || found.length() > MAX_CHARACTERS)
+        {
+            return Optional.empty();
+        }
+        String identity = format + SEPARATOR + found;
+        return Optional.of(RecordIds.encode(ids.newLabelledMac(LABEL)
+                .doFinal(identity.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    /**
      * A document's own identity, in the clear, for the producer's failure
      * report only (STAGES.md §15.9, 4e), which is sealed to the producer
      * whose document it is: never kept, logged or audited.

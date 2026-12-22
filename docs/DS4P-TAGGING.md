@@ -319,8 +319,11 @@ sensitivity codes, unless counsel asks otherwise (§7 Q4).
 
 The floor applies to records transformed after the setting. For records already in gold (T5):
 
-- **Covered at once:** a lockbox restriction scoped to the source (LOCKBOX.md L3) withholds them, once the lockbox
-  is built. Until then, the interim in HIPAA.md §4.5 (a pipeline of its own, its gold restricted) stays the advice.
+- **Covered at once, for a whole intake or a prefix facility declared `part2`:** the lockbox's reader applies the
+  current declaration at the read, from the pipeline's intake and the row's `facility` (LOCKBOX.md §6.4a, as aligned
+  2026-12-22; a register restriction always names a person, so it can't do this). **Not for an organization
+  facility,** which isn't on the row: reprocess (below). Until the lockbox is built, the interim in HIPAA.md §4.5 (a
+  pipeline of its own, its gold restricted) stays the advice.
 - **Re-labelled, if the buyer wants:** the existing reprocess makes a new generation of each item with the labels.
   The old generation is kept, as reprocess always keeps it.
 

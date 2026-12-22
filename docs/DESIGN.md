@@ -300,6 +300,47 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (kd), built: step LB1 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Align, then LB1", the
+first of the lockbox. **Aligned first:** LOCKBOX.md was written before the DS4P tagging, so it now says (§6.4a) how
+a reader tells a Part 2 record before decrypting: the gold row's `policy` names `42CFRPart2`, or the pipeline's
+intake, or the row's prefix facility, is declared `part2` in the reader's copy of `sdh.labels`. The last two cover
+records in gold from before a declaration, which DS4P-TAGGING.md §5.8 had left to "a restriction scoped to the
+source", something a register restriction can't be, since it always names a person (R4 ppc-2); an organization
+facility isn't on the row, so its older records still need a reprocess. Labels by themselves stop no reader except
+Part 2 (L9) and a source block, now a policy code the buyer names in `sdh.restrictions.block-policies` (none by
+default; decided in the alignment, for the user to check). Also corrected: the payment purpose is `HPAYMT`, and
+`GDPRCONSENT` names no basis. **`ConsentProfile`** (connector-core, `core.restrictions`) reads a FHIR R4 Consent as
+§6.2 says and gives a `Restriction`, or one of 27 `ConsentRefusal` reasons and where, never a value: `active` or
+`inactive` (a withdrawal), `patient-privacy`, an identifier with system and value (the restriction's name), a
+category, a contained Patient whose every identifier has a system (matching is exact), a `policyRule` that names one
+`RestrictionBasis` for the provision's type (`42CFRPart2` on a deny is § 2.26, on a permit a § 2.31 consent; HL7's
+`hipaa-self-pay` and `HIPAASelfPay` are paid in full; PHIPA, GDPR 18 and 21 and EHDS 8 and 10 take the product's
+own `https://www.smiledigitalhealth.com/fhir/sdh/CodeSystem/restriction-basis`, to be published in the FHIR package
+in LB7), one level of nested provisions of the other type, actions `access`, `use`, `disclose`, actors by v3
+ParticipationType (`IRCP`, `PRCP` recipients; `AUT`, `CST` sources) as an Organization or Device by identifier,
+purposes from v3 ActReason, classes as resource types, codes as LOINC document types, labels from the pinned lists,
+data as instances by identifier, and periods read in UTC (an end up to the start of the next day, month or year); a
+modifier extension is refused; 64 KiB, 32 identifiers, 64 entries a list. **`RestrictionRegister`** keeps
+`sdh_restriction` and `sdh_restricted_record` in the transform stage's schema, owned by it: the patient only as the
+patient index's keys of each identifier (`PatientIndex.keyOf`, a GIN index, `forPatient`), the scope in plain JSON
+with a specific document as the identity digests C-CDA and FHIR would give it (`DocumentIdentity.digestOf`, new),
+and the Consent sealed under `sdh.crypto.keys.restrictions-kek` (new in `CommonSettings.Keys`, probed at start
+like the access-subjects KEK) with a data key of its own. Versions are the register's: a Consent unlike the latest
+(a keyed digest, label `restriction-consent`) is the next version, `resolving` until LB2's matching, the ones before
+`superseded`; the same one again changes nothing; an `inactive` one is a `withdrawn` version, once, and nothing for
+an unknown restriction; one made active again is a new version. Each receive holds an advisory lock on its name.
+**Who reads it:** `postgres-layout.sql` makes `restrictions_reader_<p>`, marked `sdh:restrictions-reader`, with the
+transform schema; the register grants it `sdh_restricted_record` and `sdh_restriction`'s plain columns at each
+start, never `subject_key`, the Consent or who sent it, and the buyer gives it to readers' logins (UPGRADES.md
+§3.12). **Found on the way:** `SchemaReaders` would have granted that role transform's `stage_item` and four
+`stage_record` columns, since it let in every unmarked role with the schema; it now skips both marks.
+**Not wired yet:** no stage creates or writes the register (LB2's matching at transform, LB6's intake and
+operation), so nothing is withheld until LB3. Tests: `ConsentProfileTest` (9, every reason), `RestrictionRegisterTest`
+(7, embedded Postgres: versions, withdrawal, the sealed Consent, the patient's keys, documents as digests, the
+reader's columns), `SchemaReadersTest` (new), `KeyManagementGuideTest` (KEYS.md names the key); the core, runtime,
+stage, record-stage and file-connector suites pass. Docs: LOCKBOX.md (status, §6.1, §6.2 as built, §6.4a, §9),
+DS4P-TAGGING.md §5.8, KEYS.md, CONFIGURATION.md, IDENTITY.md, UPGRADES.md §3.12, KNOWN-GAPS.md, SOAK-TESTS.md.
+
 Revision 2026-12-21 (kc), built: step DS6 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start DS6":
 the buyer docs and a sandbox run. **The sandbox** gains a second kind of demo pipeline: one whose name starts
 `csv-` (`csv-files`, `pipeline_kind`) lands CSV files from its folder of a shared intake bucket on SeaweedFS

@@ -417,6 +417,16 @@ From this release (DESIGN.md (jl), (jm)):
    DEPLOYMENT.md §3.2; NETWORK.md §3 for the connections). `soft-fail` is refused under the `hipaa` profile unless
    waived by name.
 
+### 3.12 Taking the release that holds the restrictions register
+
+From this release (DESIGN.md (kd), LOCKBOX.md LB1): run `deploy/reference/postgres-relayout.sql` with
+`-v pipeline=<p>`, as for §3.8, before or after the upgrade. It makes the role `restrictions_reader_<p>`, for gold's
+readers, with the transform stage's schema; the transform stage grants it the register's readable columns at its
+next start. Until a reader is given that role nothing changes, and nothing writes the register until its intake and
+operation (LB2, LB6); `sdh.crypto.keys.restrictions-kek` (KEYS.md) is needed then, not now. Going back: the
+register's two tables, `sdh_restriction` and `sdh_restricted_record`, are left in the transform stage's schema, and
+the release before neither reads nor minds them.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

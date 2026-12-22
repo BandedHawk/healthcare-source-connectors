@@ -1,7 +1,11 @@
 # The lockbox: a person's instruction not to use or disclose their data
 
 Status: **Choices L1–L10 decided by the user 2026-12-21, as recommended, with the settings in L7 and L8 and the
-condition in L9; not built** (DESIGN.md (jo)). Build LB1–LB8 after the access log's AL6.
+condition in L9; not built** (DESIGN.md (jo)). Build LB1–LB8 after the access log's AL6. **Aligned 2026-12-22 with
+the DS4P tagging as built** (DS1–DS6, DESIGN.md (jv)–(kc)): how a record is told to be Part 2 (L9, §6.4a), labels
+against a person's restriction (§6.4a), a source block (§6.3), and records in gold from before a declaration
+(§6.4a), after the user's "Align, then LB1". **LB1 built 2026-12-22** (DESIGN.md (kd)): the register's tables, its
+KEK, its readers' role, the Consent profile and its refusals (§6.1, §6.2 as built).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -241,8 +245,13 @@ agent, it may not disclose at all (s. 6(1)), so a disclosure through it is the c
 **What it has:**
 
 - **DS4P labels** from C-CDA at three levels, with handling codes on resources and the high-water confidentiality
-  in plain on the gold row (DESIGN.md (fe), (ff)). Other formats carry none (phase 2 item 9).
-- **Restricted records refused** in the tier-0 views (`shape`, `coverage`), audited as `outcome` `restricted`.
+  in plain on the gold row (DESIGN.md (fe), (ff)), and **labels a feed or facility must carry**, whatever the
+  format (DS4P-TAGGING.md, built 2026-12-21): an intake or facility declared `part2` or `specialty` in
+  `sdh.labels`, its labels put on every resource at transform, and every stage's rows carrying `confidentiality`
+  and `policy` in plain (records table fields 33 and 38) and a landing-prefix facility's digest (field 39).
+- **Restricted records refused** in the tier-0 views (`shape`, `coverage`, at convert and transform), audited as
+  `outcome` `restricted`: a row is restricted by its labels (`CommittedRecords.Row.restricted()`: confidentiality
+  `R` or `V`, or any policy code).
 - **The patient index** (DESIGN.md (ha)): keyed hashes of each patient identifier, pointing to the records, and
   `find-items`, which lists a patient's records.
 - **One way out of gold:** the transform stage seals `record.transformed` to the consumer key, and every consumer
@@ -274,7 +283,7 @@ questions (§8) don't block building.
 | L6 | **Telling the recipient** | **Decided per reader:** `phipa` marks what it gets as incomplete (ss. 20(3), 38(2), 50(2)), never saying what was left out; `none` gives no sign (EHDS Art. 8). The default comes from the jurisdiction setting. A pipeline under both `ontario-phipa` and `eu-ehds` must set it for each reader, or the stage refuses to start | One behaviour for all (breaks one rule or the other) |
 | L7 | **Overrides** | **A break-glass grant on the DA5 machinery:** one reader or operator, a ground from the jurisdiction's list (§6.6), a short lifetime (OLIS's: 8 hours on express consent, 4 for risk of harm; a buyer may lengthen consent overrides to at most 7 days, off by default), audited. Express consent and emergencies are granted by one person, who **records the consent or purpose and re-authenticates** (as Decision 144 accepted), and are reviewed afterwards; other grounds need four eyes. **Every ground the law gives is always available** (the IPC's 2021 finding); risk of harm to the person and to others are separate grounds, since their notices differ. Each override emits a notice event for the custodian's privacy official | A reason only, with no grant; no override in the product, leaving it outside the pipeline |
 | L8 | **When restrictions can't be read** | **Fail closed:** `QueueReader` refuses to open a record, operator views refuse, and an alert fires (O7). An unreadable register is handled as an availability incident in the runbooks: a leaked locked record can't be undone, a delayed read can | Fail open and log it |
-| L9 | **Part 2 records** | **Closed by default:** a record labelled Part 2 (phase 2 item 9) goes only to readers that a permitting `Consent` names. A single consent for treatment, payment and operations opens it to readers declaring those purposes; no reader declaring a legal-proceedings purpose gets it without a specific consent. Every record it opens carries the policy `42CFRPart2` and the refrain `NORDSCLCDS`, so the reader attaches the § 2.32 statement; this is the DS4P labelling the 2024 preamble names as acceptable. **Switched on only once counsel confirms the pipeline is a business associate or qualified service organization (§8 Q6)**; until then, a pipeline of its own | Treated as any record, with Part 2 left to the reader; a pipeline of its own only (today's interim, HIPAA.md §4.5) |
+| L9 | **Part 2 records** | **Closed by default:** a record labelled Part 2 (told from the gold row before decrypting, §6.4a) goes only to readers that a permitting `Consent` names. A single consent for treatment, payment and operations opens it to readers declaring those purposes; no reader declaring a legal-proceedings purpose gets it without a specific consent. Every record it opens carries the policy `42CFRPart2` and the refrain `NORDSCLCDS`, so the reader attaches the § 2.32 statement; this is the DS4P labelling the 2024 preamble names as acceptable. **Switched on only once counsel confirms the pipeline is a business associate or qualified service organization (§8 Q6)**; until then, a pipeline of its own | Treated as any record, with Part 2 left to the reader; a pipeline of its own only (today's interim, HIPAA.md §4.5) |
 | L10 | **Who may make or end one** | **A new permission, `consent.manage`**, for the control operation; the custodian's feed is signed by a key the pipeline trusts. Both are audited, and neither audit event names the patient | `phi.export`; no operator operation at all |
 
 ## 6. The design, as recommended
@@ -282,20 +291,21 @@ questions (§8) don't block building.
 ### 6.1 The restrictions register
 
 Two tables in the transform stage's registry schema, because the transform stage already answers for the whole
-pipeline (ACCESS-LOG.md §6.1).
+pipeline (ACCESS-LOG.md §6.1). Built in LB1 as `sdh_restriction` and `sdh_restricted_record`
+(`RestrictionRegister`, connector-core).
 
 **`restriction`**: one row for each version of each instruction.
 
 | Column | Holds |
 |---|---|
-| `restriction_id`, `version` | the Consent's identifier and version; a change is a new version |
-| `status` | `active`, `withdrawn`, `ended` (its period passed) |
+| `restriction_id`, `version` | the Consent's identifier (`system|value`) and the version the register gives it: a Consent unlike the latest is a new version, the same one again changes nothing (told by a keyed digest, `consent_digest`). The Consent's `meta.versionId` isn't used |
+| `status` | `resolving` (new, until matching has run: its patient's records are all covered meanwhile, L8), `active` (matched), `superseded` (a later version replaced it), `withdrawn` (an `inactive` Consent). Ended is told from `ended_at`, not stored |
 | `kind` | `deny` (a lockbox, a § 164.522 or § 2.26 restriction, GDPR Art. 18, EHDS Art. 8) or `permit` (a Part 2 consent) |
 | `basis` | `ontario-phipa`, `hipaa-164.522`, `hipaa-164.522-paid-in-full`, `part2-2.26`, `part2-consent`, `gdpr-18`, `gdpr-21`, `eu-ehds-8`, `eu-ehds-10`, each mapped to the Consent's `policyRule` (§6.2) |
 | `subject_key` | the keyed hashes of each patient identifier, as the patient index keys them, so matching is a key equality |
-| `scope` | categories, period of the data, sources, recipients, purposes, in plain: none of them is PHI by itself |
-| `consent` | the Consent resource in full, sealed under the register's own KEK (`restrictions-kek`), since it names the patient |
-| `source`, `received_at`, `effective_at`, `ended_at` | where it came from (feed or operator), and when |
+| `scope` | categories, period of the data, sources, recipients, purposes, in plain: none of them is PHI by itself. A specific document is kept as the identity digests C-CDA and FHIR would give it, never its identifier |
+| `consent` | the Consent resource in full, sealed under the register's own KEK (`sdh.crypto.keys.restrictions-kek`) with a data key of its own, since it names the patient |
+| `source`, `received_by`, `received_at`, `effective_at`, `ended_at`, `withdrawn_at` | where it came from (`feed` or `operator`, and which intake or principal), and when |
 
 **`restricted_record`**: the records each version covers, as found.
 
@@ -307,7 +317,11 @@ pipeline (ACCESS-LOG.md §6.1).
 | `found_at`, `found_by` | when, and whether it was found from the patient index (stored records) or at transform (new ones) |
 
 Neither table holds content. `restricted_record` reveals that a record is restricted, so only `QueueReader`, the
-transform stage and the control API read it (row security as in DESIGN.md (jl)).
+transform stage and the control API read it. As built: the transform stage owns both tables, so its control API
+reads them too; no other stage's role has them. Gold's readers get a role of their own,
+`restrictions_reader_<pipeline>` (`postgres-layout.sql`, marked `sdh:restrictions-reader`), which the transform
+stage grants, at each start, `SELECT` on `sdh_restricted_record` and on `sdh_restriction`'s plain columns, never
+`subject_key`, the sealed Consent or who sent it. The buyer gives that role to each reader's login.
 
 ### 6.2 How an instruction arrives
 
@@ -318,16 +332,19 @@ A FHIR R4 `Consent` (§10), validated before it is taken:
 - `patient`: a reference to a **contained `Patient`** holding every identifier the custodian knows for the person.
   A `Reference` carries only one logical identifier, and matching is by identifier (§6.3);
 - `policyRule` (R4 rule ppc-1 needs it or a `policy`): the basis. Where HL7 has a code, it is used: `hipaa-self-pay`
-  (consentpolicycodes) for the paid-in-full restriction, and from v3 ActPrivacyLaw `HIPAAConsent` (§ 164.522),
-  `42CFRPart2` and `GDPRCONSENT`. HL7 has no code for PHIPA, GDPR Art. 18 or 21, or EHDS, so those come from a code
+  (consentpolicycodes; `HIPAASelfPay` from v3 ActCode too) for the paid-in-full restriction, and from v3
+  ActPrivacyLaw `HIPAAConsent` (§ 164.522) and `42CFRPart2` (a deny is § 2.26, a permit a § 2.31 consent).
+  `GDPRCONSENT` names consent as the lawful basis, not a restriction, so it names no basis here (corrected in LB1).
+  HL7 has no code for PHIPA, GDPR Art. 18 or 21, or EHDS, so those come from a code
   system of the product's own, published with its FHIR package (TRANSFORM-PROVENANCE.md). The extensible binding
   allows it. Note that R4's `hipaa-restrictions` means § 164.510, not § 164.522;
 - `provision.type`: `deny`, or `permit` for Part 2;
 - optionally, in the provision:
   - `period`;
-  - `actor`: the recipient, a `role` (SecurityRoleType) and a `reference`, by identifier, to an `Organization`, or a
-    `Device` for one of the pipeline's registered readers;
-  - `purpose` (v3 PurposeOfUse, such as `TREAT`, `HPAYMNT`, `HOPERAT`). R4 says an operation must have all the
+  - `actor`: a `role` and a `reference`, by identifier, to an `Organization`, or a `Device` for one of the
+    pipeline's registered readers. As built, the role is from v3 ParticipationType: `IRCP` or `PRCP` names a
+    recipient, `AUT` or `CST` a source (L3); any other is refused, since the register couldn't tell which it is;
+  - `purpose` (v3 PurposeOfUse, such as `TREAT`, `HPAYMT`, `HOPERAT`). R4 says an operation must have all the
     purposes listed, so a Consent naming several purposes means all at once. A Consent meant as "any of these" is
     sent as one provision for each purpose;
   - `class` (resource types), `code` (document types), `dataPeriod`, and `securityLabel`;
@@ -335,6 +352,13 @@ A FHIR R4 `Consent` (§10), validated before it is taken:
     the identity digest the record stages already keep (DESIGN.md (is));
 - **one level of nested provisions** of the opposite type, for "opt-out with exceptions", such as deny all except to
   one recipient. Deeper nesting is refused.
+
+**As built in LB1** (`ConsentProfile`, connector-core): also `action` limited to `access`, `use` and `disclose`
+(consentaction; `collect` and `correct` aren't the product's to limit), `code` to LOINC document types, a
+`securityLabel` to the pinned lists (DS4P-TAGGING.md T6), a `category` required (R4), a modifier extension refused
+(its meaning can't be known), and bounds: 64 KiB, 32 identifiers of the person, 64 entries in a list. A date with
+no time is read in UTC, an end up to the start of the next day, month or year. Each refusal names its reason
+(`ConsentRefusal`: 27 of them) and where, never a value.
 
 FHIR's Canadian sample cases for withholding or withdrawing consent are a domain (lab, imaging), a specific record, a
 provider organisation, an individual within one, and records authored by an organisation. The register carries all
@@ -368,8 +392,11 @@ than to gold. **By an operator:** `restrictions add|withdraw|list` and `POST /re
   reader it does, and records the result (`restriction.tested`). A failure leaves the restriction `resolving` (fail
   closed) and alerts.
 - **A block set in the source,** as OLIS's record-level block is set in the order or result message, arrives as a
-  label on the record (DS4P, phase 2 item 9), not as a Consent. It is enforced as a restriction with no end, which
-  no withdrawal removes.
+  label on the record, not as a Consent: a policy code in the gold row's `policy` column (DS4P-TAGGING.md T1). It
+  is enforced as a restriction with no end, which no withdrawal removes. Which codes are blocks is the buyer's
+  setting, `sdh.restrictions.block-policies` (none by default; `42CFRPart2` is never one, L9 handles it), since no
+  HL7 code says "blocked at source" and no MVP format carries OLIS's flag (HL7 v2 is future work). Decided in the
+  alignment, for the user to check.
 
 ### 6.4 The exits
 
@@ -383,6 +410,34 @@ than to gold. **By an operator:** `restrictions add|withdraw|list` and `POST /re
 **Reading gold's tables directly, bypassing `QueueReader`, defeats this.** The documents say that every reader of
 gold must go through `QueueReader`. The stage logins' row security (DESIGN.md (jl)) keeps gold's catalog rows from
 other logins.
+
+### 6.4a Labels and a person's restriction
+
+Two things restrict a record, and the exits treat them apart:
+
+- **Its labels** (DS4P-TAGGING.md): what the record is. They make the tier-0 views refuse it, and they travel to
+  every reader inside the record. **They don't by themselves stop a reader**, except a Part 2 label (L9) and a
+  source block (§6.3). A reader that should not see specialty records at all says so by its purposes and the
+  custodian's Consents, not by the product reading `R` as "deny".
+- **A person's restriction** (the register): who may not see it. It stops readers and operator views, as §6.4 says.
+
+**How a reader tells a Part 2 record, before decrypting:** `QueueReader` reads the gold row and treats the record
+as Part 2 if any of these hold:
+
+1. its `policy` names `42CFRPart2` (every record transformed under a `part2` declaration, and any whose sender
+   labelled it so);
+2. the pipeline's intake is declared `part2` in the reader's copy of `sdh.labels` (a gold table is one pipeline's,
+   and a pipeline is one intake);
+3. its `facility` is the digest of a prefix facility declared `part2` there.
+
+Items 2 and 3 cover **records already in gold from before a declaration** (DS4P-TAGGING.md §5.8), which carry no
+Part 2 policy: the declaration applies at the read, so gold isn't rewritten and no restriction without a patient
+is needed. A register restriction always names a person (ppc-2), so "a restriction scoped to the source" alone
+isn't one. **An organization facility** (told from the record's content) declared `part2` after its records
+reached gold isn't on the row; those records need the reprocess DS4P-TAGGING.md §5.8 describes, and until then the
+interim in HIPAA.md §4.5. A reader without the current `sdh.labels` refuses to start (`restrictions-part2`,
+§6.8), so it can't miss a declaration. A record's Part 2 status can only be added this way, never removed: a
+lowered declaration is refused at start under the profile (`labels-lowering`).
 
 ### 6.5 The notice to the recipient
 
@@ -415,16 +470,15 @@ DA5 machinery (DEBUG-ACCESS.md §7). The grounds for each basis:
 | `gdpr-18` | `consent`, `legal-claims`, `rights-of-another`, `public-interest` |
 | `eu-ehds-8`, `eu-ehds-10` | `vital-interests` |
 
-The grant records who gave the consent (the person or their substitute decision-maker) or the purpose, and the
-granter signs in again to make it. `express-consent` is granted by one person for at most 8 hours by default; a
-buyer may lengthen it to at most 7 days (a setting, off by default), the window the IPC accepted in Decision 144; `emergency-treatment`, `medical-emergency`, both
-risk-of-harm grounds and `vital-interests` by one person for at most 4 hours, as OLIS's overrides last. Each is
-reviewed afterwards. Every other ground needs four eyes. A buyer can't switch a ground off: the IPC's 2021 review
-found overrides that weren't possible on every ground the law gives, and recommended people be told while they
-weren't. A grant can never
-override a `hipaa-164.522-paid-in-full` restriction to a health plan. Each grant emits `restriction.overridden`
-(no patient named) and puts the case on the custodian's review list, so the custodian can give the notices the law
-gives it (s. 55.7(7), § 2.51(c), Art. 11(5)).
+The grant records who gave the consent (the person or their substitute decision-maker) or the purpose, and the granter
+signs in again to make it. `express-consent` is granted by one person for at most 8 hours by default; a buyer may
+lengthen it to at most 7 days (a setting, off by default), the window the IPC accepted in Decision 144;
+`emergency-treatment`, `medical-emergency`, both risk-of-harm grounds and `vital-interests` by one person for at most
+4 hours, as OLIS's overrides last. Each is reviewed afterwards. Every other ground needs four eyes. A buyer can't
+switch a ground off: the IPC's 2021 review found overrides that weren't possible on every ground the law gives, and
+recommended people be told while they weren't. A grant can never override a `hipaa-164.522-paid-in-full` restriction
+to a health plan. Each grant emits `restriction.overridden` (no patient named) and puts the case on the custodian's
+review list, so the custodian can give the notices the law gives it (s. 55.7(7), § 2.51(c), Art. 11(5)).
 
 ### 6.7 Audit events and the access log
 
@@ -452,7 +506,7 @@ at start:
 | `restrictions-register` | the register or `restrictions-kek` can't be reached |
 | `restrictions-notice` | a pipeline under both `ontario-phipa` and `eu-ehds` has a reader with no `notice` set |
 | `restrictions-readers` | a reader has no declared purpose (a restriction can't be applied without one) |
-| `restrictions-part2` | an intake declared Part 2 has no Part 2 label configured (phase 2 item 9; built as `labels-part2`, [DS4P-TAGGING.md](DS4P-TAGGING.md) §5.6) |
+| `restrictions-part2` | a reader is started without the pipeline's `sdh.labels` (it couldn't tell Part 2 records, §6.4a), or with a digest other than the transform stage's (the label ledger's), or Part 2 handling is switched on before counsel's answer is recorded (L9). An intake declared Part 2 with no Part 2 label is already `labels-part2` ([DS4P-TAGGING.md](DS4P-TAGGING.md) §5.6) |
 
 The register works with no jurisdiction set. A US buyer under the `hipaa` profile alone uses it for agreed
 restrictions, and nothing else changes for them.
@@ -518,17 +572,17 @@ O7 (OBSERVABILITY.md §9.1) is covered by these counts and alerts:
 ## 9. Order of building and tests
 
 Estimated at **4 to 5 weeks**, after the access log's jurisdiction setting (AL6), which it shares. Part 2's
-default (L9) waits for phase 2 item 9's labels.
+default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 
 | Step | What | Tests |
 |---|---|---|
-| LB1 | The register's tables, `restrictions-kek`, row security; the Consent profile and its validation | refused Consents, one for each reason; versions and withdrawal |
+| LB1 | The register's tables, `restrictions-kek`, row security; the Consent profile and its validation. **Built 2026-12-22** (DESIGN.md (kd)) | refused Consents, one for each reason; versions and withdrawal. `ConsentProfileTest` (9), `RestrictionRegisterTest` (7) |
 | LB2 | Matching: through the patient index for stored records, at transform for new ones, `resolving` and its second pass; each restriction's test | a restriction made mid-batch; a record found by both passes once; a test that fails keeps it `resolving` |
-| LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed | each basis against each reader setting; the register down |
+| LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed; Part 2 told from the row and the reader's `sdh.labels` (§6.4a); source blocks | each basis against each reader setting; the register down; a Part 2 record by policy, by intake, by prefix facility, and one from before its declaration |
 | LB4 | Operator views refused; the person's own request let through | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant |
 | LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list | single-person and four-eyes grounds; the paid-in-full refusal |
 | LB6 | The consent intake and the control operation under `consent.manage` | a signed feed, an unsigned one refused; full set and changes |
-| LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md | `ComplianceRulesTest` per check |
+| LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md; the `restriction-basis` CodeSystem published in the FHIR package (a new package version, signed and hosted as TRANSFORM-PROVENANCE.md says) | `ComplianceRulesTest` per check; the package's compatibility test |
 | LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load | nothing read that a restriction covered; no record lost; accounting balanced |
 
 ## 10. Sources

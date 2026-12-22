@@ -250,12 +250,16 @@ public final class CommonSettings
      *                       (ACCESS-LOG.md §5.1), which split and transform
      *                       wrap with when the access log is on; null if
      *                       it is off
+     * @param restrictionsKek the KEK of the restrictions register
+     *                       (LOCKBOX.md §6.1), which seals each Consent; the
+     *                       transform stage and its control API only; null
+     *                       if the stage holds no register
      */
     public record Keys(String recordsKek, String landedItemsKek,
             @DefaultValue Signing signing, @DefaultValue Recipient recipient,
             @DefaultValue InboxKey inbox, @DefaultValue Signer landingSigner,
             List<String> otherKeks, Overlap overlap,
-            String accessSubjectsKek)
+            String accessSubjectsKek, String restrictionsKek)
     {
 
         /**
@@ -271,10 +275,34 @@ public final class CommonSettings
          * @param otherKeks         as in the record, above
          * @param overlap           as in the record, above
          * @param accessSubjectsKek as in the record, above
+         * @param restrictionsKek   as in the record, above
          */
         @ConstructorBinding
         public Keys
         {
+        }
+
+        /**
+         * Keys without a restrictions register.
+         *
+         * @param recordsKek        as in the record, above
+         * @param landedItemsKek    as in the record, above
+         * @param signing           as in the record, above
+         * @param recipient         as in the record, above
+         * @param inbox             as in the record, above
+         * @param landingSigner     as in the record, above
+         * @param otherKeks         as in the record, above
+         * @param overlap           as in the record, above
+         * @param accessSubjectsKek as in the record, above
+         */
+        public Keys(String recordsKek, String landedItemsKek,
+                Signing signing, Recipient recipient, InboxKey inbox,
+                Signer landingSigner, List<String> otherKeks,
+                Overlap overlap, String accessSubjectsKek)
+        {
+            this(recordsKek, landedItemsKek, signing, recipient, inbox,
+                    landingSigner, otherKeks, overlap, accessSubjectsKek,
+                    null);
         }
 
         /**
@@ -295,7 +323,7 @@ public final class CommonSettings
                 Overlap overlap)
         {
             this(recordsKek, landedItemsKek, signing, recipient, inbox,
-                    landingSigner, otherKeks, overlap, null);
+                    landingSigner, otherKeks, overlap, null, null);
         }
 
         /**

@@ -306,6 +306,7 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
         List<String> unwrapOnly = new ArrayList<>(List.of(landed));
         unwrapOnly.addAll(others(keys, records, landed));
         unwrapOnly.remove(keys.accessSubjectsKek());
+        unwrapOnly.remove(keys.restrictionsKek());
         return waitingFor(crypto, providers,
                 withRegister(keys, List.of(records)), unwrapOnly, true,
                 pause);
@@ -366,6 +367,7 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
             unwrapOnly.addAll(others(crypto.keys(), wraps, records));
         }
         unwrapOnly.remove(crypto.keys().accessSubjectsKek());
+        unwrapOnly.remove(crypto.keys().restrictionsKek());
         return waitingFor(crypto, providers,
                 withRegister(crypto.keys(), List.of(wraps)), unwrapOnly,
                 true, Pause.SLEEP);
@@ -394,24 +396,27 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
     }
 
     /**
-     * The KEKs a stage wraps with, and the access subject register's if
-     * it is set (ACCESS-LOG.md §5.1), probed like them.
+     * The KEKs a stage wraps with, and the registers' where they are set:
+     * the access subject register's (ACCESS-LOG.md §5.1) and the
+     * restrictions register's (LOCKBOX.md §6.1), probed like them.
      *
      * @param keys  the key settings
      * @param wraps the stage's own KEKs
-     * @return them, with the register's
+     * @return them, with the registers'
      */
     private static List<String> withRegister(CommonSettings.Keys keys,
             List<String> wraps)
     {
-        String register = keys.accessSubjectsKek();
-        if (register == null || register.isBlank()
-                || wraps.contains(register))
-        {
-            return wraps;
-        }
         List<String> all = new ArrayList<>(wraps);
-        all.add(register);
+        for (String register : new String[] {keys.accessSubjectsKek(),
+                keys.restrictionsKek()})
+        {
+            if (register != null && !register.isBlank()
+                    && !all.contains(register))
+            {
+                all.add(register);
+            }
+        }
         return all;
     }
 

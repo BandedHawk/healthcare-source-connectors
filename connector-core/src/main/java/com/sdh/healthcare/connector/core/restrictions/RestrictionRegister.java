@@ -1,0 +1,954 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.core.restrictions;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
+import com.sdh.healthcare.connector.contract.crypto.RecordCrypto;
+import com.sdh.healthcare.connector.contract.crypto.WrappedKey;
+import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
+import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
+import com.sdh.healthcare.connector.core.storage.PatientIndex;
+import com.sdh.healthcare.connector.core.storage.SchemaChanges;
+import java.security.SecureRandom;
+import java.sql.Array;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import javax.sql.DataSource;
+
+/**
+ * The restrictions register (LOCKBOX.md §6.1, build step LB1): two tables
+ * in the transform stage's schema, which answers for the whole pipeline.
+ * <ul>
+ *   <li>{@value #RESTRICTIONS}: one row for each version of each
+ *       restriction. The patient is there only as the keys of their
+ *       identifiers, made as the patient index makes them, so matching is a
+ *       key equality; the scope is in plain, with specific documents as
+ *       their identity digests; the Consent is sealed under the register's
+ *       own KEK ({@code sdh.crypto.keys.restrictions-kek}) with a data key
+ *       of its own.</li>
+ *   <li>{@value #RESTRICTED_RECORDS}: the records each version covers, as
+ *       matching finds them (build step LB2).</li>
+ * </ul>
+ * Neither holds content. Readers are let in by role: each role given the
+ * schema and marked {@value #READER} (by {@code COMMENT ON ROLE}) may read
+ * the covered records and the restrictions' plain columns, never the
+ * patient's keys or the sealed Consent. No other stage is let in.
+ * <p>
+ * The register gives versions itself: a Consent received for a restriction
+ * is a new version unless it is the same as the latest, byte for byte. A
+ * new active version is {@code resolving} until matching has run, so it
+ * covers every record of its patient meanwhile (fail closed, L8); the
+ * versions before it are {@code superseded}. An {@code inactive} Consent
+ * withdraws the restriction: a version marked {@code withdrawn}, the ones
+ * before it superseded. Nothing is deleted (§6.9).
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+public final class RestrictionRegister
+{
+
+    /** The restrictions' table. */
+    public static final String RESTRICTIONS = "sdh_restriction";
+
+    /** The covered records' table. */
+    public static final String RESTRICTED_RECORDS = "sdh_restricted_record";
+
+    /** The comment marking a role as a reader of the register. */
+    public static final String READER = "sdh:restrictions-reader";
+
+    /** A version's state while matching hasn't run for it. */
+    public static final String RESOLVING = "resolving";
+
+    /** A version's state once matched. */
+    public static final String ACTIVE = "active";
+
+    /** A version's state once a later version replaced it. */
+    public static final String SUPERSEDED = "superseded";
+
+    /** A version's state when it withdraws the restriction. */
+    public static final String WITHDRAWN = "withdrawn";
+
+    /** The most versions listed at once. */
+    public static final int MAX_LIST = 500;
+
+    /** The label of the key of a Consent's digest. */
+    static final String CONSENT_LABEL = "restriction-consent";
+
+    /** The longest restriction name, a Consent identifier, taken. */
+    static final int MAX_ID = 512;
+
+    /** How long a statement may run, in seconds. */
+    private static final int TIMEOUT = 30;
+
+    /** A plain SQL identifier, for the schema. */
+    private static final Pattern IDENTIFIER =
+            Pattern.compile("[a-z_][a-z0-9_]*");
+
+    /** The plain columns a reader may read. */
+    private static final String READER_COLUMNS = "restriction_id, version,"
+            + " status, kind, basis, scope, effective_at, ended_at,"
+            + " withdrawn_at";
+
+    /** The columns a version is read from. */
+    private static final String COLUMNS = "restriction_id, version, status,"
+            + " kind, basis, scope, source, received_by, received_at,"
+            + " effective_at, ended_at, withdrawn_at";
+
+    /** Makes data keys. */
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** Writes the scope. */
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    /** Connections that may write. */
+    private final DataSource dataSource;
+
+    /** The schema, checked. */
+    private final String schema;
+
+    /** Wraps and unwraps the Consents' data keys. */
+    private final KeyProvider keys;
+
+    /** The KEK a new Consent's data key is wrapped with. */
+    private final Supplier<String> kek;
+
+    /** The pipeline's ID key, which the patient's keys are made with. */
+    private final RecordIds ids;
+
+    /**
+     * Opens the register.
+     *
+     * @param dataSource connections that may write
+     * @param schema     the transform stage's schema
+     * @param keys       wraps and unwraps the Consents' data keys
+     * @param kek        the KEK to wrap with, read as each is written
+     * @param ids        the pipeline's ID key
+     * @throws IllegalArgumentException if the schema isn't a plain name
+     */
+    public RestrictionRegister(DataSource dataSource, String schema,
+            KeyProvider keys, Supplier<String> kek, RecordIds ids)
+    {
+        if (schema == null || !IDENTIFIER.matcher(schema).matches())
+        {
+            throw new IllegalArgumentException("The register's schema must"
+                    + " be a plain lower-case SQL name");
+        }
+        this.dataSource = dataSource;
+        this.schema = schema;
+        this.keys = keys;
+        this.kek = kek;
+        this.ids = ids;
+    }
+
+    /**
+     * What a Consent received did to the register.
+     */
+    public enum Change
+    {
+
+        /** A new version, resolving until matched. */
+        NEW_VERSION,
+
+        /** The same as the latest version: nothing written. */
+        UNCHANGED,
+
+        /** The restriction withdrawn: a version marking it so. */
+        WITHDRAWN,
+
+        /** A withdrawal of one already withdrawn: nothing written. */
+        ALREADY_WITHDRAWN,
+
+        /** A withdrawal of one the register doesn't hold: nothing written. */
+        UNKNOWN
+    }
+
+    /**
+     * What receiving a Consent did.
+     *
+     * @param change  what changed
+     * @param version the version written, or the latest if none was; 0 if
+     *                the register holds none
+     */
+    public record Received(Change change, int version)
+    {
+    }
+
+    /**
+     * A version of a restriction, as the register holds it, without its
+     * patient or Consent.
+     *
+     * @param id          the restriction's name
+     * @param version     the version, from 1
+     * @param status      {@value #RESOLVING}, {@value #ACTIVE},
+     *                    {@value #SUPERSEDED} or {@value #WITHDRAWN}
+     * @param permit      true if it permits, false if it denies
+     * @param basis       the basis
+     * @param scope       what it covers, JSON, in plain
+     * @param source      {@code feed} or {@code operator}
+     * @param receivedBy  the intake or principal it came from
+     * @param receivedAt  when it was received
+     * @param effectiveAt when it applies from
+     * @param endedAt     when its period ends; null for never
+     * @param withdrawnAt when it was withdrawn; null if it isn't
+     */
+    public record Version(String id, int version, String status,
+            boolean permit, RestrictionBasis basis, String scope,
+            String source, String receivedBy, Instant receivedAt,
+            Instant effectiveAt, Instant endedAt, Instant withdrawnAt)
+    {
+
+        /**
+         * Whether the version is in force at a time: neither replaced nor
+         * withdrawn, and its period not ended.
+         *
+         * @param at the time
+         * @return true if so
+         */
+        public boolean inForce(Instant at)
+        {
+            return (RESOLVING.equals(status) || ACTIVE.equals(status))
+                    && (endedAt == null || at.isBefore(endedAt));
+        }
+    }
+
+    /**
+     * Makes the tables, if they aren't there, and lets the readers in.
+     * Run at each start, so a reader role given the schema later is let in
+     * at the next.
+     *
+     * @throws IllegalStateException if they can't be made
+     */
+    public void create()
+    {
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.setQueryTimeout(TIMEOUT);
+            SchemaChanges.apply(statement, """
+                    CREATE TABLE IF NOT EXISTS %s (
+                      restriction_id text        NOT NULL,
+                      version        integer     NOT NULL,
+                      status         text        NOT NULL,
+                      kind           text        NOT NULL,
+                      basis          text        NOT NULL,
+                      subject_key    text[]      NOT NULL,
+                      scope          text        NOT NULL,
+                      consent        bytea       NOT NULL,
+                      consent_length integer     NOT NULL,
+                      consent_digest text        NOT NULL,
+                      seal_id        uuid        NOT NULL,
+                      bdk_wrapped    bytea       NOT NULL,
+                      kek_ref        text        NOT NULL,
+                      source         text        NOT NULL,
+                      received_by    text        NOT NULL,
+                      received_at    timestamptz NOT NULL,
+                      effective_at   timestamptz NOT NULL,
+                      ended_at       timestamptz,
+                      withdrawn_at   timestamptz,
+                      PRIMARY KEY (restriction_id, version)
+                    )""".formatted(restrictions()));
+            SchemaChanges.apply(statement, """
+                    CREATE TABLE IF NOT EXISTS %s (
+                      restriction_id text        NOT NULL,
+                      version        integer     NOT NULL,
+                      record_id      text        NOT NULL,
+                      generation     integer     NOT NULL,
+                      resources      text        NOT NULL,
+                      found_at       timestamptz NOT NULL,
+                      found_by       text        NOT NULL,
+                      PRIMARY KEY (restriction_id, version, record_id,
+                                   generation)
+                    )""".formatted(restrictedRecords()));
+            SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
+                    + " sdh_restriction_subject ON " + restrictions()
+                    + " USING gin (subject_key)");
+            SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
+                    + " sdh_restricted_record_record ON "
+                    + restrictedRecords() + " (record_id)");
+            grantReaders(connection, statement);
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not create the restrictions register", failure);
+        }
+    }
+
+    /**
+     * Lets each role given the schema and marked {@value #READER} read the
+     * covered records and the restrictions' plain columns.
+     *
+     * @param connection the connection
+     * @param statement  a statement on it
+     * @throws SQLException if the grants can't be made
+     */
+    private void grantReaders(Connection connection, Statement statement)
+            throws SQLException
+    {
+        List<String> readers = new ArrayList<>();
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT r.rolname
+                  FROM pg_namespace n
+                 CROSS JOIN LATERAL aclexplode(n.nspacl) a
+                  JOIN pg_roles r ON r.oid = a.grantee
+                 WHERE n.nspname = ? AND a.privilege_type = 'USAGE'
+                   AND a.grantee <> n.nspowner
+                   AND shobj_description(r.oid, 'pg_authid') = ?"""))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, schema);
+            query.setString(2, READER);
+            try (ResultSet rows = query.executeQuery())
+            {
+                while (rows.next())
+                {
+                    readers.add(rows.getString(1));
+                }
+            }
+        }
+        for (String reader : readers)
+        {
+            String role = "\"" + reader.replace("\"", "\"\"") + "\"";
+            statement.execute("GRANT SELECT ON " + restrictedRecords()
+                    + " TO " + role);
+            statement.execute("GRANT SELECT (" + READER_COLUMNS + ") ON "
+                    + restrictions() + " TO " + role);
+        }
+    }
+
+    /**
+     * Receives a restriction the Consent profile took.
+     *
+     * @param restriction the restriction
+     * @param source      {@code feed} or {@code operator}
+     * @param receivedBy  the intake or principal it came from
+     * @return what it changed
+     * @throws IllegalArgumentException if the source is neither, or the
+     *                                  restriction's name is too long
+     * @throws IllegalStateException    if the register can't be written
+     */
+    public Received receive(Restriction restriction, String source,
+            String receivedBy)
+    {
+        if (!"feed".equals(source) && !"operator".equals(source))
+        {
+            throw new IllegalArgumentException(
+                    "A restriction's source is feed or operator");
+        }
+        if (restriction.id().length() > MAX_ID)
+        {
+            throw new IllegalArgumentException("A restriction's identifier"
+                    + " is longer than the register takes");
+        }
+        String digest = digest(restriction.consent());
+        try (Connection connection = dataSource.getConnection())
+        {
+            connection.setAutoCommit(false);
+            try
+            {
+                Received received = receive(connection, restriction,
+                        digest, source, receivedBy);
+                connection.commit();
+                return received;
+            }
+            catch (SQLException | RuntimeException failure)
+            {
+                connection.rollback();
+                throw failure;
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
+    }
+
+    /**
+     * Receives a restriction in a transaction holding its name's lock.
+     *
+     * @param connection the connection, in a transaction
+     * @param restriction the restriction
+     * @param digest     its Consent's keyed digest
+     * @param source     where it came from
+     * @param receivedBy who sent it
+     * @return what it changed
+     * @throws SQLException if the register can't be read or written
+     */
+    private Received receive(Connection connection, Restriction restriction,
+            String digest, String source, String receivedBy)
+            throws SQLException
+    {
+        try (PreparedStatement lock = connection.prepareStatement(
+                "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))"))
+        {
+            lock.setQueryTimeout(TIMEOUT);
+            lock.setString(1, RESTRICTIONS + ":" + restriction.id());
+            lock.execute();
+        }
+        int latest = 0;
+        String latestStatus = null;
+        String latestDigest = null;
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT version, status, consent_digest FROM "
+                + restrictions() + " WHERE restriction_id = ?"
+                + " ORDER BY version DESC LIMIT 1"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, restriction.id());
+            try (ResultSet rows = query.executeQuery())
+            {
+                if (rows.next())
+                {
+                    latest = rows.getInt(1);
+                    latestStatus = rows.getString(2);
+                    latestDigest = rows.getString(3);
+                }
+            }
+        }
+        if (restriction.withdrawn())
+        {
+            if (latest == 0)
+            {
+                return new Received(Change.UNKNOWN, 0);
+            }
+            if (WITHDRAWN.equals(latestStatus))
+            {
+                return new Received(Change.ALREADY_WITHDRAWN, latest);
+            }
+        }
+        else if (digest.equals(latestDigest)
+                && !WITHDRAWN.equals(latestStatus))
+        {
+            return new Received(Change.UNCHANGED, latest);
+        }
+        int version = latest + 1;
+        try (PreparedStatement supersede = connection.prepareStatement(
+                "UPDATE " + restrictions() + " SET status = ?"
+                + " WHERE restriction_id = ? AND status IN (?, ?)"))
+        {
+            supersede.setQueryTimeout(TIMEOUT);
+            supersede.setString(1, SUPERSEDED);
+            supersede.setString(2, restriction.id());
+            supersede.setString(3, RESOLVING);
+            supersede.setString(4, ACTIVE);
+            supersede.executeUpdate();
+        }
+        insert(connection, restriction, version, digest, source,
+                receivedBy);
+        return new Received(restriction.withdrawn() ? Change.WITHDRAWN
+                : Change.NEW_VERSION, version);
+    }
+
+    /**
+     * Writes a version, its Consent sealed.
+     *
+     * @param connection  the connection, in a transaction
+     * @param restriction the restriction
+     * @param version     its version
+     * @param digest      its Consent's keyed digest
+     * @param source      where it came from
+     * @param receivedBy  who sent it
+     * @throws SQLException if it can't be written
+     */
+    private void insert(Connection connection, Restriction restriction,
+            int version, String digest, String source, String receivedBy)
+            throws SQLException
+    {
+        byte[] consent = restriction.consent();
+        byte[] dataKey = new byte[32];
+        RANDOM.nextBytes(dataKey);
+        UUID sealId = UUID.randomUUID();
+        byte[] sealed;
+        WrappedKey wrapped;
+        try
+        {
+            wrapped = keys.wrap(kek.get(), dataKey);
+            sealed = RecordCrypto.encryptChunk(
+                    RecordCrypto.recordKey(dataKey, sealId, version), sealId,
+                    version, 0, 1, consent);
+        }
+        finally
+        {
+            Arrays.fill(dataKey, (byte) 0);
+        }
+        Restriction.Provision provision = restriction.provision();
+        try (PreparedStatement insert = connection.prepareStatement(
+                "INSERT INTO " + restrictions() + " (restriction_id,"
+                + " version, status, kind, basis, subject_key, scope,"
+                + " consent, consent_length, consent_digest, seal_id,"
+                + " bdk_wrapped, kek_ref, source, received_by, received_at,"
+                + " effective_at, ended_at, withdrawn_at) VALUES (?, ?, ?,"
+                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(),"
+                + " greatest(now(), coalesce(?, now())), ?,"
+                + " CASE WHEN ? THEN now() END)"))
+        {
+            insert.setQueryTimeout(TIMEOUT);
+            insert.setString(1, restriction.id());
+            insert.setInt(2, version);
+            insert.setString(3, restriction.withdrawn() ? WITHDRAWN
+                    : RESOLVING);
+            insert.setString(4, provision.permit() ? "permit" : "deny");
+            insert.setString(5, restriction.basis().code());
+            Array subject = connection.createArrayOf("text",
+                    subjectKeys(restriction).toArray());
+            insert.setArray(6, subject);
+            insert.setString(7, scope(provision));
+            insert.setBytes(8, sealed);
+            insert.setInt(9, consent.length);
+            insert.setString(10, digest);
+            insert.setObject(11, sealId);
+            insert.setBytes(12, wrapped.wrapped());
+            insert.setString(13, wrapped.keyRef());
+            insert.setString(14, source);
+            insert.setString(15, receivedBy);
+            insert.setTimestamp(16, timestamp(provision.start()));
+            insert.setTimestamp(17, timestamp(provision.end()));
+            insert.setBoolean(18, restriction.withdrawn());
+            insert.executeUpdate();
+        }
+        finally
+        {
+            Arrays.fill(consent, (byte) 0);
+        }
+    }
+
+    /**
+     * The latest version of a restriction.
+     *
+     * @param id the restriction's name
+     * @return it; empty if the register holds none
+     * @throws IllegalStateException if the register can't be read
+     */
+    public Optional<Version> latest(String id)
+    {
+        List<Version> found = query(" WHERE restriction_id = ?"
+                + " ORDER BY version DESC LIMIT 1", id);
+        return found.isEmpty() ? Optional.empty()
+                : Optional.of(found.getFirst());
+    }
+
+    /**
+     * Every version of a restriction, oldest first.
+     *
+     * @param id the restriction's name
+     * @return the versions; empty if the register holds none
+     * @throws IllegalStateException if the register can't be read
+     */
+    public List<Version> versions(String id)
+    {
+        return query(" WHERE restriction_id = ? ORDER BY version", id);
+    }
+
+    /**
+     * The latest version of each restriction, newest received first.
+     *
+     * @param limit the most to list, at most {@value #MAX_LIST}
+     * @return the versions
+     * @throws IllegalStateException if the register can't be read
+     */
+    public List<Version> list(int limit)
+    {
+        int most = Math.max(1, Math.min(limit, MAX_LIST));
+        return query(" WHERE (restriction_id, version) IN (SELECT"
+                + " restriction_id, max(version) FROM " + restrictions()
+                + " GROUP BY restriction_id) ORDER BY received_at DESC,"
+                + " restriction_id LIMIT " + most, null);
+    }
+
+    /**
+     * The latest version of each restriction whose patient has one of the
+     * keys given, made as the patient index makes them.
+     *
+     * @param identifiers the identifiers looked for, each with its system
+     * @return the versions
+     * @throws IllegalStateException if the register can't be read
+     */
+    public List<Version> forPatient(
+            List<Restriction.Identifier> identifiers)
+    {
+        Set<String> wanted = new LinkedHashSet<>();
+        for (Restriction.Identifier identifier : identifiers)
+        {
+            wanted.add(key(identifier));
+        }
+        List<Version> found = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT " + COLUMNS + " FROM " + restrictions()
+                     + " WHERE (restriction_id, version) IN (SELECT"
+                     + " restriction_id, max(version) FROM "
+                     + restrictions() + " WHERE subject_key && ?"
+                     + " GROUP BY restriction_id) ORDER BY restriction_id"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setArray(1, connection.createArrayOf("text",
+                    wanted.toArray()));
+            try (ResultSet rows = query.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(version(rows));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+        return found;
+    }
+
+    /**
+     * Opens a version's sealed Consent.
+     *
+     * @param id      the restriction's name
+     * @param version the version
+     * @return the Consent as received; empty if there is no such version
+     * @throws IllegalStateException if it can't be read or opened
+     */
+    public Optional<byte[]> consent(String id, int version)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT consent, consent_length, seal_id, bdk_wrapped,"
+                     + " kek_ref FROM " + restrictions()
+                     + " WHERE restriction_id = ? AND version = ?"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, id);
+            query.setInt(2, version);
+            try (ResultSet rows = query.executeQuery())
+            {
+                if (!rows.next())
+                {
+                    return Optional.empty();
+                }
+                UUID sealId = rows.getObject(3, UUID.class);
+                byte[] dataKey = keys.unwrap(new WrappedKey(
+                        rows.getString(5), rows.getBytes(4)));
+                try
+                {
+                    return Optional.of(RecordCrypto.decryptChunk(
+                            RecordCrypto.recordKey(dataKey, sealId, version),
+                            sealId, version, 0, 1, rows.getInt(2),
+                            rows.getBytes(1)));
+                }
+                finally
+                {
+                    Arrays.fill(dataKey, (byte) 0);
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+    }
+
+    /**
+     * Reads versions.
+     *
+     * @param where the query's condition and order
+     * @param id    the restriction's name, the condition's one parameter;
+     *              null if it has none
+     * @return the versions
+     * @throws IllegalStateException if the register can't be read
+     */
+    private List<Version> query(String where, String id)
+    {
+        List<Version> found = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT " + COLUMNS + " FROM " + restrictions()
+                     + where))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            if (id != null)
+            {
+                query.setString(1, id);
+            }
+            try (ResultSet rows = query.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(version(rows));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+        return found;
+    }
+
+    /**
+     * A version from a row of {@link #COLUMNS}.
+     *
+     * @param rows the row
+     * @return the version
+     * @throws SQLException if it can't be read
+     */
+    private static Version version(ResultSet rows) throws SQLException
+    {
+        return new Version(rows.getString(1), rows.getInt(2),
+                rows.getString(3), "permit".equals(rows.getString(4)),
+                RestrictionBasis.named(rows.getString(5)), rows.getString(6),
+                rows.getString(7), rows.getString(8), instant(rows, 9),
+                instant(rows, 10), instant(rows, 11), instant(rows, 12));
+    }
+
+    /**
+     * A timestamp column as an instant.
+     *
+     * @param rows   the row
+     * @param column the column, from 1
+     * @return the instant; null if none
+     * @throws SQLException if it can't be read
+     */
+    private static Instant instant(ResultSet rows, int column)
+            throws SQLException
+    {
+        Timestamp at = rows.getTimestamp(column);
+        return at == null ? null : at.toInstant();
+    }
+
+    /**
+     * An instant as a timestamp.
+     *
+     * @param at the instant; may be null
+     * @return the timestamp; null if none
+     */
+    private static Timestamp timestamp(Instant at)
+    {
+        return at == null ? null : Timestamp.from(at);
+    }
+
+    /**
+     * The keys of the person's identifiers, as the patient index makes a
+     * lookup's: of each system and value.
+     *
+     * @param restriction the restriction
+     * @return the keys, each once
+     */
+    private List<String> subjectKeys(Restriction restriction)
+    {
+        Set<String> found = new LinkedHashSet<>();
+        for (Restriction.Identifier identifier : restriction.subject())
+        {
+            found.add(key(identifier));
+        }
+        return List.copyOf(found);
+    }
+
+    /**
+     * The patient index's key of an identifier.
+     *
+     * @param identifier the identifier, with its system
+     * @return the key
+     */
+    private String key(Restriction.Identifier identifier)
+    {
+        return PatientIndex.keyOf(ids, new PatientIdentifiers.Identifier(
+                identifier.system(), identifier.value()));
+    }
+
+    /**
+     * The keyed digest of a Consent, which tells an unchanged one again
+     * without keeping anything a guess could be checked against.
+     *
+     * @param consent the Consent
+     * @return the digest
+     */
+    private String digest(byte[] consent)
+    {
+        return RecordIds.encode(ids.newLabelledMac(CONSENT_LABEL)
+                .doFinal(consent));
+    }
+
+    /**
+     * A provision as the register's plain scope: specific documents as the
+     * identity digests the record stages keep, as C-CDA and FHIR would
+     * give them, so no document's own identifier is kept in the clear.
+     *
+     * @param provision the provision
+     * @return JSON
+     */
+    String scope(Restriction.Provision provision)
+    {
+        try
+        {
+            return JSON.writeValueAsString(scopeNode(provision));
+        }
+        catch (JsonProcessingException failure)
+        {
+            throw new IllegalStateException("The scope can't be written",
+                    failure);
+        }
+    }
+
+    /**
+     * A provision as JSON.
+     *
+     * @param provision the provision
+     * @return the node
+     */
+    private ObjectNode scopeNode(Restriction.Provision provision)
+    {
+        ObjectNode node = JSON.createObjectNode();
+        node.put("type", provision.permit() ? "permit" : "deny");
+        put(node, "start", provision.start());
+        put(node, "end", provision.end());
+        put(node, "dataStart", provision.dataStart());
+        put(node, "dataEnd", provision.dataEnd());
+        strings(node, "classes", provision.classes());
+        strings(node, "codes", provision.codes());
+        strings(node, "purposes", provision.purposes());
+        actors(node, "recipients", provision.recipients());
+        actors(node, "sources", provision.sources());
+        strings(node, "labels", provision.labels());
+        List<String> documents = new ArrayList<>();
+        for (Restriction.Identifier document : provision.documents())
+        {
+            documents.addAll(documentDigests(document));
+        }
+        strings(node, "documents", documents);
+        strings(node, "actions", provision.actions());
+        if (!provision.exceptions().isEmpty())
+        {
+            ArrayNode exceptions = node.putArray("exceptions");
+            for (Restriction.Provision exception : provision.exceptions())
+            {
+                exceptions.add(scopeNode(exception));
+            }
+        }
+        return node;
+    }
+
+    /**
+     * The identity digests a document identifier would have: as a FHIR
+     * Bundle's identifier, and, for an OID or UUID system, as a C-CDA
+     * {@code setId}'s root and extension.
+     *
+     * @param document the identifier
+     * @return the digests
+     */
+    private List<String> documentDigests(Restriction.Identifier document)
+    {
+        DocumentIdentity identity = new DocumentIdentity(ids, null);
+        List<String> found = new ArrayList<>();
+        identity.digestOf("fhir", document.system(), document.value())
+                .ifPresent(found::add);
+        String system = document.system();
+        for (String prefix : List.of("urn:oid:", "urn:uuid:"))
+        {
+            if (system.startsWith(prefix))
+            {
+                identity.digestOf("ccda", system.substring(prefix.length()),
+                        document.value()).ifPresent(found::add);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Puts an instant, if given.
+     *
+     * @param node the node
+     * @param name the field
+     * @param at   the instant; may be null
+     */
+    private static void put(ObjectNode node, String name, Instant at)
+    {
+        if (at != null)
+        {
+            node.put(name, at.toString());
+        }
+    }
+
+    /**
+     * Puts a list of text, if it isn't empty.
+     *
+     * @param node   the node
+     * @param name   the field
+     * @param values the list
+     */
+    private static void strings(ObjectNode node, String name,
+            List<String> values)
+    {
+        if (!values.isEmpty())
+        {
+            ArrayNode array = node.putArray(name);
+            values.forEach(array::add);
+        }
+    }
+
+    /**
+     * Puts a list of actors, if it isn't empty.
+     *
+     * @param node   the node
+     * @param name   the field
+     * @param actors the list
+     */
+    private static void actors(ObjectNode node, String name,
+            List<Restriction.Actor> actors)
+    {
+        if (!actors.isEmpty())
+        {
+            ArrayNode array = node.putArray(name);
+            for (Restriction.Actor actor : actors)
+            {
+                array.addObject().put("type", actor.type())
+                        .put("identifier", actor.identifier().text());
+            }
+        }
+    }
+
+    /**
+     * The restrictions' table, with its schema.
+     *
+     * @return the name
+     */
+    private String restrictions()
+    {
+        return schema + "." + RESTRICTIONS;
+    }
+
+    /**
+     * The covered records' table, with its schema.
+     *
+     * @return the name
+     */
+    private String restrictedRecords()
+    {
+        return schema + "." + RESTRICTED_RECORDS;
+    }
+}
