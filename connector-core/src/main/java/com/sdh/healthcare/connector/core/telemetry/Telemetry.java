@@ -189,6 +189,28 @@ public final class Telemetry
      */
     private final LongCounter labelsRestricted;
 
+    /**
+     * The lockbox's reads (LOCKBOX.md §6.10): records held back whole or
+     * in part, opened by an override, or read whole by a reader a
+     * restriction covering them doesn't name, by outcome.
+     */
+    private final LongCounter restrictionReads;
+
+    /**
+     * Consents the register received, by outcome: {@code new_version},
+     * {@code withdrawn}, {@code unchanged}, {@code refused} and the like.
+     */
+    private final LongCounter restrictionsReceived;
+
+    /** Override grants put in force, by ground (LOCKBOX.md §6.6). */
+    private final LongCounter restrictionsOverridden;
+
+    /** Times the register couldn't be read or written, by stage. */
+    private final LongCounter restrictionsUnavailable;
+
+    /** Consent feed files read, by outcome: taken, or why refused. */
+    private final LongCounter consentFeedFiles;
+
     /** How long commits take, in seconds, by table. */
     private final DoubleHistogram commitDuration;
 
@@ -327,6 +349,31 @@ public final class Telemetry
                 .setDescription("Records a tier-0 view left out or refused"
                         + " because their rows' labels restrict them, by"
                         + " stage")
+                .build();
+        restrictionReads = meter.counterBuilder("sdh.restrictions.reads")
+                .setUnit("{record}")
+                .setDescription("Reads of gold the lockbox held back,"
+                        + " opened by an override, or let a reader a"
+                        + " restriction doesn't name have, by outcome")
+                .build();
+        restrictionsReceived = meter.counterBuilder(
+                "sdh.restrictions.received").setUnit("{consent}")
+                .setDescription("Consents the lockbox's register received,"
+                        + " by outcome")
+                .build();
+        restrictionsOverridden = meter.counterBuilder(
+                "sdh.restrictions.overridden").setUnit("{grant}")
+                .setDescription("Lockbox override grants put in force, by"
+                        + " ground")
+                .build();
+        restrictionsUnavailable = meter.counterBuilder(
+                "sdh.restrictions.unavailable").setUnit("{failure}")
+                .setDescription("Times the lockbox's register couldn't be"
+                        + " read or written, by stage")
+                .build();
+        consentFeedFiles = meter.counterBuilder("sdh.consent_feed.files")
+                .setUnit("{file}")
+                .setDescription("Consent feed files read, by outcome")
                 .build();
         recordIssues = meter.counterBuilder("sdh.records.issues")
                 .setUnit("{issue}")
@@ -761,6 +808,63 @@ public final class Telemetry
             labelsRestricted.add(count,
                     Fields.of(Attr.STAGE, stage).toAttributes());
         }
+    }
+
+    /**
+     * Counts a read the lockbox decided (LOCKBOX.md §6.10).
+     *
+     * @param outcome {@code restricted}, {@code partial},
+     *                {@code overridden} or {@code accessed}
+     */
+    public void restrictionRead(String outcome)
+    {
+        restrictionReads.add(1, Fields.of(Attr.OUTCOME, outcome)
+                .toAttributes());
+    }
+
+    /**
+     * Counts a Consent the register received (LOCKBOX.md §6.10).
+     *
+     * @param outcome what it did, or {@code refused}
+     */
+    public void restrictionReceived(String outcome)
+    {
+        restrictionsReceived.add(1, Fields.of(Attr.OUTCOME, outcome)
+                .toAttributes());
+    }
+
+    /**
+     * Counts an override grant put in force (LOCKBOX.md §6.10).
+     *
+     * @param ground its ground
+     */
+    public void restrictionOverridden(String ground)
+    {
+        restrictionsOverridden.add(1, Fields.of(Attr.GROUND, ground)
+                .toAttributes());
+    }
+
+    /**
+     * Counts a time the register couldn't be reached (LOCKBOX.md §6.10,
+     * L8): an alert fires on it.
+     *
+     * @param stage the stage
+     */
+    public void restrictionsUnavailable(String stage)
+    {
+        restrictionsUnavailable.add(1, Fields.of(Attr.STAGE, stage)
+                .toAttributes());
+    }
+
+    /**
+     * Counts a consent feed file read (LOCKBOX.md §6.2).
+     *
+     * @param outcome {@code taken}, or why it was refused
+     */
+    public void consentFeedFile(String outcome)
+    {
+        consentFeedFiles.add(1, Fields.of(Attr.OUTCOME, outcome)
+                .toAttributes());
     }
 
     /**

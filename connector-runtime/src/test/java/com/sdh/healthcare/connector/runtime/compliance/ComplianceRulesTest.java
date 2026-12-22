@@ -398,6 +398,36 @@ class ComplianceRulesTest
     }
 
     /**
+     * Under any jurisdiction, the transform stage needs the lockbox's
+     * register (LOCKBOX.md §6.8); {@code hipaa} and {@code eu-gdpr} ask for
+     * no access log, so a stage under them alone needs no subject
+     * register; a waiver accepts the finding, and other stages are asked
+     * nothing.
+     */
+    @Test
+    void aJurisdictionNeedsTheLockboxsRegisterAtTransform()
+    {
+        Map<String, String> transform = passing();
+        transform.put("sdh.transform.wstl", "/etc/sdh/wstl/set.tar.gz");
+        transform.put("sdh.transform.wstl-digest", "ab".repeat(32));
+        transform.put("sdh.compliance.jurisdictions", "hipaa,eu-gdpr");
+        assertThat(refused(transform)).containsExactly(new Finding(
+                ComplianceCheck.RESTRICTIONS_REGISTER,
+                "sdh.crypto.keys.restrictions-kek"));
+        transform.put("sdh.crypto.keys.restrictions-kek", "p-restrictions");
+        assertThat(refused(transform)).isEmpty();
+        transform.remove("sdh.crypto.keys.restrictions-kek");
+        transform.put("sdh.compliance.waive.restrictions-register",
+                "restrictions kept by the custodian's own system");
+        assertThat(refused(transform)).isEmpty();
+
+        Map<String, String> split = passing();
+        split.put("sdh.split.format", "ccda");
+        split.put("sdh.compliance.jurisdictions[0]", "hipaa");
+        assertThat(refused(split)).isEmpty();
+    }
+
+    /**
      * Under a jurisdiction asking for the access log, a split or transform
      * stage needs the register's KEK; transform the accountable role and
      * another stage's journal, given as a map however it was set; a CSV
@@ -411,6 +441,7 @@ class ComplianceRulesTest
         transform.put("sdh.transform.wstl", "/etc/sdh/wstl/set.tar.gz");
         transform.put("sdh.transform.wstl-digest", "ab".repeat(32));
         assertThat(refused(transform)).isEmpty();
+        transform.put("sdh.crypto.keys.restrictions-kek", "p-restrictions");
         transform.put("sdh.compliance.jurisdictions[0]", "ontario-phipa");
         assertThat(refused(transform)).containsExactly(
                 new Finding(ComplianceCheck.ACCESS_LOG_REGISTER,

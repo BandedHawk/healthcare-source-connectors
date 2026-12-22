@@ -326,11 +326,22 @@ public final class ConsentFeed
             {
                 refused++;
                 refusals.add(read.refusal().code());
+                Telemetry.get().restrictionReceived("refused");
+                continue;
+            }
+            if (!read.restriction().withdrawn()
+                    && register.basisRefused(read.restriction()))
+            {
+                refused++;
+                refusals.add("basis-jurisdiction");
+                Telemetry.get().restrictionReceived("refused");
                 continue;
             }
             sent.add(read.restriction().id());
             RestrictionRegister.Received received = register.receive(
                     read.restriction(), "feed", name);
+            Telemetry.get().restrictionReceived(received.change().name()
+                    .toLowerCase(Locale.ROOT));
             if (received.change() == RestrictionRegister.Change.UNCHANGED)
             {
                 continue;
@@ -380,6 +391,7 @@ public final class ConsentFeed
         {
             fields = fields.with(Attr.ABSENT_COUNT, absent.size());
         }
+        Telemetry.get().consentFeedFile(ConsentFeedLedger.TAKEN);
         if (refused > 0 || !absent.isEmpty())
         {
             Telemetry.get().auditWarn("consent_feed.taken", fields);
@@ -417,6 +429,7 @@ public final class ConsentFeed
             return false;
         }
         UUID id = ledger.refuse(object, digest, length, refusal);
+        Telemetry.get().consentFeedFile(refusal);
         Telemetry.get().auditWarn("consent_feed.refused", Fields.of(
                 Attr.FEED_ID, id).with(Attr.INTAKE, name)
                 .with(Attr.OBJECTS, object).with(Attr.OUTCOME, refusal));

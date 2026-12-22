@@ -76,8 +76,22 @@ public record AccessLogSettings(Set<String> jurisdictions, String kek,
     public static final AccessLogSettings OFF = new AccessLogSettings(
             Set.of(), null, List.of(), null, List.of(), null, false);
 
+    /**
+     * HIPAA's agreed restrictions, § 164.522, and 42 CFR Part 2: the
+     * lockbox's bases for a US buyer (LOCKBOX.md §6.8). No access log.
+     */
+    public static final String HIPAA = "hipaa";
+
+    /** The GDPR's Art. 18 and 21 (LOCKBOX.md §6.8). No access log. */
+    public static final String EU_GDPR = "eu-gdpr";
+
     /** The jurisdictions known. */
-    public static final Set<String> KNOWN = Set.of(ONTARIO_PHIPA, EU_EHDS);
+    public static final Set<String> KNOWN = Set.of(ONTARIO_PHIPA, EU_EHDS,
+            HIPAA, EU_GDPR);
+
+    /** The jurisdictions that ask for the access log (ACCESS-LOG.md §8). */
+    public static final Set<String> ACCESS_LOG = Set.of(ONTARIO_PHIPA,
+            EU_EHDS);
 
     /**
      * Keeps the lists unchangeable.
@@ -190,13 +204,13 @@ public record AccessLogSettings(Set<String> jurisdictions, String kek,
 
     /**
      * Whether the register is written: a jurisdiction asking for an
-     * access log naming the patient is named.
+     * access log naming the patient is named ({@link #ACCESS_LOG}).
      *
      * @return true if it is
      */
     public boolean enabled()
     {
-        return !jurisdictions.isEmpty();
+        return jurisdictions.stream().anyMatch(ACCESS_LOG::contains);
     }
 
     /**

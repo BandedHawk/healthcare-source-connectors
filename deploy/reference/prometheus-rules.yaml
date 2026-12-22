@@ -203,6 +203,60 @@ groups:
             hour. Once the last one passes its next update, every client
             certificate of that CA is refused.
 
+  - name: sdh-lockbox
+    rules:
+      - alert: SdhRestrictionsUnavailable
+        # LOCKBOX.md L8, §6.10: the transform stage couldn't read or write
+        # the lockbox's register. Readers and operator views refuse while it
+        # is so (fail closed), and the transform stage fails its batches:
+        # an availability incident, never a disclosure.
+        expr: >
+          sum by (service_namespace, job) (increase(
+            sdh_restrictions_unavailable_total[10m])) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "The lockbox's register can't be reached"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }} couldn't
+            read or write the restrictions register. Records stay held back
+            until it can: check the database (HIPAA-OPERATIONS.md §2.5).
+
+      - alert: SdhRestrictionResolvingTooLong
+        # LOCKBOX.md §6.10: a restriction still resolving past two
+        # maintenance intervals. It holds back what it covers, but its
+        # passes over stored records aren't finishing, so it isn't tested
+        # or made active.
+        expr: >
+          max by (service_namespace, job) (sdh_restrictions_overdue) > 0
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "A lockbox restriction is stuck resolving"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}:
+            {{ $value }} restrictions are still resolving past two
+            maintenance intervals. Look for restriction.passes_failed and
+            restriction.tested in its logs.
+
+      - alert: SdhConsentFeedRefused
+        # LOCKBOX.md §6.2: a consent feed file was refused (unsigned, a
+        # signature no trusted key makes, too large, not a Bundle). The
+        # restrictions in it aren't in force.
+        expr: >
+          sum by (service_namespace, job, sdh_outcome) (increase(
+            sdh_consent_feed_files_total{sdh_outcome!="taken"}[1h])) > 0
+        labels:
+          severity: warn
+        annotations:
+          summary: "A consent feed file was refused"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }} refused a
+            consent feed file ({{ $labels.sdh_outcome }}): the restrictions
+            in it aren't in force. See consent_feed.refused and the
+            consent-feed operation.
+
   - name: sdh-failures
     rules:
       - alert: SdhFailuresOpen

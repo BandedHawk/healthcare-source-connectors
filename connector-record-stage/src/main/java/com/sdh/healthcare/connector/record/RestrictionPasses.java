@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
 import org.apache.iceberg.Table;
 import org.slf4j.Logger;
@@ -97,6 +98,18 @@ public final class RestrictionPasses
 
     /** The consent feed read before each run; null for none. */
     private ConsentFeed feed;
+
+    /**
+     * The age, in seconds, of the oldest restriction still resolving at
+     * the last run; 0 for none (LOCKBOX.md §6.10).
+     */
+    private final AtomicLong oldest = new AtomicLong();
+
+    /**
+     * The restrictions still resolving past two of the passes' gaps at
+     * the last run: the alert's (LOCKBOX.md §6.10).
+     */
+    private final AtomicLong late = new AtomicLong();
 
     /**
      * Passes over a stage's records.
@@ -369,6 +382,12 @@ public final class RestrictionPasses
         try
         {
             run();
+            Instant now = clock.instant();
+            RestrictionRegister.Waiting waiting = register.waiting(
+                    now.minus(gap.multipliedBy(2)));
+            oldest.set(waiting.oldest() == null ? 0 : Math.max(0,
+                    Duration.between(waiting.oldest(), now).toSeconds()));
+            late.set(waiting.older());
         }
         catch (InterruptedException interrupted)
         {
@@ -376,9 +395,32 @@ public final class RestrictionPasses
         }
         catch (Exception failed)
         {
+            Telemetry.get().restrictionsUnavailable("transform");
             LOG.warn("restriction.passes_failed error={}",
                     failed.getClass().getName());
         }
+    }
+
+    /**
+     * The age of the oldest restriction still resolving at the last run,
+     * for its gauge.
+     *
+     * @return seconds; 0 for none
+     */
+    public long oldestResolving()
+    {
+        return oldest.get();
+    }
+
+    /**
+     * The restrictions still resolving past two of the passes' gaps at
+     * the last run, for the alert's gauge (LOCKBOX.md §6.10).
+     *
+     * @return how many
+     */
+    public long overdue()
+    {
+        return late.get();
     }
 
     /**

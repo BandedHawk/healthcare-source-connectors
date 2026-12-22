@@ -300,6 +300,36 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (kj), built: step LB7 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Record gap, do LB7" (the
+gap: a restore doesn't recover the register's changes since its point, KNOWN-GAPS.md, with manual steps in
+HIPAA-OPERATIONS.md). **Jurisdictions:** `sdh.compliance.jurisdictions` gains `hipaa` and `eu-gdpr`
+(`AccessLogSettings.KNOWN`); only `ontario-phipa` and `eu-ehds` turn the access log on (`ACCESS_LOG`), so the access
+log's checks and register follow those two alone. **The pipeline's lockbox policy** is one row beside the register
+(`sdh_restriction_policy`, `RestrictionRegister.Policy`), set by the transform stage at each start: its jurisdictions,
+what its `sdh.labels` declare Part 2 (`LabelLedger.part2Sources`), and counsel's answer (`sdh.stage.part2-counsel`,
+new, L9). The register takes only the bases of the jurisdictions named (`Policy.bases`, `basisRefused`), all if none;
+a Consent on another basis is refused `basis-jurisdiction` by the operation and the feed, a withdrawal never.
+**Checks:** `restrictions-register` (`ComplianceCheck`, new): a transform stage under any jurisdiction without
+`restrictions-kek`; reachability is the start itself. The reader checks are the reader's own, as readers are buyers'
+applications: `QueueReader` reads the policy as it builds (`Lockbox.checkPolicy`, the table name copied and checked
+against core's) and refuses `restrictions-notice` (both `ontario-phipa` and `eu-ehds`, no `notice(...)`) and
+`restrictions-part2` (`part2(true)` before counsel's answer, or `part2Sources` other than the policy's); a register
+out of reach now refuses at build, not at the first read. Judgment calls: the reader's declaration is compared, not
+its `sdh.labels` digest; no default notice per jurisdiction (`PHIPA` stays the default). **`restriction.accessed`:**
+`Lockbox.Decision.accessed` names denies in force over a record that don't apply to the reader; the reader reports
+them first (`ReadAudit.RecordRead.ACCESSED`, new), and `TelemetryReadAudit` turns that, and each `overridden` read,
+into `restriction.accessed` (W, no patient). **Telemetry:** `sdh.restrictions.reads`, `.received`, `.overridden`,
+`.unavailable` (matching and the passes), `sdh.consent_feed.files`, gauges `sdh.restrictions.resolving_age` and
+`.overdue` (from the duty, `RestrictionRegister.waiting`); alerts `SdhRestrictionsUnavailable`,
+`SdhRestrictionResolvingTooLong`, `SdhConsentFeedRefused` with rule tests, not yet run (promtool is in the sandbox's
+`lgtm` pod; LB8). Reads withheld are counted by outcome, not by basis. **The FHIR package 0.2.0**
+(healthcare-data-transformer): CodeSystem and ValueSet `restriction-basis`. Tests: `ComplianceRulesTest` +1 (and the
+access-log test given the register's key), `QueueReaderLockboxTest` +2 (the policy checks; accessed) and its Part 2
+and register-down cases updated, `LockboxTest` +1, `RestrictionRegisterTest` +1, `ConsentFeedTest` +1,
+`FhirPackageCompatibilityTest` counts. Docs: LOCKBOX.md (status, §6.8 and §6.10 as built, §9), CONFIGURATION.md,
+HIPAA-OPERATIONS.md §2.5, OBSERVABILITY.md (O7, §6.1), AUDIT-EVENTS.md, TRANSFORM-PROVENANCE.md, KNOWN-GAPS.md,
+SOAK-TESTS.md, HIPAA.md §8.1. Not yet: the runs (LB8).
+
 Revision 2026-12-22 (ki), built: step LB6 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Start LB6".
 **Restrictions reach the register** two ways (LOCKBOX.md §6.2 as built). **The custodian's signed feed is read by the
 transform stage itself**, not sent through a consent intake: the user first chose the pipeline route, then, told that

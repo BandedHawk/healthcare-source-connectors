@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.record;
 
 import com.sdh.healthcare.connector.core.restrictions.RecordCoverage;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -92,7 +93,17 @@ public final class RestrictionMatching
         }
         List<String> digests = identity == null ? List.of()
                 : List.of(identity);
-        for (RestrictionRegister.Covering covering : register.covering(keys))
+        List<RestrictionRegister.Covering> coverings;
+        try
+        {
+            coverings = register.covering(keys);
+        }
+        catch (IllegalStateException unavailable)
+        {
+            Telemetry.get().restrictionsUnavailable("transform");
+            throw unavailable;
+        }
+        for (RestrictionRegister.Covering covering : coverings)
         {
             RecordCoverage.Coverage covered = coverage.of(covering.scope(),
                     record, digests);
@@ -137,6 +148,14 @@ public final class RestrictionMatching
      */
     public void record(List<RestrictionRegister.Found> found)
     {
-        register.record(found);
+        try
+        {
+            register.record(found);
+        }
+        catch (IllegalStateException unavailable)
+        {
+            Telemetry.get().restrictionsUnavailable("transform");
+            throw unavailable;
+        }
     }
 }

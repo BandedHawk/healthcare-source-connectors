@@ -32,6 +32,28 @@ public final class TelemetryReadAudit implements ReadAudit
     @Override
     public void recorded(RecordRead read)
     {
+        if (RecordRead.ACCESSED.equals(read.outcome())
+                || RecordRead.OVERRIDDEN.equals(read.outcome()))
+        {
+            // A locked person's record read: told, never naming the
+            // patient (LOCKBOX.md §6.7; IPC Decision 102).
+            Telemetry.get().auditWarn("restriction.accessed",
+                    Fields.of(Attr.READER, read.reader())
+                            .with(Attr.PURPOSE, read.purpose())
+                            .with(Attr.OUTCOME, read.outcome())
+                            .with(Attr.RESTRICTIONS, String.join(",",
+                                    read.restrictions())));
+            Telemetry.get().restrictionRead(read.outcome());
+            if (RecordRead.ACCESSED.equals(read.outcome()))
+            {
+                return;
+            }
+        }
+        else if (RecordRead.RESTRICTED.equals(read.outcome())
+                || RecordRead.PARTIAL.equals(read.outcome()))
+        {
+            Telemetry.get().restrictionRead(read.outcome());
+        }
         Telemetry.get().audit("reader.record_read",
                 Fields.of(Attr.READER, read.reader())
                         .with(Attr.PURPOSE, read.purpose())

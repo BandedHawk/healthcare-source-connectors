@@ -53,7 +53,7 @@ class LockboxTest
      * The v3 ActReason system and its bar, as the register keeps a purpose
      * ({@code system|code}); the other tests list the code alone.
      */
-    private static final String AR =
+    static final String AR =
             "http://terminology.hl7.org/CodeSystem/v3-ActReason|";
 
     /** How many schemas have been handed out. */
@@ -79,6 +79,9 @@ class LockboxTest
 
     /** The reader's login, holding only the restrictions reader role. */
     DataSource readerLogin;
+
+    /** The register, as connector-core keeps it. */
+    RestrictionRegister core;
 
     /** The time of the reads. */
     final Instant now = Instant.now();
@@ -110,10 +113,11 @@ class LockboxTest
         }
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256);
-        new RestrictionRegister(database, schema,
+        core = new RestrictionRegister(database, schema,
                 new AesKeyWrapProvider(Map.of("k/1",
                         generator.generateKey())),
-                () -> "k/1", new RecordIds(new byte[32])).create();
+                () -> "k/1", new RecordIds(new byte[32]));
+        core.create();
         PGSimpleDataSource login = new PGSimpleDataSource();
         login.setURL(TestPostgres.jdbcUrl());
         login.setUser(role);
@@ -345,6 +349,31 @@ class LockboxTest
                 "[\"Observation/1\"]");
         assertThat(reader(false).decide(RECORD, null, null, now).denied())
                 .containsExactly("Observation/1");
+    }
+
+    /**
+     * A deny in force that doesn't apply to the reader, for its purpose,
+     * lets it have the record and names the deny as accessed; one that
+     * holds it back, or a version no longer in force, names none.
+     *
+     * @throws SQLException if the register can't be written
+     */
+    @Test
+    void namesADenyItLetsAReaderPast() throws SQLException
+    {
+        deny("r-billing", "{\"type\":\"deny\",\"purposes\":[\"" + AR
+                + "HPAYMT\"]}", Lockbox.ALL);
+
+        Lockbox.Decision decision = reader(false).decide(RECORD, null, null,
+                now);
+        assertThat(decision.clear()).isTrue();
+        assertThat(decision.accessed()).containsExactly("r-billing/1");
+
+        deny("r-all", "{\"type\":\"deny\"}", Lockbox.ALL);
+        Lockbox.Decision held = reader(false).decide(RECORD, null, null,
+                now);
+        assertThat(held.whole()).isTrue();
+        assertThat(held.accessed()).isEmpty();
     }
 
     /**
@@ -622,6 +651,7 @@ class LockboxTest
         assertThat(Lockbox.RESTRICTED_RECORDS)
                 .isEqualTo(RestrictionRegister.RESTRICTED_RECORDS);
         assertThat(Lockbox.OVERRIDES).isEqualTo(RestrictionOverrides.TABLE);
+        assertThat(Lockbox.POLICY).isEqualTo(RestrictionRegister.POLICY);
         assertThat(Lockbox.OPEN_BLOCKED).isEqualTo(OverrideGround.OPEN_BLOCKED
                 .stream().map(OverrideGround::wire).collect(
                         Collectors.toSet()));

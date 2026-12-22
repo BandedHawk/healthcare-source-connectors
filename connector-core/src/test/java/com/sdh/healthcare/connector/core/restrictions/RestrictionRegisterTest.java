@@ -164,6 +164,46 @@ class RestrictionRegisterTest
     }
 
     /**
+     * The pipeline's policy is kept and read back; it takes every basis
+     * until a jurisdiction is named, then that jurisdiction's and the
+     * consent directive; a restriction received is counted as waiting
+     * until it is no longer resolving (LOCKBOX.md §6.8, §6.10).
+     */
+    @Test
+    void keepsThePolicyAndTakesOnlyItsJurisdictionsBases()
+    {
+        Restriction phipa = restriction(ConsentProfileTest.lockbox());
+        assertThat(register.policy()).isEqualTo(
+                RestrictionRegister.Policy.NONE);
+        assertThat(register.basisRefused(phipa)).isFalse();
+
+        RestrictionRegister.Policy hipaa = new RestrictionRegister.Policy(
+                Set.of("hipaa"), true, Set.of("f2", "f1"), " LEGAL-42 ");
+        register.policy(hipaa);
+        assertThat(register.policy()).isEqualTo(hipaa);
+        assertThat(register.policy().part2Counsel()).isEqualTo("LEGAL-42");
+        assertThat(register.basisRefused(phipa)).isTrue();
+        assertThat(hipaa.bases()).contains(RestrictionBasis.HIPAA_164_522,
+                RestrictionBasis.PART2_CONSENT,
+                RestrictionBasis.CONSENT_DIRECTIVE)
+                .doesNotContain(RestrictionBasis.ONTARIO_PHIPA,
+                        RestrictionBasis.GDPR_18);
+
+        register.policy(new RestrictionRegister.Policy(
+                Set.of("ontario-phipa", "hipaa"), false, Set.of(), null));
+        assertThat(register.basisRefused(phipa)).isFalse();
+
+        assertThat(register.waiting(Instant.now()).oldest()).isNull();
+        register.receive(phipa, "operator", "alice");
+        RestrictionRegister.Waiting waiting = register.waiting(
+                Instant.now().plusSeconds(60));
+        assertThat(waiting.oldest()).isNotNull();
+        assertThat(waiting.older()).isEqualTo(1);
+        assertThat(register.waiting(Instant.now().minusSeconds(3600))
+                .older()).isZero();
+    }
+
+    /**
      * An inactive Consent withdraws, once; one for a restriction the
      * register doesn't hold writes nothing; one made active again is a new
      * version.

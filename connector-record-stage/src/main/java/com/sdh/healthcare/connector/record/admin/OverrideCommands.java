@@ -170,6 +170,7 @@ final class OverrideCommands
                 fields = fields.with(Attr.CONSENT_FROM, grant.consentFrom());
             }
             Telemetry.get().auditWarn("restriction.overridden", fields);
+            Telemetry.get().restrictionOverridden(grant.ground().wire());
         }
     }
 

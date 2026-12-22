@@ -718,6 +718,19 @@ The outstanding work is restated, with what's decided since, in §11.
       (§ 164.312(e)(1)). The customer keeps this assessment as documentation (§ 164.316(b)(2)(i)). It is revisited
       if a buyer, exchange or regulation needs it, or if the proposed rule (§7) is made final. Buyers are told that
       signed outputs, like FIPS 140, will be supported when there is commercial demand (item 5).
+17. **Agreed restrictions (§ 164.522(a)) and Part 2 consents: built 2026-12-22, not yet run on the sandbox or AWS**
+    ([LOCKBOX.md](LOCKBOX.md), LB1–LB7, DESIGN.md revisions (kd)–(kj)).
+    - A person's restriction, sent as a FHIR Consent by the covered entity's consent system (a signed feed) or by an
+      operator, is kept in the pipeline's restrictions register and enforced at its exits: readers of gold and
+      operator views hold back what it covers. Under `sdh.compliance.jurisdictions` `hipaa` the register takes
+      § 164.522 restrictions, the paid-in-full restriction (§ 164.522(a)(1)(vi)), never overridden, and Part 2
+      restrictions and consents (42 CFR 2.26, 2.31).
+    - Overrides on the grounds § 164.522(a)(1)(iii)–(iv) allows (emergency treatment, with the refrain on what is
+      disclosed), audited and reviewed; a locked person's record read by a reader the restriction doesn't name is
+      told (`restriction.accessed`).
+    - Deciding whether to agree to a restriction, and telling the person, stay the covered entity's
+      (§ 164.522(a)(1)(ii)).
+    - Not yet: the runs (LB8), and recovery of the register's changes since a restore's point (KNOWN-GAPS.md).
 
 ### 8.2 Documentation we owe customers
 

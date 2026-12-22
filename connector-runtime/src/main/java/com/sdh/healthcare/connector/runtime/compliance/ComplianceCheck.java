@@ -265,6 +265,17 @@ public enum ComplianceCheck
             "a subject register kept for less time than the audit archive"),
 
     /**
+     * A transform stage under a jurisdiction ({@code
+     * sdh.compliance.jurisdictions}) with no lockbox register
+     * ({@code sdh.crypto.keys.restrictions-kek}): a person's restriction
+     * couldn't be taken or kept (LOCKBOX.md §6.8). That the register and
+     * its key can be reached is checked as the stage starts: it doesn't
+     * start without them.
+     */
+    RESTRICTIONS_REGISTER("restrictions-register",
+            "a jurisdiction named with no lockbox register"),
+
+    /**
      * A security label setting ({@code sdh.labels}) that is malformed: a
      * code outside the pinned HL7 Terminology lists, an unknown setting
      * name, or a facility told neither by organization nor by prefix

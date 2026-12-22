@@ -136,9 +136,21 @@ final class ConsentCommands
         {
             invocation.audit().add(Attr.OUTCOME, "refused");
             invocation.audit().add(Attr.ERROR_CODE, read.refusal().code());
+            Telemetry.get().restrictionReceived("refused");
             throw new AdminArgs.UsageException("The Consent is refused: "
                     + read.refusal().code() + " at " + read.at()
                     + " (LOCKBOX.md §6.2)");
+        }
+        if (!read.restriction().withdrawn()
+                && register.basisRefused(read.restriction()))
+        {
+            invocation.audit().add(Attr.OUTCOME, "refused");
+            invocation.audit().add(Attr.ERROR_CODE, BASIS_JURISDICTION);
+            Telemetry.get().restrictionReceived("refused");
+            throw new AdminArgs.UsageException("The Consent is refused: "
+                    + BASIS_JURISDICTION + ": its basis isn't one the"
+                    + " pipeline's sdh.compliance.jurisdictions take"
+                    + " (LOCKBOX.md §6.8)");
         }
         RestrictionRegister.Received received = register.receive(
                 read.restriction(), OPERATOR, invocation.principal());
@@ -146,6 +158,7 @@ final class ConsentCommands
         String name = read.restriction().id() + "/" + received.version();
         invocation.audit().add(Attr.RESTRICTIONS, name);
         invocation.audit().add(Attr.OUTCOME, change);
+        Telemetry.get().restrictionReceived(change);
         Telemetry.get().audit("restriction.received", Fields.of(
                 Attr.RESTRICTIONS, name).with(Attr.OUTCOME, change)
                 .with(Attr.INTAKE, OPERATOR)
@@ -159,6 +172,12 @@ final class ConsentCommands
         return new Received(read.restriction().id(), received.version(),
                 change, found.orElse(null));
     }
+
+    /**
+     * The refusal of a Consent whose basis none of the pipeline's
+     * jurisdictions takes (LOCKBOX.md §6.8).
+     */
+    static final String BASIS_JURISDICTION = "basis-jurisdiction";
 
     /**
      * What taking a Consent did.

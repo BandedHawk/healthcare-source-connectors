@@ -299,3 +299,71 @@ tests:
             exp_annotations:
               summary: "The audit archive is behind the journal"
               description: "claims/convert-stage of claims: the oldest audit entry not yet archived is 18m 0s old. Look for audit.archive_failed in its logs.\n"
+
+  # The lockbox's register can't be reached at one pipeline's transform stage.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_restrictions_unavailable_total{service_namespace="claims",job="claims/transform-stage",instance="pod-a",sdh_stage="transform"}'
+        values: '0x5 1x10'
+      - series: 'sdh_restrictions_unavailable_total{service_namespace="labs",job="labs/transform-stage",instance="pod-b",sdh_stage="transform"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SdhRestrictionsUnavailable
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: SdhRestrictionsUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/transform-stage
+            exp_annotations:
+              summary: "The lockbox's register can't be reached"
+              description: "claims/transform-stage of claims couldn't read or write the restrictions register. Records stay held back until it can: check the database (HIPAA-OPERATIONS.md §2.5).\n"
+
+  # A restriction stays resolving; another pipeline's are all active.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_restrictions_overdue{service_namespace="claims",job="claims/transform-stage",instance="pod-a"}'
+        values: '0x5 1x25'
+      - series: 'sdh_restrictions_overdue{service_namespace="labs",job="labs/transform-stage",instance="pod-b"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SdhRestrictionResolvingTooLong
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: SdhRestrictionResolvingTooLong
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+            exp_annotations:
+              summary: "A lockbox restriction is stuck resolving"
+              description: "claims/transform-stage of claims: 1 restrictions are still resolving past two maintenance intervals. Look for restriction.passes_failed and restriction.tested in its logs.\n"
+
+  # A consent feed file is refused as unsigned; taken files alert nothing.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_consent_feed_files_total{service_namespace="claims",job="claims/transform-stage",instance="pod-a",sdh_outcome="taken"}'
+        values: '0+1x20'
+      - series: 'sdh_consent_feed_files_total{service_namespace="claims",job="claims/transform-stage",instance="pod-a",sdh_outcome="unsigned"}'
+        values: '0x5 1x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SdhConsentFeedRefused
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SdhConsentFeedRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+              sdh_outcome: unsigned
+            exp_annotations:
+              summary: "A consent feed file was refused"
+              description: "claims/transform-stage of claims refused a consent feed file (unsigned): the restrictions in it aren't in force. See consent_feed.refused and the consent-feed operation.\n"
+

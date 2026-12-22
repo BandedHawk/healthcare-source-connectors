@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.KeyGenerator;
 import javax.sql.DataSource;
@@ -273,6 +274,25 @@ class ConsentFeedTest
         assertThat(register.latest(SYSTEM + "urn:uuid:f").orElseThrow()
                 .status()).isEqualTo(RestrictionRegister.RESOLVING);
         assertThat(register.fromFeed()).contains(SYSTEM + "urn:uuid:f");
+    }
+
+    /**
+     * Under jurisdictions that don't take its basis, a Consent is refused
+     * by its reason, and the rest of the file taken.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void refusesABasisThePipelinesJurisdictionsDontTake() throws Exception
+    {
+        register.policy(new RestrictionRegister.Policy(Set.of("eu-gdpr"),
+                false, Set.of(), null));
+        put("1.json", bundle("collection", ConsentSamples.lockbox(
+                "urn:uuid:h")), signer);
+        feed(later()).run();
+
+        assertThat(register.latest(SYSTEM + "urn:uuid:h")).isEmpty();
+        assertThat(ledger.list(10).getFirst().refused()).isEqualTo(1);
     }
 
     /**

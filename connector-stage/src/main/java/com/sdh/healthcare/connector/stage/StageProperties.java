@@ -89,6 +89,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param consentFeed    at the transform stage, the custodian's signed
  *                       feed of Consents for the lockbox's register
  *                       (LOCKBOX.md §6.2); none by default
+ * @param part2Counsel   at the transform stage, where counsel's answer
+ *                       that lets readers close Part 2 records is
+ *                       recorded, such as a ticket (LOCKBOX.md L9, §8
+ *                       Q6); unset until it is, and readers then refuse
+ *                       to close them
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -109,7 +114,7 @@ public record StageProperties(ReceiveProperties input,
         Integer identityColumn, @DefaultValue AccessLog accessLog,
         String restrictionsSchema,
         @DefaultValue("8h") Duration consentOverrideMax,
-        @DefaultValue ConsentFeed consentFeed)
+        @DefaultValue ConsentFeed consentFeed, String part2Counsel)
 {
 
     /**

@@ -15,7 +15,10 @@ every command that reads PHI says how it stands to the lockbox (§6.4 as built).
 (kh)): override grants for one operator or reader, on the grounds each basis gives, one person after signing in again
 or four eyes, reviewed afterwards (§6.6 as built). **LB6 built 2026-12-22** (DESIGN.md (ki)): restrictions reach the
 register from the custodian's signed feed, read by the transform stage, and from an operator under `consent.manage`,
-each new one passed over at once (§6.2 as built).
+each new one passed over at once (§6.2 as built). **LB7 built 2026-12-22** (DESIGN.md (kj)): the jurisdictions'
+bases, the checks at start for the stage and for each reader, `restriction.accessed`, the counts and alerts, and the
+`restriction-basis` code system in the FHIR package 0.2.0 (§6.8, §6.10 as built). A restore doesn't yet recover the
+register's changes since its point (KNOWN-GAPS.md, found 2026-12-22).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -662,6 +665,25 @@ at start:
 The register works with no jurisdiction set. A US buyer under the `hipaa` profile alone uses it for agreed
 restrictions, and nothing else changes for them.
 
+**As built in LB7** (DESIGN.md (kj)). `hipaa` and `eu-gdpr` join `ontario-phipa` and `eu-ehds`; only the last two
+turn the access log on. The bases each takes: `ontario-phipa` its own; `hipaa` the two § 164.522 bases and both Part 2
+bases; `eu-gdpr` Art. 18 and 21; `eu-ehds` Art. 8 and 10; any of them the `consent-directive` permit. A Consent on
+another basis is refused (`basis-jurisdiction`), a withdrawal never. Override grounds follow from the bases (§6.6).
+**The transform stage records the pipeline's policy** at each start (`sdh_restriction_policy`, one row beside the
+register, readable by `restrictions_reader_<p>`): its jurisdictions, what its `sdh.labels` declare Part 2, and
+counsel's answer (`sdh.stage.part2-counsel`, new). The checks, as built:
+
+- `restrictions-register` is a check of the settings (`ComplianceCheck`): a transform stage under any jurisdiction
+  without `restrictions-kek`. That the register and key can be reached is the start itself: the stage doesn't start
+  without them.
+- `restrictions-notice`, `restrictions-part2` are the reader's own (`QueueReader` builds only if it fits the policy),
+  since readers are the buyer's applications, not stages: notice unset under both `ontario-phipa` and `eu-ehds`;
+  `part2(true)` before counsel's answer, or with `part2Sources` other than the transform stage's. The reader's
+  `sdh.labels` digest isn't compared: what it declares Part 2 is.
+- `restrictions-readers` was built in LB3: a reader with the register and no purpose doesn't build.
+- The default notice per jurisdiction isn't set by the product: `PHIPA` stays the reader's default, and a reader under
+  both must choose.
+
 ### 6.9 Retention and erasure
 
 - A restriction is kept for as long as any record it covers, and then for as long as the audit journal, since
@@ -679,6 +701,12 @@ O7 (OBSERVABILITY.md §9.1) is covered by these counts and alerts:
 - overrides by ground;
 - the age of the oldest restriction still `resolving`;
 - an alert when the register can't be read, or a restriction stays `resolving` past two maintenance intervals.
+
+**As built in LB7:** the metrics and alerts in OBSERVABILITY.md O7 and §6.1. Withheld and partial reads are counted
+by outcome, not yet by basis. "The register can't be read" is counted where the transform stage reads it (matching,
+the passes); a buyer's reader that can't reach it throws `RestrictionsUnavailableException`, which the buyer's own
+monitoring sees. The rules' tests (`prometheus-rules.test.yaml`) are written, to be run with `promtool` on the
+sandbox (LB8).
 
 ## 7. What is not the product's
 
@@ -733,7 +761,7 @@ default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 | LB4 | Operator views refused; the person's own request let through. **Built 2026-12-22** (DESIGN.md (kg)): `OperatorViewsTest` 4 (connector-stage) and 1 in each of the record stages, split and landing; `RestrictionRegisterTest` +1 | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant (with a grant at LB5) |
 | LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list. **Built 2026-12-22** (DESIGN.md (kh)): `RestrictionOverridesTest` 7, `LockboxTest` +1, `CallerTest` 2, `OperatorViewsTest` +1 | single-person and four-eyes grounds; the paid-in-full refusal |
 | LB6 | The consent intake and the control operation under `consent.manage`. **Built 2026-12-22** (DESIGN.md (ki)), as the transform stage's own read of the feed: `ConsentFeedTest` 4, `ConsentFeedLedgerTest` 2, `DetachedSignatureTest` 3, `RestrictionPassesTest` +1, `OperatorViewsTest` +1 | a signed feed, an unsigned one refused; full set and changes |
-| LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md; the `restriction-basis` CodeSystem published in the FHIR package (a new package version, signed and hosted as TRANSFORM-PROVENANCE.md says) | `ComplianceRulesTest` per check; the package's compatibility test |
+| LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md; the `restriction-basis` CodeSystem published in the FHIR package (a new package version, signed and hosted as TRANSFORM-PROVENANCE.md says). **Built 2026-12-22** (DESIGN.md (kj)): `ComplianceRulesTest` +1, `QueueReaderLockboxTest` +2, `LockboxTest` +1, `RestrictionRegisterTest` +1, `ConsentFeedTest` +1; package 0.2.0, its compatibility test; hosting and signing at the next release | `ComplianceRulesTest` per check; the package's compatibility test |
 | LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load | nothing read that a restriction covered; no record lost; accounting balanced |
 
 ## 10. Sources

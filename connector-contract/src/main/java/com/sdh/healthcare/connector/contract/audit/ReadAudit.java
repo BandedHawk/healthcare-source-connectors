@@ -72,6 +72,15 @@ public interface ReadAudit
         public static final String OVERRIDDEN = "overridden";
 
         /**
+         * Not a read of its own: the record just read is covered by a
+         * restriction in force that doesn't apply to this reader, for its
+         * purpose or as an exception the person made, so a privacy
+         * official is told (LOCKBOX.md §6.7, {@code restriction.accessed});
+         * {@link #restrictions} names them. Followed by the read.
+         */
+        public static final String ACCESSED = "accessed";
+
+        /**
          * Keeps the restrictions unchangeable.
          *
          * @param at           as in the record, above

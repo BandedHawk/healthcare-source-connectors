@@ -96,7 +96,8 @@ need to see, so observability waits for them:
    aligned with the DS4P tagging as built; **LB3 built 2026-12-22** (DESIGN.md (ke)), with blocks set at the source
    (option 2) and the buyers' guide [security/PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md); **LB2 built
    2026-12-22** (DESIGN.md (kf)); **LB4 built 2026-12-22** (DESIGN.md (kg)); **LB5 built 2026-12-22** (DESIGN.md
-   (kh)); **LB6 built 2026-12-22** (DESIGN.md (ki)); LB7–LB8 next. **Then, once all the privacy handling is done**
+   (kh)); **LB6 built 2026-12-22** (DESIGN.md (ki)); **LB7 built 2026-12-22**
+   (DESIGN.md (kj)); LB8 next. **Then, once all the privacy handling is done**
    (Part 2, the lockbox, the data boundary), review what privacy means for CSV buyers (KNOWN-GAPS.md, "CSV privacy
    review").
 7. **The data boundary** (DATA-BOUNDARY.md, B1–B8): a boundary setting and its compliance check, recovery

@@ -183,6 +183,21 @@ public final class LabelLedger
     }
 
     /**
+     * What the labels read at startup declare Part 2 for the stage's own
+     * intake (LOCKBOX.md §6.4a), as the lockbox's policy gives readers.
+     *
+     * @return it; nothing if the guard didn't run or names no intake
+     */
+    public static LabelSettings.Part2Sources part2Sources()
+    {
+        Started now = started;
+        String intake = stageIntake;
+        return now == null || intake == null
+                ? new LabelSettings.Part2Sources(false, List.of())
+                : now.labels().part2Sources(intake);
+    }
+
+    /**
      * The labels read at startup, for the stages that apply them.
      *
      * @return them; none if the compliance guard didn't run

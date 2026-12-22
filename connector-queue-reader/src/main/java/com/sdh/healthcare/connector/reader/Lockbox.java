@@ -92,6 +92,13 @@ final class Lockbox
     /** The register's restrictions table, as connector-core names it. */
     static final String RESTRICTIONS = "sdh_restriction";
 
+    /**
+     * The pipeline's lockbox policy, one row the transform stage sets at
+     * each start: connector-core's {@code RestrictionRegister.POLICY}
+     * (LB7).
+     */
+    static final String POLICY = "sdh_restriction_policy";
+
     /** The register's covered records table. */
     static final String RESTRICTED_RECORDS = "sdh_restricted_record";
 
@@ -246,6 +253,100 @@ final class Lockbox
     }
 
     /**
+     * Checks a reader against the pipeline's lockbox policy as it is
+     * built (LOCKBOX.md §6.8): a reader of a pipeline under both
+     * {@code ontario-phipa} and {@code eu-ehds} must say which notice it
+     * gives, since they differ ({@code restrictions-notice}); and one
+     * closing Part 2 records may only once counsel's answer is recorded,
+     * and must tell them as the transform stage's {@code sdh.labels} do
+     * ({@code restrictions-part2}, L9, §6.4a). A pipeline whose transform
+     * stage hasn't set the policy yet has none: no jurisdiction, nothing
+     * declared Part 2, and no counsel's answer.
+     *
+     * @param register        connections to the register
+     * @param schema          the transform stage's schema
+     * @param noticeSet       whether the reader said its notice
+     * @param part2Handling   whether it closes Part 2 records
+     * @param part2Intake     whether it holds its intake Part 2
+     * @param part2Facilities the facilities it holds Part 2
+     * @throws IllegalStateException            if the reader fails a check
+     * @throws RestrictionsUnavailableException if the register can't be
+     *                                          read
+     */
+    static void checkPolicy(DataSource register, String schema,
+            boolean noticeSet, boolean part2Handling, boolean part2Intake,
+            Collection<String> part2Facilities)
+    {
+        Set<String> jurisdictions = Set.of();
+        boolean intake = false;
+        Set<String> facilities = Set.of();
+        String counsel = null;
+        try (Connection connection = register.getConnection();
+             PreparedStatement table = connection.prepareStatement(
+                     "SELECT to_regclass(?) IS NOT NULL"))
+        {
+            table.setQueryTimeout(TIMEOUT);
+            table.setString(1, schema + "." + POLICY);
+            boolean exists;
+            try (ResultSet rows = table.executeQuery())
+            {
+                exists = rows.next() && rows.getBoolean(1);
+            }
+            if (exists)
+            {
+                try (PreparedStatement query = connection.prepareStatement(
+                        "SELECT jurisdictions, part2_intake,"
+                        + " part2_facilities, part2_counsel FROM " + schema
+                        + "." + POLICY + " WHERE id = 1"))
+                {
+                    query.setQueryTimeout(TIMEOUT);
+                    try (ResultSet rows = query.executeQuery())
+                    {
+                        if (rows.next())
+                        {
+                            jurisdictions = codes(rows.getString(1));
+                            intake = rows.getBoolean(2);
+                            facilities = codes(rows.getString(3));
+                            counsel = rows.getString(4);
+                        }
+                    }
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new RestrictionsUnavailableException(failure);
+        }
+        if (!noticeSet && jurisdictions.contains("ontario-phipa")
+                && jurisdictions.contains("eu-ehds"))
+        {
+            throw new IllegalStateException("restrictions-notice: the"
+                    + " pipeline is under ontario-phipa and eu-ehds, whose"
+                    + " notices differ; say the reader's with notice(...)"
+                    + " (LOCKBOX.md §6.8)");
+        }
+        if (!part2Handling)
+        {
+            return;
+        }
+        if (counsel == null || counsel.isBlank())
+        {
+            throw new IllegalStateException("restrictions-part2: Part 2"
+                    + " records are closed only once counsel's answer is"
+                    + " recorded in the transform stage's"
+                    + " sdh.stage.part2-counsel (LOCKBOX.md L9)");
+        }
+        if (intake != part2Intake
+                || !facilities.equals(Set.copyOf(part2Facilities)))
+        {
+            throw new IllegalStateException("restrictions-part2: the"
+                    + " reader's part2Sources aren't what the transform"
+                    + " stage's sdh.labels declare Part 2; give it the"
+                    + " pipeline's sdh.labels (LOCKBOX.md §6.4a)");
+        }
+    }
+
+    /**
      * What the reader may have of a record.
      *
      * @param recordId the record
@@ -293,6 +394,7 @@ final class Lockbox
         boolean refrain = false;
 
         List<String> holding = new ArrayList<>();
+        List<String> passed = new ArrayList<>();
         Set<String> denied = new TreeSet<>();
         boolean whole = false;
         Set<String> opened = new TreeSet<>();
@@ -327,6 +429,12 @@ final class Lockbox
                         denied.addAll(covering.resources());
                     }
                 }
+                else if (covering.inForce(now))
+                {
+                    // In force, but not for this reader's purpose, or the
+                    // reader is an exception the person made.
+                    passed.add(covering.id());
+                }
             }
             else if ((part2 || blocked) && covering.readable()
                     && !covering.resolving() && covering.inForce(now)
@@ -355,7 +463,7 @@ final class Lockbox
         return new Decision(held, denied,
                 closed && !openedAll ? opened : null, part2 && !shut,
                 holding, held ? List.of() : List.copyOf(grantsUsed),
-                refrain && !held);
+                refrain && !held, held ? List.of() : passed);
     }
 
     /**
@@ -773,10 +881,17 @@ final class Lockbox
      * @param refrain      whether what is opened carries {@code
      *                     NORDSCLCDS}, as a grant on emergency treatment
      *                     asks (45 CFR 164.522(a)(1)(iv))
+     * @param accessed     the restrictions in force covering the record
+     *                     that don't apply to this reader, for its
+     *                     purpose or as a recipient, each
+     *                     {@code <id>/<version>}: the reader has what a
+     *                     locked person's record holds, and a privacy
+     *                     official is told ({@code restriction.accessed},
+     *                     LOCKBOX.md §6.7)
      */
     record Decision(boolean whole, Set<String> denied, Set<String> only,
             boolean part2, List<String> restrictions, List<String> overrides,
-            boolean refrain)
+            boolean refrain, List<String> accessed)
     {
 
         /**
@@ -789,6 +904,7 @@ final class Lockbox
          * @param restrictions as in the record, above
          * @param overrides    as in the record, above
          * @param refrain      as in the record, above
+         * @param accessed     as in the record, above
          */
         Decision
         {
@@ -796,6 +912,7 @@ final class Lockbox
             only = only == null ? null : Set.copyOf(only);
             restrictions = List.copyOf(restrictions);
             overrides = List.copyOf(overrides);
+            accessed = List.copyOf(accessed);
         }
 
         /**

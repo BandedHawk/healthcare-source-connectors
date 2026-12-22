@@ -141,10 +141,13 @@ public final class QueueReader implements AutoCloseable
 
     /** Writes a read to the {@code sdh.audit} log. */
     static final ReadAudit LOG_AUDIT = read -> AUDIT_LOG.info(
-            "reader.record_read reader={} purpose={} item_id={} seq={}"
-                    + " record_id={} table={}.{}", read.reader(),
-            read.purpose(), read.itemId(), read.seq(), read.recordId(),
-            read.namespace(), read.table());
+            "{} reader={} purpose={} item_id={} seq={} record_id={}"
+                    + " table={}.{} outcome={} restrictions={}",
+            ReadAudit.RecordRead.ACCESSED.equals(read.outcome())
+                    ? "restriction.accessed" : "reader.record_read",
+            read.reader(), read.purpose(), read.itemId(), read.seq(),
+            read.recordId(), read.namespace(), read.table(), read.outcome(),
+            String.join(",", read.restrictions()));
 
     /**
      * Decrypts messages and checks their signatures; null for a reader
@@ -230,6 +233,12 @@ public final class QueueReader implements AutoCloseable
                         builder.identifiers, builder.purpose,
                         builder.part2Handling, builder.part2Intake,
                         builder.part2Facilities);
+        if (!builder.withinStage && builder.register != null)
+        {
+            Lockbox.checkPolicy(builder.register, builder.schema,
+                    builder.noticeSet, builder.part2Handling,
+                    builder.part2Intake, builder.part2Facilities);
+        }
         this.notice = builder.notice;
         this.opener = builder.recipients.isEmpty()
                 && builder.signers.isEmpty() ? null
@@ -441,6 +450,7 @@ public final class QueueReader implements AutoCloseable
         }
         if (decision.clear())
         {
+            accessed(location, decision);
             audit(location, ReadAudit.RecordRead.READ, List.of());
             return new Access(stream, null);
         }
@@ -471,6 +481,7 @@ public final class QueueReader implements AutoCloseable
             throw withheld();
         }
         boolean partial = filtered.get().partial();
+        accessed(location, decision);
         if (!decision.overrides().isEmpty())
         {
             audit(location, ReadAudit.RecordRead.OVERRIDDEN,
@@ -485,6 +496,22 @@ public final class QueueReader implements AutoCloseable
         }
         return new Access(null, new Opened(filtered.get().content(), partial,
                 decision.part2()));
+    }
+
+    /**
+     * Tells of a locked person's record read by a reader a restriction in
+     * force over it doesn't name (LOCKBOX.md §6.7): before the read itself.
+     *
+     * @param location the record
+     * @param decision what the lockbox decided
+     */
+    private void accessed(RecordLocation location, Lockbox.Decision decision)
+    {
+        if (!decision.accessed().isEmpty())
+        {
+            audit(location, ReadAudit.RecordRead.ACCESSED,
+                    decision.accessed());
+        }
     }
 
     /**
@@ -729,6 +756,9 @@ public final class QueueReader implements AutoCloseable
 
         /** What a record shows of what was held back. */
         private Notice notice = Notice.PHIPA;
+
+        /** Whether the reader said its notice (LOCKBOX.md §6.8). */
+        private boolean noticeSet;
 
         /** Whether Part 2 records are closed. */
         private boolean part2Handling;
@@ -1010,6 +1040,7 @@ public final class QueueReader implements AutoCloseable
         public Builder notice(Notice notice)
         {
             this.notice = Objects.requireNonNull(notice, "notice");
+            this.noticeSet = true;
             return this;
         }
 
@@ -1064,7 +1095,12 @@ public final class QueueReader implements AutoCloseable
          *                                  says neither
          *                                  {@link #restrictions} nor
          *                                  {@link #unrestricted}, or gives
-         *                                  the register and no purpose
+         *                                  the register and no purpose, or
+         *                                  doesn't fit the pipeline's
+         *                                  lockbox policy (its notice,
+         *                                  Part 2; LOCKBOX.md §6.8)
+         * @throws RestrictionsUnavailableException if the register can't be
+         *                                  read to check the policy
          */
         public QueueReader build()
         {

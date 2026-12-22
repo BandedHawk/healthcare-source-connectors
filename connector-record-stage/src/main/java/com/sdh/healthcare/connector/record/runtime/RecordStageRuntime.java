@@ -26,6 +26,7 @@ import com.sdh.healthcare.connector.core.crypto.DetachedSignature;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
+import com.sdh.healthcare.connector.core.labels.LabelSettings;
 import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
@@ -465,7 +466,8 @@ public final class RecordStageRuntime implements AutoCloseable
             processor.setLabels(LabelLedger.stageLabels());
             RestrictionPasses passes = restrictions(settings, stage,
                     dataSource, keys, ids, tables, patients, processor,
-                    maintenance.interval(), clock, opened);
+                    maintenance.interval(), clock, opened,
+                    accessLog.jurisdictions());
             StageWorker.Reprocessing reprocessing = reprocessing(camel,
                     stage, keys, new ReprocessStore(dataSource,
                             stage.registrySchema(), stageName, DATABASE_WAIT),
@@ -760,13 +762,16 @@ public final class RecordStageRuntime implements AutoCloseable
      * @param gap        how long after the first pass the second runs
      * @param clock      the time
      * @param opened     closed at shutdown, added to
+     * @param jurisdictions the pipeline's jurisdictions, which set the
+     *                   bases the register takes (§6.8)
      * @return the passes; null if the stage holds no register
      */
     static RestrictionPasses restrictions(RecordStageSettings settings,
             StageProperties stage, DataSource dataSource,
             KeyMaterial keys, RecordIds ids, StageTables tables,
             Table patients, RecordStageProcessor processor, Duration gap,
-            Clock clock, List<AutoCloseable> opened)
+            Clock clock, List<AutoCloseable> opened,
+            Set<String> jurisdictions)
     {
         String kek = settings.crypto().keys().restrictionsKek();
         if (patients == null || kek == null || kek.isBlank())
@@ -782,6 +787,12 @@ public final class RecordStageRuntime implements AutoCloseable
         RestrictionRegister register = new RestrictionRegister(dataSource,
                 stage.registrySchema(), keys.wrap(), () -> kek, ids);
         register.create();
+        // The pipeline's lockbox policy, for the register's bases and its
+        // readers' checks (LOCKBOX.md §6.8, LB7).
+        LabelSettings.Part2Sources part2 = LabelLedger.part2Sources();
+        register.policy(new RestrictionRegister.Policy(jurisdictions,
+                part2.intake(), Set.copyOf(part2.facilities()),
+                stage.part2Counsel()));
         RecordCoverage coverage = new RecordCoverage(
                 new DocumentIdentity(ids, null));
         processor.setRestrictions(new RestrictionMatching(register,
@@ -800,6 +811,12 @@ public final class RecordStageRuntime implements AutoCloseable
                         new RestrictionOverrides(dataSource,
                                 stage.registrySchema(), register,
                                 stage.consentOverrideMax()));
+        Telemetry.get().gauge("sdh.restrictions.resolving_age", "s",
+                "How long the oldest restriction still resolving has been"
+                        + " waiting for its passes", passes::oldestResolving);
+        Telemetry.get().gauge("sdh.restrictions.overdue", "{restriction}",
+                "Restrictions still resolving past two maintenance"
+                        + " intervals", passes::overdue);
         StageProperties.ConsentFeed feed = stage.consentFeed();
         if (feed.enabled())
         {

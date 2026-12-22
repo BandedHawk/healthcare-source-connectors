@@ -29,10 +29,13 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -126,6 +129,9 @@ public final class RestrictionRegister
 
     /** Makes data keys. */
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** The pipeline's lockbox policy, one row (LB7). */
+    public static final String POLICY = "sdh_restriction_policy";
 
     /** Writes the scope. */
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -317,6 +323,18 @@ public final class RestrictionRegister
             // The override grants (LB5, §6.6), beside the register.
             RestrictionOverrides.create(statement, schema);
             ConsentFeedLedger.create(statement, schema);
+            // The pipeline's lockbox policy, which the transform stage sets
+            // at each start and readers check themselves against (LB7).
+            SchemaChanges.apply(statement, """
+                    CREATE TABLE IF NOT EXISTS %s.%s (
+                      id               integer     NOT NULL PRIMARY KEY
+                                                   CHECK (id = 1),
+                      jurisdictions    text        NOT NULL,
+                      part2_intake     boolean     NOT NULL,
+                      part2_facilities text        NOT NULL,
+                      part2_counsel    text,
+                      set_at           timestamptz NOT NULL
+                    )""".formatted(schema, POLICY));
             grantReaders(connection, statement);
         }
         catch (SQLException failure)
@@ -369,7 +387,235 @@ public final class RestrictionRegister
             statement.execute("GRANT SELECT ("
                     + RestrictionOverrides.READER_COLUMNS + ") ON " + schema
                     + "." + RestrictionOverrides.TABLE + " TO " + role);
+            statement.execute("GRANT SELECT ON " + schema + "." + POLICY
+                    + " TO " + role);
         }
+    }
+
+    /**
+     * The pipeline's lockbox policy (LOCKBOX.md §6.8, LB7): which
+     * jurisdictions it is under, so which bases the register takes; what
+     * its {@code sdh.labels} declares Part 2, so that readers are told
+     * Part 2 records as the transform stage labels them; and whether
+     * counsel's answer that lets Part 2 records be closed is recorded
+     * (L9). Set by the transform stage at each start; read by readers.
+     *
+     * @param jurisdictions   the jurisdictions, as
+     *                        {@code sdh.compliance.jurisdictions} names them
+     * @param part2Intake     whether the pipeline's intake is declared Part 2
+     * @param part2Facilities the digests of the prefix facilities declared
+     *                        Part 2
+     * @param part2Counsel    where counsel's answer is recorded; null if it
+     *                        isn't
+     */
+    public record Policy(Set<String> jurisdictions, boolean part2Intake,
+            Set<String> part2Facilities, String part2Counsel)
+    {
+
+        /** None set: every basis taken, nothing declared Part 2. */
+        public static final Policy NONE = new Policy(Set.of(), false,
+                Set.of(), null);
+
+        /**
+         * Keeps the sets unchangeable and sorted.
+         *
+         * @param jurisdictions   as in the record, above
+         * @param part2Intake     as in the record, above
+         * @param part2Facilities as in the record, above
+         * @param part2Counsel    as in the record, above
+         */
+        public Policy
+        {
+            jurisdictions = Collections.unmodifiableSet(
+                    new TreeSet<>(jurisdictions));
+            part2Facilities = Collections.unmodifiableSet(
+                    new TreeSet<>(part2Facilities));
+            part2Counsel = part2Counsel == null || part2Counsel.isBlank()
+                    ? null : part2Counsel.strip();
+        }
+
+        /**
+         * The bases the register takes under these jurisdictions: each
+         * jurisdiction's own, and the consent directive that opens a
+         * blocked record; all of them if none is named (§6.8).
+         *
+         * @return them
+         */
+        public Set<RestrictionBasis> bases()
+        {
+            if (jurisdictions.isEmpty())
+            {
+                return EnumSet.allOf(RestrictionBasis.class);
+            }
+            Set<RestrictionBasis> bases = EnumSet.of(
+                    RestrictionBasis.CONSENT_DIRECTIVE);
+            for (String jurisdiction : jurisdictions)
+            {
+                bases.addAll(switch (jurisdiction)
+                {
+                    case "ontario-phipa" -> EnumSet.of(
+                            RestrictionBasis.ONTARIO_PHIPA);
+                    case "hipaa" -> EnumSet.of(
+                            RestrictionBasis.HIPAA_164_522,
+                            RestrictionBasis.HIPAA_164_522_PAID_IN_FULL,
+                            RestrictionBasis.PART2_2_26,
+                            RestrictionBasis.PART2_CONSENT);
+                    case "eu-gdpr" -> EnumSet.of(RestrictionBasis.GDPR_18,
+                            RestrictionBasis.GDPR_21);
+                    case "eu-ehds" -> EnumSet.of(
+                            RestrictionBasis.EU_EHDS_8,
+                            RestrictionBasis.EU_EHDS_10);
+                    default -> EnumSet.noneOf(RestrictionBasis.class);
+                });
+            }
+            return bases;
+        }
+    }
+
+    /**
+     * Sets the pipeline's lockbox policy, as the transform stage starts.
+     *
+     * @param policy the policy
+     * @throws IllegalStateException if the register can't be written
+     */
+    public void policy(Policy policy)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement upsert = connection.prepareStatement(
+                     "INSERT INTO " + schema + "." + POLICY + " (id,"
+                     + " jurisdictions, part2_intake, part2_facilities,"
+                     + " part2_counsel, set_at) VALUES (1, ?, ?, ?, ?, now())"
+                     + " ON CONFLICT (id) DO UPDATE SET jurisdictions ="
+                     + " excluded.jurisdictions, part2_intake ="
+                     + " excluded.part2_intake, part2_facilities ="
+                     + " excluded.part2_facilities, part2_counsel ="
+                     + " excluded.part2_counsel, set_at = excluded.set_at"))
+        {
+            upsert.setQueryTimeout(TIMEOUT);
+            upsert.setString(1, String.join(",", policy.jurisdictions()));
+            upsert.setBoolean(2, policy.part2Intake());
+            upsert.setString(3, String.join(",", policy.part2Facilities()));
+            upsert.setString(4, policy.part2Counsel());
+            upsert.executeUpdate();
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
+    }
+
+    /**
+     * The pipeline's lockbox policy.
+     *
+     * @return it; {@link Policy#NONE} if none is set
+     * @throws IllegalStateException if the register can't be read
+     */
+    public Policy policy()
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT jurisdictions, part2_intake, part2_facilities,"
+                     + " part2_counsel FROM " + schema + "." + POLICY
+                     + " WHERE id = 1"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            try (ResultSet rows = query.executeQuery())
+            {
+                if (!rows.next())
+                {
+                    return Policy.NONE;
+                }
+                return new Policy(split(rows.getString(1)),
+                        rows.getBoolean(2), split(rows.getString(3)),
+                        rows.getString(4));
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+    }
+
+    /**
+     * How the restrictions still resolving stand (LOCKBOX.md §6.10), for
+     * the alert on one left resolving too long.
+     *
+     * @param oldest when the oldest was received; null if none is
+     * @param older  how many were received before the time asked
+     */
+    public record Waiting(Instant oldest, int older)
+    {
+    }
+
+    /**
+     * How the restrictions still resolving stand.
+     *
+     * @param before the time a restriction received earlier is late
+     * @return the oldest's time and how many are late
+     * @throws IllegalStateException if the register can't be read
+     */
+    public Waiting waiting(Instant before)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT min(received_at), count(*) FILTER (WHERE"
+                     + " received_at < ?) FROM " + restrictions()
+                     + " WHERE status = ?"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setTimestamp(1, Timestamp.from(before));
+            query.setString(2, RESOLVING);
+            try (ResultSet rows = query.executeQuery())
+            {
+                rows.next();
+                Timestamp oldest = rows.getTimestamp(1);
+                return new Waiting(oldest == null ? null
+                        : oldest.toInstant(), rows.getInt(2));
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+    }
+
+    /**
+     * Whether the pipeline's jurisdictions refuse a restriction's basis
+     * (LOCKBOX.md §6.8): the register takes only the bases of the
+     * jurisdictions it is under, once any is named.
+     *
+     * @param restriction the restriction
+     * @return true if its basis isn't taken here
+     * @throws IllegalStateException if the register can't be read
+     */
+    public boolean basisRefused(Restriction restriction)
+    {
+        return !policy().bases().contains(restriction.basis());
+    }
+
+    /**
+     * A comma-separated list, as a set.
+     *
+     * @param list the list; null or blank for none
+     * @return its entries
+     */
+    private static Set<String> split(String list)
+    {
+        Set<String> found = new TreeSet<>();
+        if (list != null)
+        {
+            for (String each : list.split(","))
+            {
+                if (!each.isBlank())
+                {
+                    found.add(each.strip());
+                }
+            }
+        }
+        return found;
     }
 
     /**

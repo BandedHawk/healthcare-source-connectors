@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -140,6 +141,10 @@ public final class ComplianceRules
     /** The access log's subject register KEK. */
     static final String ACCESS_SUBJECTS_KEK =
             "sdh.crypto.keys.access-subjects-kek";
+
+    /** The lockbox register's KEK (LOCKBOX.md §6.1). */
+    static final String RESTRICTIONS_KEK =
+            "sdh.crypto.keys.restrictions-kek";
 
     /** How long the subject register's rows are kept. */
     static final String ACCESS_LOG_RETENTION = "sdh.access-log.retention";
@@ -537,9 +542,21 @@ public final class ComplianceRules
             findings.add(new Finding(ComplianceCheck.PROVENANCE_OFF,
                     PROVENANCE_ENABLED));
         }
-        if (listed(settings, JURISDICTIONS))
+        Set<String> jurisdictions = jurisdictions(settings);
+        if (jurisdictions.stream()
+                .anyMatch(AccessLogSettings.ACCESS_LOG::contains))
         {
             accessLog(settings, findings);
+        }
+        if (!jurisdictions.isEmpty()
+                && !settings.getOrDefault(WSTL, "").isBlank()
+                && settings.getOrDefault(RESTRICTIONS_KEK, "").isBlank())
+        {
+            // The lockbox's register is the transform stage's, and every
+            // jurisdiction named gives a person a way to restrict their
+            // records (LOCKBOX.md §6.8).
+            findings.add(new Finding(ComplianceCheck.RESTRICTIONS_REGISTER,
+                    RESTRICTIONS_KEK));
         }
         if (!settings.getOrDefault(WSTL, "").isBlank())
         {
@@ -875,6 +892,32 @@ public final class ComplianceRules
             }
         }
         return false;
+    }
+
+    /**
+     * The jurisdictions named, however the list was given.
+     *
+     * @param settings the settings
+     * @return them, in lower case
+     */
+    static Set<String> jurisdictions(Map<String, String> settings)
+    {
+        Set<String> found = new TreeSet<>();
+        settings.forEach((name, value) ->
+        {
+            if (value != null && (name.equals(JURISDICTIONS)
+                    || name.startsWith(JURISDICTIONS + "[")))
+            {
+                for (String each : value.split(","))
+                {
+                    if (!each.isBlank())
+                    {
+                        found.add(each.strip().toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        });
+        return found;
     }
 
     /**

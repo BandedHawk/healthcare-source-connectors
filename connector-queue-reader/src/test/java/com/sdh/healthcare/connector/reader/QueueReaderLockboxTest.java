@@ -17,6 +17,7 @@ import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseToken;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.RecordInput;
@@ -27,6 +28,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import javax.crypto.KeyGenerator;
 import javax.sql.DataSource;
@@ -248,6 +250,8 @@ class QueueReaderLockboxTest
     void closesAndOpensAnOlderPart2Record() throws Exception
     {
         RecordLocation older = gold((String) null).get(0);
+        register.core.policy(new RestrictionRegister.Policy(Set.of("hipaa"),
+                true, Set.of(), "LEGAL-42"));
 
         try (QueueReader reader = reader().part2(true)
                 .part2Sources(true, List.of()).build())
@@ -280,14 +284,74 @@ class QueueReaderLockboxTest
         PGSimpleDataSource down = new PGSimpleDataSource();
         down.setURL("jdbc:postgresql://127.0.0.1:1/none");
 
-        try (QueueReader reader = QueueReader.builder().catalog(catalog)
+        // Not even built: its policy can't be checked (LB7).
+        assertThatThrownBy(() -> QueueReader.builder().catalog(catalog)
                 .keyProvider(kms).purpose("TREAT").audit(reads::add)
                 .restrictions(down, register.schema).build())
-        {
-            assertThatThrownBy(() -> reader.openRecord(record))
-                    .isInstanceOf(RestrictionsUnavailableException.class);
-        }
+                .isInstanceOf(RestrictionsUnavailableException.class);
+        assertThat(record).isNotNull();
         assertThat(reads).isEmpty();
+    }
+
+    /**
+     * A reader is checked against the pipeline's lockbox policy as it is
+     * built (LOCKBOX.md §6.8): under both {@code ontario-phipa} and
+     * {@code eu-ehds} it must say its notice; it closes Part 2 records
+     * only once counsel's answer is recorded, and only telling them as the
+     * transform stage's labels do.
+     */
+    @Test
+    void checksTheReaderAgainstThePipelinesPolicy()
+    {
+        register.core.policy(new RestrictionRegister.Policy(
+                Set.of("ontario-phipa", "eu-ehds"), true, Set.of("f1"),
+                null));
+        assertThatThrownBy(() -> reader().build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("restrictions-notice");
+        reader().notice(QueueReader.Notice.NONE).build().close();
+
+        assertThatThrownBy(() -> reader().notice(QueueReader.Notice.PHIPA)
+                .part2(true).part2Sources(true, List.of("f1")).build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("counsel");
+
+        register.core.policy(new RestrictionRegister.Policy(
+                Set.of("ontario-phipa", "eu-ehds"), true, Set.of("f1"),
+                "LEGAL-42"));
+        assertThatThrownBy(() -> reader().notice(QueueReader.Notice.PHIPA)
+                .part2(true).part2Sources(true, List.of()).build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("part2Sources");
+        reader().notice(QueueReader.Notice.PHIPA).part2(true)
+                .part2Sources(true, List.of("f1")).build().close();
+    }
+
+    /**
+     * A locked person's record read by a reader its restriction doesn't
+     * name, for its purpose, is told as accessed before the read, naming
+     * the restriction and never the patient.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void tellsOfALockedRecordAReaderIsLetPast() throws Exception
+    {
+        RecordLocation record = gold((String) null).get(0);
+        register.keep(record.recordId(), "r-billing", "active", "deny",
+                "ontario-phipa", "{\"type\":\"deny\",\"purposes\":[\""
+                        + LockboxTest.AR + "HPAYMT\"]}", Lockbox.ALL,
+                Instant.now().minusSeconds(60), null);
+
+        try (QueueReader reader = reader().build())
+        {
+            assertThat(reader.readRecord(record, 1 << 20)).isNotEmpty();
+        }
+        assertThat(reads).extracting(ReadAudit.RecordRead::outcome)
+                .containsExactly(ReadAudit.RecordRead.ACCESSED,
+                        ReadAudit.RecordRead.READ);
+        assertThat(reads.get(0).restrictions())
+                .containsExactly("r-billing/1");
     }
 
     /**

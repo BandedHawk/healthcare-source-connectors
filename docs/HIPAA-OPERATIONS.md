@@ -158,11 +158,26 @@ QueueReader.builder()
   options for each kind of source, and every reader setting, are in
   [security/PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md).
 
+- **A reader is checked against the pipeline as it is built** (LOCKBOX.md §6.8, built 2026-12-22): the transform
+  stage records its jurisdictions, what its `sdh.labels` declare Part 2, and whether counsel's answer is recorded
+  (`sdh.stage.part2-counsel`), and the reader refuses to build if it doesn't fit: under both `ontario-phipa` and
+  `eu-ehds` without `notice(...)` (`restrictions-notice`, since their notices differ); closing Part 2 records
+  (`part2(true)`) before counsel's answer is recorded, or with `part2Sources(...)` other than those `sdh.labels`
+  declare (`restrictions-part2`). Build it again after the transform stage's labels or jurisdictions change. With the
+  register out of reach it doesn't build at all (fail closed).
+- **A locked person's record read** by a reader a restriction in force over it doesn't name, for its purpose or as an
+  exception the person made, is told first (`ReadAudit.RecordRead.ACCESSED`; `restriction.accessed` through
+  `TelemetryReadAudit`), naming the restriction, never the patient, so the privacy official sees it (IPC Decision
+  102); so is each read under an override.
 - The data consumer owner chooses the reader name and the purpose, and registers both with the privacy official.
 - A reader for anything other than treatment, payment or operations (public health, research, law enforcement) must
   say so in its purpose, because those reads may need an accounting (§4.3).
-- Each read is audited with what the reader got (`outcome`: `read`, `partial`, `restricted`) and the restrictions
-  that held any back, never the patient.
+- Each read is audited with what the reader got (`outcome`: `read`, `partial`, `restricted`, `overridden`) and the
+  restrictions that held any back, never the patient. `TelemetryReadAudit` also counts the lockbox's reads
+  (`sdh.restrictions.reads`).
+- **Alerts** (OBSERVABILITY.md §6.1): `SdhRestrictionsUnavailable` (page; the register can't be reached, so records
+  are held back: an availability incident), `SdhRestrictionResolvingTooLong` (a restriction's passes aren't
+  finishing), `SdhConsentFeedRefused` (a feed file's restrictions aren't in force).
 - By default each read goes to the application's `sdh.audit` log; with `TelemetryReadAudit` it goes through the
   application's own OpenTelemetry SDK and, if it installs one, a `JdbcAuditJournal`. Either way the application's
   owner sends it to the SIEM and keeps it.
@@ -1247,6 +1262,25 @@ checks 1 min 26 s; the repairs landing 52 s, convert 48 s, transform 84 s, split
 the resume 2 min 46 s, 20 minutes from the stop to the resume in all; the redo of all but 2,657 items about 15
 minutes, and those last items 75 minutes more; nothing lost, and the pipeline's accounting balanced at every hop
 after it. Take the RTO from your own drill: the redo's tail grows with what was in flight at T.
+
+**The lockbox after a restore (a known gap, KNOWN-GAPS.md §5):** the restrictions register, its override grants and
+the consent feed's ledger are in the database, so they go back to T with it, and the restore replays none of their
+changes since. Until the product does, after every restore, before readers are let back in:
+
+1. **Restrictions added by hand since T are gone, and the records they held are readable again.** List them from the
+   audit archive (`restriction.received` with `intake` `operator`, after T) and add each again with
+   `restriction-add`, from the custodian's copy of the Consent.
+2. **Restrictions from the feed** come back by themselves if the feed's files are still in its prefix
+   (`sdh.stage.consent-feed.delete` `false`, the default): the stage reads them again. With `delete` on, the
+   custodian sends the files taken since T again.
+3. **Overrides revoked since T are in force again** if their time hasn't run out: revoke each again
+   (`restriction.override_ended` with `outcome` `revoked`, after T), and review those put in force since T, which
+   are gone (`restriction.overridden`).
+4. **Withdrawals since T are undone:** the restriction holds records back again. Withdraw each again
+   (`restriction.received` with `outcome` `withdrawn`, after T).
+5. **A label waiver since T is gone:** the stage won't start until it is given again.
+
+Record each step in the ticket with T.
 
 ### Other losses
 

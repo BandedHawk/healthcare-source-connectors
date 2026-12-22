@@ -726,6 +726,13 @@ nothing was released: the package's definitions and `package.json`, the stage's 
 (`OutputProvenance.EXTENSIONS`), the site's tests and these documents. Package 0.1.0 keeps its version, as no
 release recorded it.
 
+2026-12-22, **package 0.2.0** (LOCKBOX.md LB7, DESIGN.md (kj)): the CodeSystem and ValueSet `restriction-basis`, the
+bases of a person's restriction HL7 has no code for (`ontario-phipa`, `gdpr-18`, `gdpr-21`, `eu-ehds-8`,
+`eu-ehds-10`, `consent-directive`), as a Consent's `policyRule` names them for the lockbox
+(`RestrictionBasis.SYSTEM`). Additive, so a minor version: every definition moves to 0.2.0 with the package, and
+`FhirPackageCompatibilityTest` now counts seven. Not yet released: it is packed, signed and hosted at the next release
+as above.
+
 2026-12-06, **the host** (healthcare-source-connectors, `deploy/aws/provenance-site.sh` and
 `deploy/aws/terraform/provenance-site/`): S3 behind CloudFront on the proof of concept's AWS account, its own
 Terraform layer that `poc.sh` never touches, for cents a month. The origin bucket is private (CloudFront's origin
