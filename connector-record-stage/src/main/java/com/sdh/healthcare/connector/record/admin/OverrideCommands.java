@@ -494,6 +494,7 @@ final class OverrideCommands
                 throw new AdminArgs.UsageException(refused.getMessage());
             }
             audit(audit, grant);
+            context.journalLockbox();
             return grant;
         }
 
@@ -576,6 +577,7 @@ final class OverrideCommands
                 throw new AdminArgs.UsageException(refused.getMessage());
             }
             audit(invocation.audit(), grant);
+            context.journalLockbox();
             return grant;
         }
     }
@@ -621,6 +623,7 @@ final class OverrideCommands
             }
             invocation.audit().add(Attr.OVERRIDE_ID, grant.id());
             ended(grant, "revoked");
+            context.journalLockbox();
             return grant;
         }
     }
@@ -665,6 +668,7 @@ final class OverrideCommands
                 throw new AdminArgs.UsageException(refused.getMessage());
             }
             invocation.audit().add(Attr.OVERRIDE_ID, grant.id());
+            context.journalLockbox();
             return grant;
         }
     }

@@ -80,7 +80,14 @@ public final class ControlLog
         /** Its retention set. */
         RETENTION,
         /** A KEK it started with: not a change, a record of the key. */
-        KEK;
+        KEK,
+        /**
+         * A version of a person's restriction the lockbox's register took
+         * (LOCKBOX.md §6.11): the transform stage's.
+         */
+        RESTRICTION,
+        /** A lockbox override grant's state: the transform stage's. */
+        OVERRIDE;
 
         /**
          * The kind's name in an entry.

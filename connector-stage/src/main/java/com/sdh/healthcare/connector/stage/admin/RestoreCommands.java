@@ -169,8 +169,12 @@ public final class RestoreCommands
      * @param state {@code in-database} (the restore kept it),
      *              {@code replayed} (made again), {@code to-replay} (to
      *              make again: a repair does), {@code to-redo} (for the
-     *              operator to make again), or {@code superseded} (a later
-     *              one of its kind decides)
+     *              operator to make again), {@code superseded} (a later
+     *              one of its kind decides), or the lockbox's own:
+     *              {@code diverged} (the register holds that version
+     *              otherwise: for an operator to settle) and
+     *              {@code not-regranted} (a grant made since, not made
+     *              again: asked for again if needed)
      */
     public record Change(String id, String kind, Instant at, String state)
     {
@@ -182,7 +186,8 @@ public final class RestoreCommands
          */
         public boolean open()
         {
-            return state.equals("to-replay") || state.equals("to-redo");
+            return state.equals("to-replay") || state.equals("to-redo")
+                    || state.equals("diverged");
         }
     }
 
@@ -752,11 +757,19 @@ public final class RestoreCommands
         entries.forEach(entry -> latest.put(entry.kind(), entry));
         PurgeRequests purges = null;
         List<Change> changes = new ArrayList<>();
+        List<ControlLog.Entry> lockbox = new ArrayList<>();
         for (ControlLog.Entry entry : entries)
         {
             if (entry.kind() == ControlLog.Kind.KEK)
             {
                 // A record of a key, not a change to make again.
+                continue;
+            }
+            if (entry.kind() == ControlLog.Kind.RESTRICTION
+                    || entry.kind() == ControlLog.Kind.OVERRIDE)
+            {
+                // The lockbox's, put back by the stage that keeps it.
+                lockbox.add(entry);
                 continue;
             }
             String outcome;
@@ -811,6 +824,10 @@ public final class RestoreCommands
             }
             changes.add(new Change(entry.id(), entry.kind().wire(),
                     entry.at(), outcome));
+        }
+        if (!lockbox.isEmpty())
+        {
+            changes.addAll(context.lockboxChanges(lockbox, repair));
         }
         return changes;
     }
@@ -874,6 +891,10 @@ public final class RestoreCommands
             keks.add(new Kek(TABLES_KEKS, false,
                     unreadable.getClass().getSimpleName()));
         }
+        found = new TreeSet<>(found);
+        // The KEKs of the stage's registers kept in the database, such as
+        // the lockbox's: a restored register needs them as much.
+        found.addAll(context.otherKeks());
         for (String kek : found)
         {
             byte[] key = new byte[32];

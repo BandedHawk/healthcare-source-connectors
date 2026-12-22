@@ -75,7 +75,8 @@ final class ConsentCommands
             List<AdminCommand<RecordStageAdmin<P>>> all()
     {
         return List.of(new ListRestrictions<>(), new AddRestriction<>(),
-                new WithdrawRestriction<>(), new ListFeed<>());
+                new WithdrawRestriction<>(), new Rematch<>(),
+                new ListFeed<>());
     }
 
     /**
@@ -163,6 +164,8 @@ final class ConsentCommands
                 Attr.RESTRICTIONS, name).with(Attr.OUTCOME, change)
                 .with(Attr.INTAKE, OPERATOR)
                 .with(Attr.OPERATOR, invocation.principal()));
+        // Kept in the store too, so a restore can put it back (§6.11).
+        context.journalLockbox();
         Optional<Integer> found = received.change()
                 == RestrictionRegister.Change.NEW_VERSION
                 && !read.restriction().withdrawn()
@@ -485,6 +488,85 @@ final class ConsentCommands
             ((ObjectNode) consent).put("status", "inactive");
             return take(context, register, JSON.writeValueAsString(consent)
                     .getBytes(UTF_8), invocation);
+        }
+    }
+
+    /**
+     * {@code restriction-rematch}: matches a restriction, or every active
+     * one, again (LOCKBOX.md §6.11): back to resolving until the duty's
+     * passes over stored records and its test are done again, holding
+     * back meanwhile what it was found to cover. For when what the passes
+     * found can't be trusted: a patient index rebuilt, identifiers
+     * linked since, a fault found in matching.
+     *
+     * @param <P> the stage's settings
+     */
+    static final class Rematch<P extends RecordStageSettings>
+            extends Base<P, String, List<String>>
+    {
+
+        /** What {@code --restriction} is given for every active one. */
+        static final String ALL = "all";
+
+        /** Created by {@link ConsentCommands#all()}. */
+        Rematch()
+        {
+            super("restriction-rematch",
+                    "restriction-rematch --restriction <system|value | all>",
+                    Set.of("restriction"));
+        }
+
+        @Override
+        public String bind(AdminArgs arguments, RecordStageAdmin<P> context)
+        {
+            String name = arguments.required("restriction");
+            if (name.length() > 512 || name.chars().anyMatch(
+                    Character::isISOControl))
+            {
+                throw new AdminArgs.UsageException("restriction must be a"
+                        + " restriction's name, system|value, or all");
+            }
+            return name;
+        }
+
+        @Override
+        public List<String> run(String name, RecordStageAdmin<P> context,
+                Invocation invocation) throws Exception
+        {
+            RestrictionRegister register = context.restrictionRegister();
+            boolean all = ALL.equals(name);
+            List<String> rematched = register.rematch(all ? null : name);
+            invocation.audit().add(Attr.COUNT, rematched.size());
+            if (!all)
+            {
+                invocation.audit().add(Attr.RESTRICTIONS, name);
+                if (!rematched.isEmpty())
+                {
+                    // At once, as a new restriction's is; every one's
+                    // passes are the duty's.
+                    context.firstPass(register, name);
+                }
+            }
+            Telemetry.get().audit("restriction.rematched", Fields.of(
+                    Attr.COUNT, rematched.size()).with(Attr.OPERATOR,
+                            invocation.principal()));
+            return rematched;
+        }
+
+        @Override
+        public Map<String, Object> answer(List<String> rematched)
+        {
+            Map<String, Object> answer = new LinkedHashMap<>();
+            answer.put("rematched", rematched);
+            return answer;
+        }
+
+        @Override
+        public void print(List<String> rematched, PrintStream out)
+        {
+            out.println(rematched.size() + " restriction(s) matched again,"
+                    + " resolving until their passes are done");
+            rematched.forEach(each -> out.println("  " + each));
         }
     }
 

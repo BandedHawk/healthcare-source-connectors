@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.core.restrictions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
@@ -20,8 +21,10 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -201,6 +204,131 @@ class RestrictionRegisterTest
         assertThat(waiting.older()).isEqualTo(1);
         assertThat(register.waiting(Instant.now().minusSeconds(3600))
                 .older()).isZero();
+    }
+
+    /**
+     * Each version is kept for the store's control log once, and put back
+     * as it was into a register restored to before it: its Consent still
+     * opens, the version before it is superseded, a version put back
+     * twice is there already, and one the register holds otherwise is
+     * left (LOCKBOX.md §6.11).
+     */
+    @Test
+    void keepsEachVersionForTheLogAndPutsItBack()
+    {
+        ObjectNode consent = ConsentProfileTest.lockbox();
+        Restriction first = restriction(consent);
+        register.receive(first, "operator", "alice");
+        assertThat(register.unjournaled(10)).extracting(
+                RestrictionRegister.Kept::version).containsExactly(1);
+        register.journaled(first.id(), 1);
+        assertThat(register.unjournaled(10)).isEmpty();
+
+        ((ObjectNode) consent.path("provision").path("period"))
+                .put("end", "2027-12-31");
+        register.receive(restriction(consent), "operator", "alice");
+        consent.put("status", "inactive");
+        register.receive(restriction(consent), "operator", "bob");
+        List<RestrictionRegister.Kept> later = register.unjournaled(10)
+                .stream().map(each -> RestrictionJournal.kept(
+                        RestrictionJournal.fields(each))).toList();
+        assertThat(later).extracting(RestrictionRegister.Kept::version,
+                RestrictionRegister.Kept::withdrawn).containsExactly(
+                        tuple(2, false),
+                        tuple(3, true));
+        byte[] second = register.consent(first.id(), 2).orElseThrow();
+
+        // The database restored to before them.
+        rollBack(first.id(), 1);
+        assertThat(register.holds(later.get(0))).isEmpty();
+        assertThat(register.restore(later.get(0))).isEqualTo(
+                RestrictionRegister.Restored.REPLAYED);
+        assertThat(register.versions(first.id())).extracting(
+                RestrictionRegister.Version::status).containsExactly(
+                        RestrictionRegister.SUPERSEDED,
+                        RestrictionRegister.RESOLVING);
+        assertThat(register.consent(first.id(), 2).orElseThrow())
+                .isEqualTo(second);
+        assertThat(register.restore(later.get(1))).isEqualTo(
+                RestrictionRegister.Restored.REPLAYED);
+        assertThat(register.latest(first.id()).orElseThrow().status())
+                .isEqualTo(RestrictionRegister.WITHDRAWN);
+        assertThat(register.restore(later.get(0))).isEqualTo(
+                RestrictionRegister.Restored.IN_DATABASE);
+        assertThat(register.unjournaled(10)).isEmpty();
+
+        RestrictionRegister.Kept other = RestrictionJournal.kept(
+                withField(RestrictionJournal.fields(later.get(0)),
+                        "consentDigest", "other"));
+        assertThat(register.holds(other)).contains(
+                RestrictionRegister.Restored.DIVERGED);
+    }
+
+    /**
+     * A restriction matched again goes back to resolving with no passes;
+     * one not active, or not there, isn't touched.
+     */
+    @Test
+    void matchesAnActiveRestrictionAgain()
+    {
+        Restriction restriction = restriction(ConsentProfileTest.lockbox());
+        register.receive(restriction, "operator", "alice");
+        assertThat(register.rematch(restriction.id())).isEmpty();
+        register.passed(restriction.id(), 1, Instant.now());
+        register.activate(restriction.id(), 1);
+
+        assertThat(register.rematch(null)).containsExactly(
+                restriction.id() + "/1");
+        RestrictionRegister.Version version = register.latest(
+                restriction.id()).orElseThrow();
+        assertThat(version.status()).isEqualTo(
+                RestrictionRegister.RESOLVING);
+        assertThat(register.resolving(restriction.id()).orElseThrow()
+                .passes()).isZero();
+        assertThat(register.rematch("urn:none|x")).isEmpty();
+    }
+
+    /**
+     * Takes the register back to a version, as a restore of the database
+     * to before the later ones would.
+     *
+     * @param id      the restriction
+     * @param version the version it had
+     */
+    void rollBack(String id, int version)
+    {
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.execute("DELETE FROM " + schema + "."
+                    + RestrictionRegister.RESTRICTIONS + " WHERE"
+                    + " restriction_id = '" + id + "' AND version > "
+                    + version);
+            statement.execute("UPDATE " + schema + "."
+                    + RestrictionRegister.RESTRICTIONS + " SET status = '"
+                    + RestrictionRegister.ACTIVE + "' WHERE restriction_id"
+                    + " = '" + id + "' AND version = " + version);
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    /**
+     * Fields with one changed.
+     *
+     * @param fields the fields
+     * @param name   the one to change
+     * @param value  its value
+     * @return a copy
+     */
+    static Map<String, String> withField(Map<String, String> fields,
+            String name, String value)
+    {
+        Map<String, String> changed = new LinkedHashMap<>(fields);
+        changed.put(name, value);
+        return changed;
     }
 
     /**

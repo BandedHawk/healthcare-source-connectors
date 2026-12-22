@@ -17,8 +17,9 @@ or four eyes, reviewed afterwards (§6.6 as built). **LB6 built 2026-12-22** (DE
 register from the custodian's signed feed, read by the transform stage, and from an operator under `consent.manage`,
 each new one passed over at once (§6.2 as built). **LB7 built 2026-12-22** (DESIGN.md (kj)): the jurisdictions'
 bases, the checks at start for the stage and for each reader, `restriction.accessed`, the counts and alerts, and the
-`restriction-basis` code system in the FHIR package 0.2.0 (§6.8, §6.10 as built). A restore doesn't yet recover the
-register's changes since its point (KNOWN-GAPS.md, found 2026-12-22).
+`restriction-basis` code system in the FHIR package 0.2.0 (§6.8, §6.10 as built). **Recovery built 2026-12-22**
+(DESIGN.md (kk), §6.11): the lockbox's changes are kept in the store's control log too, and a restore's repair puts
+back what the restored database lacks; `restriction-rematch` matches a restriction again.
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -708,6 +709,50 @@ the passes); a buyer's reader that can't reach it throws `RestrictionsUnavailabl
 monitoring sees. The rules' tests (`prometheus-rules.test.yaml`) are written, to be run with `promtool` on the
 sandbox (LB8).
 
+### 6.11 Recovery (built 2026-12-22, DESIGN.md (kk))
+
+Found after LB6 (the user's question on recovery, 2026-12-22): the register, its grants and the feed's ledger are in
+the pipeline's database, so a restore of it to a point T took them back with it, and nothing put back what changed
+since. Built before LB8, at the user's direction, so the runs can include it.
+
+**Kept in the store as well as the database.** Each version of a restriction the register takes (a new one, a
+change, a withdrawal), its Consent still sealed under `restrictions-kek`, and each state of an override grant
+(asked, approved, rejected, revoked, expired, reviewed) is written to the transform stage's control log, the
+`_control/` objects beside its tables that a restore of the database doesn't reach and that already keep purges and
+erasures (DESIGN.md §18.6). It is written as soon as the change is made; the register marks each one kept, and the
+restriction duty writes any that weren't (a store out of reach, a pod stopped between the two), so none is missed
+or written twice. The first start after the upgrade writes every version already held. The log's objects name a
+restriction by a digest of its name; inside, they hold what the register's plain columns hold, and the Consent
+sealed.
+
+**Put back at a restore.** `restore-check` on the transform stage reports each kept change the database lacks
+(`to-replay`), and `restore-repair` puts it back:
+
+| Kept change | What the repair does |
+|---|---|
+| A restriction's version the database doesn't hold | written again as received (same version, Consent, times, source and sender), resolving or withdrawn; the versions before it superseded; its first pass run, or left to the duty |
+| A version the database holds with another Consent | nothing: `diverged`, for an operator to settle; the stage isn't `whole` until they do |
+| A grant ended (rejected, revoked, expired) since | ended again, if the database has it asked for or in force |
+| A grant reviewed since | reviewed again |
+| A grant asked for or approved since | **not made again** (`not-regranted`): asked for again as a new grant if still needed. Fail closed: a restore never opens a record |
+
+The check also tries `restrictions-kek` and every KEK the register's Consents are sealed under, and the access
+log's subject register KEK. A register lost whole (dropped, or a new database) is rebuilt from the log the same
+way, and its passes find the records again.
+
+**`restriction-rematch`** (`consent.manage`; `POST /restrictions/rematch`): a restriction, or `all` active ones,
+back to resolving with no passes, so the duty matches and tests it again; it holds back what it was found to cover
+meanwhile, as any resolving deny does, and a permit opens nothing until it is active again. For when what the
+passes found can't be trusted: a patient index rebuilt, identifiers linked since, a fault found in matching. Audited
+`restriction.rematched`.
+
+**Other failures, and why they need nothing new:** a record transformed again (a reprocess, a replay, a retry, the
+redo of work after T) is matched in its batch at transform (§6.3); a pass that failed is run again by the duty; a
+register out of reach fails closed (L8) and the stage retries its batches; a feed file not taken is taken at the
+next run. **Not covered:** readers of gold between the database's restore and the repair see the register as at T,
+so the procedure stops them first (HIPAA-OPERATIONS.md); a label waiver given since T is given again, as the stage
+won't start without it; the harness's `restore` scenario covers the lockbox at LB8.
+
 ## 7. What is not the product's
 
 - **Deciding whether to agree:** a covered entity decides whether to agree to a § 164.522 request; the custodian
@@ -762,7 +807,8 @@ default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 | LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list. **Built 2026-12-22** (DESIGN.md (kh)): `RestrictionOverridesTest` 7, `LockboxTest` +1, `CallerTest` 2, `OperatorViewsTest` +1 | single-person and four-eyes grounds; the paid-in-full refusal |
 | LB6 | The consent intake and the control operation under `consent.manage`. **Built 2026-12-22** (DESIGN.md (ki)), as the transform stage's own read of the feed: `ConsentFeedTest` 4, `ConsentFeedLedgerTest` 2, `DetachedSignatureTest` 3, `RestrictionPassesTest` +1, `OperatorViewsTest` +1 | a signed feed, an unsigned one refused; full set and changes |
 | LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md; the `restriction-basis` CodeSystem published in the FHIR package (a new package version, signed and hosted as TRANSFORM-PROVENANCE.md says). **Built 2026-12-22** (DESIGN.md (kj)): `ComplianceRulesTest` +1, `QueueReaderLockboxTest` +2, `LockboxTest` +1, `RestrictionRegisterTest` +1, `ConsentFeedTest` +1; package 0.2.0, its compatibility test; hosting and signing at the next release | `ComplianceRulesTest` per check; the package's compatibility test |
-| LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load | nothing read that a restriction covered; no record lost; accounting balanced |
+| LB7a | Recovery (§6.11), at the user's direction before LB8. **Built 2026-12-22** (DESIGN.md (kk)) | `LockboxJournalTest` 2 (kept and put back; a lost register rebuilt), `RestrictionRegisterTest` +2, `RestrictionOverridesTest` +1, `OperatorViewsTest` (record stage) updated |
+| LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load | a restore mid-load with restrictions and grants changed after T put back (the harness's `restore` scenario); nothing read that a restriction covered; no record lost; accounting balanced |
 
 ## 10. Sources
 

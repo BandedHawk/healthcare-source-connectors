@@ -78,7 +78,7 @@ class OperatorViewsTest
     /**
      * The register's operations by hand read no record, need
      * {@code consent.manage}, and answer no scope or Consent (LOCKBOX.md
-     * §6.2, LB6).
+     * §6.2, LB6; the rematch, §6.11).
      */
     @Test
     void consentOperationsNeedConsentManage()
@@ -88,7 +88,7 @@ class OperatorViewsTest
 
         assertThat(consents).extracting(AdminCommand::name).containsExactly(
                 "restrictions", "restriction-add", "restriction-withdraw",
-                "consent-feed");
+                "restriction-rematch", "consent-feed");
         assertThat(consents).allSatisfy(each -> {
             Operation<?, ?, ?> operation = (Operation<?, ?, ?>) each;
             assertThat(operation.permission())

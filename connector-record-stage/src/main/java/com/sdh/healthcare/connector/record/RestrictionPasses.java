@@ -96,6 +96,9 @@ public final class RestrictionPasses
     /** The override grants to end at their time; null for none. */
     private RestrictionOverrides overrides;
 
+    /** Keeps the lockbox's changes in the store; null for none. */
+    private LockboxJournal journal;
+
     /** The consent feed read before each run; null for none. */
     private ConsentFeed feed;
 
@@ -151,6 +154,19 @@ public final class RestrictionPasses
     public RestrictionPasses endingOverrides(RestrictionOverrides grants)
     {
         this.overrides = grants;
+        return this;
+    }
+
+    /**
+     * Keeps the lockbox's changes in the store's control log at each run,
+     * those not kept as they were made (LOCKBOX.md §6.11).
+     *
+     * @param kept the journal
+     * @return these passes
+     */
+    public RestrictionPasses journalingTo(LockboxJournal kept)
+    {
+        this.journal = kept;
         return this;
     }
 
@@ -398,6 +414,19 @@ public final class RestrictionPasses
             Telemetry.get().restrictionsUnavailable("transform");
             LOG.warn("restriction.passes_failed error={}",
                     failed.getClass().getName());
+        }        if (journal != null)
+        {
+            try
+            {
+                journal.keep();
+            }
+            catch (RuntimeException failed)
+            {
+                // Tried again at the next run: the register marks what
+                // was kept.
+                LOG.warn("restriction.journal_failed error={}",
+                        failed.getClass().getName());
+            }
         }
     }
 

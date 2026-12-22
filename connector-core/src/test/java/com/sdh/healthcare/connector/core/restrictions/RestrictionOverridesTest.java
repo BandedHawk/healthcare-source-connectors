@@ -254,6 +254,87 @@ class RestrictionOverridesTest
     }
 
     /**
+     * Into a database restored to before them, a grant's revocation and
+     * review are put back, once; a grant approved since, or made since,
+     * isn't made again, and its revocation finds nothing in force
+     * (LOCKBOX.md §6.11). Each state is kept for the log once.
+     *
+     * @throws Exception if the table can't be written
+     */
+    @Test
+    void putsBackWhatEndsAGrantAndNeverRegrants() throws Exception
+    {
+        String erasure = receive(RestrictionBasis.SYSTEM, "gdpr-18");
+        RestrictionOverrides.Override asked = overrides.request(operator(
+                erasure, OverrideGround.LEGAL_CLAIMS, 60), "dave", false);
+        RestrictionOverrides.Override approved = overrides.decide(
+                asked.id(), true, "frank");
+        assertThat(overrides.unjournaled(10)).extracting(
+                RestrictionOverrides::journalState).containsExactly(
+                        "active");
+        overrides.journaled(asked.id(), "active");
+        assertThat(overrides.unjournaled(10)).isEmpty();
+        overrides.revoke(asked.id(), "frank");
+        RestrictionOverrides.Override reviewed = RestrictionJournal.grant(
+                RestrictionJournal.fields(overrides.review(asked.id(),
+                        "erin")));
+        assertThat(RestrictionOverrides.journalState(reviewed))
+                .isEqualTo("revoked+reviewed");
+
+        // The database restored to when the grant was in force.
+        set(asked.id(), "state = 'active', ended_by = NULL, ended_at ="
+                + " NULL, reviewed_by = NULL, reviewed_at = NULL");
+        assertThat(overrides.restore(reviewed, false)).isEqualTo(
+                "to-replay");
+        assertThat(overrides.find(asked.id()).orElseThrow().state())
+                .isEqualTo(RestrictionOverrides.State.ACTIVE);
+        assertThat(overrides.restore(reviewed, true)).isEqualTo("replayed");
+        RestrictionOverrides.Override back = overrides.find(asked.id())
+                .orElseThrow();
+        assertThat(back.state()).isEqualTo(
+                RestrictionOverrides.State.REVOKED);
+        assertThat(back.reviewedBy()).isEqualTo("erin");
+        assertThat(overrides.restore(reviewed, true)).isEqualTo(
+                "in-database");
+
+        // Restored to before its approval, then to before it was asked.
+        set(asked.id(), "state = 'awaiting-approval', decided_by = NULL,"
+                + " decided_at = NULL, until = NULL, ended_by = NULL,"
+                + " ended_at = NULL, reviewed_by = NULL, reviewed_at ="
+                + " NULL");
+        assertThat(overrides.restore(approved, true)).isEqualTo(
+                RestrictionOverrides.NOT_REGRANTED);
+        assertThat(overrides.find(asked.id()).orElseThrow().state())
+                .isEqualTo(RestrictionOverrides.State.AWAITING_APPROVAL);
+        set(asked.id(), null);
+        assertThat(overrides.restore(approved, true)).isEqualTo(
+                RestrictionOverrides.NOT_REGRANTED);
+        assertThat(overrides.restore(reviewed, true)).isEqualTo(
+                "in-database");
+        assertThat(overrides.find(asked.id())).isEmpty();
+    }
+
+    /**
+     * Changes a grant's row, as a restore of the database would have it.
+     *
+     * @param id  the grant
+     * @param set what to set; null to delete it
+     * @throws Exception if the table can't be written
+     */
+    void set(UUID id, String set) throws Exception
+    {
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.execute(set == null ? "DELETE FROM " + schema + "."
+                    + RestrictionOverrides.TABLE + " WHERE id = '" + id
+                    + "'" : "UPDATE " + schema + "."
+                            + RestrictionOverrides.TABLE + " SET " + set
+                            + " WHERE id = '" + id + "'");
+        }
+    }
+
+    /**
      * A grant whose time is up is ended, and told once; one never approved
      * lapses as refused.
      *

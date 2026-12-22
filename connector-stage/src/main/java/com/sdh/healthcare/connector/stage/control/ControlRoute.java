@@ -288,6 +288,11 @@ public record ControlRoute(String method, String path, String operation,
                 action("POST", restrictions + "/withdraw",
                         "restriction-withdraw", Map.of("restriction",
                                 "restriction"), Map.of(), Set.of(),
+                        Input.NONE),
+                // Matched again: one, or all active (LOCKBOX.md §6.11).
+                action("POST", restrictions + "/rematch",
+                        "restriction-rematch", Map.of("restriction",
+                                "restriction"), Map.of(), Set.of(),
                         Input.NONE));
     }
 

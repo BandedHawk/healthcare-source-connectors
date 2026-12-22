@@ -1263,22 +1263,21 @@ the resume 2 min 46 s, 20 minutes from the stop to the resume in all; the redo o
 minutes, and those last items 75 minutes more; nothing lost, and the pipeline's accounting balanced at every hop
 after it. Take the RTO from your own drill: the redo's tail grows with what was in flight at T.
 
-**The lockbox after a restore (a known gap, KNOWN-GAPS.md §5):** the restrictions register, its override grants and
-the consent feed's ledger are in the database, so they go back to T with it, and the restore replays none of their
-changes since. Until the product does, after every restore, before readers are let back in:
+**The lockbox after a restore** (LOCKBOX.md §6.11, built 2026-12-22): the restrictions register, its override
+grants and the consent feed's ledger are in the database, so they go back to T with it. Every change to them is also
+kept in the transform stage's control log in the store, so the transform stage's `restore-check` reports those the
+database lacks and `restore-repair` puts them back: restrictions added, changed or withdrawn since T, each one's
+first pass run; grants rejected, revoked, expired or reviewed since T. For the operator:
 
-1. **Restrictions added by hand since T are gone, and the records they held are readable again.** List them from the
-   audit archive (`restriction.received` with `intake` `operator`, after T) and add each again with
-   `restriction-add`, from the custodian's copy of the Consent.
-2. **Restrictions from the feed** come back by themselves if the feed's files are still in its prefix
-   (`sdh.stage.consent-feed.delete` `false`, the default): the stage reads them again. With `delete` on, the
-   custodian sends the files taken since T again.
-3. **Overrides revoked since T are in force again** if their time hasn't run out: revoke each again
-   (`restriction.override_ended` with `outcome` `revoked`, after T), and review those put in force since T, which
-   are gone (`restriction.overridden`).
-4. **Withdrawals since T are undone:** the restriction holds records back again. Withdraw each again
-   (`restriction.received` with `outcome` `withdrawn`, after T).
-5. **A label waiver since T is gone:** the stage won't start until it is given again.
+1. **Before the database is restored, stop every application that reads gold** (§2.5), and start them again only
+   after the transform stage's repair reports it `whole`. Until then the register is as at T, and a restriction made
+   since isn't applied.
+2. **Grants asked for or approved since T are not made again** (`not-regranted` in the report): ask for any still
+   needed again.
+3. **A `diverged` restriction** (the database holds that version with another Consent, which only a change made
+   between the database's restore and the repair could do): compare the two in the audit archive and take the right
+   one again with `restriction-add`; the stage isn't `whole` until then.
+4. **A label waiver since T is gone:** the stage won't start until it is given again.
 
 Record each step in the ticket with T.
 

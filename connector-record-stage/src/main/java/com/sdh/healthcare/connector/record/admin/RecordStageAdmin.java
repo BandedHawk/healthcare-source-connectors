@@ -44,6 +44,7 @@ import com.sdh.healthcare.connector.core.storage.PatientIdentifiers;
 import com.sdh.healthcare.connector.core.storage.PatientIndex;
 import com.sdh.healthcare.connector.reader.QueueReader;
 import com.sdh.healthcare.connector.record.RecordTable;
+import com.sdh.healthcare.connector.record.LockboxJournal;
 import com.sdh.healthcare.connector.record.RecordTransform;
 import com.sdh.healthcare.connector.record.RestrictionPasses;
 import com.sdh.healthcare.connector.record.SourceInputs;
@@ -52,6 +53,7 @@ import com.sdh.healthcare.connector.record.runtime.StageTables;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.stage.AccountingSettings;
+import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.OutputAccounting;
 import com.sdh.healthcare.connector.stage.PartWay;
@@ -104,6 +106,9 @@ import com.sdh.healthcare.connector.stage.admin.VersionCommand;
 import com.sdh.healthcare.connector.stage.admin.WarnedRecords;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -618,7 +623,118 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
             found.addAll(Rekey.byKek(register.catalog().loadTable(
                     register.id())).keySet());
         }
+        // The lockbox's register: its KEK as set, and as its Consents
+        // were sealed (LOCKBOX.md §6.11).
+        String restrictions = settings.crypto().keys().restrictionsKek();
+        if (messages == StageMessages.TRANSFORM && restrictions != null
+                && !restrictions.isBlank())
+        {
+            found.add(restrictions.strip());
+            for (String kek : RestrictionRegister.keks(writing.dataSource(),
+                    settings.stage().registrySchema()))
+            {
+                if (!found.contains(kek))
+                {
+                    found.add(kek);
+                }
+            }
+        }
         return found;
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The transform stage holding the lockbox's register checks each
+     * against it, and with a repair puts back what it lacks, running the
+     * first pass of each restriction put back resolving (LOCKBOX.md
+     * §6.11). A first pass that can't run here is left to the stage's
+     * duty, which runs it at its start.
+     */
+    @Override
+    public List<RestoreCommands.Change> lockboxChanges(
+            List<ControlLog.Entry> entries, boolean repair) throws Exception
+    {
+        String kek = settings.crypto().keys().restrictionsKek();
+        if (messages != StageMessages.TRANSFORM || kek == null
+                || kek.isBlank())
+        {
+            // No register here to put them in: for the operator.
+            return entries.stream().map(entry -> new RestoreCommands.Change(
+                    entry.id(), entry.kind().wire(), entry.at(), "to-redo"))
+                    .toList();
+        }
+        Optional<ControlLog> log = controlLog();
+        RestrictionRegister register = restrictionRegister();
+        if (repair)
+        {
+            // A register rebuilt from the log alone starts empty.
+            register.create();
+        }
+        else if (!registerExists())
+        {
+            return entries.stream().map(entry -> new RestoreCommands.Change(
+                    entry.id(), entry.kind().wire(), entry.at(), "to-replay"))
+                    .toList();
+        }
+        LockboxJournal.Replay replay = new LockboxJournal(register,
+                overrides(), log.orElseThrow()).replay(entries, repair);
+        for (String id : replay.toPass())
+        {
+            try
+            {
+                firstPass(register, id);
+            }
+            catch (Exception notHere)
+            {
+                // The duty runs it once the stage starts; the restriction
+                // holds back what it covers meanwhile.
+            }
+        }
+        return replay.changes();
+    }
+
+    /**
+     * Whether the lockbox's register has been made in the database.
+     *
+     * @return true if its table is there
+     * @throws Exception if the database can't be read
+     */
+    private boolean registerExists() throws Exception
+    {
+        try (Connection connection = writing.dataSource().getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT to_regclass(?)"))
+        {
+            query.setString(1, settings.stage().registrySchema() + "."
+                    + RestrictionRegister.RESTRICTIONS);
+            try (ResultSet rows = query.executeQuery())
+            {
+                return rows.next() && rows.getString(1) != null;
+            }
+        }
+    }
+
+    /**
+     * Keeps the lockbox's changes in the store's control log as soon as
+     * they are made (LOCKBOX.md §6.11). A store out of reach fails no
+     * operation: the stage's duty keeps them at its next run.
+     */
+    void journalLockbox()
+    {
+        try
+        {
+            Optional<ControlLog> log = controlLog();
+            if (log.isPresent())
+            {
+                new LockboxJournal(restrictionRegister(), overrides(),
+                        log.get()).keep();
+            }
+        }
+        catch (Exception later)
+        {
+            // Kept by the duty: the register marks what isn't kept yet.
+        }
     }
 
     /**

@@ -370,6 +370,9 @@ public final class RestrictionOverrides
         SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                 + " sdh_restriction_override_grantee ON " + qualified
                 + " (grantee, state)");
+        // The state last kept in the store's control log (§6.11).
+        SchemaChanges.apply(statement, "ALTER TABLE " + qualified
+                + " ADD COLUMN IF NOT EXISTS journaled text");
     }
 
     /**
@@ -696,6 +699,116 @@ public final class RestrictionOverrides
     }
 
     /**
+     * What a grant's state is kept in the store's control log as: its
+     * state, and whether it is reviewed.
+     *
+     * @param grant the grant
+     * @return e.g. {@code active} or {@code expired+reviewed}
+     */
+    public static String journalState(Override grant)
+    {
+        return grant.state().wire() + (grant.reviewedAt() == null ? ""
+                : "+reviewed");
+    }
+
+    /**
+     * The grants whose state isn't yet kept in the store's control log,
+     * oldest first.
+     *
+     * @param limit the most to give
+     * @return them
+     * @throws IllegalStateException if the grants can't be read
+     */
+    public List<Override> unjournaled(int limit)
+    {
+        int most = Math.max(1, Math.min(limit, MAX_LIST));
+        return query("WHERE journaled IS DISTINCT FROM state"
+                + " || CASE WHEN reviewed_at IS NULL THEN '' ELSE"
+                + " '+reviewed' END ORDER BY requested_at LIMIT " + most);
+    }
+
+    /**
+     * Marks a grant's state kept in the store's control log.
+     *
+     * @param id    the grant
+     * @param state its state as kept ({@link #journalState})
+     * @throws IllegalStateException if the grants can't be written
+     */
+    public void journaled(UUID id, String state)
+    {
+        change("UPDATE " + table + " SET journaled = ? WHERE id = ?", state,
+                id);
+    }
+
+    /**
+     * Applies to a restored database a grant's later state that the
+     * store's control log kept (LOCKBOX.md §6.11). Only what ends or
+     * settles a grant is applied: its rejection, revocation or expiry,
+     * and its review. A grant made or approved since isn't made again: it
+     * is asked for again, as a new grant, if it is still needed.
+     *
+     * @param kept  the grant as the log kept it
+     * @param apply whether to apply it, or only say what applying would do
+     * @return {@code in-database} (nothing to apply), {@code replayed}
+     *         (applied), {@code to-replay} (to apply, not asked to), or
+     *         {@code not-regranted} (a grant asked for or in force at the
+     *         log's state that the database doesn't have so)
+     * @throws IllegalStateException if the grants can't be read or written
+     */
+    public String restore(Override kept, boolean apply)
+    {
+        Optional<Override> found = find(kept.id());
+        boolean ends = (kept.state() == State.REJECTED
+                || kept.state() == State.REVOKED
+                || kept.state() == State.EXPIRED) && found.isPresent()
+                && (found.get().state() == State.ACTIVE
+                        || found.get().state() == State.AWAITING_APPROVAL);
+        if (!ends && kept.state() != State.REJECTED
+                && kept.state() != State.REVOKED
+                && kept.state() != State.EXPIRED
+                && (found.isEmpty() || found.get().state()
+                        == State.AWAITING_APPROVAL && kept.state()
+                                != State.AWAITING_APPROVAL))
+        {
+            return NOT_REGRANTED;
+        }
+        boolean reviews = kept.reviewedAt() != null && found.isPresent()
+                && (found.get().held() || ends && kept.until() != null)
+                && found.get().reviewedAt() == null;
+        if (!ends && !reviews)
+        {
+            return "in-database";
+        }
+        if (!apply)
+        {
+            return "to-replay";
+        }
+        if (ends)
+        {
+            change("UPDATE " + table + " SET state = ?, decided_by ="
+                    + " coalesce(decided_by, ?), decided_at ="
+                    + " coalesce(decided_at, ?), until = coalesce(until, ?),"
+                    + " ended_by = ?, ended_at = ? WHERE id = ? AND state IN"
+                    + " (?, ?)", kept.state().wire(), kept.decidedBy(),
+                    timestamp(kept.decidedAt()), timestamp(kept.until()),
+                    kept.endedBy(), timestamp(kept.endedAt()), kept.id(),
+                    State.ACTIVE.wire(), State.AWAITING_APPROVAL.wire());
+        }
+        if (reviews)
+        {
+            change("UPDATE " + table + " SET reviewed_by = ?, reviewed_at"
+                    + " = ? WHERE id = ? AND reviewed_at IS NULL",
+                    kept.reviewedBy(), timestamp(kept.reviewedAt()),
+                    kept.id());
+        }
+        journaled(kept.id(), journalState(find(kept.id()).orElseThrow()));
+        return "replayed";
+    }
+
+    /** A grant in force at the log's state the restore doesn't make again. */
+    public static final String NOT_REGRANTED = "not-regranted";
+
+    /**
      * A grant.
      *
      * @param id its ID
@@ -921,5 +1034,16 @@ public final class RestrictionOverrides
     private static Instant instant(Timestamp at)
     {
         return at == null ? null : at.toInstant();
+    }
+
+    /**
+     * An instant as a timestamp.
+     *
+     * @param at the instant; may be null
+     * @return the timestamp; null for none
+     */
+    private static Timestamp timestamp(Instant at)
+    {
+        return at == null ? null : Timestamp.from(at);
     }
 }

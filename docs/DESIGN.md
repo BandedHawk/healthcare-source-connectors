@@ -300,6 +300,32 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (kk), built: the lockbox's recovery ([LOCKBOX.md](LOCKBOX.md) §6.11, LB7a), after the user's
+"We should probably fix the functionality gap in lockboxes, to allow recovery from various pipeline failures before we
+do LB8", closing the KNOWN-GAPS.md row found after LB6. **The journal:** `ControlLog.Kind` gains `RESTRICTION` and
+`OVERRIDE`; `LockboxJournal` (record stage) writes each register version (`RestrictionRegister.Kept`: the row as
+received, its Consent sealed) and each grant state to the transform stage's control log, encoded by
+`RestrictionJournal` (core; a restriction named by a digest of its name), and marks it kept (`journaled` on
+`sdh_restriction`, the state on `sdh_restriction_override`); written after each operator change
+(`RecordStageAdmin.journalLockbox`, which fails no operation) and by the restriction duty (`RestrictionPasses
+.journalingTo`), which also back-fills at the first start. Ordering doesn't rely on the log's write times: versions
+are put back by name and version, and of a grant's states the furthest (`RestrictionJournal.rank`). **The restore:**
+`RestoreCommands.changes` hands lockbox entries to `DataAdmin.lockboxChanges` (default: `to-redo`, for a stage that
+holds no register); the transform stage's `LockboxJournal.replay` puts back versions the database lacks
+(`RestrictionRegister.restore`: same version, Consent, times and sender; earlier versions superseded; one behind a
+later version written superseded), reports `diverged` (open, so not `whole`) for one held with another Consent, and
+for grants applies only ending and review (`RestrictionOverrides.restore`), never a grant made or approved since
+(`not-regranted`, not open). First passes of the versions put back are run at the repair, or left to the duty.
+`restore-check` also tries the register's KEKs (`otherKeks`: the setting and `RestrictionRegister.keks`). **The
+rematch:** `restriction-rematch` (`consent.manage`, `POST /restrictions/rematch`, `restriction.rematched`) sets a
+restriction's active version, or all, back to resolving with no passes (`RestrictionRegister.rematch`). Judgment
+calls: grants since T not re-granted (fail closed; they are short and asked for again); readers stopped by the
+procedure across the restore, as nothing in a database at T can tell them; the feed's ledger isn't journaled, as each
+Consent it took is. Tests: `LockboxJournalTest` 2, `RestrictionRegisterTest` +2, `RestrictionOverridesTest` +1,
+`OperatorViewsTest` updated. Docs: LOCKBOX.md (status, §6.11, §9), HIPAA-OPERATIONS.md (the restore's lockbox steps),
+KNOWN-GAPS.md (closed), AUDIT-EVENTS.md, IDENTITY.md §4.1, UPGRADES.md §3.18 (LB7's, owed) and §3.19, SOAK-TESTS.md,
+OpenAPI. Not yet: the harness's `restore` scenario with the lockbox (LB8).
+
 Revision 2026-12-22 (kj), built: step LB7 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Record gap, do LB7" (the
 gap: a restore doesn't recover the register's changes since its point, KNOWN-GAPS.md, with manual steps in
 HIPAA-OPERATIONS.md). **Jurisdictions:** `sdh.compliance.jurisdictions` gains `hipaa` and `eu-gdpr`
@@ -4497,6 +4523,9 @@ time and principal and its own fields (an item ID, a ticket, KEK references, a r
 purge is asked again with its operation's ID, so asking twice makes one purge; an erasure is marked again, so the
 stage's pods refuse to start, and `erase` is asked again to drop its tables. The log is beside the tables (the
 directory of the stage's table location), so an erasure, which drops the tables, leaves it.
+
+**The lockbox's changes** (revision (kk), LOCKBOX.md §6.11) are kept in the transform stage's log too, and put
+back by its repair: restrictions received or withdrawn, grants ended or reviewed; never a grant made since.
 
 Every KEK that a file of the restored catalogs was written under is tried (a wrap and unwrap of a test key): one
 disabled or destroyed is reported. After a re-key the custodians disable the old KEK but keep it, not delete it

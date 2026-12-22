@@ -166,6 +166,25 @@ public interface DataAdmin extends KeyAdmin
     }
 
     /**
+     * What a restore's check finds of the lockbox's changes the store's
+     * control log kept (LOCKBOX.md §6.11), and with a repair puts back.
+     * Only the transform stage keeps the lockbox: any other stage reports
+     * each for the operator.
+     *
+     * @param entries the changes, in the log's order
+     * @param repair  whether to put them back
+     * @return what became of each
+     * @throws Exception if the register can't be read or written
+     */
+    default List<RestoreCommands.Change> lockboxChanges(
+            List<ControlLog.Entry> entries, boolean repair) throws Exception
+    {
+        return entries.stream().map(entry -> new RestoreCommands.Change(
+                entry.id(), entry.kind().wire(), entry.at(), "to-redo"))
+                .toList();
+    }
+
+    /**
      * Where the stage's control changes are kept in the store
      * (DESIGN.md §18.6): beside the first of its tables there is that can
      * be loaded. One whose current metadata file is gone, as a restore's

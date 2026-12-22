@@ -33,6 +33,8 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -320,6 +322,14 @@ public final class RestrictionRegister
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                     + " sdh_restricted_record_item ON " + restrictedRecords()
                     + " (item_id, seq)");
+            // Whether a version is kept in the store's control log, so a
+            // restore of the database can put it back (LOCKBOX.md §6.11).
+            SchemaChanges.apply(statement, "ALTER TABLE " + restrictions()
+                    + " ADD COLUMN IF NOT EXISTS journaled boolean NOT NULL"
+                    + " DEFAULT false");
+            SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
+                    + " sdh_restriction_unjournaled ON " + restrictions()
+                    + " (received_at) WHERE NOT journaled");
             // The override grants (LB5, §6.6), beside the register.
             RestrictionOverrides.create(statement, schema);
             ConsentFeedLedger.create(statement, schema);
@@ -1255,6 +1265,444 @@ public final class RestrictionRegister
             throw new IllegalStateException(
                     "Could not write the restrictions register", failure);
         }
+    }
+
+    /**
+     * A version of a restriction as the register keeps it, its Consent
+     * still sealed: what the store's control log holds so a restore can
+     * put it back (LOCKBOX.md §6.11).
+     *
+     * @param id            the restriction's name
+     * @param version       its version
+     * @param withdrawn     whether the version withdraws it
+     * @param kind          {@code deny} or {@code permit}
+     * @param basis         its basis's code
+     * @param subjectKeys   the patient index keys it names
+     * @param scope         its scope, as the register writes it
+     * @param consent       the Consent, sealed
+     * @param consentLength the Consent's length
+     * @param consentDigest the Consent's keyed digest
+     * @param sealId        the seal's ID
+     * @param bdkWrapped    the seal's data key, wrapped
+     * @param kekRef        the KEK it is wrapped under
+     * @param source        {@code feed} or {@code operator}
+     * @param receivedBy    the intake or principal it came from
+     * @param receivedAt    when it was received
+     * @param effectiveAt   when it takes effect
+     * @param endedAt       when it ends; null for never
+     */
+    public record Kept(String id, int version, boolean withdrawn, String kind,
+            String basis, List<String> subjectKeys, String scope,
+            byte[] consent, int consentLength, String consentDigest,
+            UUID sealId, byte[] bdkWrapped, String kekRef, String source,
+            String receivedBy, Instant receivedAt, Instant effectiveAt,
+            Instant endedAt)
+    {
+
+        /**
+         * Checks and copies.
+         *
+         * @throws NullPointerException if a required part is missing
+         */
+        public Kept
+        {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(kind, "kind");
+            Objects.requireNonNull(basis, "basis");
+            Objects.requireNonNull(scope, "scope");
+            Objects.requireNonNull(consentDigest, "consentDigest");
+            Objects.requireNonNull(sealId, "sealId");
+            Objects.requireNonNull(kekRef, "kekRef");
+            Objects.requireNonNull(source, "source");
+            Objects.requireNonNull(receivedBy, "receivedBy");
+            Objects.requireNonNull(receivedAt, "receivedAt");
+            Objects.requireNonNull(effectiveAt, "effectiveAt");
+            subjectKeys = List.copyOf(subjectKeys);
+            consent = consent.clone();
+            bdkWrapped = bdkWrapped.clone();
+        }
+
+        /**
+         * The sealed Consent.
+         *
+         * @return a copy
+         */
+        @Override
+        public byte[] consent()
+        {
+            return consent.clone();
+        }
+
+        /**
+         * The wrapped data key.
+         *
+         * @return a copy
+         */
+        @Override
+        public byte[] bdkWrapped()
+        {
+            return bdkWrapped.clone();
+        }
+    }
+
+    /**
+     * What putting a kept version back did.
+     */
+    public enum Restored
+    {
+
+        /** The register already holds it, with the same Consent. */
+        IN_DATABASE,
+
+        /** Written again: resolving, or withdrawn, as it was received. */
+        REPLAYED,
+
+        /**
+         * The register holds that version with another Consent: left for
+         * an operator to settle.
+         */
+        DIVERGED;
+
+        /**
+         * Its name in reports.
+         *
+         * @return it, lower case with hyphens
+         */
+        public String wire()
+        {
+            return name().toLowerCase(Locale.ROOT).replace('_', '-');
+        }
+    }
+
+    /**
+     * The versions not yet kept in the store's control log, oldest first.
+     *
+     * @param limit the most to give
+     * @return them
+     * @throws IllegalStateException if the register can't be read
+     */
+    public List<Kept> unjournaled(int limit)
+    {
+        List<Kept> found = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement select = connection.prepareStatement(
+                     "SELECT restriction_id, version, status, kind, basis,"
+                     + " subject_key, scope, consent, consent_length,"
+                     + " consent_digest, seal_id, bdk_wrapped, kek_ref,"
+                     + " source, received_by, received_at, effective_at,"
+                     + " ended_at FROM " + restrictions()
+                     + " WHERE NOT journaled ORDER BY received_at,"
+                     + " restriction_id, version LIMIT ?"))
+        {
+            select.setQueryTimeout(TIMEOUT);
+            select.setInt(1, Math.max(1, limit));
+            try (ResultSet rows = select.executeQuery())
+            {
+                while (rows.next())
+                {
+                    found.add(new Kept(rows.getString(1), rows.getInt(2),
+                            // A version is written withdrawn or resolving;
+                            // superseded and active came later.
+                            WITHDRAWN.equals(rows.getString(3)),
+                            rows.getString(4), rows.getString(5),
+                            List.of((String[]) rows.getArray(6).getArray()),
+                            rows.getString(7), rows.getBytes(8),
+                            rows.getInt(9), rows.getString(10),
+                            rows.getObject(11, UUID.class), rows.getBytes(12),
+                            rows.getString(13), rows.getString(14),
+                            rows.getString(15), instant(rows, 16),
+                            instant(rows, 17), instant(rows, 18)));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+        return found;
+    }
+
+    /**
+     * Marks a version kept in the store's control log.
+     *
+     * @param id      the restriction's name
+     * @param version the version
+     * @throws IllegalStateException if the register can't be written
+     */
+    public void journaled(String id, int version)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement update = connection.prepareStatement(
+                     "UPDATE " + restrictions() + " SET journaled = true"
+                     + " WHERE restriction_id = ? AND version = ?"))
+        {
+            update.setQueryTimeout(TIMEOUT);
+            update.setString(1, id);
+            update.setInt(2, version);
+            update.executeUpdate();
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
+    }
+
+    /**
+     * Whether the register holds a version the store's control log kept.
+     *
+     * @param kept the version
+     * @return {@link Restored#IN_DATABASE} or {@link Restored#DIVERGED};
+     *         empty if it doesn't hold that version
+     * @throws IllegalStateException if the register can't be read
+     */
+    public Optional<Restored> holds(Kept kept)
+    {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement query = connection.prepareStatement(
+                     "SELECT consent_digest FROM " + restrictions()
+                     + " WHERE restriction_id = ? AND version = ?"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, kept.id());
+            query.setInt(2, kept.version());
+            try (ResultSet rows = query.executeQuery())
+            {
+                return rows.next() ? Optional.of(kept.consentDigest()
+                        .equals(rows.getString(1)) ? Restored.IN_DATABASE
+                                : Restored.DIVERGED) : Optional.empty();
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+    }
+
+    /**
+     * The KEKs the register's Consents are sealed under, for a restore's
+     * check to try (LOCKBOX.md §6.11).
+     *
+     * @param dataSource connections to the register's database
+     * @param schema     the register's schema
+     * @return their references; none if there is no register
+     * @throws IllegalStateException if the register can't be read
+     */
+    public static Set<String> keks(DataSource dataSource, String schema)
+    {
+        if (schema == null || !IDENTIFIER.matcher(schema).matches())
+        {
+            throw new IllegalArgumentException("The register's schema must"
+                    + " be a plain lower-case SQL name");
+        }
+        Set<String> found = new TreeSet<>();
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.setQueryTimeout(TIMEOUT);
+            try (ResultSet exists = statement.executeQuery("SELECT"
+                    + " to_regclass('" + schema + "." + RESTRICTIONS + "')"))
+            {
+                if (!exists.next() || exists.getString(1) == null)
+                {
+                    return found;
+                }
+            }
+            try (ResultSet rows = statement.executeQuery("SELECT DISTINCT"
+                    + " kek_ref FROM " + schema + "." + RESTRICTIONS))
+            {
+                while (rows.next())
+                {
+                    found.add(rows.getString(1));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not read the restrictions register", failure);
+        }
+        return found;
+    }
+
+    /**
+     * Puts back a version the store's control log kept and a restored
+     * database lacks, as it was received: its Consent as sealed, its
+     * times and who sent it, resolving (or withdrawn), so its passes run
+     * again; the versions before it are superseded, as receiving it did.
+     *
+     * @param kept the version
+     * @return what it did
+     * @throws IllegalStateException if the register can't be written
+     */
+    public Restored restore(Kept kept)
+    {
+        try (Connection connection = dataSource.getConnection())
+        {
+            connection.setAutoCommit(false);
+            try
+            {
+                Restored restored = restore(connection, kept);
+                connection.commit();
+                return restored;
+            }
+            catch (SQLException | RuntimeException failure)
+            {
+                connection.rollback();
+                throw failure;
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
+    }
+
+    /**
+     * Puts back a version in a transaction holding its name's lock.
+     *
+     * @param connection the connection, in a transaction
+     * @param kept       the version
+     * @return what it did
+     * @throws SQLException if the register can't be read or written
+     */
+    private Restored restore(Connection connection, Kept kept)
+            throws SQLException
+    {
+        try (PreparedStatement lock = connection.prepareStatement(
+                "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))"))
+        {
+            lock.setQueryTimeout(TIMEOUT);
+            lock.setString(1, RESTRICTIONS + ":" + kept.id());
+            lock.execute();
+        }
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT consent_digest FROM " + restrictions()
+                + " WHERE restriction_id = ? AND version = ?"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, kept.id());
+            query.setInt(2, kept.version());
+            try (ResultSet rows = query.executeQuery())
+            {
+                if (rows.next())
+                {
+                    return kept.consentDigest().equals(rows.getString(1))
+                            ? Restored.IN_DATABASE : Restored.DIVERGED;
+                }
+            }
+        }
+        try (PreparedStatement supersede = connection.prepareStatement(
+                "UPDATE " + restrictions() + " SET status = ?"
+                + " WHERE restriction_id = ? AND version < ?"
+                + " AND status IN (?, ?)"))
+        {
+            supersede.setQueryTimeout(TIMEOUT);
+            supersede.setString(1, SUPERSEDED);
+            supersede.setString(2, kept.id());
+            supersede.setInt(3, kept.version());
+            supersede.setString(4, RESOLVING);
+            supersede.setString(5, ACTIVE);
+            supersede.executeUpdate();
+        }
+        boolean later;
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT 1 FROM " + restrictions() + " WHERE restriction_id"
+                + " = ? AND version > ?"))
+        {
+            query.setQueryTimeout(TIMEOUT);
+            query.setString(1, kept.id());
+            query.setInt(2, kept.version());
+            try (ResultSet rows = query.executeQuery())
+            {
+                later = rows.next();
+            }
+        }
+        try (PreparedStatement insert = connection.prepareStatement(
+                "INSERT INTO " + restrictions() + " (restriction_id,"
+                + " version, status, kind, basis, subject_key, scope,"
+                + " consent, consent_length, consent_digest, seal_id,"
+                + " bdk_wrapped, kek_ref, source, received_by, received_at,"
+                + " effective_at, ended_at, withdrawn_at, journaled)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                + " ?, ?, ?, ?, true)"))
+        {
+            insert.setQueryTimeout(TIMEOUT);
+            insert.setString(1, kept.id());
+            insert.setInt(2, kept.version());
+            // One put back behind a later version is superseded at once.
+            insert.setString(3, kept.withdrawn() ? WITHDRAWN
+                    : later ? SUPERSEDED : RESOLVING);
+            insert.setString(4, kept.kind());
+            insert.setString(5, kept.basis());
+            insert.setArray(6, connection.createArrayOf("text",
+                    kept.subjectKeys().toArray()));
+            insert.setString(7, kept.scope());
+            insert.setBytes(8, kept.consent());
+            insert.setInt(9, kept.consentLength());
+            insert.setString(10, kept.consentDigest());
+            insert.setObject(11, kept.sealId());
+            insert.setBytes(12, kept.bdkWrapped());
+            insert.setString(13, kept.kekRef());
+            insert.setString(14, kept.source());
+            insert.setString(15, kept.receivedBy());
+            insert.setTimestamp(16, timestamp(kept.receivedAt()));
+            insert.setTimestamp(17, timestamp(kept.effectiveAt()));
+            insert.setTimestamp(18, timestamp(kept.endedAt()));
+            insert.setTimestamp(19, kept.withdrawn()
+                    ? timestamp(kept.receivedAt()) : null);
+            insert.executeUpdate();
+        }
+        return Restored.REPLAYED;
+    }
+
+    /**
+     * Matches a restriction again: its version in force goes back to
+     * resolving, with no passes, so the duty passes over stored records
+     * again and tests it before it is active (LOCKBOX.md §6.11). The
+     * records it was found to cover stay covered; a deny holds back the
+     * whole of each meanwhile, as any resolving deny does.
+     *
+     * @param id the restriction's name; null for every active one
+     * @return the versions put back to resolving, as {@code <id>/<version>}
+     * @throws IllegalStateException if the register can't be written
+     */
+    public List<String> rematch(String id)
+    {
+        List<String> rematched = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement update = connection.prepareStatement(
+                     "UPDATE " + restrictions() + " SET status = ?,"
+                     + " passes = 0, matched_at = NULL, tested_at = NULL"
+                     + " WHERE status = ?"
+                     + (id == null ? "" : " AND restriction_id = ?")
+                     + " RETURNING restriction_id, version"))
+        {
+            update.setQueryTimeout(TIMEOUT);
+            update.setString(1, RESOLVING);
+            update.setString(2, ACTIVE);
+            if (id != null)
+            {
+                update.setString(3, id);
+            }
+            try (ResultSet rows = update.executeQuery())
+            {
+                while (rows.next())
+                {
+                    rematched.add(rows.getString(1) + "/" + rows.getInt(2));
+                }
+            }
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(
+                    "Could not write the restrictions register", failure);
+        }
+        Collections.sort(rematched);
+        return rematched;
     }
 
     /**

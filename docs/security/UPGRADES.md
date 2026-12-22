@@ -477,6 +477,27 @@ adds and withdraws restrictions by hand: until then only the feed can. A log con
 `restriction.received`, `consent_feed.taken`, `consent_feed.refused` and `consent_feed.absent`. Going back: the tables
 are left; the release before neither reads nor minds them, and restrictions already in the register keep working.
 
+### 3.18 Taking the release that adds the lockbox's jurisdictions and checks
+
+From this release (DESIGN.md (kj), LOCKBOX.md LB7), `sdh.compliance.jurisdictions` also takes `hipaa` and `eu-gdpr`,
+and only `ontario-phipa` and `eu-ehds` turn the access log on, as before. A transform stage given
+`sdh.crypto.keys.restrictions-kek` adds `sdh_restriction_policy` beside the register at its next start and writes it
+at each start. Under any jurisdiction the hipaa profile refuses a transform stage without that KEK
+(`restrictions-register`). Readers built with the register check themselves against the policy as they are built:
+under both `ontario-phipa` and `eu-ehds` a reader must set `notice(...)`, a reader closing Part 2 records needs
+`sdh.stage.part2-counsel` set on the transform stage and the transform stage's Part 2 sources, and a reader that
+can't reach the register now refuses at build rather than at its first read. Upgrade the transform stage first, then
+the readers. Going back: the table is left, and the release before neither reads nor minds it.
+
+### 3.19 Taking the release that keeps the lockbox in the store
+
+From this release (DESIGN.md (kk), LOCKBOX.md §6.11), the transform stage adds a `journaled` column to
+`sdh_restriction` and to `sdh_restriction_override` at its next start, and its restriction duty writes every version
+and grant state already held to its control log in the store (`_control/`, beside its tables) once: one small object
+each. A new operation, `restriction-rematch`, comes under `consent.manage`, and a log consumer will see
+`restriction.rematched`. Going back: the columns and objects are left; the release before neither reads nor minds
+them, but a restore taken while it runs puts back nothing of the lockbox.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

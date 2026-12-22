@@ -2661,6 +2661,41 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RestrictionReceived"}
         default: {$ref: "#/components/responses/Problem"}
+  /restrictions/rematch:
+    post:
+      operationId: restrictionRematch
+      summary: Matches a restriction, or every active one, again
+      description: >-
+        Back to resolving until the stage's passes over stored records and
+        its test are done again (LOCKBOX.md §6.11), holding back meanwhile
+        what it was found to cover. `all` for every active restriction.
+        Permission `consent.manage`. A restriction is named `system|value`,
+        so it is given in the body.
+      parameters:
+        - {$ref: "#/components/parameters/idempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/Reasoned"}
+                - type: object
+                  required: [restriction]
+                  properties:
+                    restriction: {type: string, maxLength: 512}
+      responses:
+        "200":
+          description: The versions matched again, as `<id>/<version>`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rematched:
+                    type: array
+                    items: {type: string}
+        default: {$ref: "#/components/responses/Problem"}
   /openapi.yaml:
     get:
       operationId: openapi
