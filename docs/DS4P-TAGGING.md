@@ -1,15 +1,15 @@
 # Enforced DS4P tagging: labels a feed or facility must carry
 
-Status: **Choices T1–T8 decided by the user 2026-12-21, as recommended (§4), with the SLS's place (§5.3). DS1
-built 2026-12-21** (the setting, the pinned list, the start checks and the label ledger: DESIGN.md (jw)). **DS2
-built 2026-12-21** (the floor at transform, `policy` on the row, the empty `LabelSource` step: DESIGN.md (jx)).
-**DS3 built 2026-12-21:** facilities told from the content (DESIGN.md (jy)). **DS4 built 2026-12-21:** every
-stage labels its rows, landing-prefix facilities matched at split and carried by digest, the tier-0 views refusing
-by row labels, the mismatch warning (DESIGN.md (jz)). **DS5 built 2026-12-21:** a CSV kit set's own label
-columns (DESIGN.md (ka)). **DS6 built 2026-12-21:** the buyer docs and the sandbox run, `labels-check`, passed on a
-C-CDA push pipeline and a CSV bucket pipeline (DESIGN.md (kc)). Next, the lockbox (DESIGN.md (jv)).
-Written after the user's "Write the design doc", as item 9 of SOAK-TESTS.md §4 phase 2, after the access log
-(AL1–AL6) and before the lockbox (LOCKBOX.md, LB1–LB8), which needs its labels.
+Status: **Choices T1–T8 decided by the user 2026-12-21, as recommended (§4), with the SLS's place (§5.3). DS1 built
+2026-12-21** (the setting, the pinned list, the start checks and the label ledger: DESIGN.md (jw)). **DS2 built
+2026-12-21** (the floor at transform, `policy` on the row, the empty `LabelSource` step: DESIGN.md (jx)). **DS3 built
+2026-12-21:** facilities told from the content (DESIGN.md (jy)). **DS4 built 2026-12-21:** every stage labels its
+rows, landing-prefix facilities matched at split and carried by digest, the tier-0 views refusing by row labels, the
+mismatch warning (DESIGN.md (jz)). **DS5 built 2026-12-21:** a CSV kit set's own label columns (DESIGN.md (ka)). **DS6
+built 2026-12-21:** the buyer docs and the sandbox run, `labels-check`, passed on a C-CDA push pipeline and a CSV
+bucket pipeline (DESIGN.md (kc)). Next, the lockbox (DESIGN.md (jv)). Written after the user's "Write the design doc",
+as item 9 of SOAK-TESTS.md §4 phase 2, after the access log (AL1–AL6) and before the lockbox (LOCKBOX.md, LB1–LB8),
+which needs its labels. **Operating it:** [PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md).
 
 **This is an engineering design, not legal advice:** counsel decides the questions in §7. Which feeds are Part 2
 programs or specialty sources is the buyer's to declare; the product carries what it is told and checks it was

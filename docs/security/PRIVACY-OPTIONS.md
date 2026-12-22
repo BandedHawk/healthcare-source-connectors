@@ -3,13 +3,14 @@
 For a buyer's privacy officer and the delivery team setting up a feed. It says what the product does with the
 privacy of a record, and how a buyer gets that for each kind of source: C-CDA, whose senders can mark their own
 documents, and CSV, which has no privacy fields of its own. Written 2026-12-22 (DESIGN.md (ke)). The design is in
-[DS4P-TAGGING.md](../DS4P-TAGGING.md) (labels) and [LOCKBOX.md](../LOCKBOX.md) (restrictions).
+[DS4P-TAGGING.md](../DS4P-TAGGING.md) (labels) and [LOCKBOX.md](../LOCKBOX.md) (restrictions); operating them, in
+[PRIVACY-RUNBOOK.md](../PRIVACY-RUNBOOK.md) (D26).
 
-**Where the build stands:** labels are built and tried on the sandbox (DS1–DS6). The lockbox is built through LB6:
-the register keeps Consents (LB1), finds the records each covers (LB2), readers and operator views hold them back
-(LB3, LB4), overrides are granted on the grounds each basis gives (LB5), and restrictions arrive from a signed feed or
-an operator (LB6, §8). Its checks and alerts (LB7) and its runs on the sandbox and AWS (LB8) are still to come. Part 2
-records are closed only once counsel has answered (LOCKBOX.md L9).
+**Where the build stands:** labels are built and tried on the sandbox (DS1–DS6). The lockbox is built (LB1–LB8):
+the register keeps Consents, finds the records each covers, readers and operator views hold them back, overrides are
+granted on the grounds each basis gives, restrictions arrive from a signed feed or an operator (§8), with checks,
+alerts and recovery after a restore. It passed on the sandbox on 2026-12-22; its run at size on AWS is still to come.
+Part 2 records are closed only once counsel has answered (LOCKBOX.md L9).
 
 ## 1. Two things restrict a record
 

@@ -26,7 +26,7 @@ alert rules, and a restore of the register repaired from the control log; the ha
 restore and the AWS run are left (§9).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
-all of them.
+all of them. **Operating it:** [PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md).
 
 **This is an engineering design, not legal advice:** counsel decides the readings in §2 and the questions in §8.
 The statutes, the IPC's lockbox guidance, Ontario Health's consent directive policy and OLIS's interface
