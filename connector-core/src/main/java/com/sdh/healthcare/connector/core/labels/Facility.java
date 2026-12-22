@@ -6,6 +6,11 @@
  */
 package com.sdh.healthcare.connector.core.labels;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+
 /**
  * A facility of an intake with labels of its own (DS4P-TAGGING.md T3,
  * §5.2), told from the content by its organization's identifier or from
@@ -36,5 +41,29 @@ public record Facility(String system, String value, String prefix,
     {
         return prefix != null ? "prefix " + prefix
                 : "organization " + system + "|" + value;
+    }
+
+    /**
+     * How a record names the facility on its messages and rows
+     * (DS4P-TAGGING.md §5.2): {@code prefix-} and the first 16 hex digits
+     * of the SHA-256 of its key, so a prefix that names a specialty clinic
+     * isn't on every row in plain; each stage finds the facility by it in
+     * its own setting.
+     *
+     * @return the digest
+     */
+    public String digest()
+    {
+        try
+        {
+            return "prefix-" + HexFormat.of().formatHex(MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(key().getBytes(StandardCharsets.UTF_8)))
+                    .substring(0, 16);
+        }
+        catch (NoSuchAlgorithmException missing)
+        {
+            throw new IllegalStateException(missing);
+        }
     }
 }

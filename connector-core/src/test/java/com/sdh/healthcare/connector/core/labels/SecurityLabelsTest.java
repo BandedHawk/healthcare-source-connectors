@@ -391,16 +391,16 @@ class SecurityLabelsTest
     /**
      * Facilities with labels need a rule to be told by, or the stage
      * refuses start; they join the digest, which, without them, is the
-     * floor's alone, as before; a facility told by prefix isn't the
-     * transform stage's to tell, and a facility without labels adds
-     * nothing.
+     * floor's alone, as before; a facility told by prefix needs no rule,
+     * its record naming it, and joins the digest too.
      */
     @Test
     void facilitiesNeedARuleAndJoinTheDigest()
     {
         SecurityLabels untold = SecurityLabels.of(regional(), REGIONAL);
         assertThat(untold.facilitiesUntold()).isTrue();
-        assertThat(untold.applies()).isFalse();
+        // Its prefix facility labels the records that name it.
+        assertThat(untold.applies()).isTrue();
         assertThat(untold.withRule(FacilityRule.CUSTODIAN)
                 .facilitiesUntold()).isFalse();
         assertThat(untold.digest()).matches("[0-9a-f]{12}");
@@ -411,8 +411,10 @@ class SecurityLabelsTest
         SecurityLabels prefixOnly = SecurityLabels.of(LabelSettings
                 .parse(settings).settings(), REGIONAL);
         assertThat(prefixOnly.facilitiesUntold()).isFalse();
-        assertThat(prefixOnly.digest()).isNull();
+        assertThat(prefixOnly.applies()).isTrue();
+        assertThat(prefixOnly.digest()).matches("[0-9a-f]{12}");
 
+        settings.keySet().removeIf(name -> name.contains("facilities[2]"));
         settings.putAll(Map.of(PREFIX + "confidentiality", "R",
                 PREFIX + "reason", "a regional feed"));
         SecurityLabels intakeOnly = SecurityLabels.of(LabelSettings
@@ -426,6 +428,42 @@ class SecurityLabelsTest
         assertThat(FacilityRule.of(null)).isNull();
         assertThatThrownBy(() -> FacilityRule.of("folder"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * A record that names a landing-prefix facility, by digest, gets the
+     * facility's labels on every resource and on its row, failed or made;
+     * one naming a facility the setting no longer has gets the intake's
+     * alone (DS4P-TAGGING.md §5.2).
+     *
+     * @throws Exception if the output can't be read
+     */
+    @Test
+    void appliesTheLandingPrefixFacilityARecordNames() throws Exception
+    {
+        LabelSettings read = regional();
+        SecurityLabels labels = SecurityLabels.of(read, REGIONAL);
+        String folder = read.intakes().get(REGIONAL).facilities().get(2)
+                .digest();
+        assertThat(labels.knows(folder)).isTrue();
+        assertThat(labels.rowFloor(folder).confidentiality())
+                .isEqualTo("V");
+        assertThat(labels.rowFloor(null).labelled()).isFalse();
+
+        SecurityLabels.Labelled told = labels.apply(
+                bundle("N", "N", "N"), folder);
+        assertThat(told.facilities()).isEqualTo(1);
+        assertThat(told.row().confidentiality()).isEqualTo("V");
+        JsonNode tree = JSON.readTree(told.bytes());
+        assertThat(confidentiality(tree.at("/entry/2/resource")))
+                .containsExactly("V");
+
+        byte[] plain = bundle("N", "N", "N");
+        String gone = "prefix-0000000000000000";
+        assertThat(labels.knows(gone)).isFalse();
+        SecurityLabels.Labelled untold = labels.apply(plain, gone);
+        assertThat(untold.changed()).isFalse();
+        assertThat(untold.facilities()).isZero();
     }
 
     /**

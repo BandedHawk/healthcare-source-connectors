@@ -303,6 +303,15 @@ public final class CoverageReport
     }
 
     /**
+     * Marks the report restricted: a record it covers has a row whose
+     * labels restrict it (DS4P-TAGGING.md §5.4), whatever its content says.
+     */
+    public void restrict()
+    {
+        restricted = true;
+    }
+
+    /**
      * Whether a value marks the input or output restricted (DS4P), so the
      * report needs a debug case.
      *

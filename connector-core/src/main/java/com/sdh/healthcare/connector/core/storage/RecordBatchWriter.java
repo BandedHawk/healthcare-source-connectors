@@ -220,6 +220,25 @@ public final class RecordBatchWriter implements AutoCloseable
      */
     private final boolean keepsPolicy;
 
+    /**
+     * Each item of the batch's landing-prefix facility, as a digest, for
+     * its rows' {@code facility} (DS4P-TAGGING.md §5.2).
+     */
+    private final Map<UUID, String> facilities = new HashMap<>();
+
+    /**
+     * Whether the table has {@code facility}: a table its stage hasn't
+     * upgraded yet doesn't, and its rows go without.
+     */
+    private final boolean keepsFacility;
+
+    /**
+     * The labels each row of an item gets at least, combined with the
+     * record's own (DS4P-TAGGING.md §5.4): the split stage's, which knows
+     * only its intake's and facility's.
+     */
+    private final Map<UUID, RowLabels> itemLabels = new HashMap<>();
+
     /** The records' IDs given ahead, by place. */
     private final Map<Placed, String> recordIds = new HashMap<>();
 
@@ -300,6 +319,7 @@ public final class RecordBatchWriter implements AutoCloseable
         this.keepsIssues = table.schema().findField(ISSUES) != null
                 && table.schema().findField(ISSUE_COUNT) != null;
         this.keepsPolicy = table.schema().findField(POLICY) != null;
+        this.keepsFacility = table.schema().findField(FACILITY) != null;
 
         String location = table.locationProvider().newDataLocation(
                 table.spec(), partition,
@@ -520,6 +540,43 @@ public final class RecordBatchWriter implements AutoCloseable
             return;
         }
         itemSha256s.put(itemId, sha256);
+    }
+
+    /**
+     * Gives an item's landing-prefix facility, as a digest, kept on the
+     * rows of each of its records in the batch ({@code facility},
+     * DS4P-TAGGING.md §5.2).
+     *
+     * @param itemId   the item
+     * @param facility the facility's digest; null if from none, which
+     *                 leaves its rows' {@code facility} null
+     */
+    public void facility(UUID itemId, String facility)
+    {
+        if (facility == null)
+        {
+            facilities.remove(itemId);
+            return;
+        }
+        facilities.put(itemId, facility);
+    }
+
+    /**
+     * Gives the labels each row of an item gets at least, combined with
+     * any a record is given ({@link #confidentiality}, {@link #policy}) by
+     * the floor's rule: the higher confidentiality, every policy code.
+     *
+     * @param itemId the item
+     * @param least  the labels; {@link RowLabels#NONE} or null for none
+     */
+    public void itemLabels(UUID itemId, RowLabels least)
+    {
+        if (least == null || !least.labelled())
+        {
+            itemLabels.remove(itemId);
+            return;
+        }
+        itemLabels.put(itemId, least);
     }
 
     /**
@@ -977,12 +1034,17 @@ public final class RecordBatchWriter implements AutoCloseable
                 record.seq()));
         row.setField(CAUSE, cause == null ? null : cause[0]);
         row.setField(RUN_ID, cause == null ? null : cause[1]);
-        row.setField(CONFIDENTIALITY, confidentialities.get(
-                new Placed(record.itemId(), record.seq())));
+        Placed placed = new Placed(record.itemId(), record.seq());
+        RowLabels least = itemLabels.get(record.itemId());
+        RowLabels labels = least == null ? null
+                : least.combined(new RowLabels(confidentialities.get(placed),
+                        RowLabels.policyCodes(policies.get(placed))));
+        row.setField(CONFIDENTIALITY, labels == null
+                ? confidentialities.get(placed) : labels.confidentiality());
         if (keepsPolicy)
         {
-            row.setField(POLICY, policies.get(
-                    new Placed(record.itemId(), record.seq())));
+            row.setField(POLICY, labels == null ? policies.get(placed)
+                    : labels.policyText());
         }
         if (keepsLandedAt)
         {
@@ -991,6 +1053,10 @@ public final class RecordBatchWriter implements AutoCloseable
         if (keepsItemSha256)
         {
             row.setField(ITEM_SHA256, itemSha256s.get(record.itemId()));
+        }
+        if (keepsFacility)
+        {
+            row.setField(FACILITY, facilities.get(record.itemId()));
         }
         if (keepsIssues)
         {

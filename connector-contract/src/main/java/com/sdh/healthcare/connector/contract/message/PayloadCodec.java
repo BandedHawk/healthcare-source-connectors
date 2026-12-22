@@ -134,6 +134,10 @@ public final class PayloadCodec
                 // Carried from the item for its Provenance
                 // (TRANSFORM-PROVENANCE.md §2.5).
                 putIfSet(payload, "itemSha256", record.itemSha256());
+                // The item's landing-prefix facility and the sending
+                // stage's label digest (DS4P-TAGGING.md §5.2, §5.1).
+                putIfSet(payload, "facility", record.facility());
+                putIfSet(payload, "labelsDigest", record.labelsDigest());
             }
             case ItemLanded landed ->
             {
@@ -379,7 +383,9 @@ public final class PayloadCodec
                             (String) payload.get("messageRef"),
                             (String) payload.get("messageReplaces"),
                             recordLandedAt(payload),
-                            (String) payload.get("itemSha256"));
+                            (String) payload.get("itemSha256"),
+                            (String) payload.get("facility"),
+                            (String) payload.get("labelsDigest"));
                     case RECORD_TRANSFORMED -> new RecordTransformed(
                             text(payload, "recordId"),
                             itemId,
@@ -402,7 +408,9 @@ public final class PayloadCodec
                             (String) payload.get("messageRef"),
                             (String) payload.get("messageReplaces"),
                             recordLandedAt(payload),
-                            (String) payload.get("itemSha256"));
+                            (String) payload.get("itemSha256"),
+                            (String) payload.get("facility"),
+                            (String) payload.get("labelsDigest"));
                     case ITEM_LANDED -> new ItemLanded(
                             itemId,
                             text(payload, "intake"),
@@ -466,7 +474,9 @@ public final class PayloadCodec
                             Boolean.TRUE.equals(payload.get("superseded")),
                             cause(payload),
                             recordLandedAt(payload),
-                            (String) payload.get("itemSha256"));
+                            (String) payload.get("itemSha256"),
+                            (String) payload.get("facility"),
+                            (String) payload.get("labelsDigest"));
                     case ITEM_SPLIT -> new ItemSplit(
                             itemId,
                             text(payload, "intake"),

@@ -26,6 +26,7 @@ import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
+import com.sdh.healthcare.connector.core.labels.StageLabels;
 import com.sdh.healthcare.connector.core.landing.LandedItemSource;
 import com.sdh.healthcare.connector.core.landing.LandedRefs;
 import com.sdh.healthcare.connector.core.publish.MessagePublisher;
@@ -233,6 +234,13 @@ public final class IngestPipeline implements AutoCloseable
      * log is off.
      */
     private volatile AccessSubjects subjects;
+
+    /**
+     * The intake's security labels, which every row and record message of
+     * an item gets at least, with its landing-prefix facility's
+     * (DS4P-TAGGING.md §5.2, §5.4); none until given.
+     */
+    private volatile StageLabels labels = StageLabels.NONE;
 
     /** Test hooks between the steps of a batch; none by default. */
     private PipelineHooks hooks = PipelineHooks.NONE;
@@ -1171,6 +1179,7 @@ public final class IngestPipeline implements AutoCloseable
             // On every row of the item (STAGES.md §1).
             writer.landedAt(itemId, refs.landedAt());
             writer.itemSha256(itemId, refs.itemSha256());
+            labelled(writer, itemId, refs);
             this.span = Telemetry.get().span("split.batch",
                     Fields.of(Attr.ITEM_ID, itemId).with(Attr.FORMAT, format));
         }
@@ -1772,9 +1781,10 @@ public final class IngestPipeline implements AutoCloseable
      *                 correction of the item as a whole; null for none
      * @return the message
      */
-    private static RecordSplit message(WrittenRecord record, StorageRef ref,
+    private RecordSplit message(WrittenRecord record, StorageRef ref,
             LandedRefs refs, String version, String resolves)
     {
+        StageLabels known = labels;
         int message = refs.message(record.sourceOffset());
         return new RecordSplit(record.recordId(), record.itemId(),
                 record.seq(), record.sourceOffset(), record.sourceLength(),
@@ -1785,7 +1795,41 @@ public final class IngestPipeline implements AutoCloseable
                 record.errorAt(), message, refs.messageRef(message),
                 refs.replaced(message, record.seq()), version, resolves)
                 .withLandedAt(refs.landedAt())
-                .withItemSha256(refs.itemSha256());
+                .withItemSha256(refs.itemSha256())
+                .withLabelling(known.facilityOf(refs.producerRef()),
+                        known.digest());
+    }
+
+    /**
+     * Gives the stage its intake's security labels (DS4P-TAGGING.md §5.4),
+     * for the rows and messages of items split after.
+     *
+     * @param intakes the labels; null for none
+     * @return this pipeline
+     */
+    public IngestPipeline labels(StageLabels intakes)
+    {
+        this.labels = intakes == null ? StageLabels.NONE : intakes;
+        return this;
+    }
+
+    /**
+     * Puts an item's landing-prefix facility and its least labels on the
+     * rows it is about to write: the facility matched against the
+     * producer's reference, its object key or path (DS4P-TAGGING.md
+     * §5.2), which is never kept or logged.
+     *
+     * @param writer the rows' writer
+     * @param itemId the item
+     * @param refs   what landing kept about it
+     */
+    private void labelled(RecordBatchWriter writer, UUID itemId,
+            LandedRefs refs)
+    {
+        StageLabels known = labels;
+        String facility = known.facilityOf(refs.producerRef());
+        writer.facility(itemId, facility);
+        writer.itemLabels(itemId, known.rowLabels(facility));
     }
 
     /**
@@ -1902,6 +1946,7 @@ public final class IngestPipeline implements AutoCloseable
             writer.correction(itemId, pending.seq(), original.recordId());
             writer.landedAt(itemId, refs.landedAt());
             writer.itemSha256(itemId, refs.itemSha256());
+            labelled(writer, itemId, refs);
             writer.lineage(itemId, pending.seq(), revision(pending));
             writer.cause(itemId, pending.seq(), cause(pending), null);
             writer.addBytes(itemId, pending.seq(), format, lineage,

@@ -183,6 +183,12 @@ public final class Telemetry
      */
     private final LongCounter labelsApplied;
 
+    /**
+     * Records a tier-0 view left out or refused because their rows'
+     * labels restrict them, by stage (DS4P-TAGGING.md §5.9).
+     */
+    private final LongCounter labelsRestricted;
+
     /** How long commits take, in seconds, by table. */
     private final DoubleHistogram commitDuration;
 
@@ -315,6 +321,12 @@ public final class Telemetry
                 .setUnit("{record}")
                 .setDescription("Records whose security labels the"
                         + " configured floor added to or raised, by intake")
+                .build();
+        labelsRestricted = meter.counterBuilder("sdh.labels.restricted")
+                .setUnit("{record}")
+                .setDescription("Records a tier-0 view left out or refused"
+                        + " because their rows' labels restrict them, by"
+                        + " stage")
                 .build();
         recordIssues = meter.counterBuilder("sdh.records.issues")
                 .setUnit("{issue}")
@@ -733,6 +745,22 @@ public final class Telemetry
     public void labelsApplied(String intake)
     {
         labelsApplied.add(1, Fields.of(Attr.INTAKE, intake).toAttributes());
+    }
+
+    /**
+     * Counts records a tier-0 view left out or refused because their rows'
+     * labels restrict them (DS4P-TAGGING.md §5.9).
+     *
+     * @param stage the stage whose view it was
+     * @param count how many
+     */
+    public void labelsRestricted(String stage, long count)
+    {
+        if (count > 0)
+        {
+            labelsRestricted.add(count,
+                    Fields.of(Attr.STAGE, stage).toAttributes());
+        }
     }
 
     /**

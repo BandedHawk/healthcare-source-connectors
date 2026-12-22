@@ -446,6 +446,9 @@ public final class RecordStageRuntime implements AutoCloseable
                     memory, results, clock, backlog, queued, registry,
                     stage.identityColumn());
             processor.setAccessSubjects(register);
+            // The intake's labels on every row and record message, with an
+            // item's landing-prefix facility's (DS4P-TAGGING.md §5.4).
+            processor.setLabels(LabelLedger.stageLabels());
             StageWorker.Reprocessing reprocessing = reprocessing(camel,
                     stage, keys, new ReprocessStore(dataSource,
                             stage.registrySchema(), stageName, DATABASE_WAIT),

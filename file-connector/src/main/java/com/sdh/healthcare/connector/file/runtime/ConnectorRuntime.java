@@ -26,6 +26,7 @@ import com.sdh.healthcare.connector.core.crypto.IdKeys;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import com.sdh.healthcare.connector.core.labels.StageLabels;
 import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
@@ -481,6 +482,9 @@ public final class ConnectorRuntime implements AutoCloseable
                             keys.recipient(), keys.recipientKid()),
                     publisher, clock, queued);
             pipeline.setActiveKek(kek);
+            // Its intake's labels on every row and record message, with an
+            // item's landing-prefix facility's (DS4P-TAGGING.md §5.4).
+            pipeline.labels(StageLabels.of(LabelLedger.labels(), intake));
             // The access log's subject register, beside split_records
             // (ACCESS-LOG.md §5.1); none unless a jurisdiction asks.
             AccessSubjects register = accessLog.register(catalog, namespace,

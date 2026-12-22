@@ -332,6 +332,43 @@ public sealed interface ConnectorMessage permits
          * @return the message, with it
          */
         RecordInStorage withItemSha256(String itemSha256);
+
+        /**
+         * The landing-prefix facility the record's item is from, as the
+         * split stage matched its object key against the intake's
+         * facilities (DS4P-TAGGING.md §5.2), carried onto every record and
+         * every stage's message, since the key itself never leaves
+         * landing. A digest of the facility's configuration
+         * ({@code prefix-} and 16 hex digits), not the prefix, which could
+         * name a specialty clinic and so say what the record holds; each
+         * stage finds the facility by it in its own setting.
+         *
+         * @return the facility's digest; null if the item is from none, or
+         *         for a message from before it was carried
+         */
+        String facility();
+
+        /**
+         * The digest of the security label setting the stage that sent
+         * the message applied ({@code sdh.labels}, DS4P-TAGGING.md §5.1),
+         * so the next stage can warn when its own differs.
+         *
+         * @return 64 hex digits; null if the stage had no labels set, or
+         *         for a message from before it was carried
+         */
+        String labelsDigest();
+
+        /**
+         * The same message, naming its facility and its stage's label
+         * digest.
+         *
+         * @param facility     the landing-prefix facility's digest; null for
+         *                     none
+         * @param labelsDigest the sending stage's label digest; null for
+         *                     none
+         * @return the message, with them
+         */
+        RecordInStorage withLabelling(String facility, String labelsDigest);
     }
 
     /**
@@ -499,6 +536,11 @@ public sealed interface ConnectorMessage permits
      * @param itemSha256      its item's SHA-256, as landing hashed it
      *                        (TRANSFORM-PROVENANCE.md §2.5); null if not
      *                        known
+     * @param facility        the digest of the landing-prefix facility its
+     *                        item is from (DS4P-TAGGING.md §5.2); null if
+     *                        none
+     * @param labelsDigest    the digest of the label setting the sending
+     *                        stage applied; null if none
      */
     record RecordStored(
             String recordId,
@@ -522,7 +564,9 @@ public sealed interface ConnectorMessage permits
             String messageRef,
             String messageReplaces,
             Instant landedAt,
-            String itemSha256)
+            String itemSha256,
+            String facility,
+            String labelsDigest)
             implements RecordInStorage
     {
 
@@ -532,6 +576,48 @@ public sealed interface ConnectorMessage permits
         public RecordStored
         {
             lineage = Lineage.orFirst(lineage);
+        }
+
+        /**
+         * A message that names neither its facility nor its stage's label
+         * digest.
+         *
+         * @param recordId        as in the record, above
+         * @param itemId          as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param mapping         as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param storage         as in the record, above
+         * @param origin          as in the record, above
+         * @param version         as in the record, above
+         * @param resolves        as in the record, above
+         * @param lineage         as in the record, above
+         * @param superseded      as in the record, above
+         * @param cause           as in the record, above
+         * @param message         as in the record, above
+         * @param messageRef      as in the record, above
+         * @param messageReplaces as in the record, above
+         * @param landedAt        as in the record, above
+         * @param itemSha256      as in the record, above
+         */
+        public RecordStored(String recordId, UUID itemId, long seq,
+                long sourceOffset, long sourceLength, String format,
+                String contentType, String mapping, long plaintextLength,
+                int chunkCount, StorageRef storage, RecordOrigin origin,
+                String version, String resolves, Lineage lineage,
+                boolean superseded, Cause cause, int message, String messageRef,
+                String messageReplaces, Instant landedAt, String itemSha256)
+        {
+            this(recordId, itemId, seq, sourceOffset, sourceLength, format,
+                    contentType, mapping, plaintextLength, chunkCount, storage,
+                    origin, version, resolves, lineage, superseded, cause,
+                    message, messageRef, messageReplaces, landedAt, itemSha256,
+                    null, null);
         }
 
         /**
@@ -801,7 +887,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt, itemSha256);
+                    messageReplaces, landedAt, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -817,7 +904,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt, itemSha256);
+                    messageReplaces, landedAt, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -833,7 +921,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, at, itemSha256);
+                    messageReplaces, at, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -849,7 +938,25 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt, sha256);
+                    messageReplaces, landedAt, sha256, facility,
+                    labelsDigest);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param facility     {@inheritDoc}
+         * @param labelsDigest {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordStored withLabelling(String facility, String labelsDigest)
+        {
+            return new RecordStored(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, mapping, plaintextLength,
+                    chunkCount, storage, origin, version, resolves, lineage,
+                    superseded, cause, message, messageRef, messageReplaces,
+                    landedAt, itemSha256, facility, labelsDigest);
         }
     }
 
@@ -896,6 +1003,11 @@ public sealed interface ConnectorMessage permits
      * @param itemSha256      its item's SHA-256, as landing hashed it
      *                        (TRANSFORM-PROVENANCE.md §2.5); null if not
      *                        known
+     * @param facility        the digest of the landing-prefix facility its
+     *                        item is from (DS4P-TAGGING.md §5.2); null if
+     *                        none
+     * @param labelsDigest    the digest of the label setting the sending
+     *                        stage applied; null if none
      */
     record RecordTransformed(
             String recordId,
@@ -919,7 +1031,9 @@ public sealed interface ConnectorMessage permits
             String messageRef,
             String messageReplaces,
             Instant landedAt,
-            String itemSha256)
+            String itemSha256,
+            String facility,
+            String labelsDigest)
             implements RecordInStorage
     {
 
@@ -929,6 +1043,48 @@ public sealed interface ConnectorMessage permits
         public RecordTransformed
         {
             lineage = Lineage.orFirst(lineage);
+        }
+
+        /**
+         * A message that names neither its facility nor its stage's label
+         * digest.
+         *
+         * @param recordId        as in the record, above
+         * @param itemId          as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param mapping         as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param storage         as in the record, above
+         * @param origin          as in the record, above
+         * @param version         as in the record, above
+         * @param resolves        as in the record, above
+         * @param lineage         as in the record, above
+         * @param superseded      as in the record, above
+         * @param cause           as in the record, above
+         * @param message         as in the record, above
+         * @param messageRef      as in the record, above
+         * @param messageReplaces as in the record, above
+         * @param landedAt        as in the record, above
+         * @param itemSha256      as in the record, above
+         */
+        public RecordTransformed(String recordId, UUID itemId, long seq,
+                long sourceOffset, long sourceLength, String format,
+                String contentType, String mapping, long plaintextLength,
+                int chunkCount, StorageRef storage, RecordOrigin origin,
+                String version, String resolves, Lineage lineage,
+                boolean superseded, Cause cause, int message, String messageRef,
+                String messageReplaces, Instant landedAt, String itemSha256)
+        {
+            this(recordId, itemId, seq, sourceOffset, sourceLength, format,
+                    contentType, mapping, plaintextLength, chunkCount, storage,
+                    origin, version, resolves, lineage, superseded, cause,
+                    message, messageRef, messageReplaces, landedAt, itemSha256,
+                    null, null);
         }
 
         /**
@@ -1043,7 +1199,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt, itemSha256);
+                    messageReplaces, landedAt, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -1059,7 +1216,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt, itemSha256);
+                    messageReplaces, landedAt, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -1075,7 +1233,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, at, itemSha256);
+                    messageReplaces, at, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -1091,7 +1250,26 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, mapping,
                     plaintextLength, chunkCount, storage, origin, version,
                     resolves, lineage, superseded, cause, message, messageRef,
-                    messageReplaces, landedAt, sha256);
+                    messageReplaces, landedAt, sha256, facility,
+                    labelsDigest);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param facility     {@inheritDoc}
+         * @param labelsDigest {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordTransformed withLabelling(String facility,
+                String labelsDigest)
+        {
+            return new RecordTransformed(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, mapping, plaintextLength,
+                    chunkCount, storage, origin, version, resolves, lineage,
+                    superseded, cause, message, messageRef, messageReplaces,
+                    landedAt, itemSha256, facility, labelsDigest);
         }
     }
 
@@ -1587,6 +1765,11 @@ public sealed interface ConnectorMessage permits
      * @param itemSha256      its item's SHA-256, as landing hashed it
      *                        (TRANSFORM-PROVENANCE.md §2.5); null if not
      *                        known
+     * @param facility        the digest of the landing-prefix facility its
+     *                        item is from (DS4P-TAGGING.md §5.2); null if
+     *                        none
+     * @param labelsDigest    the digest of the label setting the sending
+     *                        stage applied; null if none
      */
     record RecordSplit(
             String recordId,
@@ -1611,7 +1794,9 @@ public sealed interface ConnectorMessage permits
             boolean superseded,
             Cause cause,
             Instant landedAt,
-            String itemSha256)
+            String itemSha256,
+            String facility,
+            String labelsDigest)
             implements RecordInStorage
     {
 
@@ -1621,6 +1806,50 @@ public sealed interface ConnectorMessage permits
         public RecordSplit
         {
             lineage = Lineage.orFirst(lineage);
+        }
+
+        /**
+         * A message that names neither its facility nor its stage's label
+         * digest.
+         *
+         * @param recordId        as in the record, above
+         * @param itemId          as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param storage         as in the record, above
+         * @param origin          as in the record, above
+         * @param errorCode       as in the record, above
+         * @param errorAt         as in the record, above
+         * @param message         as in the record, above
+         * @param messageRef      as in the record, above
+         * @param messageReplaces as in the record, above
+         * @param version         as in the record, above
+         * @param resolves        as in the record, above
+         * @param lineage         as in the record, above
+         * @param superseded      as in the record, above
+         * @param cause           as in the record, above
+         * @param landedAt        as in the record, above
+         * @param itemSha256      as in the record, above
+         */
+        public RecordSplit(String recordId, UUID itemId, long seq,
+                long sourceOffset, long sourceLength, String format,
+                String contentType, long plaintextLength, int chunkCount,
+                StorageRef storage, RecordOrigin origin, String errorCode,
+                SourcePosition errorAt, int message, String messageRef,
+                String messageReplaces, String version, String resolves,
+                Lineage lineage, boolean superseded, Cause cause,
+                Instant landedAt, String itemSha256)
+        {
+            this(recordId, itemId, seq, sourceOffset, sourceLength, format,
+                    contentType, plaintextLength, chunkCount, storage, origin,
+                    errorCode, errorAt, message, messageRef, messageReplaces,
+                    version, resolves, lineage, superseded, cause, landedAt,
+                    itemSha256, null, null);
         }
 
         /**
@@ -1845,7 +2074,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, cause, landedAt, itemSha256);
+                    superseded, cause, landedAt, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -1861,7 +2091,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, why, landedAt, itemSha256);
+                    superseded, why, landedAt, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -1877,7 +2108,8 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, cause, at, itemSha256);
+                    superseded, cause, at, itemSha256, facility,
+                    labelsDigest);
         }
 
         /**
@@ -1893,7 +2125,26 @@ public sealed interface ConnectorMessage permits
                     sourceLength, format, contentType, plaintextLength,
                     chunkCount, storage, origin, errorCode, errorAt, message,
                     messageRef, messageReplaces, version, resolves, lineage,
-                    superseded, cause, landedAt, sha256);
+                    superseded, cause, landedAt, sha256, facility,
+                    labelsDigest);
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @param facility     {@inheritDoc}
+         * @param labelsDigest {@inheritDoc}
+         * @return {@inheritDoc}
+         */
+        @Override
+        public RecordSplit withLabelling(String facility, String labelsDigest)
+        {
+            return new RecordSplit(recordId, itemId, seq, sourceOffset,
+                    sourceLength, format, contentType, plaintextLength,
+                    chunkCount, storage, origin, errorCode, errorAt, message,
+                    messageRef, messageReplaces, version, resolves, lineage,
+                    superseded, cause, landedAt, itemSha256, facility,
+                    labelsDigest);
         }
     }
 

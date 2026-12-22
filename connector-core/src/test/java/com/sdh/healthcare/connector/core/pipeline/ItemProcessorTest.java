@@ -28,6 +28,8 @@ import com.sdh.healthcare.connector.core.checkpoint.ItemCheckpoints;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseToken;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.labels.LabelSettings;
+import com.sdh.healthcare.connector.core.labels.StageLabels;
 import com.sdh.healthcare.connector.core.landing.ItemKind;
 import com.sdh.healthcare.connector.core.landing.ItemLander;
 import com.sdh.healthcare.connector.core.landing.LandedItem;
@@ -66,6 +68,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import javax.crypto.KeyGenerator;
 import org.apache.iceberg.CatalogProperties;
@@ -938,6 +941,81 @@ class ItemProcessorTest
                 .extracting(CommittedRecords.Row::landedAt,
                         CommittedRecords.Row::itemSha256)
                 .containsOnly(tuple(item.landedAt(), item.sha256()));
+    }
+
+    /**
+     * An item landed under a facility's prefix has the intake's labels and
+     * the facility's on every row the split stage writes for it, the
+     * facility named by its digest, never its prefix or the item's key;
+     * one landed elsewhere has the intake's alone. Every record message
+     * carries the facility and the stage's label digest, so convert and
+     * transform label it alike (DS4P-TAGGING.md §5.2, §5.4).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void labelsAnItemsRowsByItsIntakeAndLandingPrefixFacility()
+            throws Exception
+    {
+        String at = "sdh.labels.intakes.claims.";
+        Map<String, String> settings = new TreeMap<>();
+        settings.put(at + "declared", "none");
+        settings.put(at + "facilities[0].prefix", "drop/");
+        settings.put(at + "facilities[0].declared", "part2");
+        settings.put(at + "facilities[0].confidentiality", "R");
+        settings.put(at + "facilities[0].sensitivity[0]", "ETH");
+        settings.put(at + "facilities[0].policy[0]", "42CFRPart2");
+        settings.put(at + "facilities[0].handling[0]", "NORDSCLCDS");
+        settings.put(at + "facilities[0].reason", "a Part 2 program");
+        LabelSettings labels = LabelSettings.parse(settings).settings();
+        StageLabels stage = StageLabels.of(labels, "claims");
+        String facility = labels.intakes().get("claims").facilities().get(0)
+                .digest();
+        ItemProcessor processor = processor();
+        open.get(open.size() - 1).labels(stage);
+
+        LandedItem part2 = land(csv(2));
+        byte[] other = csv(2).getBytes(UTF_8);
+        LandedItem elsewhere = lander.land(new NewItem(
+                UuidV7.next(System.currentTimeMillis()), ItemKind.FILE,
+                null, "inbound/jones.csv", null),
+                offset -> new ByteArrayInputStream(other, (int) offset,
+                        other.length));
+        for (LandedItem item : List.of(part2, elsewhere))
+        {
+            LandedRefs refs = LandedRefs.of(LandedItemSource.summary(landed,
+                    item.itemId(), null).orElseThrow().row(), keys);
+            assertThat(processor.process(item.itemId(), item.digest(),
+                    () -> LandedItemSource.open(landed, item.itemId(), keys),
+                    lease(), refs).result())
+                    .isEqualTo(ItemProcessor.Result.COMPLETED);
+        }
+
+        records.refresh();
+        assertThat(CommittedRecords.all(records, part2.itemId()))
+                .hasSize(2).allSatisfy(row ->
+                {
+                    assertThat(row.facility()).isEqualTo(facility)
+                            .startsWith("prefix-").doesNotContain("drop");
+                    assertThat(row.confidentiality()).isEqualTo("R");
+                    assertThat(row.policy()).containsExactly("42CFRPart2");
+                    assertThat(row.restricted()).isTrue();
+                });
+        assertThat(CommittedRecords.all(records, elsewhere.itemId()))
+                .hasSize(2).allSatisfy(row ->
+                {
+                    assertThat(row.facility()).isNull();
+                    assertThat(row.confidentiality()).isNull();
+                    assertThat(row.restricted()).isFalse();
+                });
+        assertThat(messages()).filteredOn(RecordSplit.class::isInstance)
+                .map(RecordSplit.class::cast).hasSize(4)
+                .allSatisfy(message -> assertThat(message.labelsDigest())
+                        .isEqualTo(labels.digest()))
+                .filteredOn(message -> message.itemId()
+                        .equals(part2.itemId()))
+                .allSatisfy(message -> assertThat(message.facility())
+                        .isEqualTo(facility));
     }
 
     /**

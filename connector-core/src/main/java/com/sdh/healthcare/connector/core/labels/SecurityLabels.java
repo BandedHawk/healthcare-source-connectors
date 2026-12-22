@@ -84,6 +84,12 @@ public final class SecurityLabels
     /** Where the set's output says the facility is; null for nowhere. */
     private final FacilityRule rule;
 
+    /**
+     * The intake's facilities told by landing prefix, by digest: a record
+     * names its own on its message ({@link #apply(byte[], String)}).
+     */
+    private final StageLabels stage;
+
     /** Adds inferred labels before the floor; null for none. */
     private final LabelSource source;
 
@@ -96,7 +102,7 @@ public final class SecurityLabels
      */
     public SecurityLabels(Labels floor, LabelSource source)
     {
-        this(floor, List.of(), null, source);
+        this(floor, List.of(), null, StageLabels.NONE, source);
     }
 
     /**
@@ -106,24 +112,25 @@ public final class SecurityLabels
      * @param facilities the facilities told by organization with labels
      * @param rule       where the output says the facility is; null for
      *                   nowhere
+     * @param stage      the intake's facilities told by prefix
      * @param source     adds inferred labels before the floor; null for
      *                   none
      */
     private SecurityLabels(Labels floor, List<Facility> facilities,
-            FacilityRule rule, LabelSource source)
+            FacilityRule rule, StageLabels stage, LabelSource source)
     {
         this.floor = Objects.requireNonNull(floor, "floor");
         this.facilities = List.copyOf(facilities);
         this.rule = rule;
+        this.stage = stage;
         this.source = source;
     }
 
     /**
      * The floor of an intake's records, from the setting: the intake's own
-     * labels, and those of its facilities told by organization, with no
-     * rule for telling them yet ({@link #withRule}) and no source.
-     * Facilities told by landing prefix aren't among them: their records'
-     * object keys don't reach the transform stage.
+     * labels, those of its facilities told by organization, with no rule
+     * for telling them yet ({@link #withRule}), and those told by landing
+     * prefix, which a record names on its message; no source.
      *
      * @param settings the setting
      * @param intake   the intake's name; null if not known, for none
@@ -146,7 +153,7 @@ public final class SecurityLabels
             }
         }
         return new SecurityLabels(settings.intake(intake), facilities, null,
-                null);
+                StageLabels.of(settings, intake), null);
     }
 
     /**
@@ -157,7 +164,8 @@ public final class SecurityLabels
      */
     public SecurityLabels withSource(LabelSource inferring)
     {
-        return new SecurityLabels(floor, facilities, rule, inferring);
+        return new SecurityLabels(floor, facilities, rule, stage,
+                inferring);
     }
 
     /**
@@ -169,7 +177,8 @@ public final class SecurityLabels
      */
     public SecurityLabels withRule(FacilityRule telling)
     {
-        return new SecurityLabels(floor, facilities, telling, source);
+        return new SecurityLabels(floor, facilities, telling, stage,
+                source);
     }
 
     /**
@@ -202,7 +211,7 @@ public final class SecurityLabels
     public boolean applies()
     {
         return floor.labelled() || !facilities.isEmpty() && rule != null
-                || source != null;
+                || stage.any() || source != null;
     }
 
     /**
@@ -218,6 +227,32 @@ public final class SecurityLabels
     }
 
     /**
+     * The least any row of the intake from a landing-prefix facility holds
+     * in plain, made or failed: the floor's, with the facility's added.
+     *
+     * @param facility the facility's digest, as the record names it; null
+     *                 for none
+     * @return the labels
+     */
+    public RowLabels rowFloor(String facility)
+    {
+        return RowLabels.of(LabelSettings.combined(floor,
+                stage.labels(facility)));
+    }
+
+    /**
+     * Whether a facility digest a record names is one of the intake's
+     * facilities told by prefix.
+     *
+     * @param facility the digest; null for none
+     * @return true if so, or none is named
+     */
+    public boolean knows(String facility)
+    {
+        return stage.knows(facility);
+    }
+
+    /**
      * A short digest of the floor, for the stage's version, which says
      * what made an output: the first 12 hex digits of the SHA-256 of its
      * codes ({@link Labels#codes}), then, if there are any, each
@@ -228,7 +263,8 @@ public final class SecurityLabels
      */
     public String digest()
     {
-        if (!floor.labelled() && facilities.isEmpty())
+        Map<String, Labels> prefixed = stage.byDigest();
+        if (!floor.labelled() && facilities.isEmpty() && prefixed.isEmpty())
         {
             return null;
         }
@@ -238,6 +274,8 @@ public final class SecurityLabels
             text.append('\n').append(facility.key()).append(' ')
                     .append(facility.labels().codes());
         }
+        prefixed.forEach((digest, labels) -> text.append('\n')
+                .append(digest).append(' ').append(labels.codes()));
         try
         {
             return HexFormat.of().formatHex(MessageDigest
@@ -292,7 +330,8 @@ public final class SecurityLabels
     }
 
     /**
-     * Applies the source, then the floor, to a record's output.
+     * Applies the source, then the floor, to a record's output from no
+     * landing-prefix facility.
      *
      * @param output the output, FHIR JSON: a Bundle or one resource
      * @return the output labelled, and its row's labels
@@ -300,21 +339,38 @@ public final class SecurityLabels
      */
     public Labelled apply(byte[] output)
     {
+        return apply(output, null);
+    }
+
+    /**
+     * Applies the source, then the floor, to a record's output: the
+     * intake's labels, its landing-prefix facility's, and those of the
+     * facilities its output is told to be from.
+     *
+     * @param output   the output, FHIR JSON: a Bundle or one resource
+     * @param facility the digest of the landing-prefix facility the record
+     *                 names; null for none
+     * @return the output labelled, and its row's labels
+     * @throws NotLabelled if it can't be labelled
+     */
+    public Labelled apply(byte[] output, String facility)
+    {
         ObjectNode root = read(output);
         List<ObjectNode> resources = resources(root);
         boolean changed = false;
         Map<Integer, Labels> inferred = inferred(root);
-        Labels least = floor;
-        int told = 0;
+        Labels least = facility == null || !stage.knows(facility) ? floor
+                : LabelSettings.combined(floor, stage.labels(facility));
+        int told = facility != null && stage.knows(facility) ? 1 : 0;
         if (rule != null && !facilities.isEmpty())
         {
             Set<FacilityRule.Identifier> from = rule.identifiers(root);
-            for (Facility facility : facilities)
+            for (Facility each : facilities)
             {
                 if (from.contains(new FacilityRule.Identifier(
-                        facility.system(), facility.value())))
+                        each.system(), each.value())))
                 {
-                    least = LabelSettings.combined(least, facility.labels());
+                    least = LabelSettings.combined(least, each.labels());
                     told++;
                 }
             }

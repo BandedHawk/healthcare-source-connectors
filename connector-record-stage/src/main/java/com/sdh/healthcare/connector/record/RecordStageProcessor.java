@@ -26,6 +26,7 @@ import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.labels.RowLabels;
+import com.sdh.healthcare.connector.core.labels.StageLabels;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
 import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitRecord;
@@ -448,6 +449,19 @@ public final class RecordStageProcessor
     private volatile AccessSubjects subjects;
 
     /**
+     * The intake's labels and its landing-prefix facilities', which every
+     * row gets at least, made or failed (DS4P-TAGGING.md §5.4); none until
+     * given.
+     */
+    private volatile StageLabels labels = StageLabels.NONE;
+
+    /**
+     * The label digests received that differed from the stage's own, and
+     * the facility digests it didn't know, each warned of once.
+     */
+    private final Set<String> warned = ConcurrentHashMap.newKeySet();
+
+    /**
      * Creates the processor.
      *
      * @param transform   the stage's own step
@@ -571,6 +585,18 @@ public final class RecordStageProcessor
     public void setAccessSubjects(AccessSubjects register)
     {
         this.subjects = register;
+    }
+
+    /**
+     * Gives the stage its intake's labels (DS4P-TAGGING.md §5.4): every
+     * row gets them at least, with its item's landing-prefix facility's,
+     * and every record message the stage sends carries their digest.
+     *
+     * @param intakes the labels; null for none
+     */
+    public void setLabels(StageLabels intakes)
+    {
+        this.labels = intakes == null ? StageLabels.NONE : intakes;
     }
 
     @Override
@@ -1357,15 +1383,19 @@ public final class RecordStageProcessor
         // Carried from the input, the item's (STAGES.md §1).
         writer.landedAt(itemId, input.landedAt());
         writer.itemSha256(itemId, input.itemSha256());
+        writer.facility(itemId, input.facility());
         // Each given, or cleared, for every record: two of one place may
         // be in a batch.
         writer.correction(itemId, seq, prepared.correctionOf());
         // The intake's labels on every row, made or stored as it came
         // (DS4P-TAGGING.md §5.3).
-        RowLabels labels = new RowLabels(prepared.confidentiality(),
-                prepared.policy()).combined(transform.rowLabels(input));
-        writer.confidentiality(itemId, seq, labels.confidentiality());
-        writer.policy(itemId, seq, labels.policyText());
+        StageLabels known = labels;
+        checkLabelling(known, input);
+        RowLabels row = new RowLabels(prepared.confidentiality(),
+                prepared.policy()).combined(transform.rowLabels(input))
+                .combined(known.rowLabels(input.facility()));
+        writer.confidentiality(itemId, seq, row.confidentiality());
+        writer.policy(itemId, seq, row.policyText());
         writer.issues(itemId, seq, prepared.issues());
         writer.recordId(itemId, seq, prepared.recordId());
         if (prepared.cause() != null)
@@ -1459,7 +1489,40 @@ public final class RecordStageProcessor
                 input.messageReplaces())
                 .withLineage(input.lineage(), false)
                 .withLandedAt(input.landedAt())
-                .withItemSha256(input.itemSha256());
+                .withItemSha256(input.itemSha256())
+                .withLabelling(input.facility(), labels.digest());
+    }
+
+    /**
+     * Warns, once each, of a record whose stage before applied other
+     * labels than this one ({@code labels.mismatch}: a declared intake
+     * could have been treated as ordinary there), and of a facility digest
+     * this stage's setting doesn't have ({@code labels.facility_unknown}:
+     * its records get the intake's labels only). Digests only, never a
+     * value.
+     *
+     * @param known the stage's labels
+     * @param input the record
+     */
+    private void checkLabelling(StageLabels known, RecordInStorage input)
+    {
+        String received = input.labelsDigest();
+        if (known.digest() != null && received != null
+                && !received.equals(known.digest())
+                && warned.add("digest " + received))
+        {
+            Telemetry.get().auditWarn("labels.mismatch",
+                    Fields.of(Attr.STAGE, stage())
+                            .with(Attr.LABELS_DIGEST, known.digest())
+                            .with(Attr.LABELS_DIGEST_RECEIVED, received));
+        }
+        if (!known.knows(input.facility())
+                && warned.add("facility " + input.facility()))
+        {
+            Telemetry.get().auditWarn("labels.facility_unknown",
+                    Fields.of(Attr.STAGE, stage())
+                            .with(Attr.FACILITY, input.facility()));
+        }
     }
 
     /**

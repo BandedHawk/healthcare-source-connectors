@@ -105,6 +105,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -704,6 +705,25 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     }
 
     /**
+     * {@inheritDoc}
+     *
+     * The failed record's rows in the stage's sink, every generation: a
+     * failed record is kept there as it came, with the labels the stage
+     * gave it.
+     *
+     * @throws IllegalStateException if the sink doesn't exist
+     */
+    @Override
+    public boolean failedRestricted(UUID itemId, long seq)
+    {
+        RecordTable sink = tables().existingSink();
+        sink.table().refresh();
+        return CommittedRecords.all(sink.table(), itemId).stream()
+                .anyMatch(row -> (seq == FailureStore.WHOLE_ITEM
+                        || row.seq() == seq) && row.restricted());
+    }
+
+    /**
      * Where a form of an item is in the sink: its row, at the snapshot the
      * forms were listed at.
      *
@@ -844,6 +864,18 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         RecordTable source = tables().existingSource();
         List<ReprocessInputs.Input> inputs =
                 new SourceInputs(source, messages).current(itemId);
+        // A record whose input row's labels restrict it restricts the
+        // report, whatever its content says (DS4P-TAGGING.md §5.4).
+        source.table().refresh();
+        Set<Long> restricted = new HashSet<>();
+        for (CommittedRecords.Row row : CommittedRecords.all(source.table(),
+                itemId))
+        {
+            if (row.restricted())
+            {
+                restricted.add(row.seq());
+            }
+        }
         int covered = 0;
         try (QueueReader reader = QueueReader.builder()
                 .catalog(tables().sourceCatalog())
@@ -859,6 +891,10 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         || seq != null && each.chosen().seq() != seq)
                 {
                     continue;
+                }
+                if (restricted.contains(each.message().seq()))
+                {
+                    report.restrict();
                 }
                 byte[] bytes = reader.readRecord(each.message(),
                         (int) Math.min(Integer.MAX_VALUE - 8,

@@ -76,6 +76,20 @@ public record RowLabels(String confidentiality, SortedSet<String> policy)
     }
 
     /**
+     * Whether the row is restricted, as the tier-0 views and the debug
+     * views treat it (DS4P-TAGGING.md §5.4; DEBUG-ACCESS.md §5.1): its
+     * confidentiality is {@code R} or {@code V}, or it has a policy code,
+     * which only a declared intake, facility or segmented sender gives.
+     *
+     * @return true if so
+     */
+    public boolean restricted()
+    {
+        return LabelCodes.rank(confidentiality) >= LabelCodes.rank("R")
+                || !policy.isEmpty();
+    }
+
+    /**
      * Whether there is any label.
      *
      * @return true if there is a confidentiality or a policy code

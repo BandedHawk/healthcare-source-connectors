@@ -555,6 +555,56 @@ class ContractRoundTripTest
     }
 
     /**
+     * A record's facility digest and its sending stage's label digest
+     * (DS4P-TAGGING.md §5.2, §5.4) round-trip on every record message, are
+     * left out when unknown, are kept through the other copies, and leave
+     * the message ID unchanged.
+     */
+    @Test
+    void recordLabellingRoundTrips()
+    {
+        UUID itemId = UUID.randomUUID();
+        StorageRef ref = new StorageRef("cat", "sdh_ingest", "records",
+                LocalDate.of(2026, 12, 21), 42L, "kek-1");
+        String facility = "prefix-0123456789abcdef";
+        String digest = "cd".repeat(32);
+        RecordStored stored = new RecordStored("ID1", itemId, 0, 10, 20,
+                "ccda", "application/json", "ccda/2", 30, 1, ref);
+        ConnectorMessage.RecordSplit split = new ConnectorMessage.RecordSplit(
+                "ID2", itemId, 1, 30, 20, "csv", "text/csv", 20, 1, ref,
+                null, null, null, -1, null, null, "v", null, null, false);
+        ConnectorMessage.RecordTransformed mapped =
+                new ConnectorMessage.RecordTransformed("ID3", itemId, 2, 50,
+                        20, "ccda", "application/fhir+json", "set@1", 20, 1,
+                        ref, null, "v", null, null, false, null, -1, null,
+                        null);
+        for (ConnectorMessage.RecordInStorage message : java.util.List.of(
+                stored, split, mapped))
+        {
+            assertThat(message.facility()).isNull();
+            assertThat(message.labelsDigest()).isNull();
+            assertThat(PayloadCodec.toJson(message))
+                    .doesNotContainKeys("facility", "labelsDigest");
+            ConnectorMessage.RecordInStorage carried =
+                    message.withLabelling(facility, digest);
+            assertThat(PayloadCodec.toJson(carried))
+                    .containsEntry("facility", facility)
+                    .containsEntry("labelsDigest", digest);
+            assertThat(PayloadCodec.fromJson(PayloadCodec.toJson(carried)))
+                    .isEqualTo(carried);
+            assertThat(carried.messageId()).isEqualTo(message.messageId());
+            ConnectorMessage.RecordInStorage moved = carried
+                    .withItemSha256("ab".repeat(32))
+                    .withLineage(new Lineage(2, java.util.List.of(1)),
+                            false)
+                    .withCause(new ConnectorMessage.Cause("reprocess", null,
+                            null));
+            assertThat(moved.facility()).isEqualTo(facility);
+            assertThat(moved.labelsDigest()).isEqualTo(digest);
+        }
+    }
+
+    /**
      * An exact copy's {@code sameAs} (STAGES.md §15.5a) round-trips on every
      * item message that carries it, and inside an {@code item.reprocess};
      * it is left out when unset.

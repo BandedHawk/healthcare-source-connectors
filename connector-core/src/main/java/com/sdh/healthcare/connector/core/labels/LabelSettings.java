@@ -612,6 +612,20 @@ public record LabelSettings(SortedMap<String, IntakeLabels> intakes)
                 }
                 read.add(facility);
             });
+            // An item matches one prefix at most (DS4P-TAGGING.md §5.2):
+            // one starting another would leave which applies unclear.
+            for (Facility one : read)
+            {
+                for (Facility other : read)
+                {
+                    if (one != other && one.prefix() != null
+                            && other.prefix() != null
+                            && other.prefix().startsWith(one.prefix()))
+                    {
+                        malformed.add(base + ".facilities");
+                    }
+                }
+            }
             return new IntakeLabels(labels(), read);
         }
     }

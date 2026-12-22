@@ -116,6 +116,15 @@ public final class TierZeroSum
     }
 
     /**
+     * Leaves out a record whose row's labels restrict it
+     * (DS4P-TAGGING.md §5.4), counted as one whose content does.
+     */
+    public void leaveOutRestricted()
+    {
+        restricted++;
+    }
+
+    /**
      * Adds a record's shape, unless it carries a restrictive label.
      *
      * @param report the shape

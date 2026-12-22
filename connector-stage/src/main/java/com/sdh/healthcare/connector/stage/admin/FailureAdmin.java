@@ -160,6 +160,24 @@ public interface FailureAdmin
     }
 
     /**
+     * Whether a failure's rows at the stage carry labels that restrict it
+     * (DS4P-TAGGING.md §5.4; {@code CommittedRecords.Row#restricted}): a
+     * record of a declared intake or facility, so a tier-0 view leaves it
+     * out, as one whose content carries such a label. For the item as a
+     * whole, whether any of its rows does.
+     *
+     * @param itemId the failure's item
+     * @param seq    its record number; {@link FailureStore#WHOLE_ITEM} for
+     *               the item as a whole
+     * @return true if so; false for a stage that keeps no labels
+     * @throws Exception if the rows can't be read
+     */
+    default boolean failedRestricted(UUID itemId, long seq) throws Exception
+    {
+        return false;
+    }
+
+    /**
      * Acts on a change to one of an item's failures: the split stage sends
      * the item's end again ({@code item.split} once none is open, or
      * {@code item.progress} with the new counts); a stage of the stage

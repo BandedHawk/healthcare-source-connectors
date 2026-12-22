@@ -555,6 +555,24 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
     }
 
     /**
+     * {@inheritDoc}
+     *
+     * The piece's rows of {@code split_records}, every generation, which
+     * carry the intake's labels and its landing-prefix facility's; for the
+     * item as a whole, any of its pieces'. An item that failed before any
+     * piece was cut has no row to tell by.
+     */
+    @Override
+    public boolean failedRestricted(UUID itemId, long seq)
+    {
+        Table table = splitRecords();
+        table.refresh();
+        return CommittedRecords.all(table, itemId).stream()
+                .anyMatch(row -> (seq == FailureStore.WHOLE_ITEM
+                        || row.seq() == seq) && row.restricted());
+    }
+
+    /**
      * What failed, decrypted: a piece's row of {@code split_records} as
      * cut from the item, or, for the item as a whole, the item as landed.
      */

@@ -82,7 +82,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.decision` | whether an operator's call was let through | `allowed`, `approved`, `denied`, `unauthenticated`, `needs-approval`, `needs-break-glass`, `break-glass`, or a refusal code (§6.3) |
 | `sdh.epoch` | the lease epoch, which rises each time an instance takes the lease | a number |
 | `sdh.error_code` | what went wrong | an `ErrorCode` name (DESIGN.md §6.4) |
-| `sdh.facility` | how a configured facility is told (DS4P-TAGGING.md §5.2) | `organization <system>\|<value>` or `prefix <prefix>`, as configured |
+| `sdh.facility` | how a configured facility is told (DS4P-TAGGING.md §5.2), or, on `labels.facility_unknown`, the digest a record named | `organization <system>\|<value>` or `prefix <prefix>`, as configured; `prefix-` and 16 hex digits for a digest |
 | `sdh.failed_count` | an item's records that failed, stored as they were | a number |
 | `sdh.files` | data files rewritten or removed | a number |
 | `sdh.format` | the item's format | `ccda`, `x12`, `csv`, … |
@@ -101,6 +101,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.kind` | what kind of item was landed | `file`, `message`, … |
 | `sdh.label_codes` | an intake's or facility's configured security labels | HL7 v3 codes, such as `declared=part2 confidentiality=R policy=42CFRPart2 handling=NORDSCLCDS` |
 | `sdh.labels_digest` | the security labels in force at a start, reasons left out | SHA-256, hex |
+| `sdh.labels_digest_received` | the label digest a record's message carried from the stage before, where it differs from the stage's own | SHA-256, hex |
 | `sdh.labels_reason` | why an intake's labels are what they are, as its privacy officer configured it | text about the source, ≤ 200 characters |
 | `sdh.let_in_by` | how a stage's release was let in | such as `drained` |
 | `sdh.lineage` | where an object stands in its line of processing | such as `g2 r1.3` (STAGES.md §15.8.2) |
@@ -182,6 +183,8 @@ HIPAA-OPERATIONS.md §3.1 asks the analyst to look at each day, or one that shou
 | `settings.checked` | I | landing, split, convert, transform | `settings_digest`, `count`, `outcome` (`first`, `same`, `changed`) | at each start: a digest of the process's settings, the values `GET /settings` hides left out, compared with the last start's ([UPGRADES.md](UPGRADES.md) §3.5) |
 | `labels.configured` | I | split, convert, transform | `labels_digest`, `count`, `outcome` (`first`, `same`, `changed`); then one more for each labelled intake and facility: `labels_digest`, `intake`, `facility` (a facility's only), `declared`, `label_codes` | at each start: the security labels in force ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.7), reasons left out. The same digest at two stages means they treat every intake alike |
 | `labels.changed` | I, W | split, convert, transform | `intake`, `outcome` (`added`, `raised`, `lowered`, `removed`), `labels_reason` (a lowering's) | an intake's labels differ from the last start's. A lowering or removal is a warning. **Review:** each lowering against the privacy officer's decision |
+| `labels.mismatch` | W | convert, transform | `stage`, `labels_digest` (the stage's own), `labels_digest_received` (the stage before's) | once per digest a stage receives on a record message that differs from its own `sdh.labels` digest: the stages were started with different label settings, so a declared intake may have been treated as ordinary at the stage before ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.4). **Review:** give every stage of the pipeline the same `sdh.labels` setting, then reprocess the items stored in between if the stage before had fewer labels |
+| `labels.facility_unknown` | W | convert, transform | `stage`, `facility` (a digest, `prefix-` and 16 hex digits, never the prefix) | once per facility digest a record names that the stage's setting has no facility for: its records are labelled by the intake alone (DS4P-TAGGING.md §5.2). **Review:** a prefix renamed or removed while records were in flight; a `part2` facility can't be removed without `labels-lowering` refusing start |
 | `labels.lowering_refused` | E | split, convert, transform | `intake`, `outcome`, `check` (`labels-lowering`) | the stage refused to start: an intake declared `part2` at the last start has its labels lowered or removed, and `labels-lowering` isn't waived. **Review** |
 | `settings.changed` | W | landing, split, convert, transform | `setting`, `outcome` (`added`, `changed`, `removed`) | a setting differs from the last start's, by name, never its value. **Review:** each against its change ticket |
 

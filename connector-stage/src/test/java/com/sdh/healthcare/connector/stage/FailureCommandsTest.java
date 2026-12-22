@@ -64,6 +64,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -104,6 +105,12 @@ class FailureCommandsTest
 
     /** What the stage gives as the failed record, for the next command. */
     static volatile String failed = FAILED_CONTENT;
+
+    /**
+     * The failures whose rows' labels restrict them, as {@code item:seq},
+     * for the next command.
+     */
+    static final Set<String> LABELLED = ConcurrentHashMap.newKeySet();
 
     /** What the next command reads as its standard input. */
     static volatile byte[] input = new byte[0];
@@ -264,7 +271,17 @@ class FailureCommandsTest
         @Override
         public byte[] failedContent(UUID itemId, long seq)
         {
+            if (LABELLED.contains(itemId + ":" + seq))
+            {
+                throw new AssertionError("A restricted record was read");
+            }
             return failed.getBytes(UTF_8);
+        }
+
+        @Override
+        public boolean failedRestricted(UUID itemId, long seq)
+        {
+            return LABELLED.contains(itemId + ":" + seq);
         }
 
         @Override
@@ -535,6 +552,7 @@ class FailureCommandsTest
     @BeforeEach
     void registry() throws Exception
     {
+        LABELLED.clear();
         schema = StageTestSupport.freshSchema();
         StageRegistry registry = StageTestSupport.registry(schema, "pod-a");
         registry.expect(item, 2);
@@ -1393,6 +1411,79 @@ class FailureCommandsTest
 
         assertThat(admin(pem, "shape", "--item-id", item.toString(),
                 "--seq", "9").status()).isEqualTo(1);
+    }
+
+    /**
+     * A failed record of a declared intake, its row labelled restricted
+     * though its content (CSV) carries no label, is refused by {@code
+     * shape} without being read, and audited as restricted; over a span it
+     * is left out of the sum unread, counted as refused
+     * (DS4P-TAGGING.md §5.4).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void refusesTheShapeOfARecordItsRowsLabelsRestrict() throws Exception
+    {
+        java.security.KeyPair operator = StageTestSupport.ec();
+        String pem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getMimeEncoder().encodeToString(
+                        operator.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----\n";
+        failed = "member_id,name\n7,Synthetica\n";
+        LABELLED.add(item + ":2");
+        try
+        {
+            refuseLabelled(pem);
+        }
+        finally
+        {
+            // Shared with the other classes that run commands.
+            failed = FAILED_CONTENT;
+            LABELLED.clear();
+        }
+    }
+
+    /**
+     * Runs {@code shape} on the labelled failure and on a span holding it.
+     *
+     * @param pem the operator's public key
+     * @throws Exception if a command can't be run
+     */
+    private void refuseLabelled(String pem) throws Exception
+    {
+        Result refused = admin(pem, "shape", "--item-id", item.toString(),
+                "--seq", "2");
+        assertThat(refused.status()).as(refused.out() + refused.err())
+                .isEqualTo(1);
+        assertThat(refused.out()).doesNotContain("sdh-export: ");
+        assertThat(refused.err()).contains("debug grant")
+                .doesNotContain("Synthetica");
+        assertThat(audit.attributes("admin.shape"))
+                .containsEntry("sdh.outcome", "restricted")
+                .containsEntry("sdh.result", "failed");
+
+        StageRegistry registry = StageTestSupport.registry(schema, "pod-a");
+        for (int each = 0; each < 11; each++)
+        {
+            UUID other = UUID.randomUUID();
+            registry.expect(other, 1);
+            registry.claim("f" + each, other, Duration.ofMinutes(5));
+            registry.store(List.of(new StageRegistry.Entry("f" + each,
+                    other, "d-f" + each, "v1", true, null,
+                    new FailureStore.Failure(other, 1, "f" + each,
+                            "TEST_FAILED", 0, "v1"))));
+        }
+        String from = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+                .minusDays(1).toString();
+        String to = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+                .plusDays(1).toString();
+        Result summed = admin(pem, "shape", "--from", from, "--to", to);
+        assertThat(summed.status()).as(summed.out() + summed.err())
+                .isZero();
+        assertThat(audit.all("admin.shape").get(1))
+                .containsEntry("sdh.refused_count", 1L)
+                .containsEntry("sdh.result", "ok");
     }
 
     /**

@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.runtime.compliance;
 import com.sdh.healthcare.connector.core.labels.Declaration;
 import com.sdh.healthcare.connector.core.labels.LabelSettings;
 import com.sdh.healthcare.connector.core.labels.Labels;
+import com.sdh.healthcare.connector.core.labels.StageLabels;
 import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
@@ -67,6 +68,13 @@ public final class LabelLedger
 
     /** What the compliance guard read at startup; null until it has run. */
     private static volatile Started started;
+
+    /**
+     * The intake the stage's records come through, as its settings name it
+     * ({@link LabelSettings#stageIntake}); null until the guard has run,
+     * or if none is named.
+     */
+    private static volatile String stageIntake;
 
     /** Not instantiated: this class only has static methods. */
     private LabelLedger()
@@ -157,6 +165,21 @@ public final class LabelLedger
         started = new Started(LabelSettings.parse(settings).settings(),
                 profile, ComplianceRules.waivers(settings)
                         .get(ComplianceCheck.LABELS_LOWERING));
+        stageIntake = LabelSettings.stageIntake(settings);
+    }
+
+    /**
+     * The labels the stage knows of its own intake's records before their
+     * content, as read at startup (DS4P-TAGGING.md §5.4): its intake's and
+     * its landing-prefix facilities'.
+     *
+     * @return them; none if the compliance guard didn't run
+     */
+    public static StageLabels stageLabels()
+    {
+        Started now = started;
+        return now == null ? StageLabels.NONE
+                : StageLabels.of(now.labels(), stageIntake);
     }
 
     /**

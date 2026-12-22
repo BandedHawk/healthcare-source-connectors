@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage.admin;
 
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.stage.shape.ExportForm;
 import com.sdh.healthcare.connector.stage.shape.RecordShape;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
@@ -200,6 +201,17 @@ public final class ShapeCommand<C extends FailureAdmin>
             throw new IllegalStateException("The " + context.stage()
                     + " stage has no failure " + seq + " for this item");
         }
+        if (context.failedRestricted(itemId, seq))
+        {
+            // Its row's labels restrict it (DS4P-TAGGING.md §5.4): not
+            // read at all.
+            Telemetry.get().labelsRestricted(context.stage(), 1);
+            audit.add(Attr.OUTCOME, "restricted");
+            throw new IllegalStateException("This record's labels restrict"
+                    + " it, so it is read under a debug grant, through"
+                    + " lineage (DEBUG-ACCESS.md §5.1, §8.1); export needs"
+                    + " phi.export");
+        }
         byte[] content = context.failedContent(itemId, seq);
         ShapeReport report;
         try
@@ -268,6 +280,13 @@ public final class ShapeCommand<C extends FailureAdmin>
             if (each.seq() == FailureStore.WHOLE_ITEM)
             {
                 // A whole item failed, with no record of its own to read.
+                continue;
+            }
+            if (context.failedRestricted(each.itemId(), each.seq()))
+            {
+                // Its row's labels restrict it: not read at all.
+                sum.leaveOutRestricted();
+                Telemetry.get().labelsRestricted(context.stage(), 1);
                 continue;
             }
             byte[] content = context.failedContent(each.itemId(),

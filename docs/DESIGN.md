@@ -300,6 +300,39 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (jz), built: step DS4 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, with the landing prefixes (jy)
+left, after the user's "Build landing-prefix facilities as part of DS4 now". **Landing prefixes:** split matches the
+intake's prefixes against the item's original name, which it already decrypts for the item's end (`LandedRefs
+.producerRef()`); landing is unchanged. The match travels as a digest, never the prefix: `Facility.digest()` is
+`prefix-` and 16 hex digits of the SHA-256 of the facility's key (`prefix <prefix>`), since a plain prefix on every
+row would say what the sealed content is about. `RecordSplit`, `RecordStored` and `RecordTransformed` gain two
+optional components, `facility` and `labelsDigest` (the sending stage's `sdh.labels` digest), carried through every
+copy (`withLabelling`) and left out of the JSON when null; old messages decode with neither. The records table gains
+`facility` (field 39), so a reprocessed record keeps it (`SourceInputs` reads it from the row). Prefixes of one
+intake one of which starts another are malformed (`labels-codes`, on the intake's `facilities`). `StageLabels`
+(connector-core) is what a stage knows before content: the intake's labels and its prefix facilities', by digest;
+`LabelLedger.stageLabels()` gives it from the settings read at start. **Every stage labels its rows:** split
+(`IngestPipeline.labels`, item-level labels through `RecordBatchWriter.itemLabels`) and the record-stage library
+(`RecordStageProcessor.setLabels`) write each row's `confidentiality` and `policy` at least the intake's and its
+facility's, made or failed, and transform's floor adds the facility's on the content (`SecurityLabels.apply(output,
+facility)`, `rowFloor(facility)`); a prefix facility needs no set rule. **Mismatch:** every record message carries
+the sender's digest; a stage given another warns once per digest (`labels.mismatch`, `sdh.labels_digest` and the new
+`sdh.labels_digest_received`), and once per facility digest it lacks (`labels.facility_unknown`, which then labels
+by the intake alone). `StageLabels.of` now always gives a digest, the empty setting's included, so a stage without
+labels is told apart. **Tier 0:** `CommittedRecords.Row.restricted()` (confidentiality `R` or `V`, or any policy
+code); `FailureAdmin.failedRestricted`, implemented by the split and record-stage contexts from the failure's rows;
+`shape` refuses such a record unread (outcome `restricted`) and leaves it out of a sum (`refused_count`);
+`coverage` marks an item restricted by its input rows (`CoverageReport.restrict`). `sdh.labels.restricted{stage}`
+counts both. Tests: `StageLabelsTest` (new, 3), `ItemProcessorTest` (+1: an item under a prefix labelled at split,
+by digest, one elsewhere not), `RecordStageProcessorTest` (+1: rows by intake and facility, digests carried, a
+mismatch and an unknown facility warned once), `FailureCommandsTest` (+1: a CSV record its row restricts refused
+unread, left out of a sum), `SecurityLabelsTest` (+1, and the digest test now that prefix facilities apply),
+`ContractRoundTripTest` (+1), `MappingTransformTest` (+1: a prefix facility labels every resource and the row; a
+record naming none byte for byte unchanged), `TransformConfigurationTest` (a prefix-only intake now applies);
+connector-contract 65, connector-core 496, connector-stage 333, connector-record-stage 38, landing-connector 135,
+convert-stage 26, file-connector 50 and transform-stage 171 pass. Owed: the split and convert contexts' row lookup
+on a running pipeline, in the DS6 sandbox run.
+
 Revision 2026-12-21 (jy), built in part: step DS3 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start
 DS3". Facilities told from the content: a set's manifest may name where its output says a record's facility is
 (`facility`: `custodian`, the Composition's custodian, else its authors' organizations; or `managing-organization`,

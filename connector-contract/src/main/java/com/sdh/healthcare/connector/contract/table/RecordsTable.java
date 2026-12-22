@@ -246,6 +246,17 @@ public final class RecordsTable
      */
     public static final String POLICY = "policy";
 
+    /**
+     * The landing-prefix facility the record's item is from
+     * (DS4P-TAGGING.md §5.2), as the split stage matched it: a digest of
+     * the facility's configuration ({@code prefix-} and 16 hex digits),
+     * never the prefix, which could name a specialty clinic. Kept so a
+     * reprocessed or resent record keeps its facility's labels, the item's
+     * object key being gone after landing. Null if from none, and for rows
+     * written before it was carried. The same for every row of an item.
+     */
+    public static final String FACILITY = "facility";
+
     /** The table's columns, with their Iceberg field ids. */
     public static final Schema SCHEMA = new Schema(
             required(1, RECORD_ID, Types.StringType.get()),
@@ -311,7 +322,10 @@ public final class RecordsTable
                     "how many issues the step raised, kept or not"),
             optional(38, POLICY, Types.StringType.get(),
                     "the record's v3 policy codes, such as 42CFRPart2,"
-                            + " by commas; null if none"));
+                            + " by commas; null if none"),
+            optional(39, FACILITY, Types.StringType.get(),
+                    "a digest of the landing-prefix facility of the"
+                            + " record's item; null if none"));
 
     /** The partitioning: by the day each row was written. */
     public static final PartitionSpec SPEC =

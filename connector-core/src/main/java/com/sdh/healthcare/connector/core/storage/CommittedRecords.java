@@ -18,6 +18,7 @@ import com.sdh.healthcare.connector.contract.position.RecordOrigin;
 import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.contract.table.DataFileRows;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
+import com.sdh.healthcare.connector.core.labels.LabelCodes;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -146,6 +147,9 @@ public final class CommittedRecords
      * @param policy          its policy codes, such as {@code 42CFRPart2}
      *                        (DS4P-TAGGING.md §5.5); empty if it has none,
      *                        or the table has no such column yet
+     * @param facility        the digest of its item's landing-prefix
+     *                        facility (DS4P-TAGGING.md §5.2); null if none,
+     *                        or the table has no such column yet
      */
     public record Row(String recordId, long seq, long sourceOffset,
             long sourceLength, String format, String contentType,
@@ -155,7 +159,7 @@ public final class CommittedRecords
             String correctionOf, Lineage lineage, String cause, String runId,
             String confidentiality, Instant landedAt, String itemSha256,
             List<RecordIssue> issues, int issueCount,
-            SortedSet<String> policy)
+            SortedSet<String> policy, String facility)
     {
 
         /**
@@ -169,6 +173,68 @@ public final class CommittedRecords
             policy = policy == null ? Collections.emptySortedSet()
                     : Collections.unmodifiableSortedSet(
                             new TreeSet<>(policy));
+        }
+
+        /**
+         * Whether the row's labels restrict it (DS4P-TAGGING.md §5.4): a
+         * confidentiality of {@code R} or {@code V}, or any policy code,
+         * which only a declared intake or facility, or a sender's
+         * segmentation, gives. The tier-0 views leave such a record out.
+         *
+         * @return true if so
+         */
+        public boolean restricted()
+        {
+            return LabelCodes.rank(confidentiality) >= LabelCodes.rank("R")
+                    || !policy.isEmpty();
+        }
+
+        /**
+         * A row that keeps no facility.
+         *
+         * @param recordId        as in the record, above
+         * @param seq             as in the record, above
+         * @param sourceOffset    as in the record, above
+         * @param sourceLength    as in the record, above
+         * @param format          as in the record, above
+         * @param contentType     as in the record, above
+         * @param mapping         as in the record, above
+         * @param errorCode       as in the record, above
+         * @param plaintextLength as in the record, above
+         * @param chunkCount      as in the record, above
+         * @param ingestedDate    as in the record, above
+         * @param kekRef          as in the record, above
+         * @param origin          as in the record, above
+         * @param errorAt         as in the record, above
+         * @param stageVersion    as in the record, above
+         * @param correctionOf    as in the record, above
+         * @param lineage         as in the record, above
+         * @param cause           as in the record, above
+         * @param runId           as in the record, above
+         * @param confidentiality as in the record, above
+         * @param landedAt        as in the record, above
+         * @param itemSha256      as in the record, above
+         * @param issues          as in the record, above
+         * @param issueCount      as in the record, above
+         * @param policy          as in the record, above
+         */
+        public Row(String recordId, long seq, long sourceOffset,
+                long sourceLength, String format, String contentType,
+                String mapping, String errorCode, long plaintextLength,
+                int chunkCount, LocalDate ingestedDate, String kekRef,
+                RecordOrigin origin, SourcePosition errorAt,
+                String stageVersion, String correctionOf, Lineage lineage,
+                String cause, String runId, String confidentiality,
+                Instant landedAt, String itemSha256,
+                List<RecordIssue> issues, int issueCount,
+                SortedSet<String> policy)
+        {
+            this(recordId, seq, sourceOffset, sourceLength, format,
+                    contentType, mapping, errorCode, plaintextLength,
+                    chunkCount, ingestedDate, kekRef, origin, errorAt,
+                    stageVersion, correctionOf, lineage, cause, runId,
+                    confidentiality, landedAt, itemSha256, issues,
+                    issueCount, policy, null);
         }
 
         /**
@@ -214,7 +280,7 @@ public final class CommittedRecords
                     chunkCount, ingestedDate, kekRef, origin, errorAt,
                     stageVersion, correctionOf, lineage, cause, runId,
                     confidentiality, landedAt, itemSha256, issues,
-                    issueCount, null);
+                    issueCount, (SortedSet<String>) null);
         }
 
         /**
@@ -425,7 +491,7 @@ public final class CommittedRecords
         List<String> columns = new ArrayList<>(Arrays.asList(ROW_COLUMNS));
         for (String optional : List.of(CORRECTION_OF, GENERATION, LINE,
                 CAUSE, RUN_ID, CONFIDENTIALITY, LANDED_AT, ITEM_SHA256,
-                ISSUES, ISSUE_COUNT, POLICY))
+                ISSUES, ISSUE_COUNT, POLICY, FACILITY))
         {
             if (table.schema().findField(optional) != null)
             {
@@ -1222,7 +1288,9 @@ public final class CommittedRecords
                         || row.getField(ISSUE_COUNT) == null ? 0
                         : (Integer) row.getField(ISSUE_COUNT),
                 row.struct().field(POLICY) == null ? null
-                        : policy((String) row.getField(POLICY)));
+                        : policy((String) row.getField(POLICY)),
+                row.struct().field(FACILITY) == null ? null
+                        : (String) row.getField(FACILITY));
     }
 
     /**

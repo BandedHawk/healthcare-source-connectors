@@ -34,7 +34,9 @@ import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.labels.LabelCodes;
+import com.sdh.healthcare.connector.core.labels.LabelSettings;
 import com.sdh.healthcare.connector.core.labels.RowLabels;
+import com.sdh.healthcare.connector.core.labels.StageLabels;
 import com.sdh.healthcare.connector.core.pipeline.GroupAppender;
 import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
@@ -50,10 +52,16 @@ import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.RecordInput;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.WrittenRecord;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.reader.QueueReader;
 import com.sdh.healthcare.connector.stage.ItemProgress;
 import com.sdh.healthcare.connector.stage.StageInput;
 import com.sdh.healthcare.connector.stage.StageOutput;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.logs.SdkLoggerProvider;
+import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
+import io.opentelemetry.sdk.testing.exporter.InMemoryLogRecordExporter;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -62,6 +70,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import javax.crypto.KeyGenerator;
@@ -861,6 +870,83 @@ class RecordStageProcessorTest
                         CommittedRecords.Row::itemSha256)
                 .containsExactly(tuple(0L, landed, sha),
                         tuple(1L, null, null));
+    }
+
+    /**
+     * Given its intake's labels, a stage labels every row with them, and a
+     * record naming a landing-prefix facility with that facility's too,
+     * keeping the facility on its row and message; every message it sends
+     * carries its own label digest. A record whose stage before had other
+     * labels is warned of once, by digests alone, as is a facility digest
+     * the stage doesn't have (DS4P-TAGGING.md §5.4).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void labelsRowsByIntakeAndFacilityAndWarnsOfOtherLabels()
+            throws Exception
+    {
+        String at = "sdh.labels.intakes.regional-feed.";
+        Map<String, String> settings = new TreeMap<>();
+        settings.put(at + "confidentiality", "N");
+        settings.put(at + "reason", "a regional feed");
+        settings.put(at + "facilities[0].prefix", "inbound/bh/");
+        settings.put(at + "facilities[0].declared", "specialty");
+        settings.put(at + "facilities[0].confidentiality", "R");
+        settings.put(at + "facilities[0].sensitivity[0]", "BH");
+        settings.put(at + "facilities[0].reason", "a behavioural clinic");
+        LabelSettings read = LabelSettings.parse(settings).settings();
+        StageLabels labels = StageLabels.of(read, "regional-feed");
+        String bh = labels.facilityOf("inbound/bh/a.xml");
+        String other = "ef".repeat(32);
+        List<RecordStored> converted = converted("{\"a\":1}", "{\"b\":2}",
+                "{\"c\":3}", "{\"d\":4}");
+        RecordStageProcessor processor = transform();
+        processor.setLabels(labels);
+
+        InMemoryLogRecordExporter events = InMemoryLogRecordExporter.create();
+        List<ConnectorMessage> sent;
+        try (OpenTelemetrySdk sdk = OpenTelemetrySdk.builder()
+                .setLoggerProvider(SdkLoggerProvider.builder()
+                        .addLogRecordProcessor(
+                                SimpleLogRecordProcessor.create(events))
+                        .build())
+                .build())
+        {
+            Telemetry.install(sdk);
+            sent = run(processor, List.of(
+                    converted.get(0).withLabelling(bh, other),
+                    converted.get(1).withLabelling(null, other),
+                    converted.get(2).withLabelling(null, read.digest()),
+                    converted.get(3).withLabelling("prefix-0000000000000000",
+                            null)));
+            // Read before the SDK closes, which empties the exporter.
+            assertThat(events.getFinishedLogRecordItems().stream()
+                    .map(event -> event.getEventName())
+                    .filter(name -> name.startsWith("sdh.audit.labels.")))
+                    .containsExactly("sdh.audit.labels.mismatch",
+                            "sdh.audit.labels.facility_unknown");
+        }
+        finally
+        {
+            Telemetry.install(OpenTelemetry.noop());
+        }
+
+        assertThat(sent).map(RecordTransformed.class::cast)
+                .extracting(RecordTransformed::facility,
+                        RecordTransformed::labelsDigest)
+                .containsExactly(tuple(bh, read.digest()),
+                        tuple(null, read.digest()),
+                        tuple(null, read.digest()),
+                        tuple("prefix-0000000000000000", read.digest()));
+        gold.refresh();
+        assertThat(CommittedRecords.all(gold, item))
+                .extracting(CommittedRecords.Row::seq,
+                        CommittedRecords.Row::confidentiality,
+                        CommittedRecords.Row::facility)
+                .containsExactly(tuple(0L, "R", bh), tuple(1L, "N", null),
+                        tuple(2L, "N", null),
+                        tuple(3L, "N", "prefix-0000000000000000"));
     }
 
     /**

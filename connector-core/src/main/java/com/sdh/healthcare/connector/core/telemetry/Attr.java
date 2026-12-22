@@ -347,6 +347,13 @@ public enum Attr
     LABELS_DIGEST("sdh.labels_digest"),
 
     /**
+     * The label digest a record's message carried from the stage before
+     * (DS4P-TAGGING.md §5.1), where it differs from the receiving stage's
+     * own ({@link #LABELS_DIGEST}): SHA-256, hex.
+     */
+    LABELS_DIGEST_RECEIVED("sdh.labels_digest_received"),
+
+    /**
      * Why an intake's labels are what they are, as its privacy officer
      * configured it: text about the source, never about documents.
      */

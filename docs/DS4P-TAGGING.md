@@ -3,10 +3,11 @@
 Status: **Choices T1–T8 decided by the user 2026-12-21, as recommended (§4), with the SLS's place (§5.3). DS1
 built 2026-12-21** (the setting, the pinned list, the start checks and the label ledger: DESIGN.md (jw)). **DS2
 built 2026-12-21** (the floor at transform, `policy` on the row, the empty `LabelSource` step: DESIGN.md (jx)).
-**DS3 built in part 2026-12-21:** facilities told from the content (DESIGN.md (jy)); landing prefixes wait on a
-decision (§5.2). DS4–DS6 to build, then the lockbox (DESIGN.md (jv)). Written after the
-user's "Write the design doc", as item 9 of SOAK-TESTS.md §4 phase 2, after the access log (AL1–AL6) and before
-the lockbox (LOCKBOX.md, LB1–LB8), which needs its labels.
+**DS3 built 2026-12-21:** facilities told from the content (DESIGN.md (jy)). **DS4 built 2026-12-21:** every
+stage labels its rows, landing-prefix facilities matched at split and carried by digest, the tier-0 views refusing
+by row labels, the mismatch warning (DESIGN.md (jz)). DS5–DS6 to build, then the lockbox (DESIGN.md (jv)).
+Written after the user's "Write the design doc", as item 9 of SOAK-TESTS.md §4 phase 2, after the access log
+(AL1–AL6) and before the lockbox (LOCKBOX.md, LB1–LB8), which needs its labels.
 
 **This is an engineering design, not legal advice:** counsel decides the questions in §7. Which feeds are Part 2
 programs or specialty sources is the buyer's to declare; the product carries what it is told and checks it was
@@ -166,12 +167,27 @@ at every stage from its origin. When both match, both apply.
 - **The version:** each facility's key and codes join the floor's digest; an intake without facilities keeps
   DS2's digest.
 
-**Landing prefixes: not built.** The design assumed an item's object key is known at every stage. It isn't: landing
-keeps only its keyed hash and its name encrypted (STAGES.md §5.3.2: keys often hold names or MRNs), and the
-producer's reference reaches a record stage only with the item's end, which can come after its records. A prefix
-must therefore be matched at landing and the match carried with every record to transform, and kept on the row so
-a reprocessed record keeps it. That is a change to the item and record messages and the records table, waiting on
-the user's decision; until then a facility given by `prefix` is read and checked but labels nothing at transform.
+**Landing prefixes, as built (DS4, DESIGN.md (jz)):** the design assumed an item's object key is known at every
+stage. It isn't: landing keeps only its keyed hash and its name encrypted (STAGES.md §5.3.2: keys often hold names
+or MRNs), and the producer's reference reaches a record stage only with the item's end, which can come after its
+records. So:
+
+- **Matched at split.** Split already decrypts the item's original name to send it on with the item's end; it
+  matches the intake's prefixes against that name. Landing is unchanged.
+- **Carried by digest, not by prefix.** Every record message (`record.split`, `record.stored`,
+  `record.transformed`) and every row of the records table (`facility`, field 39) names the facility as `prefix-`
+  and 16 hex digits of the SHA-256 of `prefix <prefix>`. A prefix such as `inbound/hiv-clinic/` on every row would
+  say what the sealed content is about; the digest says only that the record came from a configured facility.
+  Convert and transform find the facility's labels by the digest in their own copy of the setting. A reprocessed
+  record keeps its facility from its row.
+- **No overlap.** Prefixes of one intake one of which starts another are malformed (`labels-codes`, naming the
+  intake's `facilities`), so an item matches at most one.
+- **A digest the stage doesn't know** (the setting changed between stages, or a prefix was renamed while records
+  were in flight) gets the intake's labels alone and is warned of once (`labels.facility_unknown`, the digest
+  only). Removing or lowering a `part2` facility is refused at start (`labels-lowering`), so a Part 2 record can't
+  lose its labels this way unnoticed.
+- **Both kinds apply.** A record from a prefix facility whose output also names an organization facility gets both
+  facilities' labels.
 
 ### 5.3 Applying the floor (transform)
 
@@ -240,6 +256,21 @@ restricted in the tier-0 views as gold's labelled records are, before it is mapp
 gain the same plain `policy` column, from the intake's labels alone. The debug-access views' `restricted` outcome
 then covers every stage.
 
+**As built (DS4, DESIGN.md (jz)):**
+
+- **Every row labelled.** Split, convert and transform each write `confidentiality` and `policy` on every row,
+  made or failed, from the intake's labels and its record's prefix facility's, at least; transform adds the
+  floor's on the content (§5.3). A row's labels never fall below its intake's at any stage.
+- **Restricted by the row.** A row is restricted when its confidentiality is `R` or `V` or it has any policy code
+  (`CommittedRecords.Row.restricted()`). `shape` refuses such a failed record without reading it (outcome
+  `restricted`), and over a span leaves it out unread, counted in `refused_count`; `coverage` treats an item with
+  such an input row as restricted. The content checks (a label inside the record) stay as they were, for records
+  that carry their own.
+- **Mismatch warned.** Each stage sends its setting's digest on every record message (`labelsDigest`). A stage
+  receiving a digest other than its own warns once per digest (`labels.mismatch`, both digests, no value): the
+  stages disagree, so a declared intake may have been treated as ordinary before it. A stage without the setting
+  sends the empty setting's digest, so a stage with labels after one without warns too.
+
 ### 5.5 The gold row
 
 `policy` is a new optional column of the records table (field 38, after `issue_count`), added to existing tables at
@@ -285,7 +316,8 @@ The floor applies to records transformed after the setting. For records already 
 ### 5.9 Telemetry
 
 - `sdh.labels.applied{intake}`: records the floor changed.
-- `sdh.labels.restricted{stage}`: tier-0 refusals by label, beside the existing `restricted` outcome.
+- `sdh.labels.restricted{stage}`: records a tier-0 view refused or left out because their rows' labels restrict
+  them, beside the existing `restricted` outcome. **Built (DS4).**
 
 Dashboards and alert rules wait for phase 3 (SOAK-TESTS.md §4).
 
@@ -378,8 +410,8 @@ code doesn't already give.
 |---|---|---|
 | DS1 | The `sdh.labels` setting, the pinned code list, the start checks (§5.6), `labels.configured` and `labels.changed`, the settings digest. **Built 2026-12-21** (DESIGN.md (jw)), with `labels.lowering_refused` and `labels-lowering` (T5) | settings parsing and refusals; each check and its waiver; the digest compared: `LabelSettingsTest`, `ComplianceRulesTest`, `LabelLedgerTest` |
 | DS2 | `SecurityLabels` and the floor at transform (§5.3), with `policy` on the row (§5.5); the empty `LabelSource` step for a later SLS. **Built 2026-12-21** (DESIGN.md (jx)), with `TRANSFORM_LABELS_FAILED` and the stage's intake named by setting | `SecurityLabelsTest`, `RecordStageProcessorTest`, `MappingTransformTest` (the floor on the 20 test documents), `ComplianceRulesTest`: a stub `LabelSource`'s labels kept, raised by the floor, never lowered, and its failure failing the record; a document labelled lower than the floor raised; a section labelling down stopped at the floor; sensitivity never on the Bundle; a failed record's row labelled; every baseline unchanged without the setting |
-| DS3 | Facilities: the manifest field, US Core's custodian and author, the kit's column, landing prefixes (§5.2). **Built 2026-12-21 but for landing prefixes** (DESIGN.md (jy)), the kit's column as a mapped managing organization | a regional feed with two facilities and an unknown one; both matching; the author when the custodian has none: `SecurityLabelsTest`; one facility of mapping's test documents labelled, the rest byte for byte unchanged: `MappingTransformTest`; the field: `WstlSetTest`, mapping's `SetManifestTest`; an untold facility refusing start: `TransformConfigurationTest` |
-| DS4 | Every stage: the intake's declaration at split and convert, their rows' `policy`, the tier-0 views refusing (§5.4) | a declared CSV intake refused in `shape` at split and convert |
+| DS3 | Facilities: the manifest field, US Core's custodian and author, the kit's column, landing prefixes (§5.2). **Built 2026-12-21** (DESIGN.md (jy)), the kit's column as a mapped managing organization; landing prefixes built with DS4 | a regional feed with two facilities and an unknown one; both matching; the author when the custodian has none: `SecurityLabelsTest`; one facility of mapping's test documents labelled, the rest byte for byte unchanged: `MappingTransformTest`; the field: `WstlSetTest`, mapping's `SetManifestTest`; an untold facility refusing start: `TransformConfigurationTest` |
+| DS4 | Every stage: the intake's declaration at split and convert, their rows' `policy`, the tier-0 views refusing (§5.4); landing-prefix facilities (§5.2). **Built 2026-12-21** (DESIGN.md (jz)) | a declared CSV intake refused in `shape` at split and convert. Built: an item under a prefix labelled at split, by digest, and one elsewhere not: `ItemProcessorTest`; rows labelled by intake and facility at convert and transform, digests carried, a mismatch and an unknown facility warned once: `RecordStageProcessorTest`; `shape` refusing unread a CSV record its row restricts, and leaving it out of a sum: `FailureCommandsTest`; prefixes, digests, overlap: `StageLabelsTest`, `SecurityLabelsTest`; a prefix facility labelling gold: `MappingTransformTest`; the message fields: `ContractRoundTripTest`. **Owed:** the split and convert admin contexts' row lookup on a running pipeline (the DS6 sandbox run) |
 | DS5 | A CSV kit set's own label column (T8), under the floor | a row's `R` kept, a row's `N` raised |
 | DS6 | Buyer docs (CONFIGURATION.md, INTAKE-ONBOARDING.md, CLEARINGHOUSE-PART2.md, HIPAA.md §8.1 item 10, AUDIT-EVENTS.md, WSTL-SET-KIT.md); a sandbox run | the sandbox with a Part 2 intake and a regional feed: labels on gold, `policy` filtered, tier-0 refusals at every stage, a lowering audited |
 
