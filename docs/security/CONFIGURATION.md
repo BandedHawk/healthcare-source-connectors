@@ -60,6 +60,45 @@ at transform, where the floor is applied. Give the three stages the same `sdh.la
 of its own intake, the one `sdh.landing.intake` names, else `sdh.telemetry.pipeline` (the reference deployment
 makes the two the same), so name the intake in `sdh.labels.intakes` exactly as the pipeline is named.
 
+**Setting security labels** (DS4P-TAGGING.md §5.1; INTAKE-ONBOARDING.md §1 step 6 for when). A Part 2 program's
+intake, and a facility within a regional feed told by the folder its files land from:
+
+```yaml
+sdh:
+  labels:
+    intakes:
+      clinic-sud:                     # the intake, exactly as the pipeline is named
+        declared: part2               # part2 | specialty | none
+        confidentiality: R
+        policy: [42CFRPart2]
+        handling: [NORDSCLCDS]
+        reason: "Programme X is a Part 2 program (privacy officer, 2027-01-04)"
+      regional-feed:
+        declared: none
+        facilities:
+          - prefix: "inbound/hiv-clinic/"     # files or objects only; or organization: { system, value }
+            declared: specialty
+            confidentiality: R
+            sensitivity: [HIV]
+            reason: "The HIV clinic's extracts (privacy officer, 2027-01-04)"
+```
+
+- Put the same block in the split, convert and transform stages' settings (one ConfigMap shared by the three, or
+  the same file in each). A stage given another reports `labels.mismatch` once per difference it sees, and its
+  rows and gold are labelled by its own.
+- After a change, start split and convert before transform, and check `labels.configured` at each start: the same
+  `labels_digest` at all three. A change is `labels.changed` (raised or added at info, lowered or removed at
+  warning); a `part2` declaration lowered or removed is refused at start (`labels-lowering`) until waived with the
+  reason, and the waiver taken out once the stages have started.
+- A facility told by organization needs a WSTL set whose manifest says where the organization is (`facility`:
+  the US Core set names the custodian); without one, the transform stage doesn't start. A facility told by prefix
+  needs no set rule, matches only files and objects landed from under the folder (never a push:
+  `labels.prefix_not_applied`), and is only as sound as the source's control of who writes there. The landing
+  source must reach the folder: `sdh.landing.source.recursive: true` and `include: "**/*"` (the default include,
+  `"*"`, skips subfolders' files).
+- Labels are never removed from records already in gold by a change: they apply to what is transformed after it.
+  A record transformed again (a reprocess) is labelled by the setting then.
+
 **The access log's checks** (`access-log-*`, ACCESS-LOG.md §8) apply only where `sdh.compliance.jurisdictions`
 names `ontario-phipa` or `eu-ehds`, and only at the stages that keep a subject register: split (with
 `sdh.split.format`) and transform (with a WSTL set). Set the jurisdictions on those two stages; landing and convert

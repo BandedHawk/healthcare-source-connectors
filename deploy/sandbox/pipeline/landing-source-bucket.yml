@@ -1,0 +1,20 @@
+    # A bucket intake (design §5.3.4), as the AWS PoC's: the folder <pipeline>/ in the sandbox's shared intake
+    # bucket on SeaweedFS, and the folders under it, which name facilities told by landing prefix
+    # (DS4P-TAGGING.md §5.2). Read-write, so the folder is claimed (.sdh-owner), and each object is deleted once
+    # landed: landing keeps it.
+    source:
+      type: s3
+      path: /${PIPELINE}
+      bucket: { name: ${INTAKE_BUCKET}, endpoint: "http://seaweedfs.sdh-infra.svc:8333", region: us-east-1,
+                path-style-access: true, access-key-id: landing-${PIPELINE},
+                secret-access-key: "${S3_SECRET_ACCESS_KEY}" }
+      access: read-write
+      after: delete
+      # Objects appear whole (one PUT each), so they are landed as soon as listed.
+      ready: settled
+      settle: 0s
+      # Recursive, with an include that reaches the folders: the default include, "*", matches names at the top
+      # only, so files in a facility's folder would be listed and skipped.
+      recursive: true
+      include: "**/*"
+      max-item-bytes: 104857600

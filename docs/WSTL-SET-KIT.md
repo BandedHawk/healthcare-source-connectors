@@ -239,6 +239,16 @@ DS4P-TAGGING.md): a row's codes are kept, and its confidentiality is raised to t
 can add to what the buyer configured but never take away. A local code (`restricted`, `Y`) goes through a code
 table (§5) to the HL7 code first. The template maps none: its sample extract has no such columns.
 
+**Trying it.** Give the set a case of labelled rows (`add-case` on a synthetic extract with the columns filled, one
+row with each code the sender uses and one with them empty), look at each `expected.json`'s `meta.security`, and
+`accept` it; `check` then keeps the labels as they are. The sandbox's CSV pipeline runs a set made from the template
+this way (`scripts/csv-labels-set.py`: the three columns after the template's ten, on the Patient and each
+Observation), and `labels-check` follows its rows through split, convert and transform to gold, with a Part 2
+facility told by the folder the files land from (SANDBOX.md, "Checked"). The columns are the sender's own
+markings: a buyer who knows a whole sender, or one folder of its files, is a Part 2 program or a specialty source
+declares that in the stages' settings instead (CONFIGURATION.md, "Setting security labels"), and every row from it
+is labelled whether or not the extract has the columns.
+
 ## 7. The handover bundle
 
 `bundle` writes one file, `<name>-<version>.wstlset`, a tar holding:

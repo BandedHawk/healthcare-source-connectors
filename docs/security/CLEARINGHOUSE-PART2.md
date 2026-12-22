@@ -10,12 +10,15 @@ platform administrator who sets up the pipelines that keep it apart. It covers w
 the operator a health care clearinghouse, and how to keep records covered by 42 CFR Part 2 (substance use
 disorder treatment records) apart from other PHI. It is HIPAA.md §11.2's document D10 (§8.2 item 7 there). The
 isolation it relies on is HIPAA-OPERATIONS.md §2.8; the labels the product carries are DESIGN.md revisions (fe)
-and (ff) (HIPAA.md §11.1, P9); where PHI is held is [DATA-FLOWS.md](DATA-FLOWS.md) (D5).
+and (ff) (HIPAA.md §11.1, P9), and those the operator declares for a source are
+[DS4P-TAGGING.md](../DS4P-TAGGING.md) (DESIGN.md (jv) to (kc)); where PHI is held is
+[DATA-FLOWS.md](DATA-FLOWS.md) (D5).
 
-**The product decides neither question.** It doesn't know who the operator converts data for, and it doesn't know
-whether a record came from a Part 2 program. What it gives is a way to keep data apart (a pipeline of its own,
-with its own database, buckets, keys, topics and readers) and the source's own confidentiality labels, carried
-through as sent.
+**The product decides neither question.** It doesn't know who the operator converts data for, and it can't tell
+from a record whether it came from a Part 2 program. What it gives is a way to keep data apart (a pipeline of its
+own, with its own database, buckets, keys, topics and readers), the source's own confidentiality labels, carried
+through as sent, and the labels the operator declares for a source it knows to be a Part 2 program, which the
+product puts on every record from it (§2.2).
 
 **It is written for a customer that operates the product.** The vendor will also offer managed services using this
 pipeline, under separate agreements; there the vendor runs the pipeline for the customer, and may itself be in the
@@ -146,7 +149,8 @@ entity". On that reading, it turns on **whose transactions the operator converts
 
 ### 2.2 What the product knows about a record
 
-**The product doesn't know whether a record is a Part 2 record.** It carries what the source says:
+**The product can't tell a Part 2 record from its content.** It carries what the source says, and what the
+operator declares about the source:
 - **Confidentiality labels** (DESIGN.md revisions (fe), (ff)): the C-CDA mapping puts the document's
   `confidentialityCode`, or a section's own, on every resource it makes, in `meta.security`; a statement's DS4P
   Privacy Annotation labels the resource made from it, and adds its obligation, refrain and purpose-of-use codes.
@@ -155,10 +159,26 @@ entity". On that reading, it turns on **whose transactions the operator converts
   row's `confidentiality` column, so a reader can leave rows out before decrypting them.
 - **No label invented.** A record without a code has none. DS4P R1 for CDA defines no sensitivity codes (SUD, say),
   so none is carried, and none would be put on the gold row: a sensitivity code says what the record holds.
-- **Other formats:** the product reads confidentiality coding only in C-CDA. It adds no label to X12, CSV or the
-  rest, and what a FHIR resource's own `meta.security` becomes depends on the mapping the transform stage runs.
+- **Other formats:** the product reads confidentiality coding in C-CDA, and, in a CSV extract that has the
+  columns, a row's own codes through a kit-made set (WSTL-SET-KIT.md §6). What a FHIR resource's own
+  `meta.security` becomes depends on the mapping the transform stage runs.
+- **The operator's declaration** ([DS4P-TAGGING.md](../DS4P-TAGGING.md), built 2026-12-21): an intake, or one
+  facility within it, declared `part2` in `sdh.labels` (CONFIGURATION.md) must name the Part 2 policy
+  (`42CFRPart2`), the refrain on redisclosure without consent (`NORDSCLCDS`) and confidentiality `R` at least, or
+  the transform stage doesn't start (`labels-part2`). The transform stage then puts them on every resource of every
+  record from that source, over the source's own, raising and adding, never lowering or removing; the Bundle takes
+  the high-water confidentiality; and the gold row holds the confidentiality and the policy in plain
+  (`confidentiality`, `policy`), so a reader can leave Part 2 rows out, or route them, before decrypting. A
+  facility within a shared feed is told by its organization in the record (for C-CDA, the document's custodian)
+  or, for files or objects, by the folder it was landed from. The split and convert stages label their rows the
+  same way, so the tier 0 debugging views refuse them (DEBUG-ACCESS.md §5.1). A declaration lowered or removed is
+  refused at the next start under the compliance profile unless waived with a reason, and every start and change
+  is audited (`labels.configured`, `labels.changed`, `labels.lowering_refused`; AUDIT-EVENTS.md). The labels are
+  the operator's statement about the source: a record wrongly sent by a Part 2 program's intake is labelled as
+  Part 2, and a Part 2 record arriving by an undeclared intake is not.
 
-A `R` (restricted) label doesn't mean a Part 2 record, and a Part 2 record may arrive with no label at all.
+A `R` (restricted) label doesn't mean a Part 2 record, and a Part 2 record may arrive with no label at all unless
+its source is declared.
 
 ### 2.3 Keeping them apart
 
@@ -168,15 +188,15 @@ A `R` (restricted) label doesn't mean a Part 2 record, and a Part 2 record may a
 | Way | How | What it gives | What it needs |
 |---|---|---|---|
 | **A. An intake of its own** (recommended) | a Part 2 program's records come in by an intake of their own, into a pipeline of their own (§3) | access to Part 2 records granted, audited, retained and destroyed apart from all other PHI; readers given that pipeline's consumer key only | the source can send Part 2 records separately |
-| **B. Labels in a shared pipeline** | records of every kind in one pipeline; readers filter on the labels | one pipeline | every Part 2 record labelled by its source; every reader filtering, and refraining as the labels say. The product doesn't enforce a label |
+| **B. Labels in a shared pipeline** | records of every kind in one pipeline; readers filter on the labels | one pipeline | every Part 2 record labelled, by its source or by the operator's declaration of its intake or facility (§2.2); every reader filtering, and refraining as the labels say. The product puts the declared labels on, and refuses its own tier 0 views of such records; it doesn't stop a reader disclosing them |
 
 **The product doesn't enforce Part 2's rules.** It doesn't check consent, attach a redisclosure notice or refuse
 a reader. Those belong to whoever reads gold and discloses from it: the operator's readers apply Part 2's notice,
 consent and limits (HIPAA.md §4.5).
 
-> **For review (P3): the redisclosure notice.** Should the product carry anything to help a reader attach the
-> notice (an obligation code it adds where the source has marked a record as Part 2, say), or does that stay with
-> the readers? The draft leaves it with them, since the product invents no label.
+> **For review (P3): the redisclosure notice.** Since 2026-12-21 the product adds `NORDSCLCDS` (no redisclosure
+> without consent) and `42CFRPart2` to every record from a source the operator declares `part2` (§2.2), which a
+> reader can key the notice on. Attaching the notice itself stays with the readers. The product owner to confirm.
 
 ### 2.4 What else holds Part 2 data
 
@@ -205,9 +225,14 @@ Then record, in the operator's documentation, which pipeline holds what, for who
 ## 4. Findings
 
 - **The X12 converter has not been tested at the pipeline level,** only by its unit tests.
-- **The product doesn't know a record's Part 2 status,** and carries no sensitivity label: separating Part 2
-  records rests on the source (way A) or on its labels (way B).
-- **Only C-CDA's labels are read.** No other format's confidentiality coding is.
+- **The product doesn't infer a record's Part 2 status** from its content: separating Part 2 records rests on the
+  source (way A), on its labels, or on the operator declaring its intake or facility (way B, §2.2). A security
+  labelling service inferring labels from clinical codes is the operator's or a later project's
+  (DS4P-TAGGING.md §5.3).
+- **Only C-CDA's labels, and a kit-made CSV set's label columns, are read.** No other format's confidentiality
+  coding is; the operator's declaration applies to every format.
+- **The declared labels were tried end to end on the sandbox** (SANDBOX.md, "Checked", labels-check): a C-CDA
+  push intake with a Part 2 facility told by custodian, and a CSV bucket intake with one told by folder.
 - **C-CDA claims attachments became a standard transaction in 2026** (Part 162 Subpart T, compliance by
   2028-05-26), so the clearinghouse question reaches the product's main conversion, not only X12 (§1.1, C5). The
   product can't tell an attachment from any other C-CDA document, and no intake receives an X12 275.
@@ -225,13 +250,13 @@ Then record, in the operator's documentation, which pipeline holds what, for who
 | C5 | Is converting a health plan's received C-CDA claims attachments into FHIR a clearinghouse function, and from when? | counsel | *open* |
 | P1 | Is §2.1's reading of the 2024 Part 2 rule right? (Its text and dates were checked: compliance required by 2026-02-16.) | counsel | *open* |
 | P2 | Way A (an intake of its own) as the recommendation, with way B allowed where sources label every record? | counsel, product owner | *open* |
-| P3 | Should the product add anything to help readers with Part 2's redisclosure notice, or leave it to them? | product owner | *open* |
+| P3 | Should the product add anything to help readers with Part 2's redisclosure notice, or leave it to them? | product owner | *open*; since 2026-12-21 it adds `NORDSCLCDS` and `42CFRPart2` to a declared source's records (§2.3) |
 
 ## Sources
 
 - **Code and design:** the X12 and EDIFACT converters (DESIGN.md §6.4); the C-CDA labels (DESIGN.md revisions (fe),
-  (ff); `secondary/security.wstl` in the mapping repository); the gold row's `confidentiality` column;
-  `PipelineIsolationIT`.
+  (ff); `secondary/security.wstl` in the mapping repository); the gold row's `confidentiality` and `policy`
+  columns; the declared labels (DS4P-TAGGING.md, DESIGN.md (jv) to (kc)); `PipelineIsolationIT`.
 - **Documents:** HIPAA.md §1 (the clearinghouse question), §4.5 (Part 2), §9 (what wasn't checked), §11.1 P9;
   HIPAA-OPERATIONS.md §2.8; DATA-FLOWS.md; RETENTION.md; KNOWN-GAPS.md.
 - **Rules, checked on 2026-11-25:** 45 CFR § 160.103 ("health care clearinghouse", "covered entity"), § 162.923,

@@ -41,6 +41,11 @@
 #                                  with the gateway up, try the first pipeline's access log end to end (ACCESS-LOG.md
 #                                  §10): a patient's log against each stage's audit-find, a span's log with four
 #                                  eyes, and the review; push alice-newman-uscdi-v3.xml and let it reach gold first
+#   scripts/sandbox.sh labels-check
+#                                  the DS4P security labels end to end on the first pipeline (DS4P-TAGGING.md §8):
+#                                  C-CDA pushed, or, with SDH_PIPELINES=csv-files (deployed alone: deploy holds the
+#                                  other demo pipeline), CSV files dropped in its folder of the intake bucket; brings
+#                                  the gateway up and down itself (scripts/labels-check.py)
 #   scripts/sandbox.sh key-overlap-check
 #                                  replace the first pipeline's convert inbox key with an overlap, as KEYS.md §5
 #                                  says, while split has records sealed to the old key waiting; then put it back
@@ -58,7 +63,8 @@
 #
 # Environment (defaults): SDH_DEMO_PROFILE=sdh-demo SDH_DEMO_NODES=3 SDH_DEMO_CPUS=6 SDH_DEMO_CP_MEMORY=7680
 #   SDH_DEMO_MEMORY=6912 (MiB, the control-plane node and each other node; docs/SANDBOX.md "Memory")
-#   SDH_DEMO_DISK=120g SDH_PIPELINES=ccda-push (each pushed C-CDA; one namespace sdh-<pipeline> each)
+#   SDH_DEMO_DISK=120g SDH_PIPELINES=ccda-push (each pushed C-CDA, or a name starting csv-, CSV files from a folder
+#   of the intake bucket, sdh-intake; one namespace sdh-<pipeline> each; one demo pipeline runs at a time)
 #   SDH_TRANSFORMER=../healthcare-data-transformer (the transform stage's project, beside this one)
 #
 # Kept in $SDH_SANDBOX/sdh-demo/state (mode 700), made once and reused, since data encrypted or stored under them
@@ -79,6 +85,11 @@ PROFILE="${SDH_DEMO_PROFILE:-sdh-demo}"
 PIPELINES="${SDH_PIPELINES:-ccda-push}"
 # The control harness's pipeline (harness-up): disposable, since its scenarios erase it.
 HARNESS="harness"
+# The pipeline of CSV files (SDH_PIPELINES=csv-files deploy; labels-check): fed from its folder in the shared intake
+# bucket, split and converted as CSV with a header row, and mapped by the kit-made set csv-labels. A pipeline whose
+# name starts csv- is one of these (pipeline_kind).
+CSV_PIPELINE="csv-files"
+INTAKE_BUCKET="sdh-intake"
 DEPLOY="$ROOT/deploy/sandbox"
 TRANSFORMER="${SDH_TRANSFORMER:-$ROOT/../healthcare-data-transformer}"
 STATE="$SDH_SANDBOX/sdh-demo/state"
@@ -123,8 +134,16 @@ secret() {
 # Pipeline names: ns <pipeline> is its namespace; prefix <pipeline> its Iceberg namespace and role prefix.
 ns() { echo "sdh-$1"; }
 prefix() { echo "${1//-/_}"; }
-# all_pipelines: the demo pipelines and the harness's, once each.
-all_pipelines() { printf '%s\n' $PIPELINES "$HARNESS" | awk '!seen[$0]++'; }
+# all_pipelines: the demo pipelines, the harness's and the CSV pipeline, once each: the last two always, so that
+# deploying them doesn't change SeaweedFS's identities and restart it.
+all_pipelines() { printf '%s\n' $PIPELINES "$HARNESS" "$CSV_PIPELINE" | awk '!seen[$0]++'; }
+# pipeline_kind <pipeline>: csv for a pipeline of CSV files fed from a bucket, else ccda (C-CDA pushed).
+pipeline_kind() { if [[ "$1" == csv-* ]]; then echo csv; else echo ccda; fi; }
+# pipeline_set <pipeline>: the WSTL set its transform stage maps with.
+pipeline_set() {
+  if [[ "$(pipeline_kind "$1")" == csv ]]; then echo "$STATE/wstl-csv-labels.tar.gz"
+  else echo "$STATE/wstl-us-core.tar.gz"; fi
+}
 # pipeline_database <pipeline>: its database. The harness pipeline has one of its own, which its restore scenario
 # backs up and restores whole (HIPAA.md §11.4, L3); the demo pipelines share sdh.
 pipeline_database() { if [[ "$1" == "$HARNESS" ]]; then echo "sdh_$(prefix "$1")"; else echo sdh; fi; }
@@ -331,8 +350,12 @@ s3_config() {
   for p in $(all_pipelines); do
     b="$(pipeline_bucket "$p" bronze)"; s="$(pipeline_bucket "$p" silver)"; a="$(pipeline_bucket "$p" audit)"
     # Each stage also writes its audit archive to the pipeline's audit bucket (DESIGN.md (jc)).
+    # A CSV pipeline's landing node also reads, claims and deletes in the intake bucket (its folder there).
+    local intake=()
+    [[ "$(pipeline_kind "$p")" != csv ]] \
+      || intake=("Read:$INTAKE_BUCKET" "Write:$INTAKE_BUCKET" "List:$INTAKE_BUCKET")
     identities+=("$(s3_identity "landing-$p" "$(secret "s3-landing-$p")" \
-      "Read:$b" "Write:$b" "List:$b" "Tagging:$b" "Read:$a" "Write:$a" "List:$a")")
+      "Read:$b" "Write:$b" "List:$b" "Tagging:$b" "Read:$a" "Write:$a" "List:$a" "${intake[@]}")")
     identities+=("$(s3_identity "splitter-$p" "$(secret "s3-splitter-$p")" "Read:$b" "List:$b" \
       "Read:$s" "Write:$s" "List:$s" "Tagging:$s" "Read:$a" "Write:$a" "List:$a")")
     identities+=("$(s3_identity "convert-$p" "$(secret "s3-convert-$p")" \
@@ -566,7 +589,7 @@ print(data["keys"][str(data["latest_version"])]["public_key"].strip())'
 
 setup_buckets() {
   local bucket
-  for bucket in sdh-bronze sdh-silver sdh-gold sdh-audit "$(pipeline_bucket "$HARNESS" bronze)" \
+  for bucket in sdh-bronze sdh-silver sdh-gold sdh-audit "$INTAKE_BUCKET" "$(pipeline_bucket "$HARNESS" bronze)" \
       "$(pipeline_bucket "$HARNESS" silver)" "$(pipeline_bucket "$HARNESS" audit)"; do
     make_bucket "$bucket"
   done
@@ -723,6 +746,7 @@ build_image_set() {
     cp "$tsrc/transform-stage/target/test-sets/us-core.tar.gz" "$STATE/wstl-us-core.tar.gz.tmp"
     mv "$STATE/wstl-us-core.tar.gz.tmp" "$STATE/wstl-us-core.tar.gz"
     wstl_digest "$STATE/wstl-us-core.tar.gz" >/dev/null
+    csv_set
   fi
   # module=image: the split stage kept its module's name, file-connector. Each is built from its module's folder,
   # in its project, with this script's Docker files and pinned bases.
@@ -829,6 +853,7 @@ deploy_pipelines() {
   need_images
   deploy_producer
   kc apply -f "$DEPLOY/fhir/namespace.yaml" >/dev/null
+  hold_others
   local p
   for p in $PIPELINES; do
     deploy_pipeline "$p"
@@ -850,6 +875,24 @@ wstl_digest() {
     mv "$set.digest.tmp" "$set.digest"
   fi
   cat "$set.digest"
+}
+
+# csv_set: the CSV pipeline's set, csv-labels, made with the WSTL set kit as a delivery team would (WSTL-SET-KIT.md):
+# `wstl-set new` from the CSV template, the row's label columns added (scripts/csv-labels-set.py), and `wstl-set
+# check`, which packs it, without the HL7 validator (offline). Into $STATE/wstl-csv-labels.tar.gz.
+csv_set() {
+  local work jar
+  jar="$(transformer_jar)"
+  work="$(mktemp -d)"
+  (cd "$work" && java -jar "$jar" wstl-set new csv-labels --input csv-row/2 --makes fhir-r4/csv-labels >/dev/null)
+  python3 -I "$ROOT/scripts/csv-labels-set.py" "$work/csv-labels"
+  if ! (cd "$work/csv-labels" && java -jar "$jar" wstl-set check --no-validation > "$work/check.txt" 2>&1); then
+    cat "$work/check.txt" >&2; rm -rf "$work"; echo "The set csv-labels didn't pass the kit's check" >&2; exit 1
+  fi
+  cp "$work/csv-labels/out/set.tar.gz" "$STATE/wstl-csv-labels.tar.gz.tmp"
+  mv "$STATE/wstl-csv-labels.tar.gz.tmp" "$STATE/wstl-csv-labels.tar.gz"
+  rm -rf "$work"
+  wstl_digest "$STATE/wstl-csv-labels.tar.gz" >/dev/null
 }
 
 # transformer_jar: the transformer's jar, for its set-digest command.
@@ -902,6 +945,10 @@ need_images() {
   [[ -n "${split_stage:-}" && -n "${convert_stage:-}" && -n "${transform_stage:-}" ]] || { echo "No split," \
     "convert and transform stage images (made before the stages): run scripts/sandbox.sh images" >&2; exit 1; }
   [[ -s "$STATE/wstl-us-core.tar.gz" ]] || { echo "No WSTL set: run scripts/sandbox.sh images" >&2; exit 1; }
+  local p
+  for p in $PIPELINES; do
+    [[ -s "$(pipeline_set "$p")" ]] || { echo "No WSTL set for $p: run scripts/sandbox.sh images" >&2; exit 1; }
+  done
 }
 
 # deploy_producer: the certificates, and the producer that pushes to the landing nodes.
@@ -933,15 +980,26 @@ reference_policies() {
 
 # deploy_pipeline <pipeline>
 deploy_pipeline() {
-  local p="$1" n work wstl_sha
-  wstl_sha="$(wstl_digest "$STATE/wstl-us-core.tar.gz")"
+  local p="$1" n work wstl_sha kind set
+  kind="$(pipeline_kind "$p")"
+  set="$(pipeline_set "$p")"
+  wstl_sha="$(wstl_digest "$set")"
   n="$(ns "$p")"
   work="$(mktemp -d)"
   # shellcheck disable=SC2064
   trap "rm -rf '$work'" RETURN
   say "Pipeline $p (namespace $n)"
   export PIPELINE="$p" K8S_NS="$n" ICEBERG_PREFIX="$(prefix "$p")" PRODUCER_SUBJECT KAFKA_BROKERS \
-    SPLIT_FORMAT="ccda" SDH_DATABASE BRONZE_BUCKET SILVER_BUCKET AUDIT_BUCKET ACCESS_LOG_JURISDICTIONS
+    SPLIT_FORMAT="ccda" SPLIT_OPTIONS="{}" CONVERT_OPTIONS="{}" LANDING_SOURCE INTAKE_BUCKET \
+    SDH_DATABASE BRONZE_BUCKET SILVER_BUCKET AUDIT_BUCKET ACCESS_LOG_JURISDICTIONS
+  # A CSV pipeline: CSV with a header row at split and convert, from a folder in the intake bucket. Else C-CDA,
+  # pushed.
+  if [[ "$kind" == csv ]]; then
+    SPLIT_FORMAT="csv"; SPLIT_OPTIONS='{"[csv.header]": "true"}'; CONVERT_OPTIONS="$SPLIT_OPTIONS"
+    LANDING_SOURCE="$(envsubst '$PIPELINE $INTAKE_BUCKET' < "$DEPLOY/pipeline/landing-source-bucket.yml")"
+  else
+    LANDING_SOURCE="$(envsubst '$PRODUCER_SUBJECT' < "$DEPLOY/pipeline/landing-source-push.yml")"
+  fi
   SDH_DATABASE="$(pipeline_database "$p")"
   # The access log on the demo pipelines, Ontario's; none on the harness pipeline, which has no transform stage.
   ACCESS_LOG_JURISDICTIONS="ontario-phipa"
@@ -950,6 +1008,7 @@ deploy_pipeline() {
   AUDIT_BUCKET="$(pipeline_bucket "$p" audit)"
   envsubst '$PIPELINE $K8S_NS' < "$DEPLOY/pipeline/namespace.yaml" | kc apply -f - >/dev/null
   [[ "$p" != "$HARNESS" ]] || reference_policies "$p"
+  release_held "$p"
 
   # Each stage's inbox key pair, which the stage before it seals its messages to, and the FHIR stage's, which the
   # convert stage seals records to.
@@ -975,7 +1034,7 @@ deploy_pipeline() {
   CONSUMER_SHA256="$(fingerprint "$STATE/keys/$p-consumer-public.pem")"
   local vars='$PIPELINE $ICEBERG_PREFIX $PRODUCER_SUBJECT $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256'
   vars+=' $CONSUMER_SHA256 $PRODUCER_SHA256 $KAFKA_BROKERS $SPLIT_FORMAT $SDH_DATABASE $BRONZE_BUCKET $SILVER_BUCKET'
-  vars+=' $AUDIT_BUCKET $CONTROL_SCHEMA $ACCESS_LOG_JURISDICTIONS'
+  vars+=' $AUDIT_BUCKET $CONTROL_SCHEMA $ACCESS_LOG_JURISDICTIONS $SPLIT_OPTIONS $CONVERT_OPTIONS $LANDING_SOURCE'
   # The shared control schema, as the control APIs are given it: each stage's duties count its point of every
   # period there (PIPELINE-ACCOUNTING.md §10.7).
   export CONTROL_SCHEMA
@@ -985,6 +1044,13 @@ deploy_pipeline() {
     envsubst "$vars" < "$DEPLOY/pipeline/$stage-application.yml" > "$work/$stage-application.yml"
   done
   envsubst "$vars" < "$DEPLOY/fhir/transform-application.yml" > "$work/transform-application.yml"
+  # The pipeline's security labels (DS4P-TAGGING.md §5.1), the same at split, convert and transform, as a second
+  # YAML document of each one's settings. The harness pipeline has none.
+  if [[ -s "$DEPLOY/pipeline/labels-$kind.yml" && "$p" != "$HARNESS" ]]; then
+    for stage in splitter convert transform; do
+      { echo "---"; envsubst '$PIPELINE' < "$DEPLOY/pipeline/labels-$kind.yml"; } >> "$work/$stage-application.yml"
+    done
+  fi
   # The harness pipeline (harness-up) has no transform stage, so no registry for the convert stage to mark items
   # in; and each stage carries out maintenance (re-keys, purges, retention) every 20 seconds, as the harness's
   # first level does, its landing node with its tables in a schema of its own, which harness-down drops; and
@@ -1040,7 +1106,7 @@ deploy_pipeline() {
     "${convert_extra[@]}"
   kc -n "$n" create configmap convert-config --from-file=application.yml="$work/convert-application.yml" \
     --dry-run=client -o yaml | kc apply -f - >/dev/null
-  [[ "$p" == "$HARNESS" ]] || transform_settings "$p" "$work/transform-application.yml"
+  [[ "$p" == "$HARNESS" ]] || transform_settings "$p" "$work/transform-application.yml" "$set"
 
   # Each stage from the Deployment in its README, renamed for the pipeline's namespace, by digest.
   mkdir -p "$work/landing" "$work/splitter" "$work/convert" "$work/transform"
@@ -1067,6 +1133,12 @@ deploy_pipeline() {
   grep -q "name: SDH_TRANSFORM_WSTLSIGNERS" "$work/transform/transform.yaml" \
     || { echo "The transform stage README's Deployment has no signed-set lines to turn on" >&2; exit 1; }
   cp "$DEPLOY/pipeline/landing-patch.yaml" "$DEPLOY/pipeline/landing-service.yaml" "$work/landing/"
+  # A bucket intake listens on no port (the landing README, "Ports"): no push port, and no probe on it; the process
+  # is the health signal.
+  if [[ "$kind" == csv ]]; then
+    sed -i -e '/containerPort: 8443/d' -e '/The Service sends pushes to the active node only/d' \
+      -e '/readinessProbe: { tcpSocket: { port: 8443 }/d' "$work/landing/landing-patch.yaml"
+  fi
   cp "$DEPLOY/pipeline/splitter-patch.yaml" "$work/splitter/"
   cp "$DEPLOY/pipeline/convert-patch.yaml" "$work/convert/"
   envsubst '$PIPELINE' < "$DEPLOY/fhir/transform-patch.yaml" > "$work/transform/transform-patch.yaml"
@@ -1083,7 +1155,7 @@ deploy_pipeline() {
     > "$work/splitter/kustomization.yaml"
   CONFIG_SHA="$(settings_digest "$work/convert-application.yml")" \
     stage_kustomization convert "convert.yaml" convert-patch.yaml "$scaling" > "$work/convert/kustomization.yaml"
-  CONFIG_SHA="$(settings_digest "$work/transform-application.yml" "$STATE/wstl-us-core.tar.gz" \
+  CONFIG_SHA="$(settings_digest "$work/transform-application.yml" "$set" \
                "$STATE/keys/wstl-signing-public.pem")" \
     K8S_NS=sdh-fhir stage_kustomization "transform-$p" "transform.yaml" transform-patch.yaml scaled \
     > "$work/transform/kustomization.yaml"
@@ -1135,11 +1207,11 @@ apply_secret() {
   kc -n "$n" create secret generic "$name" "$@" --dry-run=client -o yaml | kc apply -f - >/dev/null
 }
 
-# transform_settings <pipeline> <application.yml>: the transform stage's secrets and ConfigMaps in sdh-fhir, as
-# its README names them, transform-<pipeline>-*. They replace the handover the namespace was given before the
-# stage was built (fhir-<pipeline>), which nothing reads.
+# transform_settings <pipeline> <application.yml> [<set.tar.gz>]: the transform stage's secrets and ConfigMaps in
+# sdh-fhir, as its README names them, transform-<pipeline>-*, with the WSTL set (by default the US Core set). They
+# replace the handover the namespace was given before the stage was built (fhir-<pipeline>), which nothing reads.
 transform_settings() {
-  local p="$1" t="transform-$1"
+  local p="$1" t="transform-$1" set="${3:-$STATE/wstl-us-core.tar.gz}"
   apply_secret sdh-fhir "$t-keys" --from-file=inbox.pem="$STATE/keys/$p-fhir-recipient.pem" \
     --from-file=inbox-public.pem="$STATE/keys/$p-fhir-recipient-public.pem" \
     --from-file=recipient.pem="$STATE/keys/$p-consumer-public.pem" \
@@ -1156,16 +1228,16 @@ transform_settings() {
   # With its signature, set.sig. One made already with a signature is left as it is (immutable, and the set the
   # same, named by its digest); one made before the sandbox signed its sets is made again.
   local sha held
-  sha="$(wstl_digest "$STATE/wstl-us-core.tar.gz")"
-  wstl_signed "$STATE/wstl-us-core.tar.gz"
+  sha="$(wstl_digest "$set")"
+  wstl_signed "$set"
   held="$(kc -n sdh-fhir get configmap "$t-wstl-${sha:0:12}" -o jsonpath='{.binaryData.set\.sig}' 2>/dev/null \
     || echo none)"
   if [[ -z "$held" ]]; then
     kc -n sdh-fhir delete configmap "$t-wstl-${sha:0:12}" >/dev/null
   fi
   if [[ "$held" == none || -z "$held" ]]; then
-    kc -n sdh-fhir create configmap "$t-wstl-${sha:0:12}" --from-file=set.tar.gz="$STATE/wstl-us-core.tar.gz" \
-      --from-file=set.sig="$STATE/wstl-us-core.tar.gz.sig" \
+    kc -n sdh-fhir create configmap "$t-wstl-${sha:0:12}" --from-file=set.tar.gz="$set" \
+      --from-file=set.sig="$set.sig" \
       --dry-run=client -o yaml | sed '1a immutable: true' | kc apply -f - >/dev/null
   fi
   kc -n sdh-fhir create configmap "$t-wstl-signers" --from-file=signers.pem="$STATE/keys/wstl-signing-public.pem" \
@@ -1464,7 +1536,7 @@ subjectAltName=DNS:$mtls.sdh-fhir.svc"
   # replica, requests for the namespace's quota, and the gateway's namespace let in. The README's 1,536 MiB, room
   # for a replay (DEBUG-ACCESS.md §13.10); the mtls one below 768, as the harness's control APIs: so each fits in a
   # transform pod's room on its own worker, the gateway's pods beside the mtls one (docs/SANDBOX.md "Memory").
-  wstl_sha="$(wstl_digest "$STATE/wstl-us-core.tar.gz")"
+  wstl_sha="$(wstl_digest "$(pipeline_set "$p")")"
   # The control API mounts the workers' set, by the name the set's digest gives it (deploy makes it).
   kc -n sdh-fhir get configmap "transform-$p-wstl-${wstl_sha:0:12}" >/dev/null 2>&1 \
     || { echo "Pipeline $p's transform stage doesn't have the WSTL set last built: run scripts/sandbox.sh deploy" \
@@ -1723,6 +1795,174 @@ access_log_check() {
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --split-url https://localhost:18453 --convert-url https://localhost:18454 || status=$?
   kill "$forward" 2>/dev/null || true
+  return "$status"
+}
+
+# labels_check: the DS4P security labels end to end on the first pipeline (DS4P-TAGGING.md §8, DS6), with its
+# transform stage running (before gateway-up, which the check brings up and takes down itself). Its settings are
+# deploy/sandbox/pipeline/labels-<kind>.yml. From the stages' logs: labels.configured at split, convert and
+# transform. Then by kind:
+#   ccda: pushes the DS4P test document, whose custodian is the Part 2 facility, and an ordinary one; split warns
+#         labels.prefix_not_applied, a push being never matched by the intake's prefix facility.
+#   csv:  drops a CSV file in each of two folders of the pipeline's folder in the intake bucket, part2-clinic/ (a
+#         Part 2 facility told by that prefix) and general/: each with a row labelled by its own column, one not,
+#         and one of the wrong length, which convert fails. Then starts convert with the facility removed: it
+#         audits labels.changed, and warns labels.mismatch on the next file's records, sent by split under the old
+#         labels; and puts it back.
+# Then, through the control APIs (gateway-up, and split's and convert's: lineage_controls_up), scripts/labels-check.py
+# reads the rows' and gold's labels at tier 1 under a debug case, and, for csv, asks convert for each failed row's
+# tier 0 shape. Item IDs, counts and codes only. Under the sandbox's compliance profile, none, a lowering of a part2
+# facility is let through and audited (labels.changed, at warn); its refusal under a profile, and the waiver, are
+# the unit tests' (LabelLedgerTest).
+labels_check() {
+  local p="$GATEWAY_PIPELINE" n x kind run work status=0 items stage
+  n="$(ns "$p")"; x="$(prefix "$p")"; kind="$(pipeline_kind "$p")"
+  run="$(date -u +%Y%m%d%H%M%S)"
+  work="$(mktemp -d)"
+  lc_db() { infra exec postgres-0 -- psql -U postgres -d sdh -At -F'|' -c "$1"; }
+  lc_fail() { echo "  FAIL $*"; status=1; }
+  lc_ok() { echo "  ok   $*"; }
+  kc -n sdh-fhir get "deploy/transform-$p" >/dev/null 2>&1 \
+    || { echo "Pipeline $p has no transform stage: run scripts/sandbox.sh deploy first" >&2; exit 1; }
+  ! kc -n sdh-fhir get "deploy/sdh-control-transform-$p" >/dev/null 2>&1 \
+    || { echo "The gateway is up, holding $p's transform stage: run scripts/sandbox.sh gateway-down first" >&2
+         exit 1; }
+  say "Security labels on pipeline $p ($kind), run $run"
+  # SDH_LABELS_AGAIN=1: the control-API half only, on the last run's items ($STATE/labels-check-<pipeline>.json).
+  if [[ -n "${SDH_LABELS_AGAIN:-}" ]]; then
+    items="$(cat "$STATE/labels-check-$p.json")" || exit 1
+    rm -rf "$work"
+  else
+  for stage in "$n splitter" "$n convert" "sdh-fhir transform-$p"; do
+    if [[ "$(audited ${stage% *} "${stage#* }" "labels\.configured")" -ge 1 ]]
+    then lc_ok "${stage#* } audited labels.configured at its start"
+    else lc_fail "${stage#* } logged no labels.configured"
+    fi
+  done
+
+  # At least the given number of the item's records ended at transform (each failure there counted).
+  lc_ended() {
+    [[ "$(lc_db "SELECT count(*) FROM transform_$x.stage_item WHERE item_id = '$1' AND done >= $2")" == 1 ]]
+  }
+  if [[ "$kind" == ccda ]]; then
+    local ds4p="$TRANSFORMER/transform-stage/target/test-documents/documents/ds4p-privacy-segmented.xml"
+    local plain="$ROOT/connector-core/src/test/resources/ccda/alice-newman-uscdi-v3.xml" id_ds4p id_plain
+    [[ -s "$ds4p" ]] || { echo "No $ds4p: build the transformer (scripts/sandbox.sh images)" >&2; exit 1; }
+    # Each made new by a comment after its root element, which split leaves out.
+    { cat "$ds4p"; echo "<!-- labels-check $run -->"; } > "$work/ds4p.xml"
+    { cat "$plain"; echo "<!-- labels-check $run -->"; } > "$work/plain.xml"
+    id_ds4p="$(push "$p" "$work/ds4p.xml" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+    id_plain="$(push "$p" "$work/plain.xml" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+    [[ -n "$id_ds4p" && -n "$id_plain" ]] || { lc_fail "the documents weren't landed"; rm -rf "$work"; return 1; }
+    lc_ok "pushed the DS4P document (${id_ds4p:0:8}) and an ordinary one (${id_plain:0:8})"
+    for id in "$id_ds4p" "$id_plain"; do
+      wait_for 600 lc_ended "$id" 1 || lc_fail "${id:0:8} didn't reach gold in 10 minutes"
+    done
+    if [[ "$(audited "$n" splitter "labels\.prefix_not_applied")" -ge 1 ]]
+    then lc_ok "split warned labels.prefix_not_applied: a push isn't matched by the intake's prefix facility"
+    else lc_fail "split logged no labels.prefix_not_applied"
+    fi
+    items="{\"ds4p\": \"$id_ds4p\", \"plain\": \"$id_plain\"}"
+  else
+    local header="mrn,family,given,birth_date,sex,test_code,test_name,value,unit,collected,confidentiality"
+    header+=",sensitivity,policy"
+    local row=",Testperson,Sam,03/04/1980,F,GLU,Glucose,94,mg/dL,02/11/2026 08:15"
+    printf '%s\n' "$header" "SYNG${run}A$row,,," "SYNG${run}B$row,R,," "SYNG${run}C,Testperson,GLU" \
+      > "$work/general.csv"
+    printf '%s\n' "$header" "SYNP${run}D$row,N,," "SYNP${run}E$row,,," "SYNP${run}F,Testperson,GLU" \
+      > "$work/part2.csv"
+    printf '%s\n' "$header" "SYNG${run}M$row,,," > "$work/after.csv"
+    infra port-forward svc/seaweedfs 18333:8333 >/dev/null 2>&1 &
+    local forward=$! tries=0
+    until (exec 3<>"/dev/tcp/127.0.0.1/18333") 2>/dev/null; do
+      (( ++tries < 60 )) || { echo "The forward to SeaweedFS didn't open" >&2; kill "$forward"; exit 1; }
+      sleep 0.5
+    done
+    lc_items() { lc_db "SELECT item_id FROM split_$x.split_item" | LC_ALL=C sort; }
+    # lc_drop <key> <file>: the object put in the pipeline's folder, as the extract's sender would (the sandbox's
+    # admin key); prints the item split took up for it.
+    lc_drop() {
+      local before id tries=0
+      before="$(lc_items)"
+      curl -sS --fail --aws-sigv4 "aws:amz:us-east-1:s3" --user "sandbox-admin:$(secret s3-sandbox-admin)" \
+        -T "$2" "http://127.0.0.1:18333/$INTAKE_BUCKET/$p/$1" >/dev/null || return 1
+      until id="$(LC_ALL=C comm -13 <(echo "$before") <(lc_items) | head -n 1)"; [[ -n "$id" ]]; do
+        (( ++tries < 100 )) || return 1
+        sleep 3
+      done
+      echo "$id"
+    }
+    local id_general id_part2 id_after
+    id_general="$(lc_drop "general/labs-$run.csv" "$work/general.csv")" || lc_fail "general/labs not taken up"
+    id_part2="$(lc_drop "part2-clinic/labs-$run.csv" "$work/part2.csv")" || lc_fail "part2-clinic/labs not taken up"
+    lc_ok "dropped two files: ${id_general:0:8} (general/) and ${id_part2:0:8} (part2-clinic/)"
+    for id in "$id_general" "$id_part2"; do
+      wait_for 600 lc_ended "$id" 2 || lc_fail "${id:0:8}'s two good rows didn't reach gold in 10 minutes"
+    done
+
+    say "Convert started with the Part 2 facility removed, then put back"
+    local original changed_before mismatch_before
+    original="$(kc -n "$n" get configmap convert-config -o jsonpath='{.data.application\.yml}')"
+    printf '%s\n' "$original" > "$work/convert-original.yml"
+    sed '/^        facilities:$/,/^            reason: /d' "$work/convert-original.yml" > "$work/convert-lowered.yml"
+    ! cmp -s "$work/convert-original.yml" "$work/convert-lowered.yml" \
+      || { lc_fail "no facility to remove in convert's settings"; }
+    lc_convert() {
+      kc -n "$n" create configmap convert-config --from-file=application.yml="$1" --dry-run=client -o yaml \
+        | kc apply -f - >/dev/null
+      kc -n "$n" rollout restart deploy/convert >/dev/null
+      kc -n "$n" rollout status deploy/convert --timeout=300s >/dev/null || return 1
+      wait_for 300 logged "$n" deploy/convert "Started ConvertStageApplication"
+    }
+    lc_convert "$work/convert-lowered.yml" || lc_fail "convert didn't start with the facility removed"
+    if [[ "$(audited "$n" convert "labels\.changed")" -ge 1 ]]
+    then lc_ok "convert audited labels.changed: the part2 facility removed (let through under profile none)"
+    else lc_fail "convert logged no labels.changed"
+    fi
+    id_after="$(lc_drop "general/after-$run.csv" "$work/after.csv")" || lc_fail "general/after not taken up"
+    lc_mismatch() { [[ "$(audited "$n" convert "labels\.mismatch")" -ge 1 ]]; }
+    if wait_for 300 lc_mismatch
+    then lc_ok "convert warned labels.mismatch on ${id_after:0:8}: split's labels differ from its own"
+    else lc_fail "convert logged no labels.mismatch"
+    fi
+    lc_convert "$work/convert-original.yml" || lc_fail "convert didn't start with its settings put back"
+    if [[ "$(audited "$n" convert "labels\.changed")" -ge 1 ]]
+    then lc_ok "convert audited labels.changed again with the facility put back"
+    else lc_fail "convert logged no labels.changed when put back"
+    fi
+    kill "$forward" 2>/dev/null || true
+    items="{\"general\": \"$id_general\", \"part2\": \"$id_part2\"}"
+  fi
+  rm -rf "$work"
+  printf '%s\n' "$items" > "$STATE/labels-check-$p.json"
+  fi
+
+  # The control APIs: the gateway (holding the transform stage), and split's and convert's (holding theirs).
+  local svc port=18443
+  trap 'lineage_controls_down; gateway_down; trap - RETURN EXIT' RETURN EXIT
+  gateway_up
+  svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+    -o jsonpath='{.items[0].metadata.name}')"
+  lineage_controls_up || return 1
+  kc -n envoy-gateway-system port-forward "svc/$svc" "$port:443" >/dev/null 2>&1 &
+  local forward=$!
+  kc -n "$n" port-forward svc/sdh-control-split 18453:8443 >/dev/null 2>&1 &
+  kc -n "$n" port-forward svc/sdh-control-convert 18454:8443 >/dev/null 2>&1 &
+  local each tries
+  for each in "$port" 18453 18454; do
+    tries=0
+    until (exec 3<>"/dev/tcp/127.0.0.1/$each") 2>/dev/null; do
+      (( ++tries < 60 )) || { echo "The forward on port $each didn't open" >&2; kill "$forward"; return 1; }
+      sleep 0.5
+    done
+  done
+  python3 -I "$ROOT/scripts/labels-check.py" --url "https://localhost:$port" \
+    --prefix "/pipelines/$p/stages/transform" --ca "$STATE/pki/ca.crt" \
+    --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
+    --split-url https://localhost:18453 --convert-url https://localhost:18454 --kind "$kind" --items "$items" \
+    || status=1
+  kill "$forward" 2>/dev/null || true
+  if ((status)); then say "labels-check FAILED"; else say "labels-check PASSED"; fi
   return "$status"
 }
 
@@ -2183,6 +2423,43 @@ hold_demo() {
   done
 }
 
+# hold_others: the demo pipelines deployed but not named in SDH_PIPELINES (the C-CDA pipeline while the CSV
+# pipeline runs, and the other way round) held at none, as hold_demo holds them: one demo pipeline is all the
+# memory has room for (docs/SANDBOX.md "Memory"). Each held one's namespace is marked sdh/held, and deploying it
+# again starts it (release_held). Their items wait in Kafka and the registries.
+hold_others() {
+  local n p so
+  for n in $(kc get deploy -A --field-selector metadata.name=landing \
+      -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | sort -u); do
+    p="${n#sdh-}"
+    [[ "$p" != "$HARNESS" && " $PIPELINES " != *" $p "* ]] || continue
+    [[ -z "$(kc get ns "$n" -o jsonpath='{.metadata.annotations.sdh/held}')" ]] || continue
+    say "Holding pipeline $p at none while $PIPELINES runs"
+    kc annotate ns "$n" sdh/held=other-pipeline --overwrite >/dev/null
+    kc -n "$n" scale deploy/landing --replicas=0 >/dev/null 2>&1 || true
+    while read -r so; do
+      [[ -n "$so" ]] || continue
+      kc -n "${so% *}" annotate "scaledobject/${so#* }" autoscaling.keda.sh/paused-replicas=0 --overwrite \
+        >/dev/null
+    done < <(demo_scaled "$p")
+    wait_for 300 demo_stopped "$p" || { echo "Pipeline $p's pods didn't stop" >&2; exit 1; }
+  done
+}
+
+# release_held <pipeline>: started again if hold_others held it.
+release_held() {
+  local n so
+  n="$(ns "$1")"
+  [[ -n "$(kc get ns "$n" -o jsonpath='{.metadata.annotations.sdh/held}' 2>/dev/null)" ]] || return 0
+  while read -r so; do
+    [[ -n "$so" ]] || continue
+    kc -n "${so% *}" annotate "scaledobject/${so#* }" autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
+  done < <(demo_scaled "$1")
+  kc -n "$n" scale deploy/landing --replicas=1 >/dev/null 2>&1 || true
+  kc annotate ns "$n" sdh/held- >/dev/null
+  say "  pipeline $1 started again, held since another ran"
+}
+
 # demo_stopped <pipeline>: none of its pods left.
 demo_stopped() {
   [[ -z "$(kc -n "$(ns "$1")" get pods -l 'app in (landing,splitter,convert)' -o name)" \
@@ -2352,6 +2629,8 @@ topic_count() {
 check() {
   local p="${PIPELINES%% *}" n samples=() file
   n="$(ns "$p")"
+  [[ "$(pipeline_kind "$p")" == ccda ]] || { echo "check pushes C-CDA: $p takes CSV files (labels-check feeds" \
+    "it)" >&2; exit 2; }
   for file in "$ROOT"/connector-core/src/test/resources/ccda/*.xml; do
     samples+=("$file")
   done
@@ -2556,6 +2835,7 @@ case "${1:-}" in
   gateway-check) gateway_check ;;
   debug-access-check) debug_access_check ;;
   access-log-check) access_log_check ;;
+  labels-check) labels_check ;;
   accounting-check) accounting_check ;;
   key-overlap-check) start_cluster; key_overlap_check ;;
   split-kill-check) start_cluster; split_kill_check ;;

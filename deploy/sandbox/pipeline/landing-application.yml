@@ -1,4 +1,6 @@
-# A pipeline's landing node: an HTTP push intake with mTLS (design §5.3.15), landing into the bronze bucket.
+# A pipeline's landing node, landing into the bronze bucket. Its intake is landing-source-push.yml (HTTP push with
+# mTLS) or, for a pipeline of CSV files, landing-source-bucket.yml (a folder in a bucket), which
+# scripts/sandbox.sh puts in place of the line LANDING_SOURCE below.
 # Mounted from the ConfigMap landing-config, as the landing README describes. ${...} in capitals with a prefix
 # are filled in by scripts/sandbox.sh; ${S3_SECRET_ACCESS_KEY} and ${SDH_LEASE_JDBC_PASSWORD} are left for Spring,
 # from the secret landing-env. Keys and certificates are in the secret landing-keys, at /run/secrets.
@@ -32,13 +34,7 @@ sdh:
     # Whether producers must declare what they send (PIPELINE-ACCOUNTING.md §14, HIPAA-OPERATIONS.md §3.5):
     # allowed counts an undeclared item as such; required makes it an exception once the wait passes.
     declarations: allowed
-    source: { type: http }
-    http:
-      port: 8443
-      auth: mtls
-      tls: { certificate: /run/secrets/tls.crt, private-key: /run/secrets/tls.key }
-      mtls: { trusted-cas: /run/secrets/producers-ca.pem, subjects: ["${PRODUCER_SUBJECT}"] }
-      max-item-bytes: 104857600
+${LANDING_SOURCE}
   storage:
     catalog-name: sdh
     namespace: ${ICEBERG_PREFIX}_landing

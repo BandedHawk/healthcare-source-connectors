@@ -101,6 +101,8 @@ public interface LineageAdmin extends FailureAdmin
         about.put("confidentiality", row.confidentiality());
         about.put("policy", row.policy().isEmpty() ? null
                 : String.join(",", row.policy()));
+        // A digest, never the prefix (DS4P-TAGGING.md §5.2).
+        about.put("facility", row.facility());
         about.put("sourceOffset", row.sourceOffset());
         about.put("sourceLength", row.sourceLength());
         about.put("ingestedDate", row.ingestedDate() == null ? null

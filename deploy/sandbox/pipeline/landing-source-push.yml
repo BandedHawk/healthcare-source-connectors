@@ -1,0 +1,8 @@
+    # An HTTP push intake with mTLS (design §5.3.15).
+    source: { type: http }
+    http:
+      port: 8443
+      auth: mtls
+      tls: { certificate: /run/secrets/tls.crt, private-key: /run/secrets/tls.key }
+      mtls: { trusted-cas: /run/secrets/producers-ca.pem, subjects: ["${PRODUCER_SUBJECT}"] }
+      max-item-bytes: 104857600

@@ -14,6 +14,8 @@ sdh:
   control: { shared-schema: "${CONTROL_SCHEMA}" }
   accounting: { zone: UTC, length: 1d, interval: 15m, deadline: 24h, grace: 1h, stuck: 6h }
   connector-id: convert-${PIPELINE}
+  # Format options: none for C-CDA; a header row for the CSV pipeline (scripts/sandbox.sh).
+  convert: { options: ${CONVERT_OPTIONS} }
   stage:
     input:
       # groupProtocol=consumer (KIP-848, Kafka 4): a rebalance doesn't wait for every pod's next poll.

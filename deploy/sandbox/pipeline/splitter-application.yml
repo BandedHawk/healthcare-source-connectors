@@ -52,7 +52,9 @@ sdh:
     # stage to send it again (STAGES.md §13.2, 2026-11-16).
     next-registry-schema: convert_${ICEBERG_PREFIX}
   split:
+    # ccda, or csv with a header row for the CSV pipeline (scripts/sandbox.sh).
     format: ${SPLIT_FORMAT}
+    options: ${SPLIT_OPTIONS}
   storage:
     catalog-name: sdh
     namespace: ${ICEBERG_PREFIX}

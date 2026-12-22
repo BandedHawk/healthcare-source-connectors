@@ -1,0 +1,17 @@
+# The CSV pipeline's security labels (DS4P-TAGGING.md §5.1), appended by scripts/sandbox.sh to its split, convert
+# and transform stages' settings as a second YAML document, so the three are given the same. ${PIPELINE} is filled
+# in by the script. Synthetic: the folder part2-clinic/ in the pipeline's intake folder stands for a Part 2
+# program's extracts (labels-check).
+sdh:
+  labels:
+    intakes:
+      ${PIPELINE}:
+        declared: none
+        facilities:
+          # Told by landing prefix: matched at split against each object's key under the intake's folder.
+          - prefix: "part2-clinic/"
+            declared: part2
+            confidentiality: R
+            policy: [42CFRPart2]
+            handling: [NORDSCLCDS]
+            reason: "Sandbox: the folder part2-clinic stands for a Part 2 program's extracts (labels-check)"

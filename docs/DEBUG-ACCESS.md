@@ -425,8 +425,9 @@ DESIGN.md revision (ht).
     converter's: no DTDs, no external entities;
   - bounded: at most 5,000 paths and 20 forms a path, the rest counted.
 - **Restricted records are refused:** a confidentiality code of `R` or `V` (`confidentialityCode`, or a FHIR
-  `security`), or a DS4P privacy template, refuses the view, audited with `outcome` `restricted`. They wait for a
-  debug case (DA5).
+  `security`), or a DS4P privacy template, refuses the view, audited with `outcome` `restricted`. So does a record
+  whose stored row is labelled `R` or `V`, or with any policy code, by its intake's or facility's declared labels
+  (DS4P-TAGGING.md §5.4), read before its content is. They wait for a debug case (DA5).
 - **Limits:** element names in XML and keys in JSON are taken as structure. A JSON key that doesn't look like a
   name is shown by its form, but an XML element name is shown as written, which is wrong for custom XML whose
   names are data. Delimited, X12, EDIFACT and HL7 v2 records are shown a line at a time, their separators in the
@@ -608,8 +609,9 @@ DESIGN.md revision (hx).
     that failed there, stored as it came (`failed-input`);
   - **split:** the item as landed (`landed`), when the whole item is asked for, then its rows of `split_records`;
   - each with what it is and no value: record ID, number, format, length, the set and stage version that made it,
-    its lineage (generation and revision), cause, reprocess run, the record it corrects, its confidentiality,
-    and its item's digest.
+    its lineage (generation and revision), cause, reprocess run, the record it corrects, its confidentiality and
+    policy codes, its landing-prefix facility's digest (`facility`, `prefix-` and 16 hex digits, never the prefix;
+    DS4P-TAGGING.md §5.2), and its item's digest.
   A stage's input is the stage before's output, so each form is given once, by the stage that made it.
 - **The answer:** one sealed part a form, then the index: the forms, as listed, and the item's failures at the
   stage by number, state and code (no reason: `export` gives that, under `phi.export`). At most 1,000 forms a call;

@@ -100,7 +100,8 @@ need to see, so observability waits for them:
    **Designed 2026-12-21:** [DS4P-TAGGING.md](DS4P-TAGGING.md) (DESIGN.md (jv)), choices T1–T8 decided
    2026-12-21 as recommended. **DS1 built 2026-12-21** (DESIGN.md (jw)), **DS2 built 2026-12-21** (DESIGN.md
    (jx)), **DS3 built 2026-12-21** (DESIGN.md (jy)), **DS4 built 2026-12-21** with landing prefixes (DESIGN.md
-   (jz)), **DS5 built 2026-12-21** (DESIGN.md (ka)); DS6 next, then the lockbox.
+   (jz)), **DS5 built 2026-12-21** (DESIGN.md (ka)), **DS6 built 2026-12-21** (DESIGN.md (kc): buyer docs,
+   `labels-check` on the sandbox); next, the lockbox.
 
 **Phase 3, observability,** sized again once phase 2 is done, since phase 2 changes its scope:
 

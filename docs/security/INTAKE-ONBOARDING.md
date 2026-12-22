@@ -23,6 +23,23 @@ opens a new path in.
    standard, goes to its own pipeline (§5), never into this intake.
 5. **Who on the sender's side** is the technical contact, who is told of a certificate's or key's replacement,
    and who answers for a delivery that fails.
+6. **The sender's security labels** ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.1). The privacy officer decides
+   whether the sender is a Part 2 program, a specialty source (behavioural health, HIV, sexual health) or neither,
+   and whether one facility within its feed is (a clinic within a regional feed, say). What is decided goes in
+   `sdh.labels.intakes.<intake>`, the same on the split, convert and transform stages, with a `reason` naming who
+   decided and why (CONFIGURATION.md, "The security label checks"). The transform stage then puts those labels on
+   every record from the intake, or from the facility, never lowering the sender's own. A facility is told by:
+   - **its organization** in the record (`organization: { system, value }`), where the pipeline's WSTL set names
+     where that is (the US Core set: the document's custodian); a set that names nowhere refuses to start;
+   - **a landing prefix** (`prefix: "<folder>/"`), for a source the landing node reads files or objects from
+     (§3): every item landed from under that folder. The source must reach the folder: `recursive: true` and an
+     `include` that matches below the top (`"**/*"`); the default, `"*"`, skips files in subfolders without a word.
+     Never for a push intake, whose items' names are the producer's to choose (`labels.prefix_not_applied`). A
+     prefix tells a facility only as well as the server or bucket keeps other senders out of its folder: give that
+     folder's sender, and only that sender, the right to write there.
+
+   A Part 2 sender is still best given a pipeline of its own (CLEARINGHOUSE-PART2.md §2.3, way A); the labels then
+   mark its records too, in gold and wherever its rows are read.
 
 ## 2. A producer pushing to an HTTP push intake
 
@@ -108,9 +125,17 @@ producer names what a resend corrects in a marker file, a table append's propert
 2. **A refusal.** A push with another certificate or token, or a connection from another address, is refused
    (`401`, or no connection at all); for SFTP, a changed host key is refused.
 3. **The audit trail** has `connector.started`, `settings.changed` or `intake.changed`, and no
-   `intake.unreachable` (AUDIT-EVENTS.md §5).
-4. **The record:** the ticket with the approval, the agreement, the fingerprints confirmed and how, the settings
-   before and after (`GET /settings`), the date, and the network map and asset inventory updated.
+   `intake.unreachable` (AUDIT-EVENTS.md §5). With labels (§1, step 6): `labels.configured` at the split, convert
+   and transform stages' starts, naming the intake and each facility, with the same `labels_digest` at all three,
+   and no `labels.mismatch` or `labels.facility_unknown` after the synthetic item.
+4. **The labels, with labels set:** the synthetic item's gold row has the floor's confidentiality and policy in
+   plain (`confidentiality`, `policy`), and its rows at split and convert are labelled too, so the tier 0 views
+   (`shape`, `coverage`) refuse them (DEBUG-ACCESS.md §5.1). A debugger with a tier 1 grant can read the bundle's
+   `meta.security` through lineage. The sandbox's `labels-check` does this for a C-CDA push intake and a CSV
+   bucket intake (SANDBOX.md, "Checked").
+5. **The record:** the ticket with the approval, the agreement, the fingerprints confirmed and how, the settings
+   before and after (`GET /settings`), the labels decided and by whom, the date, and the network map and asset
+   inventory updated.
 
 Only then does the sender send PHI.
 

@@ -618,14 +618,28 @@ The outstanding work is restated, with what's decided since, in §11.
       decrypting (minimum necessary, § 164.514(d)). A missing code gives no label.
     - **Still open:** DS4P R1 for CDA has no sensitivity codes (HIV, SUD, behavioural health), and labels are never
       inferred from clinical codes, so a document that isn't segmented by its sender gets only its confidentiality
-      code; separating such data still rests on the sender's markings and the pipeline (§4.5). Only the
-      confidentiality code is in plain on the row: handling codes stay inside the encrypted Bundle.
-    - **Gap, noted 2026-12-18 (KNOWN-GAPS.md §5): no enforced feed- or facility-level tagging.** A buyer knows which
-      feeds come from a Part 2 program or a specialty source (behavioural health, HIV, sexual health), but can't
-      tell the pipeline so: if that sender doesn't segment its documents, its records reach gold with only their
-      confidentiality code, and nothing stops them being disclosed as ordinary records. Planned last, after the
-      other work, unless a buyer goes live with such a source sooner. **Downstream, a security labeling service
-      (SLS) that infers labels from clinical content is the buyer's or a later project's, not this one's.**
+      code; separating such data still rests on the sender's markings, the buyer's declaration of its source
+      (below) and the pipeline (§4.5). The confidentiality and policy codes are in plain on the row: sensitivity and
+      handling codes stay inside the encrypted Bundle.
+    - **Feed- and facility-level labels: built 2026-12-21** ([DS4P-TAGGING.md](DS4P-TAGGING.md), DS1 to DS6,
+      DESIGN.md (jv) to (kc)), closing the gap noted 2026-12-18. A buyer declares an intake, or a facility within
+      it, `part2` or `specialty` in `sdh.labels`, with the labels its records must carry and the reason. The
+      transform stage puts them on every resource of every record from it, over the sender's own, raising and
+      adding, never lowering or removing, and the Bundle takes the high-water mark; the gold row holds them in
+      plain (`confidentiality`, `policy`). A facility is told by its organization in the record (the custodian, for
+      C-CDA) or by the folder its files or objects were landed from. The split and convert stages label their rows
+      the same way, so the tier 0 debugging views (convert's and transform's) refuse them (minimum necessary,
+      § 164.514(d)). The profile refuses
+      a `part2` declaration without the Part 2 policy, its refrain and confidentiality `R` (`labels-part2`), and a
+      lowering of one since the last start unless waived (`labels-lowering`); every start and change is audited.
+      Tried end to end on the sandbox on 2026-12-21 on a C-CDA push feed and a CSV bucket feed (SANDBOX.md,
+      "Checked", labels-check); the lowering's refusal and waiver are tried in tests only (the sandbox runs profile
+      `none`). Buyer's guide:
+      INTAKE-ONBOARDING.md §1 step 6, CONFIGURATION.md, CLEARINGHOUSE-PART2.md §2.2.
+    - **Still the buyer's:** deciding which sources are Part 2 programs or specialty sources, and keeping other
+      senders out of a facility's folder. **Downstream, a security labeling service (SLS) that infers labels from
+      clinical content is the buyer's or a later project's, not this one's;** its place, when built, is right after
+      the transform mapping, before the floor (DS4P-TAGGING.md §5.3).
 11. **Support bundle:** built 2026-11-21 (P5, CONTROL-API-DESIGN.md §15.9).
 12. **Backup and restore as a whole: built 2026-11-24** (P7, DESIGN.md §18, revision (fc)); the AWS drill at size
     not yet run.

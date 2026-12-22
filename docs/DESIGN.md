@@ -300,6 +300,45 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-21 (kc), built: step DS6 of [DS4P-TAGGING.md](DS4P-TAGGING.md) §8, after the user's "Start DS6":
+the buyer docs and a sandbox run. **The sandbox** gains a second kind of demo pipeline: one whose name starts
+`csv-` (`csv-files`, `pipeline_kind`) lands CSV files from its folder of a shared intake bucket on SeaweedFS
+(`sdh-intake`; `landing-source-bucket.yml`, recursive, read-write, delete after landing), splits and converts them
+as CSV with a header row, and maps them with `csv-labels`, a set made by the kit as a delivery team would (`wstl-set
+new` from the CSV template, `scripts/csv-labels-set.py` adding the row's label columns through the DS5 helpers,
+`wstl-set check --no-validation`), built by `images`, signed and deployed as the US Core set is. The landing
+template's intake is now a fragment (`landing-source-push.yml`, `landing-source-bucket.yml`); split and convert
+take format options; each kind's labels (`labels-ccda.yml`: a Part 2 facility told by the DS4P test document's
+custodian, and a prefix facility a push never matches; `labels-csv.yml`: a Part 2 facility told by the folder
+`part2-clinic/`) are appended to split's, convert's and transform's settings as a second YAML document. One demo
+pipeline runs at a time (the memory budget, SANDBOX.md): `deploy` holds every deployed demo pipeline not named in
+`SDH_PIPELINES` at none (`hold_others`, the namespace marked `sdh/held`) and starts one named again
+(`release_held`). **`labels-check`** (`scripts/labels-check.py`) runs on the first pipeline: `labels.configured` at
+the three stages; for C-CDA, the DS4P document and an ordinary one pushed, `labels.prefix_not_applied` at split; for
+CSV, a file in each folder (rows labelled by their own column or not, and one of the wrong length), then convert
+started with the facility removed (`labels.changed`) and given a later file (`labels.mismatch`), and put back; then,
+through the gateway and split's and convert's control APIs, a debug case and a tier 1 grant read each item's rows
+(confidentiality, policy and the facility's digest, which lineage's form description now carries: `facility` in
+`LineageAdmin.about`) and gold's `meta.security`, and convert's tier 0 `shape` of each failed row (refused for the
+Part 2 folder's). **Found:** split has no tier 0 view (`shape` and `coverage` are convert's and transform's), so
+split's `failedRestricted` from (jz) had no caller, and was removed (the user's "Remove it"; the interface's
+default, false, and the record stages' own stay); DS4P-TAGGING.md's "refused in `shape` at split" was a slip.
+Under the sandbox's profile, none, a lowering is let through and audited; its refusal and waiver stay with
+`LabelLedgerTest`. **Buyer docs:** CONFIGURATION.md ("Setting security labels"), INTAKE-ONBOARDING.md (§1 step 6,
+§4 checks), CLEARINGHOUSE-PART2.md (§2.2 the operator's declaration, way B, P3), HIPAA.md §8.1 item 10 (built),
+DEBUG-ACCESS.md (lineage's `facility`, refusals by row labels), WSTL-SET-KIT.md §6 (trying the columns).
+**Run 2026-12-21, passed** on `ccda-push`, then `csv-files` deployed alone, then `ccda-push` again (SANDBOX.md,
+"Checked"): the Part 2 document's 9 patient resources and the Part 2 folder's 4 carried `42CFRPart2`, `NORDSCLCDS`
+and `R` or more (a row's own `N` raised, another's own `R` kept elsewhere), the Bundle its high-water, the gold row's
+`policy` the Part 2 code, the folder's digest on its rows at all three stages and nowhere else; `shape` refused
+(409) and given (200); the lowering and mismatch audited. **Fixed on the way:** a recursive source with the default
+`include` (`"*"`) skips its subfolders' files without a word (the sandbox's bucket intake says `"**/*"`; the
+landing example, CONFIGURATION.md and INTAKE-ONBOARDING.md now say so), the landing patch's push probe kept a
+bucket intake unready (dropped for one), `gateway-up` used the US Core set for every pipeline (now the pipeline's
+own, `pipeline_set`), and `hold_others` selected by a label the Deployments lack (now by name). The stage's own
+Provenance agents (the operator's Organization, the transformer's Device) carry no labels, by design (DS4P-TAGGING.md
+§5.3 now says so).
+
 Revision 2026-12-21 (kb), built: a correction to (jz), after the user's "Fix it first". (jz) matched landing
 prefixes against an item's original name whatever its kind, but only a file's path and an object's key are paths
 whose folders a store can give to one writer each: a push's original name is its correlation ID, which its
@@ -348,7 +387,8 @@ the sender's digest; a stage given another warns once per digest (`labels.mismat
 `sdh.labels_digest_received`), and once per facility digest it lacks (`labels.facility_unknown`, which then labels
 by the intake alone). `StageLabels.of` now always gives a digest, the empty setting's included, so a stage without
 labels is told apart. **Tier 0:** `CommittedRecords.Row.restricted()` (confidentiality `R` or `V`, or any policy
-code); `FailureAdmin.failedRestricted`, implemented by the split and record-stage contexts from the failure's rows;
+code); `FailureAdmin.failedRestricted`, implemented by the split and record-stage contexts from the failure's rows
+(split's removed in (kc): it has no tier 0 view);
 `shape` refuses such a record unread (outcome `restricted`) and leaves it out of a sum (`refused_count`);
 `coverage` marks an item restricted by its input rows (`CoverageReport.restrict`). `sdh.labels.restricted{stage}`
 counts both. Tests: `StageLabelsTest` (new, 3), `ItemProcessorTest` (+1: an item under a prefix labelled at split,

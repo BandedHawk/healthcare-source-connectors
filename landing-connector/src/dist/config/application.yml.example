@@ -24,7 +24,8 @@ sdh:
       rename-suffix: .landed      # for rename
       ready: settled              # settled (unchanged for settle) | marker (<name>.done)
       settle: 2m
-      include: "*"                # Ant-style
+      include: "*"                # Ant-style, matched against the path under the source: "*" is the top folder's
+                                  # files only; with recursive: true, use "**/*" or subfolders' files are skipped
       recursive: false
       poll-interval: 10s
       type: directory             # directory | sftp | smb | s3 | azure-blob | gcs | iceberg | http | queue; for sftp,

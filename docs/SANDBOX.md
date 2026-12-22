@@ -219,6 +219,9 @@ scripts/sandbox.sh gateway-up     # hold the transform stage at none, put its co
 scripts/sandbox.sh gateway-check  # try the control API through the gateway
 scripts/sandbox.sh debug-access-check  # try debug access, DA1 to DA7 and tier 0x, through the gateway
 scripts/sandbox.sh access-log-check    # the access log end to end (ACCESS-LOG.md §10), through the gateway
+scripts/sandbox.sh labels-check        # DS4P labels end to end (DS4P-TAGGING.md §8); brings the gateway up itself
+SDH_PIPELINES=csv-files scripts/sandbox.sh deploy        # the CSV pipeline alone (the C-CDA one held at none)
+SDH_PIPELINES=csv-files scripts/sandbox.sh labels-check  # the same on CSV files from the intake bucket
 scripts/sandbox.sh accounting-check    # after check, gateway-up: accounting with transform and gold, receipts, a drill
 scripts/sandbox.sh key-overlap-check   # replace convert's inbox key with an overlap (KEYS.md §5), then put it back
 scripts/sandbox.sh split-kill-check    # kill split's pods mid-item (no grace); each record ends once
@@ -348,6 +351,19 @@ again and finds the first run as a view; asks a span's log, refused to its reque
 second person, fetched once and opened; asks the review with a threshold of one, finding the privacy reader; and
 checks no answer outside a sealed part, and no event, holds her identifier or name. Landing's journal is in the log
 but has no control API here, so it isn't compared.
+
+**The CSV pipeline and security labels** (since 2026-12-21, DESIGN.md (kc)). A pipeline named `csv-…` (`csv-files`)
+lands CSV files from its folder of the bucket `sdh-intake` (a bucket intake: recursive, `include: "**/*"`, deleted
+once landed, claimed by `.sdh-owner`; no push port, so no readiness probe), splits and converts them with a header
+row, and maps them with `csv-labels`, which `images` makes with the WSTL set kit from its CSV template plus three
+label columns (`scripts/csv-labels-set.py`). Only one demo pipeline fits in memory: `deploy` holds every other
+deployed one at none (its namespace annotated `sdh/held`) and starts the ones named, so switch with
+`SDH_PIPELINES=csv-files scripts/sandbox.sh deploy` and back with `scripts/sandbox.sh deploy`. Each kind's labels
+are `deploy/sandbox/pipeline/labels-ccda.yml` and `labels-csv.yml`, appended to split's, convert's and transform's
+settings. `labels-check` runs on the first pipeline with its transform stage running (not with the gateway up: it
+brings the gateway and split's and convert's control APIs up, and down, itself); `SDH_LABELS_AGAIN=1` runs its
+control-API half again on the last run's items (`$STATE/labels-check-<pipeline>.json`). `check` is for a C-CDA
+pipeline only.
 
 **Debug access** (`debug-access-check`, with the gateway up; DEBUG-ACCESS.md §13.5, §13.7):
 `scripts/debug-access-check.py` drives the transform stage's control API through the gateway as a buyer's rehearsal
@@ -759,7 +775,7 @@ Checked again since: see the end of this section.
   event by `pipeline` naming the copy (`failure.resent`, with `sdh.copy_id`), the copy's own 0. `failures` showed
   `resent=1 last=...` and `--item-id` the line `resent as <copy>`. No content in any log; no pod restarted. Not
   tried here: a resubmit with the same content (it names no `sameAs` when its replaced item is the only match;
-  tested), a queue batch and a file intake (only push runs here).
+  tested), a queue batch and a file intake (only push ran here then; a bucket intake since 2026-12-21, below).
 - **The drain check (2026-11-10, revision (cq); STAGES.md §14.4a).** Deployed over the existing data with the new
   images, as a rolling update, each stage at one pod: both stages let in `first` (`stage.version_changed`), ready on
   the port 8081 probe, and `check` passed (5 items split and converted). `drain-check` in each showed the release
@@ -971,3 +987,27 @@ Checked again since: see the end of this section.
   16:17:31 and killed what was still running 10 s later. Each start adds one to every pod's restart count; `kafka-0`
   has three or four more than the others, an occasional start-up failure whose log a later start doesn't keep (the
   nodes keep no journal across boots). The next start's `kafka-0` started once.
+- **Security labels, DS6 (2026-12-21, revision (kc); DS4P-TAGGING.md §8).** `labels-check` on `ccda-push`, then on
+  `csv-files` deployed alone (the first held at none), then `ccda-push` deployed again (the second held) and checked
+  once more from start to end. **C-CDA:** `labels.configured` at split, convert and transform; the DS4P test
+  document (custodian ORG-D, a Part 2 facility by organization) and `alice-newman-uscdi-v3.xml` pushed; split warned
+  `labels.prefix_not_applied` (the intake's prefix facility, which a push never matches); at tier 1 under a debug
+  case, the DS4P document's gold bundle had `42CFRPart2`, `NORDSCLCDS` and `R` or more on all 9 patient resources,
+  the Bundle at `V` (its own high-water), the stage's Provenance at `V` only, and the gold row's `policy` naming
+  `42CFRPart2`; the other document's 119 resources had no Part 2 code; neither had a facility digest at split.
+  **CSV:** a file under `general/` and one under `part2-clinic/` (a Part 2 facility by prefix) dropped in the
+  intake bucket, each with a row labelled by its own column, one not, and one of the wrong length; the Part 2
+  file's rows had the prefix's digest and restricted labels at split (3), convert (3) and transform (2), the other's
+  none; its 2 gold bundles had `42CFRPart2`, `NORDSCLCDS` and `R` or more on all 4 patient resources, the row whose
+  column said `N` raised; the other's 2 kept one row's own `R` and left the other unlabelled. Convert's `shape` of
+  the Part 2 file's failed row was refused (409), of the other's given (200). Convert started with the Part 2
+  facility removed audited `labels.changed` (let through: profile `none`), warned `labels.mismatch` on the next
+  file, and audited `labels.changed` again when put back. **Found and fixed on the way:** the check's own reason
+  text had characters the control API refuses; the stage's Provenance agents carry no labels, by design (the check
+  now sets the stage's provenance apart); a recursive bucket intake with the default `include` (`"*"`) listed the
+  files in subfolders and skipped them without a word (the sandbox's now says `"**/*"`; the landing example and the
+  buyer docs say so); `gateway-up` assumed the US Core set; the landing pod's push probe kept a bucket intake
+  unready; `hold_others` looked for a label the Deployments don't have. One run's control-API half hit a refused
+  port-forward and passed when run again. **Not run here:** a lowering refused at start and waived (profile
+  `none`; `LabelLedgerTest`), a reader filtering gold on `policy`, `labels.facility_unknown`. No pipeline pod
+  restarted. `stop` after.

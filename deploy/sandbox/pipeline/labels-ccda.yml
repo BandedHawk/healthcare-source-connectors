@@ -1,0 +1,23 @@
+# The C-CDA pipeline's security labels (DS4P-TAGGING.md §5.1), appended by scripts/sandbox.sh to its split,
+# convert and transform stages' settings as a second YAML document, so the three are given the same. ${PIPELINE}
+# is filled in by the script. Synthetic: the facility is the custodian of the test document
+# ds4p-privacy-segmented.xml, made up for it (labels-check).
+sdh:
+  labels:
+    intakes:
+      ${PIPELINE}:
+        declared: none
+        facilities:
+          # Told from each document's custodian (the US Core set's manifest names facility: custodian).
+          - organization: { system: "urn:oid:2.16.840.1.113883.19.5", value: "ORG-D" }
+            declared: part2
+            confidentiality: R
+            policy: [42CFRPart2]
+            handling: [NORDSCLCDS]
+            reason: "Sandbox: the segmentation fixture clinic stands for a Part 2 program (labels-check)"
+          # Told by landing prefix, which a pushed item never matches: split warns labels.prefix_not_applied once.
+          - prefix: "inbound/hiv-clinic/"
+            declared: specialty
+            confidentiality: R
+            sensitivity: [HIV]
+            reason: "Sandbox: a prefix on a push intake, to show it is never matched (labels-check)"
