@@ -1517,6 +1517,7 @@ public final class RecordStageProcessor
             {
                 Lineage lineage = input.lineage();
                 RestrictionMatching.found(pending, record.recordId(),
+                        record.itemId(), record.seq(),
                         lineage == null ? 1 : lineage.generation(),
                         RestrictionRegister.AT_TRANSFORM, found);
             }

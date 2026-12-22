@@ -25,7 +25,7 @@ import java.util.UUID;
  * @author Jonas Barnett
  * @since 0.1.0
  */
-public interface FailureAdmin
+public interface FailureAdmin extends LockboxAdmin
 {
 
     /**

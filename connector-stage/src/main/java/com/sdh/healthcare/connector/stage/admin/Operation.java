@@ -42,6 +42,36 @@ public interface Operation<C, Q, R>
         SEALED
     }
 
+    /**
+     * How an operation that reads PHI stands to the lockbox (LOCKBOX.md
+     * §6.4, LB4): {@code OperatorViewsTest} fails for one that reads PHI
+     * and leaves this {@link #UNDECLARED}.
+     */
+    enum Lockbox
+    {
+
+        /** Not declared: right only for an operation that reads no PHI. */
+        UNDECLARED,
+
+        /**
+         * Asks {@link LockboxAdmin#lockboxed} before it shows a record, and
+         * refuses or leaves out one a person's restriction holds back.
+         */
+        ASKS,
+
+        /**
+         * The person's own request, run for them: a lockbox limits what
+         * others do with their records, not their own access.
+         */
+        OWN_REQUEST,
+
+        /**
+         * Shows no record's content: what it reads of PHI, such as the
+         * audit journal, is about handling, not the record.
+         */
+        NO_RECORD_CONTENT
+    }
+
     /** Whether a run needs a second person's approval (§6). */
     enum Approval
     {
@@ -85,6 +115,16 @@ public interface Operation<C, Q, R>
      * @return the kind
      */
     Kind kind();
+
+    /**
+     * How it stands to the lockbox, for an operation that reads PHI.
+     *
+     * @return how; {@link Lockbox#UNDECLARED} by default
+     */
+    default Lockbox lockbox()
+    {
+        return Lockbox.UNDECLARED;
+    }
 
     /**
      * Whether a request needs a second person's approval.

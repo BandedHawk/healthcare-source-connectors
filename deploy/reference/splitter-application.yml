@@ -48,6 +48,10 @@ sdh:
       uri: "kafka:${PIPELINE}.landed?brokers=${KAFKA_BROKERS}&securityProtocol=SASL_SSL&saslMechanism=SCRAM-SHA-512&saslJaasConfig=RAW({{env:SDH_KAFKA_JAAS}})&sslTruststoreType=PEM&sslTruststoreLocation=/run/secrets/kafka-ca.crt"
     registry-schema: split_${PIPELINE}
     next-registry-schema: convert_${PIPELINE}
+    # The lockbox's register, in the transform stage's schema (LOCKBOX.md §6.4): set it once the transform stage is
+    # given sdh.crypto.keys.restrictions-kek, so this stage's operator views refuse a record a person's restriction
+    # holds back. Set before the register's tables exist, every view is refused.
+    # restrictions-schema: transform_${PIPELINE}
   split:
     format: ccda
     # 4 Kafka consumers a pod, each taking its own batch: with one (the default) a pod splits one batch at a time,

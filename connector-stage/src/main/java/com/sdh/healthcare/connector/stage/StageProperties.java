@@ -77,6 +77,12 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                       log (the transform stage's), whom it names and
  *                       which stages' journals it reads (ACCESS-LOG.md
  *                       §6.1)
+ * @param restrictionsSchema the transform stage's registry schema, which
+ *                       holds the lockbox's register (LOCKBOX.md §6.1),
+ *                       for the split and convert stages' operator views
+ *                       to ask before showing a record (§6.4); unset on
+ *                       a pipeline that keeps no register, and on the
+ *                       transform stage, which reads its own
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -94,7 +100,8 @@ public record StageProperties(ReceiveProperties input,
         @DefaultValue("true") boolean autostart,
         @DefaultValue Commit commit, @DefaultValue Duties duties,
         @DefaultValue Retention retention, String readyAddress,
-        Integer identityColumn, @DefaultValue AccessLog accessLog)
+        Integer identityColumn, @DefaultValue AccessLog accessLog,
+        String restrictionsSchema)
 {
 
     /**
@@ -133,6 +140,15 @@ public record StageProperties(ReceiveProperties input,
                     "sdh.stage.next-registry-schema must be a lower-case"
                     + " identifier");
         }
+        if (restrictionsSchema != null && !restrictionsSchema.isEmpty()
+                && !SCHEMA.matcher(restrictionsSchema).matches())
+        {
+            throw new IllegalArgumentException(
+                    "sdh.stage.restrictions-schema must be a lower-case"
+                    + " identifier");
+        }
+        restrictionsSchema = restrictionsSchema == null
+                || restrictionsSchema.isEmpty() ? null : restrictionsSchema;
         commit = commit == null ? new Commit(false, Duration.ZERO) : commit;
         duties = duties == null ? Duties.ANY : duties;
         retention = retention == null ? Retention.FOREVER : retention;

@@ -1545,6 +1545,12 @@ public final class FailureCommands
         }
 
         @Override
+        public Lockbox lockbox()
+        {
+            return Lockbox.ASKS;
+        }
+
+        @Override
         public Kind kind()
         {
             return Kind.SEALED;
@@ -1605,6 +1611,8 @@ public final class FailureCommands
                 throw new IllegalStateException("The " + context.stage()
                         + " stage has no failure " + seq + " for this item");
             }
+            LockboxAdmin.refuseHeld(context, audit, itemId,
+                    seq == FailureStore.WHOLE_ITEM ? null : seq);
             byte[] content = context.failedContent(itemId, seq);
             int length = content.length;
             String sealed;

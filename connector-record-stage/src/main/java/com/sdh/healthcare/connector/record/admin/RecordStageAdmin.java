@@ -21,14 +21,15 @@ import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.AuditTrail;
 import com.sdh.healthcare.connector.core.audit.TelemetryReadAudit;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
-import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
+import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.crypto.IdKeys;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.crypto.WrappedRows;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
+import com.sdh.healthcare.connector.core.restrictions.RestrictedRecords;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessCategories;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
@@ -76,7 +77,6 @@ import com.sdh.healthcare.connector.stage.admin.DrainCheckCommand;
 import com.sdh.healthcare.connector.stage.admin.DrainCommand;
 import com.sdh.healthcare.connector.stage.admin.FailedDocument;
 import com.sdh.healthcare.connector.stage.admin.FailureAdmin;
-import com.sdh.healthcare.connector.stage.admin.WarnedRecords;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.FindItemsCommand;
 import com.sdh.healthcare.connector.stage.admin.KeyCommands;
@@ -95,6 +95,7 @@ import com.sdh.healthcare.connector.stage.admin.StageAdmin;
 import com.sdh.healthcare.connector.stage.admin.StageStatusCommand;
 import com.sdh.healthcare.connector.stage.admin.StuckCommand;
 import com.sdh.healthcare.connector.stage.admin.VersionCommand;
+import com.sdh.healthcare.connector.stage.admin.WarnedRecords;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -694,7 +695,9 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         try (QueueReader reader = QueueReader.builder()
                 .catalog(tables().sinkCatalog())
                 .keyProvider(keys().wrap())
-                // An operator view: the register applies at LB4.
+                // An operator view: its command asks the lockbox first
+                // (LockboxAdmin, LOCKBOX.md §6.4); retries read it only
+                // to send it back through the pipeline.
                 .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
@@ -723,6 +726,28 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         return CommittedRecords.all(sink.table(), itemId).stream()
                 .anyMatch(row -> (seq == FailureStore.WHOLE_ITEM
                         || row.seq() == seq) && row.restricted());
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Asked of the lockbox's register (LOCKBOX.md §6.4): the transform
+     * stage's own, if it holds one ({@code sdh.crypto.keys.restrictions-kek}
+     * set), or the one {@code sdh.stage.restrictions-schema} names, for the
+     * convert stage. A stage with neither holds nothing back.
+     */
+    @Override
+    public boolean lockboxed(UUID itemId, Long seq)
+    {
+        String schema = settings.stage().restrictionsSchema();
+        String kek = settings.crypto().keys().restrictionsKek();
+        if (schema == null && messages == StageMessages.TRANSFORM
+                && kek != null && !kek.isBlank())
+        {
+            schema = settings.stage().registrySchema();
+        }
+        return schema != null && new RestrictedRecords(database.dataSource(),
+                schema).held(itemId, seq);
     }
 
     /**
@@ -783,7 +808,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         try (QueueReader reader = QueueReader.builder()
                 .catalog(tables().sinkCatalog())
                 .keyProvider(keys().wrap())
-                // An operator view: the register applies at LB4.
+                // An operator view: its command asks the lockbox first
+                // (LockboxAdmin, LOCKBOX.md §6.4).
                 .unrestricted()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
@@ -885,7 +911,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .catalog(tables().sourceCatalog())
                 .expectedCatalogName(source.catalogName())
                 .keyProvider(keys().wrap())
-                // An operator view: the register applies at LB4.
+                // An operator view: its command asks the lockbox first
+                // (LockboxAdmin, LOCKBOX.md §6.4).
                 .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
@@ -901,6 +928,13 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 if (restricted.contains(each.message().seq()))
                 {
                     report.restrict();
+                }
+                if (lockboxed(itemId, each.message().seq()))
+                {
+                    // A person's restriction holds it back (LOCKBOX.md
+                    // §6.4): not read at all, and the report refused.
+                    report.restrict();
+                    continue;
                 }
                 byte[] bytes = reader.readRecord(each.message(),
                         (int) Math.min(Integer.MAX_VALUE - 8,
@@ -971,7 +1005,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .catalog(tables().sourceCatalog())
                 .expectedCatalogName(source.catalogName())
                 .keyProvider(keys().wrap())
-                // An operator view: the register applies at LB4.
+                // An operator view: its command asks the lockbox first
+                // (LockboxAdmin, LOCKBOX.md §6.4).
                 .unrestricted()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
@@ -1354,7 +1389,9 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
         try (QueueReader reader = QueueReader.builder()
                 .catalog(tables().sinkCatalog())
                 .keyProvider(keys().wrap())
-                // An operator view: the register applies at LB4.
+                // The person's own request (patients), or a view that
+                // asks the lockbox record by record (find-items):
+                // LockboxAdmin, LOCKBOX.md §6.4.
                 .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
@@ -1484,7 +1521,8 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .catalog(tables().sourceCatalog())
                 .expectedCatalogName(source.catalogName())
                 .keyProvider(keys().wrap())
-                // An operator view: the register applies at LB4.
+                // Read for issues, which never quote a value: no record
+                // is shown, so the lockbox doesn't apply (§6.4).
                 .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")

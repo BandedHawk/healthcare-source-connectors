@@ -95,6 +95,12 @@ public final class ShapeCommand<C extends FailureAdmin>
     }
 
     @Override
+    public Lockbox lockbox()
+    {
+        return Lockbox.ASKS;
+    }
+
+    @Override
     public Kind kind()
     {
         return Kind.SEALED;
@@ -212,6 +218,8 @@ public final class ShapeCommand<C extends FailureAdmin>
                     + " lineage (DEBUG-ACCESS.md §5.1, §8.1); export needs"
                     + " phi.export");
         }
+        LockboxAdmin.refuseHeld(context, audit, itemId,
+                seq == FailureStore.WHOLE_ITEM ? null : seq);
         byte[] content = context.failedContent(itemId, seq);
         ShapeReport report;
         try
@@ -287,6 +295,13 @@ public final class ShapeCommand<C extends FailureAdmin>
                 // Its row's labels restrict it: not read at all.
                 sum.leaveOutRestricted();
                 Telemetry.get().labelsRestricted(context.stage(), 1);
+                continue;
+            }
+            if (context.lockboxed(each.itemId(), each.seq()))
+            {
+                // A person's restriction holds it back (LOCKBOX.md §6.4):
+                // not read at all, and counted as refused.
+                sum.leaveOutRestricted();
                 continue;
             }
             byte[] content = context.failedContent(each.itemId(),

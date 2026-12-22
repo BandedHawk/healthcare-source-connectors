@@ -236,6 +236,12 @@ public final class AccessLogCommand<C extends AccessLogAdmin>
     }
 
     @Override
+    public Lockbox lockbox()
+    {
+        return Lockbox.OWN_REQUEST;
+    }
+
+    @Override
     public Kind kind()
     {
         return Kind.SEALED;

@@ -84,6 +84,12 @@ public final class LineageCommand<C extends LineageAdmin>
     }
 
     @Override
+    public Lockbox lockbox()
+    {
+        return Lockbox.ASKS;
+    }
+
+    @Override
     public Kind kind()
     {
         return Kind.SEALED;
@@ -171,6 +177,8 @@ public final class LineageCommand<C extends LineageAdmin>
                                 + " an open case naming this stage and"
                                 + " covering this item"));
         audit.add(Attr.GRANT_ID, access.grantId());
+        LockboxAdmin.refuseHeld(context, audit, request.itemId(),
+                request.seq());
         ExportSealer sealer = new ExportSealer(request.publicKey().get());
         audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());
         List<LineageAdmin.Form> forms = context.forms(request.itemId(),

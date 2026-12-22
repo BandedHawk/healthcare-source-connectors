@@ -9,7 +9,9 @@ KEK, its readers' role, the Consent profile and its refusals (§6.1, §6.2 as bu
 (DESIGN.md (ke)): `QueueReader` applies restrictions and closed records (§6.4 as built), and a source block is one of
 three HL7 refrain codes kept in plain on the row (§6.3, decided by the user as option 2). **LB2 built 2026-12-22**
 (DESIGN.md (kf)): the transform stage matches each record it stores, and two passes over the patient index find
-stored ones, before a restriction is tested and made active (§6.3 as built).
+stored ones, before a restriction is tested and made active (§6.3 as built). **LB4 built 2026-12-22** (DESIGN.md
+(kg)): every stage's operator views refuse a record a person's restriction holds back, at every form it takes, and
+every command that reads PHI says how it stands to the lockbox (§6.4 as built).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -452,6 +454,33 @@ than to gold. **By an operator:** `restrictions add|withdraw|list` and `POST /re
 | **Operator views** (`export`, `restore`, `lineage`, `replay`, debug tiers 1 and 2, `find-items` results) | Refused for a restricted record, as restricted records are for tier 0, unless a grant covers it (§6.6) |
 | **The person's own request** (`patients` and the access log, run for the person) | Not restricted: a lockbox limits use and disclosure by others, not the person's own access (PHIPA Part V; HIPAA § 164.524, outside what § 164.522(a)(1)(i) restricts) |
 
+**As built in LB4** (DESIGN.md (kg)). An operator is refused a record if a deny covers it that is resolving, or active
+and in force, whatever recipient or purpose the deny names and whatever of the record it covers: an operator is no
+reader a restriction names, and a view shows the record whole. A permit opens nothing to an operator. The register
+keeps each covered record's item and number in the item (`item_id`, `seq` on `sdh_restricted_record`), which its
+earlier forms share, so the split and convert stages refuse its source file and its converted form too; a view of a
+whole item (`restore`, `lineage` without a record) is refused if any of its records is held back. The transform stage
+reads its own register; split and convert read it through `restrictions_reader_<p>`, named by
+`sdh.stage.restrictions-schema` (CONFIGURATION.md). A register that can't be read refuses the view (L8).
+
+| View | As built |
+|---|---|
+| `export` (a failure), `shape`, `coverage` (one record) | refused before the record is read; audited `outcome` `lockboxed` |
+| `shape`, `coverage` over a span | held records left out unread and counted with the refused (`refused_count`) |
+| `lineage`, `replay` (debug tiers 1 and 2) | refused, even under a debug grant, until LB5's override grants |
+| `find-items` | held records left out unread and unlisted, counted in `refused_count` |
+| `restore` (split: the source file) | refused if any record split from the file is held back |
+| `patients`, `access-log` | let through: the person's own request |
+| `audit-export`, `audit-find` | not asked: the journal holds no record's content |
+| `retry`, `retry-run`, `producer-report` | not views: a retry sends the record back through the pipeline, and the producer report never quotes a value |
+
+**Every path is listed.** `Operation.lockbox()` says how each operation stands (`ASKS`, `OWN_REQUEST`,
+`NO_RECORD_CONTENT`), and `OperatorViewsTest`, in each stage's module, fails for any command that reads PHI (by its
+permission, `data.shape` or `phi.*`, or its kind, `SEALED`) and says nothing. The control API runs the same
+operations, so its routes are covered with the CLI's. **Limits:** a record that failed at transform has no gold record
+and so no row in the register, so its earlier forms aren't held back by a restriction (the failure's own labels still
+restrict its tier 0 view); a record matched only by a document `setId` (§6.3) is held back once it is matched.
+
 **Reading gold's tables directly, bypassing `QueueReader`, defeats this.** The documents say that every reader of
 gold must go through `QueueReader`. The stage logins' row security (DESIGN.md (jl)) keeps gold's catalog rows from
 other logins.
@@ -655,7 +684,7 @@ default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 | LB1 | The register's tables, `restrictions-kek`, row security; the Consent profile and its validation. **Built 2026-12-22** (DESIGN.md (kd)) | refused Consents, one for each reason; versions and withdrawal. `ConsentProfileTest` (9), `RestrictionRegisterTest` (7) |
 | LB2 | Matching: through the patient index for stored records, at transform for new ones, `resolving` and its second pass; each restriction's test. **Built 2026-12-22** (DESIGN.md (kf)): `RecordCoverageTest` 6, `RestrictionPassesTest` 3, `RestrictionCheckTest` 3, `RestrictionRegisterTest` +1 | a restriction made mid-batch; a record found by both passes once; a test that fails keeps it `resolving` |
 | LB3 | `QueueReader`: refusal, resources left out, the notice per reader, `permit`, fail closed; Part 2 told from the row and the reader's `sdh.labels` (§6.4a); source blocks. **Built 2026-12-22** (DESIGN.md (ke)): `LockboxTest` 13, `BundleFilterTest` 6, `QueueReaderLockboxTest` 5 | each basis against each reader setting; the register down; a Part 2 record by policy, by intake, by prefix facility, and one from before its declaration |
-| LB4 | Operator views refused; the person's own request let through | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant |
+| LB4 | Operator views refused; the person's own request let through. **Built 2026-12-22** (DESIGN.md (kg)): `OperatorViewsTest` 4 (connector-stage) and 1 in each of the record stages, split and landing; `RestrictionRegisterTest` +1 | each view and every other path to a record (a test that lists them, failing when a new command or route is added uncovered), with and without a grant (with a grant at LB5) |
 | LB5 | Overrides on DA5 grants, grounds per basis, `restriction.overridden`, the review list | single-person and four-eyes grounds; the paid-in-full refusal |
 | LB6 | The consent intake and the control operation under `consent.manage` | a signed feed, an unsigned one refused; full set and changes |
 | LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md; the `restriction-basis` CodeSystem published in the FHIR package (a new package version, signed and hosted as TRANSFORM-PROVENANCE.md says) | `ComplianceRulesTest` per check; the package's compatibility test |

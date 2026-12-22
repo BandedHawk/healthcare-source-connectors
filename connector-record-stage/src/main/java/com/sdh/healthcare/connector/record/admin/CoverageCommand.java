@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.stage.admin.ExportSealer;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.Given;
 import com.sdh.healthcare.connector.stage.admin.Invocation;
+import com.sdh.healthcare.connector.stage.admin.LockboxAdmin;
 import com.sdh.healthcare.connector.stage.admin.Permission;
 import com.sdh.healthcare.connector.stage.admin.Refusal;
 import com.sdh.healthcare.connector.stage.admin.ReplayCommand;
@@ -106,6 +107,12 @@ public final class CoverageCommand<P extends RecordStageSettings>
     public Permission permission()
     {
         return Permission.DATA_SHAPE;
+    }
+
+    @Override
+    public Lockbox lockbox()
+    {
+        return Lockbox.ASKS;
     }
 
     @Override
@@ -205,6 +212,8 @@ public final class CoverageCommand<P extends RecordStageSettings>
         {
             audit.add(Attr.SEQ, request.seq());
         }
+        LockboxAdmin.refuseHeld(context, audit, request.itemId(),
+                request.seq());
         ReplayCommand.KeyAndSet given = request.given().get();
         ExportSealer sealer = new ExportSealer(given.key());
         audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());

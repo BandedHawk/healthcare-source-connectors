@@ -32,6 +32,7 @@ import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.maintenance.Rekey;
 import com.sdh.healthcare.connector.core.pipeline.ItemProcessor;
 import com.sdh.healthcare.connector.core.pipeline.SplitMessages;
+import com.sdh.healthcare.connector.core.restrictions.RestrictedRecords;
 import com.sdh.healthcare.connector.core.split.SplitterRegistry;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
@@ -62,8 +63,8 @@ import com.sdh.healthcare.connector.stage.admin.ProducerSeal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Collection;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -555,6 +556,22 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
     }
 
     /**
+     * {@inheritDoc}
+     * <p>
+     * Asked of the lockbox's register that {@code
+     * sdh.stage.restrictions-schema} names (LOCKBOX.md §6.4), through the
+     * pipeline's restrictions reader role; with none named, nothing is
+     * held back.
+     */
+    @Override
+    public boolean lockboxed(UUID itemId, Long seq)
+    {
+        String schema = properties.stage().restrictionsSchema();
+        return schema != null && new RestrictedRecords(database.dataSource(),
+                schema).held(itemId, seq);
+    }
+
+    /**
      * What failed, decrypted: a piece's row of {@code split_records} as
      * cut from the item, or, for the item as a whole, the item as landed.
      */
@@ -591,7 +608,9 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
                 row.ingestedDate(), snapshot, row.kekRef());
         try (QueueReader reader = QueueReader.builder().catalog(catalog())
                 .keyProvider(keys().wrap())
-                // An operator view: the register applies at LB4.
+                // An operator view: its command asks the lockbox first
+                // (LockboxAdmin, LOCKBOX.md §6.4); retries read it only
+                // to send it back through the pipeline.
                 .unrestricted()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
@@ -689,7 +708,8 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
                 where.row().kekRef());
         try (QueueReader reader = QueueReader.builder().catalog(catalog())
                 .keyProvider(keys().wrap())
-                // An operator view: the register applies at LB4.
+                // An operator view: its command asks the lockbox first
+                // (LockboxAdmin, LOCKBOX.md §6.4).
                 .unrestricted()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")

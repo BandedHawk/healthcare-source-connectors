@@ -634,6 +634,10 @@ DESIGN.md revision (hx).
   - a record with a restrictive security label (DS4P) is given, and marked so: the grant is what its label asks
     for (§5.1).
 - **Tier 2:** each form as stored, base64.
+- **A person's restriction** (the lockbox, LOCKBOX.md §6.4, since DESIGN.md (kg)): `lineage` and `replay` refuse an
+  item if a restriction holds back the record asked for, or, asked for the whole item, any of its records, at any tier
+  and under any debug grant: a debug grant is no override. Only an override grant on a ground the restriction's basis
+  allows opens it (LOCKBOX.md §6.6, LB5, not yet built).
 - **Reads:** each form's read is recorded under the grant (`DebugGrants.Access.read`) before it is read, so a
   grant that ends between two forms stops the call, and the case's summary lists every read; each record is read
   through an audited reader (`reader.record_read`), and the call is `control.lineage` with the case, grant, tier,

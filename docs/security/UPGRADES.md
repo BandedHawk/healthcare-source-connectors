@@ -448,6 +448,16 @@ to be tried again, if the register can't be read. Without the KEK nothing change
 purpose a restriction lists in its stored form (`system|code`) to it; before, a restriction listing purposes applied
 to no reader (DESIGN.md (kf)). Going back: the columns are left, and the release before neither reads nor minds them.
 
+### 3.15 Taking the release that keeps restricted records from operators
+
+From this release (DESIGN.md (kg), LOCKBOX.md LB4), run `deploy/reference/postgres-relayout.sql` with
+`-v pipeline=<p>`, as for §3.8: it gives `restrictions_reader_<p>` to the split and convert logins. A transform stage
+given `sdh.crypto.keys.restrictions-kek` adds `item_id` and `seq` to `sdh_restricted_record` at its next start, with
+an index, and its operator views ask the register from then on. Nothing puts a restriction in the register before
+LB6, so no row lacks the two columns. Then set `sdh.stage.restrictions-schema` on split and convert
+(CONFIGURATION.md). Going back: the columns and the role are left, and the release before neither reads nor minds
+them.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

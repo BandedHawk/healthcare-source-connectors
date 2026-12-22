@@ -21,7 +21,7 @@ import java.util.UUID;
  * @author Jonas Barnett
  * @since 0.1.0
  */
-public interface PatientAdmin
+public interface PatientAdmin extends LockboxAdmin
 {
 
     /**

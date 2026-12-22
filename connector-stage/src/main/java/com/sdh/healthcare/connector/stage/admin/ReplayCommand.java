@@ -110,6 +110,12 @@ public final class ReplayCommand<C extends ReplayAdmin>
     }
 
     @Override
+    public Lockbox lockbox()
+    {
+        return Lockbox.ASKS;
+    }
+
+    @Override
     public Kind kind()
     {
         return Kind.SEALED;
@@ -246,6 +252,8 @@ public final class ReplayCommand<C extends ReplayAdmin>
                                         + " and covering this item"));
         audit.add(Attr.GRANT_ID, access.grantId());
         audit.add(Attr.GRANT_PHASE, access.phase());
+        LockboxAdmin.refuseHeld(context, audit, request.itemId(),
+                request.seq());
         ExportSealer sealer = new ExportSealer(given.key());
         audit.add(Attr.RECIPIENT_KEY, sealer.fingerprint());
         Path folder = unsigned ? unpackable(given.set()) : null;

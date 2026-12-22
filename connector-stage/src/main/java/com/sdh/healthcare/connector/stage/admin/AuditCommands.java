@@ -389,6 +389,12 @@ final class AuditCommands
         }
 
         @Override
+        public Lockbox lockbox()
+        {
+            return Lockbox.NO_RECORD_CONTENT;
+        }
+
+        @Override
         public Kind kind()
         {
             return Kind.QUERY;
@@ -547,6 +553,12 @@ final class AuditCommands
         public Permission permission()
         {
             return Permission.PHI_EXPORT;
+        }
+
+        @Override
+        public Lockbox lockbox()
+        {
+            return Lockbox.NO_RECORD_CONTENT;
         }
 
         @Override

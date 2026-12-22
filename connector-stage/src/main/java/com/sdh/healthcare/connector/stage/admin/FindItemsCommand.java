@@ -109,6 +109,12 @@ public final class FindItemsCommand<C extends PatientAdmin>
     }
 
     @Override
+    public Lockbox lockbox()
+    {
+        return Lockbox.ASKS;
+    }
+
+    @Override
     public Kind kind()
     {
         return Kind.SEALED;
@@ -195,6 +201,18 @@ public final class FindItemsCommand<C extends PatientAdmin>
             audit.add(Attr.SELECTOR, request.from() + "/" + request.to());
         }
         Found found = new Found(wanted, request.resource());
+        long[] held = {0};
+        PatientAdmin.Visitor visit = (record, content) ->
+        {
+            if (context.lockboxed(record.itemId(), record.seq()))
+            {
+                // A person's restriction holds it back (LOCKBOX.md §6.4):
+                // not read, not listed.
+                held[0]++;
+                return;
+            }
+            found.visit(record, content);
+        };
         Instant indexedFrom = null;
         Optional<PatientAdmin.Index> index = request.resource() == null
                 ? context.patientIndex() : Optional.empty();
@@ -209,7 +227,7 @@ public final class FindItemsCommand<C extends PatientAdmin>
             indexedFrom = index.get().indexedFrom();
             audit.add(Attr.OUTCOME, "patient-indexed");
             index.get().records(wanted, request.from(), request.to(),
-                    found::visit);
+                    visit);
         }
         else
         {
@@ -222,10 +240,14 @@ public final class FindItemsCommand<C extends PatientAdmin>
             ShapeCommand.span(request.from(), request.to());
             audit.add(Attr.OUTCOME, request.resource() == null ? "patient"
                     : "resource");
-            context.records(request.from(), request.to(), found::visit);
+            context.records(request.from(), request.to(), visit);
         }
         audit.add(Attr.COUNT, found.read);
         audit.add(Attr.ROWS, found.found);
+        if (held[0] > 0)
+        {
+            audit.add(Attr.REFUSED_COUNT, held[0]);
+        }
         Map<String, Object> document = new LinkedHashMap<>();
         document.put("kind", "found-items");
         document.put("capped", found.found > found.lines.size());

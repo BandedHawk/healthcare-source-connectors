@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.KeyGenerator;
 import javax.sql.DataSource;
@@ -204,6 +205,40 @@ class RestrictionRegisterTest
     }
 
     /**
+     * A record a deny covers is held back from operators while the deny is
+     * resolving or active, by record and by item; once it is withdrawn,
+     * nothing is; a register that can't be read refuses (LOCKBOX.md §6.4).
+     */
+    @Test
+    void holdsARecordBackFromOperatorsWhileADenyCoversIt()
+    {
+        ObjectNode consent = ConsentProfileTest.lockbox();
+        Restriction lockbox = restriction(consent);
+        register.receive(lockbox, "feed", "consents");
+        UUID item = UUID.randomUUID();
+        register.record(List.of(new RestrictionRegister.Found(lockbox.id(),
+                1, "record-3", item, 3, 1, RecordCoverage.ALL,
+                RestrictionRegister.BY_INDEX)));
+        RestrictedRecords operators = new RestrictedRecords(database, schema);
+
+        assertThat(operators.held(item, 3L)).isTrue();
+        assertThat(operators.held(item, null)).isTrue();
+        assertThat(operators.held(item, 4L)).isFalse();
+        assertThat(operators.held(UUID.randomUUID(), null)).isFalse();
+
+        register.activate(lockbox.id(), 1);
+        assertThat(operators.held(item, 3L)).isTrue();
+
+        consent.put("status", "inactive");
+        register.receive(restriction(consent), "feed", "consents");
+        assertThat(operators.held(item, 3L)).isFalse();
+
+        assertThatThrownBy(() -> new RestrictedRecords(database,
+                "no_such_schema").held(item, null))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    /**
      * The patient is kept as the patient index's keys, so a lookup by any
      * of their identifiers finds the restriction, and nothing else does.
      */
@@ -326,12 +361,13 @@ class RestrictionRegisterTest
         assertThat(resolving.basis()).isEqualTo(lockbox.basis().code());
         assertThat(resolving.effectiveAt()).isNotNull();
 
+        UUID item = UUID.randomUUID();
         RestrictionRegister.Found found = new RestrictionRegister.Found(
-                lockbox.id(), 1, "record-1", 1, RecordCoverage.ALL,
+                lockbox.id(), 1, "record-1", item, 0, 1, RecordCoverage.ALL,
                 RestrictionRegister.BY_INDEX);
         register.record(List.of(found, found));
         register.record(List.of(new RestrictionRegister.Found(lockbox.id(),
-                1, "record-1", 1, "[\"Observation/1\"]",
+                1, "record-1", item, 0, 1, "[\"Observation/1\"]",
                 RestrictionRegister.AT_TRANSFORM)));
         try (Connection connection = database.getConnection();
              Statement statement = connection.createStatement();

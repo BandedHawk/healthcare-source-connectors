@@ -200,7 +200,7 @@ public final class RestrictionPasses
             }
             covered[0]++;
             rows.add(new RestrictionRegister.Found(resolving.id(),
-                    resolving.version(), row.recordId(),
+                    resolving.version(), row.recordId(), itemId, row.seq(),
                     row.lineage() == null ? 1 : row.lineage().generation(),
                     covers.resources(), RestrictionRegister.BY_INDEX));
             if (rows.size() >= ROWS_A_WRITE)

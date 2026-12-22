@@ -17,6 +17,7 @@ import com.sdh.healthcare.connector.stage.admin.ExportSealer;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.Given;
 import com.sdh.healthcare.connector.stage.admin.Invocation;
+import com.sdh.healthcare.connector.stage.admin.LockboxAdmin;
 import com.sdh.healthcare.connector.stage.admin.Permission;
 import java.io.FilterOutputStream;
 import java.io.IOException;
@@ -174,6 +175,12 @@ final class RestoreCommand implements CliOperation<SplitAdminContext,
     }
 
     @Override
+    public Lockbox lockbox()
+    {
+        return Lockbox.ASKS;
+    }
+
+    @Override
     public Kind kind()
     {
         return Kind.SEALED;
@@ -272,6 +279,9 @@ final class RestoreCommand implements CliOperation<SplitAdminContext,
         AuditRecord audit = invocation.audit();
         UUID itemId = request.itemId();
         audit.add(Attr.ITEM_ID, itemId);
+        // The whole file: held back if a person's restriction covers any of
+        // the records split from it (LOCKBOX.md §6.4).
+        LockboxAdmin.refuseHeld(context, audit, itemId, null);
         boolean plaintext = request.plaintext();
         ExportSealer sealer = null;
         if (plaintext)

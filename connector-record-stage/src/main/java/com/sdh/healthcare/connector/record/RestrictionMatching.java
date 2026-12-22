@@ -11,6 +11,7 @@ import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Matches the records the transform stage stores to the restrictions in
@@ -109,19 +110,22 @@ public final class RestrictionMatching
      *
      * @param pending    what each version covers of it
      * @param recordId   its ID
+     * @param itemId     its item
+     * @param seq        its number in the item
      * @param generation its item's generation
      * @param foundBy    {@link RestrictionRegister#BY_INDEX} or
      *                   {@link RestrictionRegister#AT_TRANSFORM}
      * @param into       added to
      */
     public static void found(List<Pending> pending, String recordId,
-            int generation, String foundBy,
+            UUID itemId, long seq, int generation, String foundBy,
             List<RestrictionRegister.Found> into)
     {
         for (Pending each : pending)
         {
             into.add(new RestrictionRegister.Found(each.id(), each.version(),
-                    recordId, generation, each.resources(), foundBy));
+                    recordId, itemId, seq, generation, each.resources(),
+                    foundBy));
         }
     }
 

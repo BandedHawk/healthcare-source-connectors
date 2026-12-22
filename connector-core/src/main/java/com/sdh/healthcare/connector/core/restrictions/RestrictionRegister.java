@@ -303,6 +303,17 @@ public final class RestrictionRegister
                     + " ADD COLUMN IF NOT EXISTS matched_at timestamptz");
             SchemaChanges.apply(statement, "ALTER TABLE " + restrictions()
                     + " ADD COLUMN IF NOT EXISTS tested_at timestamptz");
+            // Where each covered record is, so the stages before transform
+            // refuse its earlier forms to operators (LB4, §6.4).
+            SchemaChanges.apply(statement, "ALTER TABLE "
+                    + restrictedRecords()
+                    + " ADD COLUMN IF NOT EXISTS item_id uuid");
+            SchemaChanges.apply(statement, "ALTER TABLE "
+                    + restrictedRecords()
+                    + " ADD COLUMN IF NOT EXISTS seq bigint");
+            SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
+                    + " sdh_restricted_record_item ON " + restrictedRecords()
+                    + " (item_id, seq)");
             grantReaders(connection, statement);
         }
         catch (SQLException failure)
@@ -655,13 +666,17 @@ public final class RestrictionRegister
      * @param id         the restriction's name
      * @param version    the version
      * @param recordId   the gold record
+     * @param itemId     its item
+     * @param seq        its number in the item, which its earlier forms
+     *                   share
      * @param generation the generation of its item, from 1
      * @param resources  what of it is covered: {@code all}, or a JSON array
      *                   of its entries ({@link RecordCoverage.Coverage})
      * @param foundBy    {@link #BY_INDEX} or {@link #AT_TRANSFORM}
      */
     public record Found(String id, int version, String recordId,
-            int generation, String resources, String foundBy)
+            UUID itemId, long seq, int generation, String resources,
+            String foundBy)
     {
     }
 
@@ -766,7 +781,8 @@ public final class RestrictionRegister
              PreparedStatement insert = connection.prepareStatement(
                      "INSERT INTO " + restrictedRecords() + " (restriction_id,"
                      + " version, record_id, generation, resources, found_at,"
-                     + " found_by) VALUES (?, ?, ?, ?, ?, now(), ?)"
+                     + " found_by, item_id, seq) VALUES (?, ?, ?, ?, ?, now(),"
+                     + " ?, ?, ?)"
                      + " ON CONFLICT DO NOTHING"))
         {
             insert.setQueryTimeout(TIMEOUT);
@@ -778,6 +794,8 @@ public final class RestrictionRegister
                 insert.setInt(4, each.generation());
                 insert.setString(5, each.resources());
                 insert.setString(6, each.foundBy());
+                insert.setObject(7, each.itemId());
+                insert.setLong(8, each.seq());
                 insert.addBatch();
             }
             insert.executeBatch();

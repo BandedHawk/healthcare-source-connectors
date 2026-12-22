@@ -300,6 +300,38 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (kg), built: step LB4 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Start LB4". **Operator
+views** ask the register before they show a record: `RestrictedRecords` (connector-core) answers whether a deny that
+is resolving, or active and in force, covers a record, found by its item and its number in the item, or any record of
+an item; an operator is no reader a restriction names and a view shows the record whole, so the deny's recipients,
+purposes and resources don't narrow it, and a permit opens nothing (only LB5's override grants will). Matching now
+keeps each covered record's `item_id` and `seq` on `sdh_restricted_record` (added at start, with an index; `Found`
+gains them, written at transform and by the passes), which its source file and converted form share, so split and
+convert refuse those too. `LockboxAdmin` (connector-stage), extended by `FailureAdmin` and `PatientAdmin`, asks
+`lockboxed(itemId, seq)`: no register by default; the record stages answer from their own register on a transform
+stage with `restrictions-kek`, or from `sdh.stage.restrictions-schema` (new, `StageProperties`) on convert; split from
+that setting, through `restrictions_reader_<p>`, which `postgres-layout.sql` now gives the split and convert logins. A
+register that can't be read refuses (L8). `LockboxAdmin.refuseHeld` refuses before anything is read, audited `outcome`
+`lockboxed` without naming the restriction: failure `export`, `shape`, `coverage` (one record), `lineage` and `replay`
+(even under a debug grant), split's `restore` (the whole file). Over a span, `shape` and `coverage` leave held records
+out unread, counted with the refused; `find-items` leaves them out unread and unlisted (`refused_count`). **The
+person's own request** (`patients`, `access-log`) is let through. **Every path:** `Operation.lockbox()` (new, default
+`UNDECLARED`) says how an operation stands: `ASKS`, `OWN_REQUEST`, `NO_RECORD_CONTENT` (`audit-export`, `audit-find`);
+`LockboxAdmin.undeclared` lists the commands that read PHI (permission `data.shape` or `phi.*`, or kind `SEALED`) and
+say nothing, and `OperatorViewsTest` asks it of all the shared commands and of each stage's command list (record
+stages, split, landing), so a new view, CLI or control API route, fails until it declares. The stages' own
+`.unrestricted()` readers say which command asks. Not asked, being no view: `retry` and `retry-run` (the record goes
+back through the pipeline) and `producer-report` (never quotes a value). **Limits:** a record that failed at transform
+has no gold record, so no register row, and its earlier forms aren't held back by a restriction; set
+`restrictions-schema` before the register's tables exist and every split or convert view is refused. Tests:
+`OperatorViewsTest` (connector-stage 4: shared commands declare, a silent one is found, a held record is refused and
+audited, no register holds nothing; 1 in each of connector-record-stage, file-connector, landing-connector),
+`RestrictionRegisterTest` +1 (held by record and by item while resolving and active, not once withdrawn, refused when
+unreadable). Docs: LOCKBOX.md (status, §6.4 as built, §9), CONFIGURATION.md (`restrictions-schema`), UPGRADES.md
+§3.15, AUDIT-EVENTS.md (`lockboxed`), DEBUG-ACCESS.md (a debug grant is no override), KNOWN-GAPS.md, SOAK-TESTS.md,
+the reference split and convert configs (commented). Not yet: override grants (LB5), restrictions into the register
+(LB6), the sandbox (LB8).
+
 Revision 2026-12-22 (kf), built: step LB2 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "Carry on with LB2".
 **Matching** runs on a transform stage given `sdh.crypto.keys.restrictions-kek` (`RecordStageRuntime.restrictions`):
 the stage makes or lets in the register at each start, and `RecordCoverage` (connector-core) resolves a scope against
