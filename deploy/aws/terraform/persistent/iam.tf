@@ -33,7 +33,7 @@ locals {
     }
     splitter = {
       rw_buckets = ["silver"], ro_buckets = ["bronze"]
-      keks = concat(flatten([for p in var.pipelines : ["${p}-landed-items", "${p}-records"]]),
+      keks = concat(flatten([for p in var.pipelines : ["${p}-landed-items", "${p}-records", "${p}-access-subjects"]]),
       ["harness-landed-items", "harness-landed-items-2", "harness-records", "harness-records-2"])
       signing = concat([for p in var.pipelines : "${p}-splitter-signing"], ["harness-splitter-signing"])
     }
@@ -43,8 +43,10 @@ locals {
       signing    = concat([for p in var.pipelines : "${p}-convert-signing"], ["harness-convert-signing"])
     }
     transform = {
-      rw_buckets = ["gold"], ro_buckets = ["silver"]
-      keks       = flatten([for p in var.pipelines : ["${p}-records", "${p}-fhir"]])
+      # The intake bucket read-only for the lockbox's consent feed, under consents/<pipeline>/ (LOCKBOX.md §6.2).
+      rw_buckets = ["gold"], ro_buckets = ["silver", "intake"]
+      keks = flatten([for p in var.pipelines : ["${p}-records", "${p}-fhir", "${p}-access-subjects",
+      "${p}-restrictions"]])
       signing    = [for p in var.pipelines : "${p}-transform-signing"]
     }
   }

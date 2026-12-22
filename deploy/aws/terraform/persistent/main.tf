@@ -56,8 +56,10 @@ locals {
   # (PIPELINE-ACCOUNTING.md §12), with the signing keys: the same kind of key, and the same grant to landing.
   harness_signings = ["harness-landing-signing", "harness-splitter-signing", "harness-convert-signing",
   "harness-accounting"]
-  keks = concat(flatten([for p in var.pipelines : [for k in ["landed-items", "records", "fhir"] : "${p}-${k}"]]),
-  local.harness_keks)
+  # Each pipeline's access log subject register's KEK (ACCESS-LOG.md §5) and the lockbox register's (LOCKBOX.md
+  # §6.1), added 2026-12-22 for the access log and lockbox on the PoC (SOAK-TESTS.md §5): $1 a month each.
+  keks = concat(flatten([for p in var.pipelines : [for k in ["landed-items", "records", "fhir", "access-subjects",
+  "restrictions"] : "${p}-${k}"]]), local.harness_keks)
   signings = concat(flatten([for p in var.pipelines : [for s in ["landing", "splitter", "convert", "transform"] :
   "${p}-${s}-signing"]]), [for p in var.pipelines : "${p}-accounting"], local.harness_signings)
 }

@@ -19,7 +19,11 @@ each new one passed over at once (§6.2 as built). **LB7 built 2026-12-22** (DES
 bases, the checks at start for the stage and for each reader, `restriction.accessed`, the counts and alerts, and the
 `restriction-basis` code system in the FHIR package 0.2.0 (§6.8, §6.10 as built). **Recovery built 2026-12-22**
 (DESIGN.md (kk), §6.11): the lockbox's changes are kept in the store's control log too, and a restore's repair puts
-back what the restored database lacks; `restriction-rematch` matches a restriction again.
+back what the restored database lacks; `restriction-rematch` matches a restriction again. **LB8, the sandbox, passed
+2026-12-22** (DESIGN.md (kl); SOAK-TESTS.md §5): `scripts/sandbox.sh lockbox-check`, 59 checks, the feed, a kill at
+transform, both passes, the operator views, an override, rematch, the reader's gold check and its failing closed, the
+alert rules, and a restore of the register repaired from the control log; the harness and Testcontainers runs, a whole
+restore and the AWS run are left (§9).
 Written after the user's "Write the design doc", as item 4 of SOAK-TESTS.md §4 phase 2. It examines PHIPA's
 lockbox and the US and EU rules that ask for the same kind of thing, and proposes one way of operating that meets
 all of them.
@@ -808,7 +812,7 @@ default (L9) needed phase 2 item 9's labels, built 2026-12-21 (DS4P-TAGGING.md).
 | LB6 | The consent intake and the control operation under `consent.manage`. **Built 2026-12-22** (DESIGN.md (ki)), as the transform stage's own read of the feed: `ConsentFeedTest` 4, `ConsentFeedLedgerTest` 2, `DetachedSignatureTest` 3, `RestrictionPassesTest` +1, `OperatorViewsTest` +1 | a signed feed, an unsigned one refused; full set and changes |
 | LB7 | Jurisdiction checks, audit events, telemetry (O7); AUDIT-EVENTS.md, CONFIGURATION.md, IDENTITY.md, HIPAA-OPERATIONS.md, HIPAA.md §8.1, KNOWN-GAPS.md; the `restriction-basis` CodeSystem published in the FHIR package (a new package version, signed and hosted as TRANSFORM-PROVENANCE.md says). **Built 2026-12-22** (DESIGN.md (kj)): `ComplianceRulesTest` +1, `QueueReaderLockboxTest` +2, `LockboxTest` +1, `RestrictionRegisterTest` +1, `ConsentFeedTest` +1; package 0.2.0, its compatibility test; hosting and signing at the next release | `ComplianceRulesTest` per check; the package's compatibility test |
 | LB7a | Recovery (§6.11), at the user's direction before LB8. **Built 2026-12-22** (DESIGN.md (kk)) | `LockboxJournalTest` 2 (kept and put back; a lost register rebuilt), `RestrictionRegisterTest` +2, `RestrictionOverridesTest` +1, `OperatorViewsTest` (record stage) updated |
-| LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load | a restore mid-load with restrictions and grants changed after T put back (the harness's `restore` scenario); nothing read that a restriction covered; no record lost; accounting balanced |
+| LB8 | Runs: Testcontainers, a harness scenario `lockbox`, the sandbox at its usual load with restrictions made and withdrawn mid-load. **Sandbox passed 2026-12-22** (DESIGN.md (kl)): `lockbox-check`, 59 checks, 0 failed, the register restored and repaired (with the pipeline stopped, not mid-load); the harness scenario, Testcontainers and the restore mid-load left, and the AWS session's item (8) | a restore mid-load with restrictions and grants changed after T put back (the harness's `restore` scenario); nothing read that a restriction covered; no record lost; accounting balanced |
 
 ## 10. Sources
 

@@ -222,6 +222,9 @@ scripts/sandbox.sh access-log-check    # the access log end to end (ACCESS-LOG.m
 scripts/sandbox.sh labels-check        # DS4P labels end to end (DS4P-TAGGING.md §8); brings the gateway up itself
 SDH_PIPELINES=csv-files scripts/sandbox.sh deploy        # the CSV pipeline alone (the C-CDA one held at none)
 SDH_PIPELINES=csv-files scripts/sandbox.sh labels-check  # the same on CSV files from the intake bucket
+scripts/sandbox.sh lockbox-check       # the lockbox end to end, with failures and a restore (SOAK-TESTS.md §5)
+scripts/sandbox.sh node-loss-check     # a worker VM destroyed mid-load (300 documents); every item ends once
+scripts/sandbox.sh recent-check        # all of SOAK-TESTS.md §5 in order, then the harness; one report in state/
 scripts/sandbox.sh accounting-check    # after check, gateway-up: accounting with transform and gold, receipts, a drill
 scripts/sandbox.sh key-overlap-check   # replace convert's inbox key with an overlap (KEYS.md §5), then put it back
 scripts/sandbox.sh split-kill-check    # kill split's pods mid-item (no grace); each record ends once
@@ -364,6 +367,26 @@ settings. `labels-check` runs on the first pipeline with its transform stage run
 brings the gateway and split's and convert's control APIs up, and down, itself); `SDH_LABELS_AGAIN=1` runs its
 control-API half again on the last run's items (`$STATE/labels-check-<pipeline>.json`). `check` is for a C-CDA
 pipeline only.
+
+**The lockbox** (`lockbox-check`; LOCKBOX.md §9, SOAK-TESTS.md §5) runs on the first pipeline with its transform
+stage running, and brings the gateway up and down itself, three times. The demo pipelines' transform stage keeps
+the register (`restrictions-kek`, a Vault key of its own) and reads a consent feed from `consents/<pipeline>/` in
+the intake bucket, signed with the sandbox's consent key (`$STATE/keys/<pipeline>-consent-signer.pem`); its
+maintenance interval is 10 minutes, not the hour, so the second pass comes soon. Split's and convert's operator
+views ask the register (`restrictions-schema`). Gold is read by the gold check's lockbox mode as a Job
+(`deploy/sandbox/fhir/gold-check.yaml`), as gold's own reader: login `gold_reader_<prefix>` with the role
+`restrictions_reader_<prefix>`, store key `gold-reader-<pipeline>` (gold only), and a Vault token that unwraps gold's
+records only. It holds the transform stage at none while it reads. The register's restore is of its tables only:
+the demo pipelines share one database and their buckets keep no versions, so a whole restore is the harness's, and
+on AWS drill A3.
+
+**Node loss** (`node-loss-check [count]`, SOAK-TESTS.md §5): the worker VM a transform pod runs on is destroyed with
+`virsh destroy` once a quarter of the documents are stored (a Kafka broker goes with it), and started again a minute
+later with `minikube node start`; every item pushed must end at split, convert and transform once, none twice. The
+pushes retry while landing's node is away. **`recent-check`** runs `lockbox-check`, `labels-check`,
+`node-loss-check`, `access-log-check` and `accounting-check` (with the gateway up, over node-loss's documents), then
+`scripts/harness.sh sandbox`, one after the other, each one's result in `state/recent-check-<time>.txt`; about three
+hours.
 
 **Debug access** (`debug-access-check`, with the gateway up; DEBUG-ACCESS.md §13.5, §13.7):
 `scripts/debug-access-check.py` drives the transform stage's control API through the gateway as a buyer's rehearsal
@@ -1011,3 +1034,17 @@ Checked again since: see the end of this section.
   port-forward and passed when run again. **Not run here:** a lowering refused at start and waived (profile
   `none`; `LabelLedgerTest`), a reader filtering gold on `policy`, `labels.facility_unknown`. No pipeline pod
   restarted. `stop` after.
+- **The local test before the next AWS session (2026-12-22, revision (kl); SOAK-TESTS.md §5).** `recent-check` on
+  `ccda-push` after `images` and `deploy`: `lockbox-check` passed (59 checks: the signed feed taken and two bad files
+  refused, a document matched at transform with every transform pod killed, both passes, operator views refused at
+  split, convert and transform, an override shown, revoked and reviewed, rematch, the audit events, the gold check
+  as gold's reader (5 held records refused, 101 open read whole, none held read whole), nothing read with the
+  register unreadable, promtool's rule tests, `SdhConsentFeedRefused` firing, and the register's tables put back to
+  T and repaired from the control log); `labels-check` passed; `access-log-check` passed; the harness's sandbox level
+  passed, all 15 scenarios; `accounting-check` balanced today's period at every stage and gold but had no past period
+  with gold to close or drill (none on the sandbox). `node-loss-check` lost nothing but failed itself, the producer's
+  node being the one destroyed; fixed and rerun alone, passed: `sdh-demo-m03` destroyed with 109 of 300 stored, all
+  300 acknowledged ended, one push resent after its answer was lost landed as an item of its own, every item landed
+  ended once at each stage. **Found on the way:** the lockbox's alert counters never fired on a pod's first count
+  (fixed, images rebuilt, shown firing); killing `minikube kubectl`'s PID left its kubectl forwarding (every check's
+  forwards now stopped with it); landing restarted before convert took convert's room. `stop`.

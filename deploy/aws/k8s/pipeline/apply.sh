@@ -61,6 +61,10 @@ export SPLIT_REGISTRY_BATCH="${SDH_SPLIT_REGISTRY_BATCH:-64}"
 # test of it shortens both: SDH_STAGE_QUEUE_RETENTION, which also sets the stage inputs' Kafka retention.ms to it
 # (unset: the broker's default, 7 days, and any such override removed), and SDH_RECONCILE_LOOKBACK (2d unset). A
 # queue kept so briefly drops a backlog older than that; the reconcilers would rebuild its records.
+# The privacy features (SOAK-TESTS.md §5): SDH_POC_PRIVACY=1 turns on the access log, the DS4P labels and the
+# lockbox (privacy-<stage>.yml and deploy/sandbox/pipeline/labels-ccda.yml, as second YAML documents). Needs the
+# persistent stack's access-subjects and restrictions KEKs (terraform/persistent, main.tf).
+PRIVACY="${SDH_POC_PRIVACY:-0}"
 RETENTION_AFTER="${SDH_STAGE_RETENTION_AFTER:-}" QUEUE_RETENTION="${SDH_STAGE_QUEUE_RETENTION:-}"
 RECONCILE_LOOKBACK="${SDH_RECONCILE_LOOKBACK:-}" RETENTION_INTERVAL="${SDH_STAGE_RETENTION_INTERVAL:-1h}"
 for d in "$QUEUE_RETENTION" "$RECONCILE_LOOKBACK" "$RETENTION_INTERVAL" "${RETENTION_AFTER:-1h}"; do
@@ -279,6 +283,8 @@ deploy_pipeline() {
   ec_key "$k-fhir-recipient" "$(secret "fhir-recipient-passphrase-$p")"
   # Gold's readers' key pair: the transform stage seals to its public half; no reader is deployed.
   ec_key "$k-consumer" "$(secret "consumer-passphrase-$p")"
+  # The custodian's consent feed's signing key (LOCKBOX.md §6.2): the transform stage trusts its public half.
+  ec_key "$k-consent-signer" "$(secret "consent-signer-passphrase-$p")"
   local landing_signer split_signer convert_signer
   landing_signer="$(signing_public "$p" landing)"
   split_signer="$(signing_public "$p" splitter)"
@@ -305,6 +311,13 @@ deploy_pipeline() {
         printf '    retention: { after: %s, queue-retention: %s, interval: %s }\n' \
           "$RETENTION_AFTER" "${QUEUE_RETENTION:-7d}" "$RETENTION_INTERVAL"
         [[ -z "$RECONCILE_LOOKBACK" ]] || printf '  reconcile: { lookback: %s }\n' "$RECONCILE_LOOKBACK"
+      } >> "$work/$stage-application.yml"
+    done
+  fi
+  if [[ "$PRIVACY" == 1 ]]; then
+    for stage in splitter convert transform; do
+      { echo "---"; envsubst "$vars" < "$HERE/privacy-$stage.yml"
+        echo "---"; envsubst '$PIPELINE' < "$ROOT/deploy/sandbox/pipeline/labels-ccda.yml"
       } >> "$work/$stage-application.yml"
     done
   fi
@@ -336,7 +349,8 @@ deploy_pipeline() {
   local t="transform-$p"
   apply_secret sdh-fhir "$t-keys" --from-file=inbox.pem="$k-fhir-recipient.pem" \
     --from-file=inbox-public.pem="$k-fhir-recipient-public.pem" --from-file=recipient.pem="$k-consumer-public.pem" \
-    --from-file=convert-signer.pem="$convert_signer" --from-file=kafka-ca.crt="$ca" --from-file=postgres-ca.crt="$ca"
+    --from-file=convert-signer.pem="$convert_signer" --from-file=kafka-ca.crt="$ca" \
+    --from-file=postgres-ca.crt="$ca" --from-file=consent-signers.pem="$k-consent-signer-public.pem"
   apply_secret sdh-fhir "$t-env" --from-literal=SDH_LEASE_JDBC_PASSWORD="$(secret "db-fhir-$p")" \
     --from-literal=SDH_KAFKA_JAAS="$(kafka_jaas "transform-$p")" \
     --from-literal=SDH_CRYPTO_KEYS_INBOX_PASSPHRASE="$(secret "fhir-recipient-passphrase-$p")"

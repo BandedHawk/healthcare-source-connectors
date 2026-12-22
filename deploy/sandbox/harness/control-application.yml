@@ -30,3 +30,6 @@ sdh:
       "[debug.request]": [debug.request]
       "[debug.approve]": [debug.approve]
       "[phi.debug]": [phi.debug]
+      "[restriction.override]": [restriction.override]
+      "[restriction.review]": [restriction.review]
+      "[consent.manage]": [consent.manage]

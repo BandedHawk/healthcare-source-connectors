@@ -46,6 +46,19 @@
 #                                  C-CDA pushed, or, with SDH_PIPELINES=csv-files (deployed alone: deploy holds the
 #                                  other demo pipeline), CSV files dropped in its folder of the intake bucket; brings
 #                                  the gateway up and down itself (scripts/labels-check.py)
+#   scripts/sandbox.sh lockbox-check
+#                                  the lockbox end to end on the first pipeline, with its failures and recovery
+#                                  (LOCKBOX.md §9, SOAK-TESTS.md §5): the consent feed, an operator's restriction,
+#                                  the operator views, overrides, gold read with the register (the gold check's
+#                                  lockbox mode), a transform pod killed, the register unreadable, and the register
+#                                  put back to an earlier time and recovered; brings the gateway up and down itself
+#   scripts/sandbox.sh node-loss-check [count]
+#                                  push count (300) documents to the first pipeline and destroy the worker VM a
+#                                  transform pod runs on part way, then start it again: every item ends once
+#   scripts/sandbox.sh recent-check
+#                                  every check of the features built since 2026-12-20, in order (SOAK-TESTS.md §5):
+#                                  lockbox, labels, node loss, access log, accounting, then the harness's sandbox
+#                                  level; one report in state/recent-check-<time>.txt
 #   scripts/sandbox.sh key-overlap-check
 #                                  replace the first pipeline's convert inbox key with an overlap, as KEYS.md §5
 #                                  says, while split has records sealed to the old key waiting; then put it back
@@ -360,8 +373,12 @@ s3_config() {
       "Read:$s" "Write:$s" "List:$s" "Tagging:$s" "Read:$a" "Write:$a" "List:$a")")
     identities+=("$(s3_identity "convert-$p" "$(secret "s3-convert-$p")" \
       "Read:$s" "Write:$s" "List:$s" "Tagging:$s" "Read:$a" "Write:$a" "List:$a")")
+    # The transform stage also reads its consent feed, a folder of the intake bucket (LOCKBOX.md §6.2).
     identities+=("$(s3_identity "fhir-$p" "$(secret "s3-fhir-$p")" "Read:$s" "List:$s" \
-      Read:sdh-gold Write:sdh-gold List:sdh-gold Tagging:sdh-gold "Read:$a" "Write:$a" "List:$a")")
+      Read:sdh-gold Write:sdh-gold List:sdh-gold Tagging:sdh-gold "Read:$a" "Write:$a" "List:$a" \
+      "Read:$INTAKE_BUCKET" "List:$INTAKE_BUCKET")")
+    # Gold's reader reads gold only.
+    identities+=("$(s3_identity "gold-reader-$p" "$(secret "s3-gold-reader-$p")" Read:sdh-gold List:sdh-gold)")
   done
   local IFS=,
   echo "{\"identities\":[${identities[*]}]}"
@@ -495,7 +512,7 @@ setup_vault() {
     # The KEKs and signing keys never leave Vault, and can't be deleted (deletion_allowed is false), but for the
     # harness pipeline's KEKs, which its erasure scenario destroys (it allows their deletion first): made again here.
     vault_sh "
-      for k in $p-landed-items $p-records $p-fhir $p-access-subjects $(harness_keks "$p"); do
+      for k in $p-landed-items $p-records $p-fhir $p-access-subjects $p-restrictions $(harness_keks "$p"); do
         vault read transit/keys/\$k >/dev/null 2>&1 || vault write -f transit/keys/\$k type=aes256-gcm96
       done
       for k in $p-landing-signing $p-splitter-signing $p-convert-signing $p-transform-signing $p-accounting; do
@@ -526,11 +543,16 @@ setup_vault() {
       path \"transit/decrypt/$p-fhir\" { capabilities = [\"update\"] }
       path \"transit/encrypt/$p-access-subjects\" { capabilities = [\"update\"] }
       path \"transit/decrypt/$p-access-subjects\" { capabilities = [\"update\"] }
+      path \"transit/encrypt/$p-restrictions\" { capabilities = [\"update\"] }
+      path \"transit/decrypt/$p-restrictions\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-convert-signing\" { capabilities = [\"read\"] }
       path \"transit/sign/$p-transform-signing/*\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-transform-signing\" { capabilities = [\"read\"] }"
+    # Gold's reader (the gold check's lockbox mode, lockbox-check): unwraps gold's records and nothing else.
+    vault_policy "gold-reader-$p" "
+      path \"transit/decrypt/$p-fhir\" { capabilities = [\"update\"] }"
     local role
-    for role in landing splitter convert fhir; do
+    for role in landing splitter convert fhir gold-reader; do
       vault_token "$role-$p"
     done
     vault_public_key "$p-landing-signing" > "$STATE/keys/$p-landing-signing-public.pem"
@@ -651,6 +673,17 @@ setup_database() {
        ALTER ROLE $name PASSWORD '$(secret "db-$role-$p")';
        ALTER ROLE $name SET role = 'sdh_catalog';"
     done
+    # Gold's reader (lockbox-check's gold check), a login of its own, as a buyer's reader is: the catalog's tables
+    # to read, and the lockbox's reader role, which lockbox-check lets read the register's schema
+    # (deploy/reference/postgres-layout.sql makes the same role).
+    local reader="gold_reader_$(prefix "$p")" restrictions="restrictions_reader_$(prefix "$p")"
+    sql+="
+       SELECT 'CREATE ROLE $reader LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$reader')\\gexec
+       ALTER ROLE $reader PASSWORD '$(secret "db-gold-reader-$p")';
+       SELECT 'CREATE ROLE $restrictions NOLOGIN' WHERE NOT EXISTS
+         (SELECT FROM pg_roles WHERE rolname = '$restrictions')\\gexec
+       COMMENT ON ROLE $restrictions IS 'sdh:restrictions-reader';
+       GRANT $restrictions TO $reader;"
   done
   printf '%s\n' "$sql" | infra exec -i postgres-0 -- env PGPASSWORD="" \
     psql -q -v ON_ERROR_STOP=1 -U postgres -d sdh >/dev/null
@@ -991,7 +1024,7 @@ deploy_pipeline() {
   say "Pipeline $p (namespace $n)"
   export PIPELINE="$p" K8S_NS="$n" ICEBERG_PREFIX="$(prefix "$p")" PRODUCER_SUBJECT KAFKA_BROKERS \
     SPLIT_FORMAT="ccda" SPLIT_OPTIONS="{}" CONVERT_OPTIONS="{}" LANDING_SOURCE INTAKE_BUCKET \
-    SDH_DATABASE BRONZE_BUCKET SILVER_BUCKET AUDIT_BUCKET ACCESS_LOG_JURISDICTIONS
+    SDH_DATABASE BRONZE_BUCKET SILVER_BUCKET AUDIT_BUCKET ACCESS_LOG_JURISDICTIONS RESTRICTIONS_SCHEMA
   # A CSV pipeline: CSV with a header row at split and convert, from a folder in the intake bucket. Else C-CDA,
   # pushed.
   if [[ "$kind" == csv ]]; then
@@ -1004,6 +1037,9 @@ deploy_pipeline() {
   # The access log on the demo pipelines, Ontario's; none on the harness pipeline, which has no transform stage.
   ACCESS_LOG_JURISDICTIONS="ontario-phipa"
   [[ "$p" != "$HARNESS" ]] || ACCESS_LOG_JURISDICTIONS=""
+  # The lockbox's register, which split's and convert's operator views ask (LB4): the transform stage's schema.
+  RESTRICTIONS_SCHEMA="transform_$(prefix "$p")"
+  [[ "$p" != "$HARNESS" ]] || RESTRICTIONS_SCHEMA=""
   BRONZE_BUCKET="$(pipeline_bucket "$p" bronze)"; SILVER_BUCKET="$(pipeline_bucket "$p" silver)"
   AUDIT_BUCKET="$(pipeline_bucket "$p" audit)"
   envsubst '$PIPELINE $K8S_NS' < "$DEPLOY/pipeline/namespace.yaml" | kc apply -f - >/dev/null
@@ -1018,6 +1054,9 @@ deploy_pipeline() {
   # Gold's readers' key pair (STAGES.md §17.10.10, point 4): the transform stage seals to its public half. No
   # reader is deployed; one added later is given the private half, which stays here.
   ec_key "$STATE/keys/$p-consumer" "$(secret "consumer-passphrase-$p")"
+  # The custodian's consent feed's signing key (LOCKBOX.md §6.2): lockbox-check signs the feed's files with it;
+  # the transform stage trusts its public half.
+  ec_key "$STATE/keys/$p-consent-signer" "$(secret "consent-signer-passphrase-$p")"
   # The producer's key pair, whose public half the transform stage pins (sdh.results.recipient, results off) to
   # seal the producer's failure report to (STAGES.md §15.9, 4e); debug-access-check opens the report with the
   # private half, as the producer would. Unencrypted, as the harness's issuer key is: it stands for a key the
@@ -1035,6 +1074,7 @@ deploy_pipeline() {
   local vars='$PIPELINE $ICEBERG_PREFIX $PRODUCER_SUBJECT $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256'
   vars+=' $CONSUMER_SHA256 $PRODUCER_SHA256 $KAFKA_BROKERS $SPLIT_FORMAT $SDH_DATABASE $BRONZE_BUCKET $SILVER_BUCKET'
   vars+=' $AUDIT_BUCKET $CONTROL_SCHEMA $ACCESS_LOG_JURISDICTIONS $SPLIT_OPTIONS $CONVERT_OPTIONS $LANDING_SOURCE'
+  vars+=' $INTAKE_BUCKET $RESTRICTIONS_SCHEMA'
   # The shared control schema, as the control APIs are given it: each stage's duties count its point of every
   # period there (PIPELINE-ACCOUNTING.md §10.7).
   export CONTROL_SCHEMA
@@ -1217,6 +1257,7 @@ transform_settings() {
     --from-file=recipient.pem="$STATE/keys/$p-consumer-public.pem" \
     --from-file=producer.pem="$STATE/keys/$p-producer-public.pem" \
     --from-file=convert-signer.pem="$STATE/keys/$p-convert-signing-public.pem" \
+    --from-file=consent-signers.pem="$STATE/keys/$p-consent-signer-public.pem" \
     --from-file=vault-token="$STATE/secrets/vault-token-fhir-$p"
   apply_secret sdh-fhir "$t-env" --from-literal=S3_SECRET_ACCESS_KEY="$(secret "s3-fhir-$p")" \
     --from-literal=SDH_LEASE_JDBC_PASSWORD="$(secret "db-fhir-$p")" \
@@ -1279,6 +1320,13 @@ EOF
 }
 
 # wait_for <seconds> <command>...: until the command succeeds.
+# unforward <port>...: stops the port-forwards on those local ports. Kill on the PID of `kc ... port-forward &`
+# stops minikube's wrapper only; its kubectl child goes on forwarding, answering a probe of the port while refusing
+# every call once its pod is gone.
+unforward() { local each; for each; do pkill -f "port-forward .* $each:" 2>/dev/null || true; done; }
+# killtree <pid>: a backgrounded `kc ... port-forward`, its kubectl child first.
+killtree() { pkill -P "$1" 2>/dev/null; kill "$1" 2>/dev/null; }
+
 wait_for() {
   local deadline=$((SECONDS + $1)); shift
   until "$@" >/dev/null 2>&1; do
@@ -1741,7 +1789,7 @@ debug_access_check() {
   for p in "$port" 18453 18454; do
     tries=0
     until (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; do
-      (( ++tries < 60 )) || { echo "The forward on port $p didn't open" >&2; kill "$forward"; return 1; }
+      (( ++tries < 60 )) || { echo "The forward on port $p didn't open" >&2; killtree "$forward"; return 1; }
       sleep 0.5
     done
   done
@@ -1760,7 +1808,7 @@ debug_access_check() {
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --set "$STATE/wstl-us-core.tar.gz" --export-sign-off "$sign_off" --failed "$failed" || status=$?
   control_env "$control" SDH_CONTROL_DEBUG_EXPORTSIGNOFF- || status=1
-  kill "$forward" 2>/dev/null || true
+  killtree "$forward" || true
   return "$status"
 }
 
@@ -1786,7 +1834,7 @@ access_log_check() {
   for p in "$port" 18453 18454; do
     tries=0
     until (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; do
-      (( ++tries < 60 )) || { echo "The forward on port $p didn't open" >&2; kill "$forward"; return 1; }
+      (( ++tries < 60 )) || { echo "The forward on port $p didn't open" >&2; killtree "$forward"; return 1; }
       sleep 0.5
     done
   done
@@ -1794,7 +1842,7 @@ access_log_check() {
     --prefix "/pipelines/$GATEWAY_PIPELINE/stages/transform" --ca "$STATE/pki/ca.crt" \
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --split-url https://localhost:18453 --convert-url https://localhost:18454 || status=$?
-  kill "$forward" 2>/dev/null || true
+  killtree "$forward" || true
   return "$status"
 }
 
@@ -1875,7 +1923,7 @@ labels_check() {
     infra port-forward svc/seaweedfs 18333:8333 >/dev/null 2>&1 &
     local forward=$! tries=0
     until (exec 3<>"/dev/tcp/127.0.0.1/18333") 2>/dev/null; do
-      (( ++tries < 60 )) || { echo "The forward to SeaweedFS didn't open" >&2; kill "$forward"; exit 1; }
+      (( ++tries < 60 )) || { echo "The forward to SeaweedFS didn't open" >&2; unforward 18333; exit 1; }
       sleep 0.5
     done
     lc_items() { lc_db "SELECT item_id FROM split_$x.split_item" | LC_ALL=C sort; }
@@ -1930,7 +1978,7 @@ labels_check() {
     then lc_ok "convert audited labels.changed again with the facility put back"
     else lc_fail "convert logged no labels.changed when put back"
     fi
-    kill "$forward" 2>/dev/null || true
+    killtree "$forward" || true
     items="{\"general\": \"$id_general\", \"part2\": \"$id_part2\"}"
   fi
   rm -rf "$work"
@@ -1952,7 +2000,8 @@ labels_check() {
   for each in "$port" 18453 18454; do
     tries=0
     until (exec 3<>"/dev/tcp/127.0.0.1/$each") 2>/dev/null; do
-      (( ++tries < 60 )) || { echo "The forward on port $each didn't open" >&2; kill "$forward"; return 1; }
+      (( ++tries < 60 )) || { echo "The forward on port $each didn't open" >&2; unforward "$port" 18453 18454
+                              return 1; }
       sleep 0.5
     done
   done
@@ -1961,9 +2010,501 @@ labels_check() {
     --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
     --split-url https://localhost:18453 --convert-url https://localhost:18454 --kind "$kind" --items "$items" \
     || status=1
-  kill "$forward" 2>/dev/null || true
+  unforward "$port" 18453 18454
   if ((status)); then say "labels-check FAILED"; else say "labels-check PASSED"; fi
   return "$status"
+}
+
+# lockbox_check: the lockbox end to end on the first pipeline (LOCKBOX.md §9, LB8; SOAK-TESTS.md §5), with its
+# failures and its recovery. Five people, one synthetic document each, from google-synthea-sample1.xml with an
+# identifier of the run's own: A restricted by an operator, B by the signed consent feed before B's document comes
+# (matched at transform, a transform pod killed meanwhile), C by the feed and then withdrawn, D by nothing, E by the
+# feed after the register's restore point. In order:
+#   1. (gateway down) A's, C's and D's documents to gold; the feed's file for B and C, and two it must refuse
+#      (unsigned, signed by a key it doesn't trust); B's document, a transform pod killed with no grace as it goes;
+#      B's and C's restrictions through both passes to active.
+#   2. (gateway up) scripts/lockbox-check.py operator: the register and the operator views through the control APIs.
+#   3. (gateway down) A's restriction through its second pass; the gold check's lockbox mode (deploy/sandbox/fhir/
+#      gold-check.yaml) as gold's reader: no record the register holds read whole; then again with the reader's
+#      register role taken away: nothing read (fails closed); the alert rules' tests (promtool) and expressions.
+#   4. The register's tables backed up (T); the feed's file restricting E and withdrawing B taken and kept in the
+#      control log; the workers held (gateway up) and the tables put back to T; scripts/lockbox-check.py restore:
+#      restore-check finds the changes, restore-repair puts them back.
+# Prints item IDs (shortened), counts and states: never a record's value, an identifier or a Consent.
+lockbox_check() {
+  local p="$GATEWAY_PIPELINE" n x run work status=0 forward tries
+  n="$(ns "$p")"; x="$(prefix "$p")"
+  run="$(date -u +%Y%m%d%H%M%S)"
+  [[ "$(pipeline_kind "$p")" == ccda ]] || { echo "lockbox-check pushes C-CDA: deploy a C-CDA pipeline" >&2; exit 1; }
+  kc -n sdh-fhir get "deploy/transform-$p" >/dev/null 2>&1 \
+    || { echo "Pipeline $p has no transform stage: run scripts/sandbox.sh deploy first" >&2; exit 1; }
+  ! kc -n sdh-fhir get "deploy/sdh-control-transform-$p" >/dev/null 2>&1 \
+    || { echo "The gateway is up, holding $p's transform stage: run scripts/sandbox.sh gateway-down first" >&2
+         exit 1; }
+  work="$(mktemp -d)"
+  lb_db() { infra exec postgres-0 -- psql -U postgres -d sdh -At -F'|' -c "$1"; }
+  lb_fail() { echo "  FAIL $*"; status=1; }
+  lb_ok() { echo "  ok   $*"; }
+  lb_name() { echo "urn:sdh:lockbox-check|$run-$1"; }
+  lb_status() {  # <person>: their restriction's latest status
+    lb_db "SELECT status FROM transform_$x.sdh_restriction WHERE restriction_id = '$(lb_name "$1")'
+           ORDER BY version DESC LIMIT 1"
+  }
+  lb_is() { [[ "$(lb_status "$1")" == "$2" ]]; }
+  lb_ended() {
+    [[ "$(lb_db "SELECT count(*) FROM transform_$x.stage_item WHERE item_id = '$1' AND done >= 1")" == 1 ]]
+  }
+  lb_feed_state() {
+    lb_db "SELECT count(*) FROM transform_$x.sdh_consent_feed WHERE name LIKE '%$run%' AND state = '$1'"
+  }
+  lb_feed_count() { [[ "$(lb_feed_state "$1")" -ge "$2" ]]; }
+  say "The lockbox on pipeline $p, run $run"
+  [[ "$(lb_db "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'transform_$x'
+               AND table_name = 'sdh_restriction'")" == 1 ]] \
+    || { echo "Pipeline $p's transform stage keeps no register: run scripts/sandbox.sh deploy" >&2; rm -rf "$work"
+         exit 1; }
+
+  say "1. Documents, the consent feed, and a transform pod killed"
+  # Gold's reader's grants: its register role may read the schema (the stage grants its columns when it starts),
+  # and the reader the catalog's tables.
+  lb_db "GRANT USAGE ON SCHEMA transform_$x TO restrictions_reader_$x;
+         GRANT SELECT ON public.iceberg_tables, public.iceberg_namespace_properties TO gold_reader_$x;" >/dev/null
+  kc -n sdh-fhir rollout restart "deploy/transform-$p" >/dev/null
+  kc -n sdh-fhir rollout status "deploy/transform-$p" --timeout=600s >/dev/null || lb_fail "transform didn't restart"
+  python3 -I "$ROOT/scripts/lockbox-check.py" documents --run "$run" --out "$work/docs" \
+    --base "$ROOT/connector-core/src/test/resources/ccda/google-synthea-sample1.xml" A B C D E >/dev/null \
+    || { lb_fail "no documents"; rm -rf "$work"; return 1; }
+  local -A item
+  local who
+  for who in A C D; do
+    item[$who]="$(push "$p" "$work/docs/$who.xml" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+    [[ -n "${item[$who]}" ]] || lb_fail "$who's document wasn't landed"
+  done
+  for who in A C D; do
+    wait_for 900 lb_ended "${item[$who]}" || lb_fail "$who's document (${item[$who]:0:8}) didn't reach gold"
+  done
+  lb_ok "A's, C's and D's documents in gold (${item[A]:0:8}, ${item[C]:0:8}, ${item[D]:0:8})"
+
+  # The feed: SeaweedFS through a port-forward, written with the sandbox's admin key, as the custodian's consent
+  # system would.
+  infra port-forward svc/seaweedfs 18333:8333 >/dev/null 2>&1 &
+  forward=$!
+  tries=0
+  until (exec 3<>"/dev/tcp/127.0.0.1/18333") 2>/dev/null; do
+    (( ++tries < 60 )) || { lb_fail "the forward to SeaweedFS didn't open"; unforward 18333; rm -rf "$work"
+                            return 1; }
+    sleep 0.5
+  done
+  lb_put() {  # <file> <name>
+    curl -sS --fail --aws-sigv4 "aws:amz:us-east-1:s3" --user "sandbox-admin:$(secret s3-sandbox-admin)" \
+      -T "$1" "http://127.0.0.1:18333/$INTAKE_BUCKET/consents/$p/$2" >/dev/null
+  }
+  lb_sign() {  # <file> <key> <passphrase>: <file>.sig, DER, as openssl dgst -sign makes it
+    openssl dgst -sha256 -sign "$2" -passin "pass:$3" -out "$1.sig" "$1"
+  }
+  python3 -I "$ROOT/scripts/lockbox-check.py" feed --out "$work/feed-$run-1.json" \
+    "$(lb_name B)=$work/docs/B.id" "$(lb_name C)=$work/docs/C.id" >/dev/null
+  lb_sign "$work/feed-$run-1.json" "$STATE/keys/$p-consent-signer.pem" "$(secret "consent-signer-passphrase-$p")"
+  lb_put "$work/feed-$run-1.json" "feed-$run-1.json" && lb_put "$work/feed-$run-1.json.sig" "feed-$run-1.json.sig" \
+    || lb_fail "the feed's file wasn't written"
+  # Unsigned, and signed by a key the stage doesn't trust: each refused, never taken.
+  python3 -I "$ROOT/scripts/lockbox-check.py" feed --out "$work/feed-$run-unsigned.json" \
+    "$(lb_name D)=$work/docs/D.id" >/dev/null
+  lb_put "$work/feed-$run-unsigned.json" "feed-$run-unsigned.json" || lb_fail "the unsigned file wasn't written"
+  cp "$work/feed-$run-unsigned.json" "$work/feed-$run-stranger.json"
+  sed -i 's/"collection"/"collection" /' "$work/feed-$run-stranger.json"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/stranger.pem" 2>/dev/null
+  openssl dgst -sha256 -sign "$work/stranger.pem" -out "$work/feed-$run-stranger.json.sig" \
+    "$work/feed-$run-stranger.json"
+  lb_put "$work/feed-$run-stranger.json" "feed-$run-stranger.json" \
+    && lb_put "$work/feed-$run-stranger.json.sig" "feed-$run-stranger.json.sig" || lb_fail "the stranger's file"
+  if wait_for 600 lb_feed_count taken 1; then lb_ok "the feed's signed file taken"
+  else lb_fail "the feed's signed file wasn't taken in 10 minutes"
+  fi
+  if wait_for 600 lb_feed_count refused 2; then lb_ok "the unsigned file and the stranger's refused"
+  else lb_fail "refused: $(lb_feed_state refused) of 2"
+  fi
+  lb_is B resolving || lb_is B active && lb_ok "B's restriction in the register ($(lb_status B))" \
+    || lb_fail "B's restriction isn't in the register"
+
+  # B's document after B's restriction: matched in its batch at transform. A transform pod killed with no grace
+  # as it goes; its batch is taken up again by the other.
+  item[B]="$(push "$p" "$work/docs/B.xml" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+  [[ -n "${item[B]}" ]] || lb_fail "B's document wasn't landed"
+  lb_converted() {
+    [[ "$(lb_db "SELECT count(*) FROM convert_$x.stage_item WHERE item_id = '${item[B]}' AND done >= 1")" == 1 ]]
+  }
+  wait_for 600 lb_converted || lb_fail "B's document didn't reach transform"
+  kc -n sdh-fhir delete pod -l "app=transform-$p" --grace-period=0 --force --wait=false >/dev/null 2>&1
+  lb_ok "every transform pod killed with no grace as B's document came"
+  wait_for 900 lb_ended "${item[B]}" || lb_fail "B's document (${item[B]:0:8}) didn't reach gold after the kill"
+  local matched
+  matched="$(lb_db "SELECT count(*) FROM transform_$x.sdh_restricted_record WHERE restriction_id = '$(lb_name B)'
+                    AND item_id = '${item[B]}'")"
+  if [[ "$matched" -ge 1 ]]; then lb_ok "B's records matched at transform ($matched)"
+  else lb_fail "B's records weren't matched to B's restriction"
+  fi
+  say "Waiting for B's and C's restrictions' second pass (one maintenance interval, 10 minutes)"
+  wait_for 1800 lb_is B active && lb_ok "B's restriction active" || lb_fail "B's restriction is $(lb_status B)"
+  wait_for 600 lb_is C active && lb_ok "C's restriction active" || lb_fail "C's restriction is $(lb_status C)"
+
+  say "2. The register and the operator views, through the control APIs"
+  local people items
+  people="$(python3 -I -c '
+import json, sys
+names, ids = sys.argv[1:6], sys.argv[6:11]
+print(json.dumps({k: {"restriction": names[i], "identifier": open(ids[i]).read().strip()}
+                  for i, k in enumerate("ABCDE")}))' \
+    "$(lb_name A)" "$(lb_name B)" "$(lb_name C)" "$(lb_name D)" "$(lb_name E)" \
+    "$work/docs/A.id" "$work/docs/B.id" "$work/docs/C.id" "$work/docs/D.id" "$work/docs/E.id")"
+  items="{\"A\": \"${item[A]}\", \"B\": \"${item[B]}\", \"C\": \"${item[C]}\", \"D\": \"${item[D]}\"}"
+  lb_forwards() {  # the gateway (18443) and split's and convert's control APIs (18453, 18454), once their pods are up
+    local svc each t
+    unforward 18443 18453 18454
+    kc -n envoy-gateway-system wait pod -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+      --for=condition=Ready --timeout=300s >/dev/null || return 1
+    kc -n sdh-fhir rollout status "deploy/sdh-control-transform-$p" --timeout=300s >/dev/null || return 1
+    kc -n "$n" rollout status deploy/sdh-control-split --timeout=300s >/dev/null || return 1
+    kc -n "$n" rollout status deploy/sdh-control-convert --timeout=300s >/dev/null || return 1
+    svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+      -o jsonpath='{.items[0].metadata.name}')"
+    kc -n envoy-gateway-system port-forward "svc/$svc" 18443:443 >/dev/null 2>&1 &
+    kc -n "$n" port-forward svc/sdh-control-split 18453:8443 >/dev/null 2>&1 &
+    kc -n "$n" port-forward svc/sdh-control-convert 18454:8443 >/dev/null 2>&1 &
+    for each in 18443 18453 18454; do
+      t=0
+      until (exec 3<>"/dev/tcp/127.0.0.1/$each") 2>/dev/null; do
+        (( ++t < 60 )) || { echo "The forward on port $each didn't open" >&2; unforward 18443 18453 18454
+                            return 1; }
+        sleep 0.5
+      done
+    done
+  }
+  lb_controls() {  # <lockbox-check.py command> <arguments>...: with the gateway and split's and convert's APIs up
+    local rc=0
+    lineage_controls_up || return 1
+    lb_forwards || { lineage_controls_down; return 1; }
+    python3 -I "$ROOT/scripts/lockbox-check.py" "$1" --url "https://localhost:18443" \
+      --prefix "/pipelines/$p/stages/transform" --ca "$STATE/pki/ca.crt" \
+      --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
+      --split-url https://localhost:18453 --convert-url https://localhost:18454 "${@:2}" || rc=1
+    unforward 18443 18453 18454
+    lineage_controls_down
+    return "$rc"
+  }
+  gateway_up
+  lb_controls operator --items "$items" --people "$people" || status=1
+  gateway_down
+
+  say "3. A's second pass, and gold read as its reader reads it"
+  wait_for 1800 lb_is A active && lb_ok "A's restriction active" || lb_fail "A's restriction is $(lb_status A)"
+  lb_is C withdrawn && lb_ok "C's restriction withdrawn" || lb_fail "C's restriction is $(lb_status C)"
+  local out
+  out="$(gold_check_lockbox "$p")"; printf '%s\n' "$out" | sed 's/^/     /'
+  grep -q "checks failed: 0" <<<"$out" && lb_ok "the gold check passed: nothing the register holds read whole" \
+    || lb_fail "the gold check failed"
+  grep -qE "held, read refused: [1-9]" <<<"$out" && lb_ok "records the register holds were refused to the reader" \
+    || lb_fail "no record was refused to the reader"
+  grep -qE "open, read whole: [1-9]" <<<"$out" && lb_ok "records nothing holds were read whole" \
+    || lb_fail "no record was read whole"
+  lb_db "REVOKE restrictions_reader_$x FROM gold_reader_$x;" >/dev/null
+  out="$(gold_check_lockbox "$p")"
+  lb_db "GRANT restrictions_reader_$x TO gold_reader_$x;" >/dev/null
+  if ! grep -qE "read whole: [1-9]|read partial: [1-9]" <<<"$out"; then
+    lb_ok "with the register unreadable, nothing was read (fails closed)"
+  else lb_fail "a record was read with the register unreadable"
+  fi
+  lb_alerts || lb_fail "the alert rules' tests"
+
+  say "4. The register put back to an earlier time, and recovered from the control log"
+  lb_db "SELECT 1" >/dev/null
+  infra exec postgres-0 -- pg_dump -U postgres -d sdh -Fc --data-only -f "/tmp/lockbox-$run.dump" \
+    -t "transform_$x.sdh_restriction" -t "transform_$x.sdh_restricted_record" \
+    -t "transform_$x.sdh_restriction_override" -t "transform_$x.sdh_consent_feed" \
+    -t "transform_$x.sdh_consent_feed_chunk" || lb_fail "the register wasn't backed up"
+  lb_ok "the register's tables backed up (T)"
+  python3 -I "$ROOT/scripts/lockbox-check.py" feed --out "$work/feed-$run-2.json" \
+    "$(lb_name E)=$work/docs/E.id" "$(lb_name B)=$work/docs/B.id:inactive" >/dev/null
+  lb_sign "$work/feed-$run-2.json" "$STATE/keys/$p-consent-signer.pem" "$(secret "consent-signer-passphrase-$p")"
+  lb_put "$work/feed-$run-2.json" "feed-$run-2.json" && lb_put "$work/feed-$run-2.json.sig" "feed-$run-2.json.sig" \
+    || lb_fail "the second feed file wasn't written"
+  wait_for 600 lb_feed_count taken 2 || lb_fail "the second feed file wasn't taken"
+  lb_kept() {
+    [[ "$(lb_db "SELECT count(*) FROM transform_$x.sdh_restriction WHERE journaled
+                 AND restriction_id IN ('$(lb_name E)', '$(lb_name B)') AND received_at > now() - interval '1 hour'
+                 AND (status = 'withdrawn' OR restriction_id = '$(lb_name E)')")" -ge 2 ]]
+  }
+  if wait_for 600 lb_kept; then lb_ok "E's restriction and B's withdrawal kept in the control log"
+  else lb_fail "the changes weren't kept in the control log"
+  fi
+  unforward 18333
+  # The workers held (gateway-up holds them), then the tables put back to T.
+  lb_restore() {
+    lb_db "TRUNCATE transform_$x.sdh_restriction, transform_$x.sdh_restricted_record,
+           transform_$x.sdh_restriction_override, transform_$x.sdh_consent_feed,
+           transform_$x.sdh_consent_feed_chunk;" >/dev/null \
+      && infra exec postgres-0 -- pg_restore -U postgres -d sdh --data-only --disable-triggers \
+           "/tmp/lockbox-$run.dump"
+  }
+  local expect
+  expect="{\"$(lb_name E)\": \"resolving|active\", \"$(lb_name B)\": \"withdrawn\"}"
+  lb_restored_controls() {
+    gateway_up
+    lb_restore || { lb_fail "the register wasn't put back"; return 1; }
+    [[ -z "$(lb_status E)" ]] && lb_ok "the register put back to T: E's restriction gone, B's $(lb_status B)" \
+      || lb_fail "the register wasn't put back to T"
+    # A restore stops the whole pipeline (HIPAA-OPERATIONS.md §7): restore-check refuses while any lease in the
+    # stage's lease table is live, and the sandbox's stages share one. Split and convert are held by
+    # lineage_controls_up; landing here. lockbox-check.py asks again until their leases have gone.
+    kc -n "$n" scale deploy/landing --replicas=0 >/dev/null
+    local rc=0
+    lb_controls restore --expect "$expect" || rc=1
+    # Landing back only once convert is placed: landing keeps off split's node, and placed first it takes the room
+    # convert needs on the other (docs/SANDBOX.md "Memory").
+    wait_for 300 lb_convert_ready || lb_fail "convert didn't start again"
+    kc -n "$n" scale deploy/landing --replicas=1 >/dev/null
+    return "$rc"
+  }
+  lb_convert_ready() {
+    [[ "$(kc -n "$n" get deploy convert -o jsonpath='{.status.readyReplicas}')" -ge 1 ]]
+  }
+  lb_restored_controls || status=1
+  gateway_down
+  infra exec postgres-0 -- rm -f "/tmp/lockbox-$run.dump"
+  rm -rf "$work"
+  if ((status)); then say "lockbox-check FAILED"; else say "lockbox-check PASSED"; fi
+  return "$status"
+}
+
+# gold_check_lockbox <pipeline>: the gold check's lockbox mode as a Job (deploy/sandbox/fhir/gold-check.yaml), with
+# the transform stage held at none while it reads (no room beside two transform pods). Prints its lines.
+gold_check_lockbox() {
+  local p="$1" x work job="gold-check-$1"
+  x="$(prefix "$p")"
+  need_images
+  work="$(mktemp -d)"
+  (cd "$TRANSFORMER" && ./mvnw -o -q -pl transform-stage test-compile) >&2 || { rm -rf "$work"; return 1; }
+  (cd "$TRANSFORMER/transform-stage/target/test-classes" && jar --create --file "$work/gold-check.jar" \
+    com/sdh/healthcare/transform/GoldCheck*.class com/sdh/healthcare/transform/GoldReaderExample*.class \
+    com/sdh/healthcare/transform/LockboxCheck*.class)
+  vault_public_key "$p-transform-signing" > "$work/transform-signer.pem"
+  kc -n sdh-fhir create configmap "$job" --from-file=gold-check.jar="$work/gold-check.jar" \
+    --dry-run=client -o yaml | kc apply -f - >/dev/null
+  apply_secret sdh-fhir "$job-keys" --from-file=consumer.pem="$STATE/keys/$p-consumer.pem" \
+    --from-file=transform-signer.pem="$work/transform-signer.pem" \
+    --from-file=vault-token="$STATE/secrets/vault-token-gold-reader-$p"
+  apply_secret sdh-fhir "$job-env" --from-literal=CONSUMER_PASSPHRASE="$(secret "consumer-passphrase-$p")" \
+    --from-literal=CATALOG_PASSWORD="$(secret "db-gold-reader-$p")" \
+    --from-literal=S3_SECRET_ACCESS_KEY="$(secret "s3-gold-reader-$p")"
+  kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+  wait_for 300 transform_held "$p" >&2 || true
+  kc -n sdh-fhir delete job "$job" --ignore-not-found --wait=true >/dev/null
+  TRANSFORM_IMAGE="$transform_stage" PIPELINE="$p" ICEBERG_PREFIX="$x" KAFKA_BROKERS="$KAFKA_BROKERS" \
+    envsubst '$TRANSFORM_IMAGE $PIPELINE $ICEBERG_PREFIX $KAFKA_BROKERS' < "$DEPLOY/fhir/gold-check.yaml" \
+    | kc apply -f - >/dev/null
+  # Ended either way: a reader refused everything fails the Job, which a wait for Complete alone outwaits.
+  gc_ended() {
+    kc -n sdh-fhir get "job/$job" -o jsonpath='{.status.conditions[?(@.status=="True")].type}' 2>/dev/null \
+      | grep -qwE 'Complete|Failed'
+  }
+  wait_for 1800 gc_ended || true
+  kc -n sdh-fhir logs "job/$job" 2>/dev/null | grep -oE '^gold-check: .*|[A-Za-z.]+(Exception|Error)\b' || true
+  kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+
+# lb_alerts: the reference alert rules' tests with promtool in the lgtm pod (OBSERVABILITY.md §6.3), and their
+# expressions against its Prometheus (scripts/alert-rules-check.py), the lockbox's three among them.
+lb_alerts() {
+  local promtool rc=0 t=0
+  promtool="$(infra exec statefulset/lgtm -- sh -c 'command -v promtool || find / -name promtool -type f 2>/dev/null \
+    | head -n 1')"
+  [[ -n "$promtool" ]] || { echo "  FAIL no promtool in the lgtm pod"; return 1; }
+  infra exec -i statefulset/lgtm -- sh -c 'cat > /tmp/prometheus-rules.yaml' \
+    < "$ROOT/deploy/reference/prometheus-rules.yaml"
+  infra exec -i statefulset/lgtm -- sh -c 'cat > /tmp/prometheus-rules.test.yaml' \
+    < "$ROOT/deploy/reference/prometheus-rules.test.yaml"
+  if infra exec statefulset/lgtm -- sh -c "cd /tmp && $promtool test rules prometheus-rules.test.yaml" \
+      >/dev/null; then
+    echo "  ok   promtool test rules: every alert's tests pass"
+  else echo "  FAIL promtool test rules"; rc=1
+  fi
+  # The pod's port: the lgtm Service names Grafana's and OTLP's only.
+  pkill -f "port-forward .* 19090:" 2>/dev/null || true
+  infra port-forward statefulset/lgtm 19090:9090 >/dev/null 2>&1 &
+  until (exec 3<>"/dev/tcp/127.0.0.1/19090") 2>/dev/null; do
+    (( ++t < 60 )) || { echo "  FAIL the forward to Prometheus didn't open"; return 1; }
+    sleep 0.5
+  done
+  python3 -I "$ROOT/scripts/alert-rules-check.py" http://127.0.0.1:19090 --pipeline "$GATEWAY_PIPELINE" \
+    | grep -iE "restriction|consent|failed|error" | sed 's/^/     /' || true
+  python3 -I "$ROOT/scripts/alert-rules-check.py" http://127.0.0.1:19090 --pipeline "$GATEWAY_PIPELINE" >/dev/null \
+    && echo "  ok   every rule's expression evaluates" || { echo "  FAIL a rule's expression"; rc=1; }
+  # SdhConsentFeedRefused's expression over the files this run refused: the alert fires (the sandbox's Prometheus
+  # holds no rules; its expression is asked). The other two are promtool's: one needs the stage's register down,
+  # the other a restriction resolving for 35 minutes.
+  local firing t2=0 query
+  query='sum by (sdh_outcome) (increase(sdh_consent_feed_files_total{sdh_outcome!="taken"}[1h])) > 0'
+  until firing="$(curl -sS --data-urlencode "query=$query" http://127.0.0.1:19090/api/v1/query \
+      | python3 -I -c 'import json, sys
+print(len(json.load(sys.stdin)["data"]["result"]))' 2>/dev/null)" && [[ "${firing:-0}" -ge 1 ]]; do
+    (( ++t2 < 20 )) || break
+    sleep 15
+  done
+  [[ "${firing:-0}" -ge 1 ]] && echo "  ok   SdhConsentFeedRefused fires on the refused files ($firing outcomes)" \
+    || { echo "  FAIL SdhConsentFeedRefused doesn't fire"; rc=1; }
+  pkill -f "port-forward .* 19090:" 2>/dev/null || true
+  return "$rc"
+}
+
+# node_loss_check [count]: no loss when a worker node is lost mid-load (SOAK-TESTS.md §5, "No loss across all of
+# it"). count copies of the sample documents (scale-demo's, each an item and a record of its own) are pushed to the
+# first demo pipeline; once the transform stage has stored a quarter of them, the worker VM a transform pod runs on
+# is destroyed (virsh destroy: no shutdown, as a host failing), taking whatever else it runs (a Kafka broker among
+# them), then started again (minikube node start). Every item pushed must then end at split, convert and transform
+# exactly once, each item's records all done at transform, none twice; the .fhir topic's growth is shown beside the
+# records stored (a redelivered message is a reader's to drop by its record ID). What is counted is what landing
+# acknowledged, by item ID: the pusher runs in the producer pod, which the lost node may take with it (2026-12-22: it
+# did, and 84 of 300 were never sent), so pushes not made are shown, not counted lost. Item counts only.
+node_loss_check() {
+  local p="${PIPELINES%% *}" count="${1:-${SDH_LOSS_COUNT:-300}}" n x run since status=0 samples=() file
+  local node pusher before after
+  n="$(ns "$p")"; x="$(prefix "$p")"
+  run="$(date -u +%Y%m%dT%H%M%SZ)"
+  for file in "$ROOT"/connector-core/src/test/resources/ccda/*.xml; do samples+=("$(basename "$file")"); done
+  nl_db() { infra exec postgres-0 -- psql -U postgres -d sdh -At -c "$1"; }
+  nl_fail() { echo "  FAIL $*"; status=1; }
+  nl_ok() { echo "  ok   $*"; }
+  since="$(nl_db "SELECT now()")"
+  before="$(topic_count "$p.fhir")"
+  nl_split() { nl_db "SELECT count(*) FROM split_$x.split_item WHERE updated_at >= '$since'"; }
+  nl_split_ended() { nl_db "SELECT count(*) FROM split_$x.split_item WHERE ended_at >= '$since'"; }
+  nl_converted() { nl_db "SELECT count(*) FROM convert_$x.stage_item WHERE expected IS NOT NULL
+                          AND done >= expected AND item_id IN (SELECT item_id FROM convert_$x.stage_record
+                          WHERE stored_at >= '$since')"; }
+  nl_stored() { nl_db "SELECT count(*) FROM transform_$x.stage_record WHERE stored_at >= '$since'"; }
+  nl_transformed() { nl_db "SELECT count(*) FROM transform_$x.stage_item WHERE expected IS NOT NULL
+                            AND done >= expected AND item_id IN (SELECT item_id FROM transform_$x.stage_record
+                            WHERE stored_at >= '$since')"; }
+  # The items landing acknowledged, from the pushes' answers.
+  nl_acked() { grep -o '"itemId":"[0-9a-f-]*"' "$STATE/node-loss-$run.push" | cut -d'"' -f4 | sort -u; }
+  nl_in() { nl_acked | sed "s/.*/'&'/" | paste -sd, -; }
+  nl_ended() {
+    local ids
+    ids="$(nl_in)"
+    [[ -n "$ids" ]] || { echo 0; return; }
+    nl_db "SELECT count(*) FROM transform_$x.stage_item WHERE expected IS NOT NULL AND done >= expected
+           AND item_id IN ($ids)"
+  }
+  nl_all() { [[ "$(nl_ended)" -ge "$(nl_acked | wc -l)" ]]; }
+  nl_quarter() { [[ "$(nl_stored)" -ge $((count / 4)) ]]; }
+
+  say "Losing a worker node while $count documents go through $p (run $run)"
+  local url="https://landing.$n.svc:8443/intakes/$p/items"
+  (cd "$ROOT/connector-core/src/test/resources/ccda" && tar -c "${samples[@]}") \
+    | kc -n sdh-producers exec -i deploy/producer -- sh -c '
+        d="$(mktemp -d)"; tar -x -C "$d"; set -- "$d"/*.xml; i=0
+        while [ "$i" -lt "'"$count"'" ]; do
+          for f in "$@"; do
+            [ "$i" -lt "'"$count"'" ] || break
+            i=$((i + 1))
+            sed "s#</ClinicalDocument>#<!-- sandbox node-loss '"$run"' $i --></ClinicalDocument>#" "$f" \
+              | curl -sS --fail --retry 20 --retry-all-errors --retry-delay 3 \
+              --cacert /etc/producer/ca.crt --cert /etc/producer/tls.crt --key /etc/producer/tls.key \
+              -H "Content-Type: application/octet-stream" --data-binary @- "'"$url"'" || echo "push $i failed"
+            echo
+          done
+        done
+        rm -rf "$d"' > "$STATE/node-loss-$run.push" 2>&1 &
+  pusher=$!
+  wait_for 1200 nl_quarter || nl_fail "a quarter of the documents weren't stored in 20 minutes"
+  # A worker the transform stage runs on, never the control plane (Postgres, Vault, the registry).
+  node="$(kc -n sdh-fhir get pods -l "app=transform-$p" -o jsonpath='{.items[*].spec.nodeName}' | tr ' ' '\n' \
+    | grep -v "^$PROFILE\$" | head -n 1)"
+  [[ -n "$node" ]] || node="$PROFILE-m03"
+  virsh -c qemu:///system destroy "$node" >/dev/null || nl_fail "node $node wasn't destroyed"
+  nl_ok "node $node destroyed with $(nl_stored) of $count stored"
+  sleep 60
+  minikube -p "$PROFILE" node start "$node" >/dev/null 2>&1 || nl_fail "node $node didn't start again"
+  kc wait node "$node" --for=condition=Ready --timeout=600s >/dev/null || nl_fail "node $node isn't ready"
+  nl_ok "node $node started again"
+  wait "$pusher" || true
+  local unpushed
+  unpushed="$(grep -c "push .* failed" "$STATE/node-loss-$run.push" || true)"
+  [[ "$unpushed" == 0 ]] || nl_fail "$unpushed pushes failed (see $STATE/node-loss-$run.push)"
+  local acked
+  acked="$(nl_acked | wc -l)"
+  if [[ "$acked" -lt "$count" ]]; then
+    nl_ok "landing acknowledged $acked of $count pushes ($((count - acked)) not made: the pusher's node was lost)"
+  else nl_ok "landing acknowledged all $acked pushes"
+  fi
+  ((acked >= count / 4)) || nl_fail "too few pushes acknowledged to show anything ($acked)"
+  if wait_for 2400 nl_all; then nl_ok "every item acknowledged ended at transform: $(nl_ended) of $acked"
+  else nl_fail "ended at transform: $(nl_ended) of the $acked acknowledged in 40 minutes"
+  fi
+  local landed split_ended converted twice
+  landed="$(nl_split)"; split_ended="$(nl_split_ended)"; converted="$(nl_converted)"
+  # Landing may hold an item whose answer the lost node took: every item landed must end, and none acknowledged
+  # be missing.
+  ((landed >= acked)) && nl_ok "landed: $landed, every one acknowledged among them" \
+    || nl_fail "landed: $landed, fewer than the $acked acknowledged"
+  [[ "$split_ended" == "$landed" ]] && nl_ok "split ended each landed item: $split_ended" \
+    || nl_fail "split ended: $split_ended of $landed"
+  [[ "$converted" == "$landed" ]] && nl_ok "convert done with each: $converted" \
+    || nl_fail "convert done: $converted of $landed"
+  [[ "$(nl_transformed)" == "$landed" ]] && nl_ok "transform done with each: $landed" \
+    || nl_fail "transform done: $(nl_transformed) of $landed"
+  twice="$(nl_db "SELECT count(*) FROM (SELECT item_id, seq FROM transform_$x.stage_record
+                  WHERE stored_at >= '$since' GROUP BY item_id, seq HAVING count(*) > 1) t")"
+  [[ "$twice" == 0 ]] && nl_ok "no record stored twice" || nl_fail "records stored twice: $twice"
+  after="$(topic_count "$p.fhir")"
+  nl_ok "messages on $p.fhir: $((after - before)) for $(nl_stored) records stored"
+  rm -f "$STATE/node-loss-$run.push"
+  if ((status)); then say "node-loss-check FAILED"; else say "node-loss-check PASSED"; fi
+  return "$status"
+}
+
+# recent_check: every check of the features built since 2026-12-20, and their recovery (SOAK-TESTS.md §5), in
+# order on the demo pipeline, then the harness's sandbox level, each one's result in one report
+# ($STATE/recent-check-<time>.txt) and on the terminal. A check that fails doesn't stop the others.
+#   1. lockbox-check (the feed, a kill at transform, the operator views, overrides, the reader's gold check, the
+#      alert rules, the register restored and repaired);
+#   2. labels-check, once a transform pod is up again;
+#   3. node-loss-check (a worker node destroyed mid-load; nothing lost or twice);
+#   4. gateway-up, access-log-check and accounting-check (with the documents of 3 in gold), gateway-down;
+#   5. scripts/harness.sh sandbox, all scenarios (the phase 1 features).
+recent_check() {
+  local report="$STATE/recent-check-$(date -u +%Y%m%dT%H%M%SZ).txt" failed=0 name started
+  rc_run() {  # <name> <command>...: runs one, its result in the report
+    started=$SECONDS; name="$1"; shift
+    # In a subshell: a check exits on a missing prerequisite, which would end this one too.
+    if ( "$@" ); then echo "PASSED  $name ($(( (SECONDS - started) / 60 )) min)" >> "$report"
+    else echo "FAILED  $name ($(( (SECONDS - started) / 60 )) min)" >> "$report"; failed=1
+    fi
+  }
+  rc_stages_up() {  # each stage with a pod ready again: a check before held some at none
+    local ns
+    ns="$(ns "$GATEWAY_PIPELINE")"
+    [[ "$(kc -n "$ns" get deploy splitter -o jsonpath='{.status.readyReplicas}')" -ge 1 \
+      && "$(kc -n "$ns" get deploy convert -o jsonpath='{.status.readyReplicas}')" -ge 1 \
+      && "$(kc -n "$ns" get deploy landing -o jsonpath='{.status.readyReplicas}')" -ge 1 \
+      && "$(kc -n sdh-fhir get deploy "transform-$GATEWAY_PIPELINE" -o jsonpath='{.status.readyReplicas}')" -ge 1 ]]
+  }
+  echo "recent-check $(date -u +%FT%TZ), pipeline $GATEWAY_PIPELINE" > "$report"
+  rc_run lockbox-check lockbox_check
+  wait_for 600 rc_stages_up || echo "FAILED  the stages didn't all come back after lockbox-check" >> "$report"
+  rc_run labels-check labels_check
+  wait_for 600 rc_stages_up || echo "FAILED  the stages didn't all come back after labels-check" >> "$report"
+  rc_run node-loss-check node_loss_check
+  wait_for 900 rc_stages_up || echo "FAILED  the stages didn't all come back after node-loss-check" >> "$report"
+  gateway_up
+  rc_run access-log-check access_log_check
+  rc_run accounting-check accounting_check
+  gateway_down
+  rc_run "harness sandbox level" "$ROOT/scripts/harness.sh" sandbox
+  say "recent-check: $report"
+  cat "$report"
+  return "$failed"
 }
 
 # split_kill_check: a split pod killed part way through an item (SIGKILL: deleted with no grace), which the kill
@@ -2257,7 +2798,7 @@ gateway_check() {
   python3 -I "$ROOT/scripts/control-gateway-check.py" --url "https://localhost:$port" \
     --pipeline "$GATEWAY_PIPELINE" --ca "$STATE/pki/ca.crt" --key "$STATE/keys/$HARNESS-issuer.pem" \
     --kid "$HARNESS-issuer" || status=$?
-  kill "$forward" 2>/dev/null || true
+  killtree "$forward" || true
   gateway_push_check || status=1
   gateway_mtls_check || status=1
   # The gateway logs no token (§2.2): its access log has the paths and statuses only.
@@ -2281,7 +2822,7 @@ gateway_push_check() {
     -o jsonpath='{.items[0].metadata.name}')"
   # kubectl's port-forward ends after a connection the gateway resets, so each probe gets a forward of its own.
   push_forward() {
-    [[ -n "$forward" ]] && { kill "$forward" 2>/dev/null; wait "$forward" 2>/dev/null; }
+    [[ -n "$forward" ]] && { killtree "$forward"; wait "$forward" 2>/dev/null; }
     kc -n envoy-gateway-system port-forward "svc/$svc" "$port:8443" >/dev/null 2>&1 &
     forward=$!
     sleep 3
@@ -2321,7 +2862,7 @@ gateway_push_check() {
   then echo "  ok   a producer's push through the gateway is landed, with a receipt"
   else echo "  FAIL the producer's push wasn't landed: ${receipt:0:200}"; status=1
   fi
-  kill "$forward" 2>/dev/null || true
+  killtree "$forward" || true
   unset -f push_forward
   return "$status"
 }
@@ -2836,6 +3377,9 @@ case "${1:-}" in
   debug-access-check) debug_access_check ;;
   access-log-check) access_log_check ;;
   labels-check) labels_check ;;
+  lockbox-check) start_cluster; lockbox_check ;;
+  node-loss-check) start_cluster; node_loss_check "${2:-}" ;;
+  recent-check) start_cluster; recent_check ;;
   accounting-check) accounting_check ;;
   key-overlap-check) start_cluster; key_overlap_check ;;
   split-kill-check) start_cluster; split_kill_check ;;

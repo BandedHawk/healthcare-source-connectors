@@ -48,6 +48,10 @@ sdh:
       type: kafka
       uri: "kafka:${PIPELINE}.landed?brokers=${KAFKA_BROKERS}"
     registry-schema: split_${ICEBERG_PREFIX}
+    # The lockbox's register, which this stage's operator views ask before showing a record (LB4, LOCKBOX.md
+    # §6.4): the transform stage's schema on the demo pipelines; none on the harness pipeline, which has no
+    # transform stage.
+    restrictions-schema: "${RESTRICTIONS_SCHEMA}"
     # The next stage's registry, where its reconciler marks items whose end from this stage never came, for this
     # stage to send it again (STAGES.md §13.2, 2026-11-16).
     next-registry-schema: convert_${ICEBERG_PREFIX}

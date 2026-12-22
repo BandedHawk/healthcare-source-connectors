@@ -88,6 +88,14 @@ public final class ConsentFeed
     /** The most files one run takes. */
     static final int FILES_A_RUN = 20;
 
+    /**
+     * Every outcome of reading a file, as {@code sdh.consent_feed.files}
+     * counts it: taken, or why it was refused.
+     */
+    public static final List<String> OUTCOMES = List.of(
+            ConsentFeedLedger.TAKEN, "unsigned", "bad_signature",
+            "too_large", "not_a_bundle");
+
     /** Reads a Consent. */
     private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 

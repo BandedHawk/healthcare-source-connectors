@@ -300,6 +300,47 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-22 (kl), built: the local test before the next AWS session ([SOAK-TESTS.md](SOAK-TESTS.md) §5),
+step LB8 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "we should ensure that we have a comprehensive local test
+on all the features built recently, and also that they recover from failure modes in the pipeline", with the reader's
+side a sandbox gold check (the user's choice). **The sandbox's lockbox:** the demo pipelines' transform stage keeps
+the register (`restrictions-kek`, a Vault key of its own), reads a signed consent feed from `consents/<pipeline>/` in
+the intake bucket, and runs its maintenance every 10 minutes, so a second pass comes soon; split and convert ask the
+register (`restrictions-schema`); gold has a reader of its own (`gold_reader_<prefix>` with
+`restrictions_reader_<prefix>`, store key and Vault token for gold only). **The gold check's lockbox mode:**
+`GoldCheck lockbox` (`LockboxCheck`, transformer tests) reads the whole `.fhir` topic as a buyer's reader with the
+register applied, compares each record's verdict (`RestrictedRecords`) with what the reader gave, and fails on a held
+record read whole or an unreadable register; on the sandbox a Job (`deploy/sandbox/fhir/gold-check.yaml`), on AWS a
+second init container of the gold check, on with `SDH_GOLD_LOCKBOX=1`, its failures kept for `validate`.
+**`scripts/sandbox.sh lockbox-check`** (`scripts/lockbox-check.py`): people A–E from a synthetic document; the feed's
+signed file taken, an unsigned one and one signed by a key not trusted refused; a restricted person's document
+matched at transform with every transform pod killed with no grace as it came; both passes; an operator's
+restriction, refused without `consent.manage`; the operator views refused at split, convert and transform (409,
+audited `lockboxed`) and shown for a person nothing restricts; a withdrawal; an override on a PHIPA ground, shown to
+its grantee, revoked, refused again, reviewed by another; rematch; the audit events; the gold check, then again with
+the reader's register role revoked (nothing read: fails closed); the alert rules' promtool tests and expressions; and
+the register's tables put back to a point T with the whole pipeline stopped, `restore-check` finding the changes
+after T, a four-eyes `restore-repair` replaying them. **Found and fixed on the way** (the check's own): the API names
+only a refusal's class, so a view's refusal is told by 409 and the audit's `lockboxed`; audit events come one a line;
+rematch matches active restrictions only; a repair's report is the operation record's `result`; Prometheus's port is
+the `lgtm` pod's, not its Service's; the gold check's Job is waited for to end either way; `restore-check` refuses
+while any lease in the stage's lease table is live, and the sandbox's stages share one, so the whole pipeline is
+stopped first, as a restore stops it (HIPAA-OPERATIONS.md §7); landing is started again only after convert is
+placed, which would otherwise find no room (landing keeps off split's node). **Found in the product:** the counters
+two lockbox alerts watch (`sdh.consent_feed.files`, `sdh.restrictions.unavailable`) began each pod's series at its
+first count, so `increase()` saw nothing and a pod's refused feed file never fired `SdhConsentFeedRefused`; the
+transform stage now starts both at 0 for every outcome (`Telemetry.lockboxCountersAtZero`, `ConsentFeed.OUTCOMES`;
+`LockboxCountersTest`), and the check asks Prometheus that the alert's expression fires.
+**sandbox.sh:** a port-forward is stopped with its
+kubectl child (`killtree`, `unforward`): killing `minikube kubectl`'s PID left kubectl forwarding to a pod gone,
+answering a probe of the port while refusing every call, in every check that forwarded. **AWS, written, not
+applied:** the persistent stack's `access-subjects` and `restrictions` KEKs per pipeline (about $1 a month each,
+pre-tax) and their grants (split: access-subjects; transform: both, and the intake bucket read for the feed);
+`SDH_POC_PRIVACY=1` in `apply.sh` adds `privacy-<stage>.yml` and the C-CDA labels as second YAML documents and the
+consent key's public half; `check-config.sh` passes. Not covered locally: a register outage seen by the stages
+themselves, four-eyes override grounds (PHIPA's are single-person), and a whole-database restore (the harness's
+`restore` scenario; AWS drill A3).
+
 Revision 2026-12-22 (kk), built: the lockbox's recovery ([LOCKBOX.md](LOCKBOX.md) §6.11, LB7a), after the user's
 "We should probably fix the functionality gap in lockboxes, to allow recovery from various pipeline failures before we
 do LB8", closing the KNOWN-GAPS.md row found after LB6. **The journal:** `ControlLog.Kind` gains `RESTRICTION` and

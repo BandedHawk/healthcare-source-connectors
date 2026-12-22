@@ -1,0 +1,11 @@
+# The privacy features on the split stage (SOAK-TESTS.md §5; the next AWS session), appended by apply.sh as a second
+# YAML document with SDH_POC_PRIVACY=1: the access log's subject register (ACCESS-LOG.md §5), its own KEK, on PHIPA's
+# terms, and the lockbox's register, which split's operator views ask (LB4, LOCKBOX.md §6.4). ${...} filled in by
+# apply.sh.
+sdh:
+  compliance: { jurisdictions: ontario-phipa }
+  stage:
+    restrictions-schema: transform_${ICEBERG_PREFIX}
+  crypto:
+    keys:
+      access-subjects-kek: alias/sdh-poc-${PIPELINE}-access-subjects

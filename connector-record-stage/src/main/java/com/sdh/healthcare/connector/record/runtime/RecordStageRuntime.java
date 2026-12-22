@@ -824,6 +824,8 @@ public final class RecordStageRuntime implements AutoCloseable
                 "Restrictions still resolving past two maintenance"
                         + " intervals", passes::overdue);
         StageProperties.ConsentFeed feed = stage.consentFeed();
+        Telemetry.get().lockboxCountersAtZero("transform", feed.enabled()
+                ? ConsentFeed.OUTCOMES : List.of());
         if (feed.enabled())
         {
             FileIO io = CatalogUtil.loadFileIO(feed.properties()

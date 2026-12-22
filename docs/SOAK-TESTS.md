@@ -124,6 +124,54 @@ Out, as future projects (KNOWN-GAPS.md §5): X12 and HL7 v2 mapping, claims join
 moving a pipeline's tables, a database per stage, Multi-Region Access Point repair, signing outputs for
 their recipients.
 
+## 5. The local test before the next AWS session (planned 2026-12-22)
+
+Asked for by the user on 2026-12-22, as LB8 widened: one local test of every feature built since the last full
+local check (phase 1, 2026-12-20), and of their recovery from the pipeline's failures, so that the next AWS session
+(KNOWN-GAPS.md, "The next AWS session": items 1 to 7, and the items this adds) finds nothing a free run could have.
+Decided the same day: the sandbox gets a gold check of its own, run as a buyer's reader would (the AWS one, ported),
+with a lockbox mode, used again on AWS; the next AWS session is the planned measurement session, not the soak.
+
+**What is tested, and where.** The harness has no transform stage at any level, so what lives at transform (the
+access log's register, the labels on gold, the lockbox) is checked through the demo pipeline's transform stage, by
+the sandbox's checks, as `labels-check` and `access-log-check` already are.
+
+| Feature | Checked by | Failures it must come through |
+|---|---|---|
+| Phase 1 (gold count, resender, catalog row security, revocation, warnings) | the harness's sandbox level, all scenarios; `accounting-check` | as on 2026-12-20 |
+| The access log (AL1–AL6) | `access-log-check` | a transform pod killed mid-batch |
+| DS4P labels (DS1–DS6) | `labels-check`, both pipelines | as above |
+| Lockbox: operator side (LB4–LB7) | `lockbox-check`, new: restrictions added and withdrawn by hand and by the signed feed mid-load, operator views refused at each stage, overrides asked, approved, revoked and reviewed, `restriction-rematch`, the policy row and the alert rules | a transform pod killed during matching and during a pass; the database unreachable (fail closed, `SdhRestrictionsUnavailable`, then recovery); the store unreachable while changes are made (kept by the duty after); a feed file unsigned or signed by no trusted key |
+| Lockbox: readers (LB3, LB7) | `gold-check`, new on the sandbox, in its lockbox mode: every gold record read with the register on; none a restriction covers comes back whole; outcomes counted | restrictions made and withdrawn while it reads |
+| Lockbox: recovery (LB7a) | `lockbox-check --restore`: the demo pipeline's database backed up, restrictions and grants changed, restored, `restore-check` and `restore-repair` on the transform stage | the restore itself |
+| No loss across all of it | `gold-check` (every item landed is in gold once), `accounting-check` | a worker node destroyed mid-load |
+| Alert rules | `alert-rules-check` with `promtool` in the `lgtm` pod, and the three lockbox alerts seen firing | |
+
+**One run of all of it:** `scripts/sandbox.sh recent-check` runs the above in order, under the demo feed, and writes
+one report. Its results go in SANDBOX.md "Checked" and here. **Added to the next AWS session:** the labels' cost, the
+lockbox's matching and passes at size, the gold check's lockbox mode under the 100-a-second load, a restore drill
+with lockbox changes after T, and the lockbox alerts.
+
+**Run 2026-12-22 (DESIGN.md (kl)).** `recent-check` on `ccda-push` (report
+`state/recent-check-20261222T201903Z.txt`), with each check also run alone while building it:
+
+| Check | Result |
+|---|---|
+| `lockbox-check` | passed, 59 checks: the feed (taken; unsigned and a stranger's key refused), a restricted person's document matched with every transform pod killed, both passes, the operator views refused at three stages, an override, rematch, the audit events, the gold check (281 messages, 5 held refused, 101 open read whole, 0 failed) and failing closed with the register unreadable, promtool's rule tests, `SdhConsentFeedRefused` firing, and the register put back to T and repaired (2 changes replayed) |
+| `labels-check` | passed (C-CDA; CSV not rerun: unchanged since DS6) |
+| `node-loss-check` | the pipeline lost nothing: worker `sdh-demo-m02` destroyed with 121 of 300 stored, every item landing took (216) ended at split, convert and transform once, none twice; the check failed itself, counting the 84 pushes its pusher never made (the producer pod was on that node) as lost, fixed to count what landing acknowledged. **Rerun alone, passed:** `sdh-demo-m03` (landing, convert, a transform pod and a Kafka broker) destroyed with 109 of 300 stored; all 300 acknowledged ended; landing held 301, one push resent by the pusher after the node took its answer, landed as an item of its own (a resubmission, never merged), and all 301 ended at split, convert and transform once, none twice |
+| `access-log-check` | passed, 26 checks |
+| `accounting-check` | today's period balanced at every stage and gold, the loader's receipts; failed on the two parts that need a past period with gold, which the sandbox has none of (its earlier days took no documents to gold): left to the AWS session's item 1 |
+| harness sandbox level | passed, all 15 scenarios (outages, failover, restore, erasure among them) |
+
+**Found:** the lockbox's alert counters started each pod's series at its first count, so `SdhConsentFeedRefused`
+never fired on a pod's refused file; fixed (DESIGN.md (kl)). Three older alerts watch counters of rare events the
+same way (`SdhClientRevocationUnavailable`, `SdhCrlFetchFailing`, `SdhFailuresRising`) and likely miss a pod's first
+one too (KNOWN-GAPS.md). **Not covered locally:** restrictions made while under load (the checks ran one after
+another, the lockbox's with the gateway holding the transform stage), a register outage seen by the stages
+themselves, four-eyes override grounds (PHIPA's are single-person), a whole-database restore with lockbox changes
+(the harness has no transform stage; AWS drill A3), and an accounting close with gold.
+
 ## Keeping it up
 
 Mark each row of §2 with its run and result as it is done, local and AWS, and move results into

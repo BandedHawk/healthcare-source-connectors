@@ -25,6 +25,9 @@ sdh:
   # required waits for every gold record's receipt (PIPELINE-ACCOUNTING.md §15, HIPAA-OPERATIONS.md §3.5).
   accounting: { zone: UTC, length: 1d, interval: 15m, deadline: 24h, grace: 1h, stuck: 6h, receipts: optional }
   connector-id: transform-${PIPELINE}
+  # Every 10 minutes, not the default hour: the lockbox's second pass over the patient index comes one interval
+  # after the first (LOCKBOX.md §6.3), and lockbox-check waits for it (SOAK-TESTS.md §5).
+  maintenance: { interval: 10m }
   transform:
     wstl: /etc/sdh/wstl/set.tar.gz
     # The operating organization, the agent of every FHIR output's Provenance (TRANSFORM-PROVENANCE.md §2.3): a
@@ -56,6 +59,16 @@ sdh:
       type: kafka
       uri: "kafka:${PIPELINE}.records?brokers=${KAFKA_BROKERS}"
     registry-schema: transform_${ICEBERG_PREFIX}
+    # The custodian's signed feed of Consents (LOCKBOX.md §6.2, LB6), here a folder of the shared intake bucket that
+    # lockbox-check writes to, signed with the sandbox's consent key; left in place once taken.
+    consent-feed:
+      location: "s3://${INTAKE_BUCKET}/consents/${PIPELINE}/"
+      properties: { io-impl: org.apache.iceberg.aws.s3.S3FileIO, s3.endpoint: "http://seaweedfs.sdh-infra.svc:8333",
+                    s3.path-style-access: true, s3.access-key-id: fhir-${PIPELINE},
+                    s3.secret-access-key: "${S3_SECRET_ACCESS_KEY}", client.region: us-east-1 }
+      signers: /run/secrets/consent-signers.pem
+      name: sandbox-consents
+      settle: 1m
     # The access log of the whole pipeline (ACCESS-LOG.md §6.1): the other stages' journals, in their registry
     # schemas (the landing node's are in public here), which every stage's role may read as sdh_catalog; and the
     # role accountable for the stages' handling.
@@ -107,6 +120,8 @@ sdh:
     keys:
       records-kek: ${PIPELINE}-records
       access-subjects-kek: ${PIPELINE}-access-subjects
+      # The lockbox's register (LOCKBOX.md §6.1): its own KEK, which turns the lockbox on.
+      restrictions-kek: ${PIPELINE}-restrictions
       signing: { kid: transform-${PIPELINE}, key-ref: ${PIPELINE}-transform-signing }
       # Gold's readers: the consumer key pair, of which the stage has only the public half (STAGES.md §17.10.10,
       # point 4).

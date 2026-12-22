@@ -1,0 +1,22 @@
+# The privacy features on the transform stage (SOAK-TESTS.md §5), appended by apply.sh with SDH_POC_PRIVACY=1: the
+# access log, on PHIPA's terms, over the whole pipeline's journals (ACCESS-LOG.md §6.1), with the subject register's
+# KEK; and the lockbox (LOCKBOX.md §6), its register's own KEK, and the custodian's signed consent feed from
+# consents/<pipeline>/ in the intake bucket (the stage's role reads it), signed with the PoC's consent key.
+sdh:
+  compliance: { jurisdictions: ontario-phipa }
+  stage:
+    access-log:
+      accountable: "PoC custodian, privacy officer"
+      journals:
+        landing: public
+        split: split_${ICEBERG_PREFIX}
+        convert: convert_${ICEBERG_PREFIX}
+    consent-feed:
+      location: "s3://${INTAKE_BUCKET}/consents/${PIPELINE}/"
+      properties: { io-impl: org.apache.iceberg.aws.s3.S3FileIO, client.region: "${AWS_REGION}" }
+      signers: /run/secrets/consent-signers.pem
+      name: poc-consents
+  crypto:
+    keys:
+      access-subjects-kek: alias/sdh-poc-${PIPELINE}-access-subjects
+      restrictions-kek: alias/sdh-poc-${PIPELINE}-restrictions

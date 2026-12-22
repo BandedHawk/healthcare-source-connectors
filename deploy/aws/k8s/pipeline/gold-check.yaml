@@ -4,6 +4,8 @@
 # has the read-only role gold-reader (terraform/persistent/iam.tf) through EKS Pod Identity.
 #   read      every bundle on <pipeline>.fhir, from gold, with its source document from silver; checks each against
 #             mapping's baselines; keeps a few per document in the work directory. 16 threads.
+#   lockbox   with SDH_GOLD_LOCKBOX=1: every bundle read again with the lockbox's register applied (GoldCheck
+#             lockbox), as a buyer's reader would; a record the register holds that comes back whole fails the check.
 #   validate  the HL7 FHIR validator (fetched from the tools bucket by a pre-signed URL, checked against its SHA-256)
 #             on the bundles kept, compared with mapping's expected errors. The validator needs the internet
 #             (packages.fhir.org, tx.fhir.org), which the namespace's egress policy allows on 443.
@@ -84,6 +86,11 @@ spec:
             - { name: VALIDATOR_SHA256, value: "${VALIDATOR_SHA256}" }
             - { name: VALIDATOR_HEAP, value: 1800m }
             - { name: VALIDATOR_ARGS, value: "-version 4.0.1 -sct us -ig hl7.fhir.us.core#6.1.0" }
+            # The lockbox step (GoldCheck lockbox, LockboxCheck; SOAK-TESTS.md §5): on with SDH_GOLD_LOCKBOX=1, every
+            # bundle read again with the register applied; its failures kept for validate.
+            - { name: LOCKBOX, value: "${GOLD_LOCKBOX}" }
+            - { name: LOCKBOX_KEEP, value: "1" }
+            - { name: REGISTER_SCHEMA, value: "transform_${ICEBERG_PREFIX}" }
           envFrom: [{ secretRef: { name: gold-check-env } }]
           securityContext: &container
             readOnlyRootFilesystem: true
@@ -98,6 +105,18 @@ spec:
             - { name: check, mountPath: /check, readOnly: true }
             - { name: docs, mountPath: /docs, readOnly: true }
             - { name: keys, mountPath: /run/secrets, readOnly: true }
+        - name: lockbox
+          image: ${TRANSFORM_IMAGE}
+          command: ["java", "@/app/jvm.options", "@/app/container.options", "-Xmx1536m",
+                    "-Dloader.path=/check/gold-check.jar", "-Dloader.main=com.sdh.healthcare.transform.GoldCheck",
+                    "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", "lockbox"]
+          env: *env
+          envFrom: [{ secretRef: { name: gold-check-env } }]
+          securityContext: *container
+          resources:
+            requests: { cpu: 1000m, memory: 2560Mi }
+            limits: { memory: 2560Mi }
+          volumeMounts: *mounts
       containers:
         - name: validate
           image: ${TRANSFORM_IMAGE}

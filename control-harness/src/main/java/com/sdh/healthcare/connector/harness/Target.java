@@ -68,7 +68,9 @@ public interface Target extends AutoCloseable
                 "pipeline.operate", "data.shape", "phi.export",
                 "phi.break-glass", "audit.read", "audit.admin", "keys.admin",
                 "data.admin", "debug.request", "debug.approve", "phi.debug",
-                "accounting.acknowledge", "accounting.deliver"))
+                "accounting.acknowledge", "accounting.deliver",
+                "restriction.override", "restriction.review",
+                "consent.manage"))
         {
             permissions.put(permission, List.of(permission));
         }

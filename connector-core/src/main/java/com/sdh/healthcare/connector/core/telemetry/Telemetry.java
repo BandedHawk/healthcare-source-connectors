@@ -20,6 +20,7 @@ import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
@@ -854,6 +855,30 @@ public final class Telemetry
     {
         restrictionsUnavailable.add(1, Fields.of(Attr.STAGE, stage)
                 .toAttributes());
+    }
+
+    /**
+     * Starts the lockbox's counters an alert watches at 0 (LOCKBOX.md
+     * §6.10): a counter's series otherwise begins at its first count, and
+     * Prometheus's {@code increase()} has no earlier point to measure it
+     * from, so a pod's first refused file, or first time the register is
+     * unreachable, would never fire its alert.
+     *
+     * @param stage    the stage, as {@link #restrictionsUnavailable} names
+     *                 it
+     * @param outcomes the consent feed's outcomes, {@code taken} and each
+     *                 refusal; empty if the stage reads no feed
+     */
+    public void lockboxCountersAtZero(String stage,
+            Collection<String> outcomes)
+    {
+        restrictionsUnavailable.add(0, Fields.of(Attr.STAGE, stage)
+                .toAttributes());
+        for (String outcome : outcomes)
+        {
+            consentFeedFiles.add(0, Fields.of(Attr.OUTCOME, outcome)
+                    .toAttributes());
+        }
     }
 
     /**

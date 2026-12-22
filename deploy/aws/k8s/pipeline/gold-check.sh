@@ -28,6 +28,10 @@ export PIPELINE="${SDH_PIPELINES:-ccda-push}"; PIPELINE="${PIPELINE%% *}"
 export ICEBERG_PREFIX="${PIPELINE//-/_}" KAFKA_BROKERS="kafka-0.kafka.sdh-infra.svc:9094"
 export GOLD_BUCKET="sdh-poc-gold-$ACCOUNT" SILVER_BUCKET="sdh-poc-silver-$ACCOUNT"
 export KEEP_PER_DOCUMENT="${1:-2}"
+# The lockbox step (SOAK-TESTS.md §5): SDH_GOLD_LOCKBOX=1 reads gold again with the register applied, once the
+# pipeline's transform stage keeps one (restrictions-kek).
+export GOLD_LOCKBOX=off
+[[ "${SDH_GOLD_LOCKBOX:-0}" != 1 ]] || GOLD_LOCKBOX=on
 export VALIDATOR_SHA256=57aa43fb40cec5de41def81c927725fd85908eeb71509b7f9313e04d9b8ec79b   # 7.0.3, as mapping pins
 VALIDATOR_OBJECT="s3://sdh-poc-tools-$ACCOUNT/validator_cli-7.0.3.jar"
 DOCUMENTS="$TRANSFORMER/transform-stage/target/test-documents"
@@ -61,7 +65,7 @@ say "Building the check (GoldCheck, offline)"
 (cd "$TRANSFORMER/transform-stage/target/test-classes" && jar --create --file "$work/gold-check.jar" \
   com/sdh/healthcare/transform/GoldCheck*.class com/sdh/healthcare/transform/GoldReaderExample*.class \
   com/sdh/healthcare/transform/CcdaCorrespondence.class 'com/sdh/healthcare/transform/CcdaCorrespondence$'*.class \
-  com/sdh/healthcare/transform/TestDocuments*.class)
+  com/sdh/healthcare/transform/TestDocuments*.class com/sdh/healthcare/transform/LockboxCheck*.class)
 python3 -I - "$DOCUMENTS/documents" "$work/xml-sha256.json" <<'EOF'
 import hashlib, json, os, sys
 # The root element only, as GoldCheck digests a split record: the split stage drops what's outside it.
@@ -109,6 +113,12 @@ SELECT 'CREATE ROLE $role LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE ro
 ALTER ROLE $role PASSWORD '$(secret "db-gold-reader-$PIPELINE")';
 GRANT SELECT ON public.iceberg_tables, public.iceberg_namespace_properties TO $role;
 EOF
+if [[ "$GOLD_LOCKBOX" == on ]]; then
+  # The pipeline's lockbox reader role (postgres-layout.sql), which the transform stage grants the register's
+  # columns to: gold's reader reads the register as a buyer's is let.
+  kubectl -n sdh-infra exec -i postgres-0 -- psql -q -v ON_ERROR_STOP=1 -U postgres -d sdh >/dev/null \
+    -c "GRANT restrictions_reader_$ICEBERG_PREFIX TO $role"
+fi
 kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: ServiceAccount
@@ -119,7 +129,7 @@ EOF
 say "Running the check (read, then the HL7 validator on $KEEP_PER_DOCUMENT bundle(s) of each document)"
 # shellcheck disable=SC2016
 envsubst '$TRANSFORM_IMAGE $KEEP_PER_DOCUMENT $AWS_REGION $ICEBERG_PREFIX $GOLD_BUCKET $SILVER_BUCKET $KAFKA_BROKERS
-  $PIPELINE $VALIDATOR_SHA256' < "$HERE/gold-check.yaml" | kubectl apply -f - >/dev/null
+  $PIPELINE $VALIDATOR_SHA256 $GOLD_LOCKBOX' < "$HERE/gold-check.yaml" | kubectl apply -f - >/dev/null
 # Each container's summary, followed live: a pod the Job gives up on is deleted, and its logs with it. Only the
 # check's own lines are kept, and the names of any exceptions (never their messages).
 # A stream with no output for minutes can be closed by the API server (2026-11-16: the read, which prints only at
@@ -173,7 +183,7 @@ until job_ended || ((SECONDS >= deadline)); do
   [[ -z "$where" ]] || say "  on node $where, pool $(kubectl get node "$where" \
     -o jsonpath='{.metadata.labels.sdh-poc/pool}' 2>/dev/null), $(kubectl get node "$where" \
     -o jsonpath='{.metadata.labels.eks\.amazonaws\.com/capacityType}' 2>/dev/null)"
-  follow "$pod" read && follow "$pod" validate || true
+  follow "$pod" read && follow "$pod" lockbox && follow "$pod" validate || true
   # The Job takes a moment to mark itself ended, or to start the next pod.
   for _ in $(seq 12); do job_ended || [[ "$(newest)" != "$pod" ]] && break; sleep 5; done
 done

@@ -1,0 +1,69 @@
+# The sandbox's gold check (scripts/sandbox.sh lockbox-check; SOAK-TESTS.md §5): a reader after the transform stage,
+# as a Job in sdh-fhir, in its lockbox mode. It runs on the transform stage's own image, with the check's classes
+# (GoldCheck and LockboxCheck, in the transformer's tests) mounted from a ConfigMap and started with Spring Boot's
+# PropertiesLauncher, as the AWS proof of concept's (deploy/aws/k8s/pipeline/gold-check.yaml) is.
+#   lockbox  every bundle on <pipeline>.fhir, read from gold with the lockbox's register applied, as a buyer's reader
+#            would; a record the register holds that comes back whole fails the check.
+# It reads as a buyer's reader is let: its own database login (gold_reader_<prefix>, with the pipeline's
+# restrictions_reader role), its own store key (gold-reader-<pipeline>: gold only), and a Vault token that unwraps
+# gold's records and nothing else. Nothing is printed but counts. ${...} are filled in by scripts/sandbox.sh.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: gold-check-${PIPELINE}, namespace: sdh-fhir }
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels: { app: gold-check }
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: lockbox
+          image: ${TRANSFORM_IMAGE}
+          command: ["java", "@/app/jvm.options", "@/app/container.options", "-Xmx768m",
+                    "-Dloader.path=/check/gold-check.jar", "-Dloader.main=com.sdh.healthcare.transform.GoldCheck",
+                    "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", "lockbox"]
+          env:
+            - { name: WORK, value: /work }
+            - { name: READ_THREADS, value: "4" }
+            - { name: TOPIC, value: "${PIPELINE}.fhir" }
+            - { name: KAFKA_BROKERS, value: "${KAFKA_BROKERS}" }
+            - { name: GOLD_CATALOG, value: sdh-gold }
+            - { name: GOLD_WAREHOUSE, value: "s3://sdh-gold/warehouse" }
+            - { name: CATALOG_URI, value: "jdbc:postgresql://postgres.sdh-infra.svc:5432/sdh" }
+            - { name: CATALOG_USER, value: "gold_reader_${ICEBERG_PREFIX}" }
+            - { name: REGISTER_SCHEMA, value: "transform_${ICEBERG_PREFIX}" }
+            - { name: S3_ENDPOINT, value: "http://seaweedfs.sdh-infra.svc:8333" }
+            - { name: S3_ACCESS_KEY_ID, value: "gold-reader-${PIPELINE}" }
+            - { name: VAULT_ADDR, value: "http://vault.sdh-infra.svc:8200" }
+            - { name: VAULT_TOKEN_FILE, value: /keys/vault-token }
+            - { name: CONSUMER_KID, value: "consumer-${PIPELINE}" }
+            - { name: CONSUMER_KEY, value: /keys/consumer.pem }
+            - { name: SIGNER_KID, value: "transform-${PIPELINE}" }
+            - { name: SIGNER_PEM, value: /keys/transform-signer.pem }
+          envFrom:
+            - secretRef: { name: gold-check-${PIPELINE}-env }
+          resources: { requests: { cpu: 200m, memory: 1280Mi }, limits: { memory: 1280Mi } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: check, mountPath: /check, readOnly: true }
+            - { name: keys, mountPath: /keys, readOnly: true }
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: check, configMap: { name: gold-check-${PIPELINE} } }
+        - { name: keys, secret: { secretName: gold-check-${PIPELINE}-keys, defaultMode: 0440 } }
+        - { name: work, emptyDir: { sizeLimit: 64Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 256Mi } }

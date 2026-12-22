@@ -1,0 +1,5 @@
+# The privacy features on the convert stage (SOAK-TESTS.md §5), appended by apply.sh with SDH_POC_PRIVACY=1: the
+# lockbox's register, which convert's operator views ask (LB4, LOCKBOX.md §6.4).
+sdh:
+  stage:
+    restrictions-schema: transform_${ICEBERG_PREFIX}

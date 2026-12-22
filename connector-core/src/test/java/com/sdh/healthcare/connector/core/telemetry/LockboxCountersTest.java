@@ -1,0 +1,99 @@
+/*
+ * Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+ *
+ * Proprietary and confidential. Use is subject to the terms in the LICENSE file
+ * in the root of this project.
+ */
+package com.sdh.healthcare.connector.core.telemetry;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.MetricData;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The lockbox's counters an alert watches start at 0 (LOCKBOX.md §6.10), so
+ * that Prometheus's {@code increase()} sees a pod's first count: the sandbox's
+ * check of 2026-12-22 found a pod's refused files never firing
+ * {@code SdhConsentFeedRefused}, each series beginning at 1.
+ *
+ * @author Jonas Barnett
+ * @since 0.1.0
+ */
+class LockboxCountersTest
+{
+
+    /** The attribute the feed's counter is kept by. */
+    private static final AttributeKey<String> OUTCOME =
+            AttributeKey.stringKey("sdh.outcome");
+
+    /** Creates the tests; JUnit runs each test on a new instance. */
+    LockboxCountersTest()
+    {
+    }
+
+    /**
+     * The values a reader holds of one counter, by outcome; the stage's
+     * points are kept under their stage.
+     *
+     * @param reader the reader
+     * @param name   the counter's name
+     * @param key    the attribute to key by
+     * @return each point's value by that attribute
+     */
+    private static Map<String, Long> points(InMemoryMetricReader reader,
+            String name, AttributeKey<String> key)
+    {
+        Map<String, Long> values = new HashMap<>();
+        for (MetricData metric : reader.collectAllMetrics())
+        {
+            if (name.equals(metric.getName()))
+            {
+                metric.getLongSumData().getPoints().forEach(point -> values
+                        .put(point.getAttributes().get(key),
+                                point.getValue()));
+            }
+        }
+        return values;
+    }
+
+    /**
+     * Each outcome and the register's failures are there at 0 from the start,
+     * and a count then adds to its own.
+     */
+    @Test
+    void startAtZeroThenCount()
+    {
+        InMemoryMetricReader reader = InMemoryMetricReader.create();
+        try (OpenTelemetrySdk sdk = OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder()
+                        .registerMetricReader(reader).build())
+                .build())
+        {
+            Telemetry.install(sdk);
+            Telemetry.get().lockboxCountersAtZero("transform",
+                    List.of("taken", "unsigned", "bad_signature"));
+            Telemetry.get().consentFeedFile("unsigned");
+            Map<String, Long> files = points(reader,
+                    "sdh.consent_feed.files", OUTCOME);
+            assertThat(files).containsEntry("taken", 0L)
+                    .containsEntry("unsigned", 1L)
+                    .containsEntry("bad_signature", 0L);
+            assertThat(points(reader, "sdh.restrictions.unavailable",
+                    AttributeKey.stringKey("sdh.stage")))
+                    .containsEntry("transform", 0L);
+        }
+        finally
+        {
+            Telemetry.install(OpenTelemetry.noop());
+        }
+    }
+}
