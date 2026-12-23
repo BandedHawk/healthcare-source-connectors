@@ -96,6 +96,15 @@ public enum ConsentRefusal
     /** A purpose not from v3 ActReason. */
     PURPOSE("purpose", "A provision's purpose isn't a v3 ActReason code"),
 
+    /**
+     * A paid-in-full restriction not limited to payment and health care
+     * operations, all that 45 CFR 164.522(a)(1)(vi) covers: no ground
+     * overrides it, so a wider one could keep a record from treatment.
+     */
+    SELF_PAY_PURPOSE("self-pay-purpose", "A paid-in-full restriction's"
+            + " purposes must be payment (HPAYMT), health care operations"
+            + " (HOPERAT) or both, and no other"),
+
     /** A class that isn't a FHIR resource type. */
     CLASS("class", "A provision's class isn't a FHIR resource type"),
 

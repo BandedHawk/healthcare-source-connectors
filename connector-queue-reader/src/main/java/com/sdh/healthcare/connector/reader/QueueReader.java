@@ -90,7 +90,9 @@ import org.slf4j.LoggerFactory;
  * ({@link RecordRestrictedException}); so does a record closed by its
  * labels, a Part 2 record once {@link Builder#part2} is on, or one its
  * source blocked, unless a consent in the register opens it to this
- * reader. An unrestricted reader gets no closed record. The register
+ * reader. An unrestricted reader gets no closed record, and no record at
+ * all from a table marked as kept under a register
+ * ({@link #RESTRICTIONS_REGISTER}). The register
  * unreadable: {@link RestrictionsUnavailableException}, never the record.
  * {@link #open} says whether anything was left out; {@link Builder#notice}
  * sets what the record shows of it.
@@ -117,6 +119,15 @@ public final class QueueReader implements AutoCloseable
 
     /** How many expired snapshots are remembered. */
     private static final int EXPIRED_KEPT = 4096;
+
+    /**
+     * The table property that says people's restrictions on the table's
+     * records are kept in a register, which every reader must apply. The
+     * transform stage sets it on its sink as it starts with a register,
+     * and nothing removes it.
+     */
+    public static final String RESTRICTIONS_REGISTER =
+            "sdh.restrictions-register";
 
     /** The name a reader built without {@link Builder#auditAs} reads as. */
     public static final String UNNAMED = "unnamed";
@@ -160,6 +171,9 @@ public final class QueueReader implements AutoCloseable
 
     /** The only catalog name messages may refer to; null for any. */
     private final String expectedCatalogName;
+
+    /** Whether it said no register applies: it reads no table with one. */
+    private final boolean unrestricted;
 
     /** The batch data keys unwrapped so far. */
     private final BatchKeyCache keys;
@@ -246,6 +260,8 @@ public final class QueueReader implements AutoCloseable
                         Set.copyOf(builder.revoked));
         this.catalog = Objects.requireNonNull(builder.catalog, "catalog");
         this.expectedCatalogName = builder.expectedCatalogName;
+        this.unrestricted = !builder.withinStage && !builder.operatorView
+                && !builder.restricted;
         this.keys = new BatchKeyCache(
                 Objects.requireNonNull(builder.keyProvider, "keyProvider"),
                 builder.keyCacheSize);
@@ -602,6 +618,8 @@ public final class QueueReader implements AutoCloseable
      * @return the table, refreshed if it hasn't seen the message's snapshot
      * @throws IllegalArgumentException if the message names a catalog other
      *                                  than the expected one
+     * @throws IllegalStateException    if the reader is unrestricted and
+     *                                  the table has a register
      */
     private Table table(StorageRef ref)
     {
@@ -627,6 +645,14 @@ public final class QueueReader implements AutoCloseable
                     expired.put(snapshotId, Boolean.TRUE);
                 }
             }
+        }
+        if (unrestricted
+                && table.properties().containsKey(RESTRICTIONS_REGISTER))
+        {
+            throw new IllegalStateException("restrictions-register: "
+                    + id + " is kept under a restrictions register; build"
+                    + " the reader with restrictions(...), not"
+                    + " unrestricted() (LOCKBOX.md §6.4)");
         }
         return table;
     }
@@ -682,7 +708,7 @@ public final class QueueReader implements AutoCloseable
      * @param partial whether resources were left out of it
      * @param part2   whether it is a Part 2 record a consent opened: it
      *                carries the policy {@code 42CFRPart2} and the refrain
-     *                {@code NORDSCLCDS}, and the reader's system attaches
+     *                {@code NORDSCLCD}, and the reader's system attaches
      *                the statement 42 CFR 2.32 requires
      */
     public record Opened(byte[] content, boolean partial, boolean part2)
@@ -738,6 +764,9 @@ public final class QueueReader implements AutoCloseable
 
         /** Whether this is a stage reading its own input, unaudited. */
         private boolean withinStage;
+
+        /** Whether it is an operator tool that asks the lockbox itself. */
+        private boolean operatorView;
 
         /**
          * Whether the lockbox's register applies: null until said, false
@@ -990,7 +1019,9 @@ public final class QueueReader implements AutoCloseable
          * Says the register doesn't apply: for a pipeline where no one's
          * restriction or consent is kept. Closed records (Part 2 once
          * {@link #part2} is on, and those blocked at their source) are
-         * still held back, since nothing can open them.
+         * still held back, since nothing can open them. Its first read of
+         * a table that has a register is refused
+         * ({@link QueueReader#RESTRICTIONS_REGISTER}).
          *
          * @return this builder
          * @throws IllegalStateException if {@link #restrictions} was given
@@ -1003,6 +1034,23 @@ public final class QueueReader implements AutoCloseable
                         "The reader was given the register");
             }
             this.restricted = false;
+            return this;
+        }
+
+        /**
+         * Marks the reader as one of the product's own operator tools,
+         * which asks the lockbox itself before it shows a record, or shows
+         * none (LOCKBOX.md §6.4): as {@link #unrestricted}, but it may read
+         * a table that has a register. Never for an application that reads
+         * records for its own use.
+         *
+         * @return this builder
+         * @throws IllegalStateException if {@link #restrictions} was given
+         */
+        public Builder operatorView()
+        {
+            unrestricted();
+            this.operatorView = true;
             return this;
         }
 

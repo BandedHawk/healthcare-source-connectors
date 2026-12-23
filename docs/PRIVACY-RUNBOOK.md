@@ -184,10 +184,14 @@ ran. A minimal Ontario lockbox, all of a person's records withheld from one clin
 }
 ```
 
-**Give every identifier the custodian knows for the person,** each with its issuer. Matching is exact, by
-identifier: the pipeline has no master patient index, so a record carrying only an identifier the Consent left out
-isn't held back. What a provision may also name (purposes, resource types, document types, a specific document,
-periods, labels, one level of exceptions) is in LOCKBOX.md §6.2.
+**Give every identifier the custodian knows for the person,** each with its issuer. Matching is exact, by identifier:
+the pipeline has no master patient index, so a record carrying only an identifier the Consent left out isn't held
+back. Under a contract, say whose duty complete identifiers are, and what follows a record missed for want of one
+(security/VENDOR-COMMITMENTS.md §1.3). **For care paid in full** (`hipaa-self-pay`), list the purposes `HPAYMT` and
+`HOPERAT`, and name the health plan as the recipient if you know its identifier: with no recipient, the restriction
+holds the record back from every payment and operations reader, your own included, and nothing overrides it. What a
+provision may also name (purposes, resource types, document types, a specific document, periods, labels, one level of
+exceptions) is in LOCKBOX.md §6.2.
 
 ### 5.3 Seeing it take effect
 
@@ -224,6 +228,7 @@ count say how many were refused. Neither ever shows a value. The commonest reaso
 | `actor-role` | a recipient is `IRCP` or `PRCP`, a source `AUT` or `CST` |
 | `nested-too-deep`, `nested-same-type` | one level of exceptions, of the opposite type |
 | `code`, `class`, `purpose`, `security-label` | a LOINC document type, a FHIR resource type, a v3 ActReason purpose, a pinned label |
+| `self-pay-purpose` | a paid-in-full restriction lists `HPAYMT`, `HOPERAT` or both as its purposes, and no other: it is about telling a health plan, never about treatment |
 | `too-large`, `too-many` | at most 64 KiB, 32 patient identifiers, 64 entries in a list: split it into several Consents |
 
 A provision on a clinical code (a diagnosis, a drug) is refused: it would need inference the product doesn't make.
@@ -284,7 +289,7 @@ POST /api/v1/restriction-overrides
   custodian's record of that consent.
 
 On a one-person ground the grant is in force at once (`restriction.overridden`, a warning). A record returned under
-`emergency-treatment` carries `NORDSCLCDS`, asking the recipient not to use or disclose it further.
+`emergency-treatment` carries `NORDSCLCD`, asking the recipient not to use or disclose it further.
 
 ### 6.3 Approving, refusing, revoking
 
@@ -320,12 +325,13 @@ sdh:
         confidentiality: R
         sensitivity: [ETH]
         policy: [42CFRPart2]
-        handling: [NORDSCLCDS]
+        handling: [NORDSCLCD]
         reason: "Programme X is a Part 2 program (privacy officer, 2027-01-04)"
 ```
 
-- `part2` needs `42CFRPart2`, `NORDSCLCDS` and confidentiality at least `R` (`labels-part2`); `specialty` needs a
-  sensitivity code and at least `R` (`labels-specialty`); every declaration needs a reason (`labels-reason`).
+- `part2` needs `42CFRPart2`, `NORDSCLCD` (or `NORDSCLCDS`) and confidentiality at least `R` (`labels-part2`);
+  `specialty` needs a sensitivity code and at least `R` (`labels-specialty`); every declaration needs a reason
+  (`labels-reason`).
 - **A facility within a feed** (DS4P-TAGGING.md §5.2): by its organization's identifier in the record, or by the
   landing folder its files arrive in. A folder tells a facility only as well as the store keeps other writers out of
   it: give each facility credentials that write to its folder alone. A pushed feed has no folders
@@ -404,6 +410,12 @@ Every change to them is also kept in the transform stage's control log, so the r
 6. If `.delete` was left `false`, the feed's files are still in the prefix and are matched to what the ledger holds.
 
 **Matching that can't be trusted** after a patient index rebuild or a fault: rematch (§5.7).
+
+**Care while the register can't be read:** every reader refuses, and an emergency override (§6) can't help, since
+grants are kept in the same database. Send clinicians to the source system, which holds the record and has its own
+override: the pipeline must not be the only copy a clinician can reach. Name that route, and who announces it, in the
+contingency plan (§ 164.312(a)(2)(ii), emergency access). Never turn a reader to `unrestricted()` to get by: it is
+refused, and it would disclose every locked record. Record the start, end and cause (HIPAA.md §4.6).
 
 **The register's key lost:** the register can't be read, so every reader refuses. Restore the key from its backup
 (HIPAA-OPERATIONS.md §7.3). A key destroyed on purpose at the end of a contract takes the register with it

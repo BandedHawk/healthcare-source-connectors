@@ -164,7 +164,7 @@ operator declares about the source:
   `meta.security` becomes depends on the mapping the transform stage runs.
 - **The operator's declaration** ([DS4P-TAGGING.md](../DS4P-TAGGING.md), built 2026-12-21): an intake, or one
   facility within it, declared `part2` in `sdh.labels` (CONFIGURATION.md) must name the Part 2 policy
-  (`42CFRPart2`), the refrain on redisclosure without consent (`NORDSCLCDS`) and confidentiality `R` at least, or
+  (`42CFRPart2`), the refrain on redisclosure without consent (`NORDSCLCD`) and confidentiality `R` at least, or
   the transform stage doesn't start (`labels-part2`). The transform stage then puts them on every resource of every
   record from that source, over the source's own, raising and adding, never lowering or removing; the Bundle takes
   the high-water confidentiality; and the gold row holds the confidentiality and the policy in plain
@@ -194,7 +194,7 @@ its source is declared.
 a reader. Those belong to whoever reads gold and discloses from it: the operator's readers apply Part 2's notice,
 consent and limits (HIPAA.md §4.5).
 
-> **For review (P3): the redisclosure notice.** Since 2026-12-21 the product adds `NORDSCLCDS` (no redisclosure
+> **For review (P3): the redisclosure notice.** Since 2026-12-21 the product adds `NORDSCLCD` (no redisclosure
 > without consent) and `42CFRPart2` to every record from a source the operator declares `part2` (§2.2), which a
 > reader can key the notice on. Attaching the notice itself stays with the readers. The product owner to confirm.
 
@@ -250,7 +250,7 @@ Then record, in the operator's documentation, which pipeline holds what, for who
 | C5 | Is converting a health plan's received C-CDA claims attachments into FHIR a clearinghouse function, and from when? | counsel | *open* |
 | P1 | Is §2.1's reading of the 2024 Part 2 rule right? (Its text and dates were checked: compliance required by 2026-02-16.) | counsel | *open* |
 | P2 | Way A (an intake of its own) as the recommendation, with way B allowed where sources label every record? | counsel, product owner | *open* |
-| P3 | Should the product add anything to help readers with Part 2's redisclosure notice, or leave it to them? | product owner | *open*; since 2026-12-21 it adds `NORDSCLCDS` and `42CFRPart2` to a declared source's records (§2.3) |
+| P3 | Should the product add anything to help readers with Part 2's redisclosure notice, or leave it to them? | product owner | *open*; since 2026-12-21 it adds `NORDSCLCD` and `42CFRPart2` to a declared source's records (§2.3) |
 
 ## Sources
 

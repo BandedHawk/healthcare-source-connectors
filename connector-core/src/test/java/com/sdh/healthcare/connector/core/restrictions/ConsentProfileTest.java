@@ -114,6 +114,63 @@ class ConsentProfileTest
     }
 
     /**
+     * Sets the purposes a Consent's provision lists.
+     *
+     * @param consent the Consent
+     * @param codes   the v3 ActReason codes; none for no purpose
+     */
+    static void purposes(ObjectNode consent, String... codes)
+    {
+        ObjectNode provision = (ObjectNode) consent.path("provision");
+        provision.remove("purpose");
+        for (String code : codes)
+        {
+            provision.withArray("purpose").addObject()
+                    .put("system", ConsentProfile.PURPOSE_SYSTEM)
+                    .put("code", code);
+        }
+    }
+
+    /**
+     * A paid-in-full restriction is taken only for payment and health care
+     * operations (45 CFR 164.522(a)(1)(vi)): with no purpose, or with
+     * treatment, it would keep the record from care, with no override. A
+     * withdrawal of one is always taken, and other bases may list any.
+     */
+    @Test
+    void limitsPaidInFullToPaymentAndOperations()
+    {
+        ObjectNode paid = lockbox();
+        coding((ObjectNode) paid.path("policyRule"),
+                RestrictionBasis.POLICY_CODES_SYSTEM, "hipaa-self-pay");
+        for (String[] taken : new String[][] {{"HPAYMT"}, {"HOPERAT"},
+            {"HPAYMT", "HOPERAT"}})
+        {
+            purposes(paid, taken);
+            assertThat(read(paid).taken()).isTrue();
+        }
+        for (String[] refused : new String[][] {{}, {"TREAT"},
+            {"HPAYMT", "TREAT"}, {"ETREAT"}})
+        {
+            purposes(paid, refused);
+            paid.put("status", "active");
+            assertThat(read(paid).refusal())
+                    .isEqualTo(ConsentRefusal.SELF_PAY_PURPOSE);
+            assertThat(read(paid).at())
+                    .isEqualTo("Consent.provision.purpose");
+            TRIED.add(ConsentRefusal.SELF_PAY_PURPOSE);
+            paid.put("status", "inactive");
+            assertThat(read(paid).taken()).isTrue();
+        }
+
+        ObjectNode agreed = lockbox();
+        coding((ObjectNode) agreed.path("policyRule"),
+                RestrictionBasis.ACT_CODE_SYSTEM, "HIPAAConsent");
+        purposes(agreed);
+        assertThat(read(agreed).taken()).isTrue();
+    }
+
+    /**
      * Reads a Consent.
      *
      * @param consent the Consent
@@ -234,6 +291,7 @@ class ConsentProfileTest
             ObjectNode paid = lockbox();
             coding((ObjectNode) paid.path("policyRule"), rule.get(0),
                     rule.get(1));
+            purposes(paid, "HPAYMT");
             assertThat(read(paid).restriction().basis())
                     .isEqualTo(RestrictionBasis.HIPAA_164_522_PAID_IN_FULL);
         }
@@ -468,6 +526,7 @@ class ConsentProfileTest
         refusesAPatientItCantMatch();
         refusesAnUnknownBasisOrProvision();
         refusesWhatAProvisionCantMatch();
+        limitsPaidInFullToPaymentAndOperations();
 
         assertThat(TRIED).containsExactlyInAnyOrder(ConsentRefusal.values());
     }

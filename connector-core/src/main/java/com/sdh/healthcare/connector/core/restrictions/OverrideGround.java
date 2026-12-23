@@ -45,7 +45,7 @@ public enum OverrideGround
 
     /**
      * Emergency treatment (45 CFR 164.522(a)(1)(iii), 2.26(a)(3)): what is
-     * read carries {@code NORDSCLCDS}, asking the provider not to use or
+     * read carries {@code NORDSCLCD}, asking the provider not to use or
      * disclose it further (§ 164.522(a)(1)(iv)).
      */
     EMERGENCY_TREATMENT("emergency-treatment", true, false,
@@ -219,7 +219,7 @@ public enum OverrideGround
     }
 
     /**
-     * Whether what it opens carries the refrain {@code NORDSCLCDS}.
+     * Whether what it opens carries the refrain {@code NORDSCLCD}.
      *
      * @return true for emergency treatment
      */

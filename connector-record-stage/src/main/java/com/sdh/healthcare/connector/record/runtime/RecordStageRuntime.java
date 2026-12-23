@@ -750,6 +750,24 @@ public final class RecordStageRuntime implements AutoCloseable
     }
 
     /**
+     * Marks the sink as kept under a restrictions register, so a reader
+     * that says none applies is refused its records (LOCKBOX.md §6.4). Once
+     * marked it stays so: a stage started later without the register's key
+     * doesn't lift people's restrictions.
+     *
+     * @param sink the stage's sink
+     */
+    static void requireRegister(Table sink)
+    {
+        sink.refresh();
+        if (!sink.properties().containsKey(QueueReader.RESTRICTIONS_REGISTER))
+        {
+            sink.updateProperties().set(QueueReader.RESTRICTIONS_REGISTER,
+                    "true").commit();
+        }
+    }
+
+    /**
      * The lockbox's register (LOCKBOX.md §6.1), if the stage is the
      * transform stage and has the register's KEK: made or let in at each
      * start, each batch's records matched to it as they are stored, and
@@ -799,6 +817,7 @@ public final class RecordStageRuntime implements AutoCloseable
         register.policy(new RestrictionRegister.Policy(jurisdictions,
                 part2.intake(), Set.copyOf(part2.facilities()),
                 stage.part2Counsel()));
+        requireRegister(tables.sink().table());
         RecordCoverage coverage = new RecordCoverage(
                 new DocumentIdentity(ids, null));
         processor.setRestrictions(new RestrictionMatching(register,

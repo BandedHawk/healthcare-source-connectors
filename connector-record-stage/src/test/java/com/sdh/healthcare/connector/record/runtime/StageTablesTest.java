@@ -10,7 +10,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.contract.message.StageMessages;
+import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.reader.QueueReader;
 import com.sdh.healthcare.connector.record.RecordTable;
 import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
@@ -22,7 +24,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.apache.iceberg.BaseTable;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -267,5 +272,40 @@ class StageTablesTest
         assertThatThrownBy(() -> StageTables.sinkKek(settings(source,
                 table(null, null, null), null)))
                 .hasMessage("sdh.stage.sink.kek is required");
+    }
+
+    /**
+     * A stage with a restrictions register marks its sink, once: a second
+     * start commits nothing.
+     */
+    @Test
+    void marksTheSinkAsKeptUnderARegister()
+    {
+        InMemoryCatalog catalog = new InMemoryCatalog();
+        catalog.initialize("lake", inMemory());
+        Table sink = IngestTables.records(catalog, "gold");
+
+        RecordStageRuntime.requireRegister(sink);
+        Table marked = catalog.loadTable(TableIdentifier.of("gold",
+                RecordsTable.DEFAULT_NAME));
+        assertThat(marked.properties()).containsEntry(
+                QueueReader.RESTRICTIONS_REGISTER, "true");
+
+        String metadata = metadata(marked);
+        RecordStageRuntime.requireRegister(marked);
+        marked.refresh();
+        assertThat(metadata(marked)).isEqualTo(metadata);
+    }
+
+    /**
+     * Where a table's current metadata is.
+     *
+     * @param table the table
+     * @return its metadata file
+     */
+    private static String metadata(Table table)
+    {
+        return ((BaseTable) table).operations().current()
+                .metadataFileLocation();
     }
 }

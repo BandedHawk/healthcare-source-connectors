@@ -24,7 +24,7 @@ import java.util.TreeSet;
  * @param sensitivity     sensitivity codes to add
  * @param policy          policy codes to add, such as {@code 42CFRPart2}
  * @param handling        obligation and refrain codes to add, such as
- *                        {@code NORDSCLCDS}
+ *                        {@code NORDSCLCD}
  * @param reason          why, as the privacy officer gave it: audited,
  *                        never put on a record; null for none
  * @author Jonas Barnett
@@ -101,7 +101,7 @@ public record Labels(Declaration declared, String confidentiality,
      * The labels as one line, the reason left out, for the audit trail
      * and to be read back by {@link #parse}: such as
      * {@code declared=part2 confidentiality=R policy=42CFRPart2
-     * handling=NORDSCLCDS}. Codes aren't PHI.
+     * handling=NORDSCLCD}. Codes aren't PHI.
      *
      * @return the line
      */

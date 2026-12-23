@@ -102,7 +102,7 @@ resource "aws_s3_bucket_policy" "this" {
   depends_on = [aws_s3_bucket_public_access_block.this]
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "TlsOnly"
         Effect    = "Deny"
@@ -130,6 +130,18 @@ resource "aws_s3_bucket_policy" "this" {
         Resource  = each.value.arn
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.platform_admin_role_arn } }
       },
-    ]
+      ],
+      # Gold's objects are read by the transform stage and the approved readers alone, whatever another role's own
+      # policy allows. A second barrier: the FHIR KEK's policy (../keys) already keeps the rest to ciphertext.
+      # Neither tells whether an approved reader reads through connector-queue-reader (LOCKBOX.md §6.4).
+      each.key != "gold" ? [] : [{
+        Sid       = "GoldReadByApprovedReadersOnly"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:GetObject", "s3:GetObjectVersion"]
+        Resource  = "${each.value.arn}/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat([aws_iam_role.stage["transform"].arn],
+        var.gold_reader_role_arns) } }
+    }])
   })
 }

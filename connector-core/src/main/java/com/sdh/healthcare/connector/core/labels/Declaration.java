@@ -30,7 +30,7 @@ public enum Declaration
 
     /**
      * A Part 2 program (42 CFR Part 2): needs {@code 42CFRPart2},
-     * {@code NORDSCLCDS} and confidentiality of at least {@code R}.
+     * {@code NORDSCLCD} and confidentiality of at least {@code R}.
      */
     PART2("part2");
 

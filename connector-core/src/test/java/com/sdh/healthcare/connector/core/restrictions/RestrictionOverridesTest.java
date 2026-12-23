@@ -91,6 +91,10 @@ class RestrictionOverridesTest
         ObjectNode consent = ConsentProfileTest.lockbox();
         ConsentProfileTest.coding((ObjectNode) consent.path("policyRule"),
                 system, code);
+        if ("hipaa-self-pay".equals(code))
+        {
+            ConsentProfileTest.purposes(consent, "HPAYMT");
+        }
         ((ObjectNode) consent.path("identifier").get(0)).put("value",
                 "urn:uuid:" + UUID.randomUUID());
         Restriction restriction = RestrictionRegisterTest.restriction(

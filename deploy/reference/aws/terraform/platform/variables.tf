@@ -248,6 +248,15 @@ variable "gold_readers" {
   default     = []
 }
 
+variable "gold_reader_role_arns" {
+  description = <<-EOT
+    Approved gold readers' roles, the same list as ../keys gold_reader_role_arns: beside the transform stage, only
+    these may read the gold bucket's objects.
+  EOT
+  type        = list(string)
+  default     = []
+}
+
 # --- Buckets -------------------------------------------------------------------------------------------------
 
 variable "object_lock_mode" {

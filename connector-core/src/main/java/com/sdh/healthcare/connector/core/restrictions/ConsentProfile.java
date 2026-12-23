@@ -44,7 +44,10 @@ import java.util.regex.Pattern;
  *       {@code CST}) as Organizations or Devices by identifier; purposes
  *       from v3 ActReason; classes as FHIR resource types; codes as LOINC
  *       document types; security labels from the pinned lists; data as
- *       instances by identifier; periods it can read.</li>
+ *       instances by identifier; periods it can read;</li>
+ *   <li>an active one for care paid in full lists payment or health care
+ *       operations as its purposes, and no other: all the law restricts,
+ *       and no ground overrides it (45 CFR 164.522(a)(1)(vi)).</li>
  * </ul>
  * Anything else is refused, never applied loosely. A modifier extension
  * is refused, since its meaning can't be known. Other elements, such as
@@ -80,6 +83,13 @@ public final class ConsentProfile
     /** The v3 ActReason system, which purposes of use are from. */
     static final String PURPOSE_SYSTEM =
             "http://terminology.hl7.org/CodeSystem/v3-ActReason";
+
+    /**
+     * The purposes a paid-in-full restriction may list: payment and health
+     * care operations (45 CFR 164.522(a)(1)(vi)(A)).
+     */
+    static final Set<String> SELF_PAY_PURPOSES = Set.of(
+            PURPOSE_SYSTEM + "|HPAYMT", PURPOSE_SYSTEM + "|HOPERAT");
 
     /** FHIR's resource types system, which classes are from. */
     static final String RESOURCE_TYPES_SYSTEM =
@@ -218,8 +228,16 @@ public final class ConsentProfile
         Restriction.Provision read = provision(provision,
                 "Consent.provision", 0);
         RestrictionBasis basis = basis(root, read.permit());
-        return new Restriction(id, basis, "inactive".equals(status),
-                subject, read, consent);
+        boolean withdrawn = "inactive".equals(status);
+        // A withdrawal is taken whatever it lists: it holds nothing back.
+        if (basis == RestrictionBasis.HIPAA_164_522_PAID_IN_FULL
+                && !withdrawn && (read.purposes().isEmpty()
+                        || !SELF_PAY_PURPOSES.containsAll(read.purposes())))
+        {
+            throw new Refused(ConsentRefusal.SELF_PAY_PURPOSE,
+                    "Consent.provision.purpose");
+        }
+        return new Restriction(id, basis, withdrawn, subject, read, consent);
     }
 
     /**

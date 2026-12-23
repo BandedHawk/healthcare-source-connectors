@@ -15,7 +15,7 @@ Part 2 records are closed only once counsel has answered (LOCKBOX.md L9).
 ## 1. Two things restrict a record
 
 **Labels say what a record is** (HL7 DS4P security labels): its confidentiality (`N`, `R`, `V`), its sensitivity
-(`HIV`, `ETH`), the privacy laws that cover it (`42CFRPart2`), and how it is to be handled (`NORDSCLCDS`, no
+(`HIV`, `ETH`), the privacy laws that cover it (`42CFRPart2`), and how it is to be handled (`NORDSCLCD`, no
 redisclosure without the person's consent). They come from four places, combined as a floor that can only raise a
 record's labels (DS4P-TAGGING.md T2):
 
@@ -79,7 +79,8 @@ it. Each read is audited with the outcome `restricted`.
   handling column (§4).
 
 OLIS's own block flag arrives in HL7 v2 messages, which the product doesn't read yet
-([HL7V2-FUTURE-WORK.md](../HL7V2-FUTURE-WORK.md)).
+([HL7V2-FUTURE-WORK.md](../HL7V2-FUTURE-WORK.md)), or, in its FHIR R4 query guide (v2.0.2), as an extension on the
+`ServiceRequest`, which no mapping reads yet.
 
 ## 3. The options, by source format
 
@@ -141,13 +142,15 @@ QueueReader.builder()
 ```
 
 - `unrestricted()` in place of `restrictions(...)` is for a pipeline where no one's restriction or consent is
-  kept. It still gets no blocked record, nor a Part 2 record once `part2` is on.
+  kept. It still gets no blocked record, nor a Part 2 record once `part2` is on. Where a register is kept, its first
+  read is refused (`restrictions-register`).
 - The register unreachable: no record is opened (`RestrictionsUnavailableException`). A delayed read can be retried;
   a leaked restricted record can't be undone (LOCKBOX.md L8).
 - `part2Sources` comes from the reader's copy of the pipeline's `sdh.labels`, so records already in gold from before
   an intake or folder facility was declared Part 2 are told too.
-- A reader that reads gold's tables directly, without `connector-queue-reader`, gets none of this. Gold's catalog rows
-  are kept from other logins (DESIGN.md (jl)), and a buyer must not grant them.
+- A reader that reads gold's tables directly, without `connector-queue-reader`, applies none of this. Only an approved
+  one could: everyone else is without the FHIR KEK, and gold's catalog rows are kept from other logins (DESIGN.md
+  (jl)). So approve an application only once it is shown to read through the library (HIPAA-OPERATIONS.md §2.5).
 
 ## 6. Limits to know
 

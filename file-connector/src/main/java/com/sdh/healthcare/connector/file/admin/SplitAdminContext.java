@@ -613,7 +613,7 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
                 // An operator view: its command asks the lockbox first
                 // (LockboxAdmin, LOCKBOX.md §6.4); retries read it only
                 // to send it back through the pipeline.
-                .unrestricted()
+                .operatorView()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -712,7 +712,7 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
                 .keyProvider(keys().wrap())
                 // An operator view: its command asks the lockbox first
                 // (LockboxAdmin, LOCKBOX.md §6.4).
-                .unrestricted()
+                .operatorView()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())

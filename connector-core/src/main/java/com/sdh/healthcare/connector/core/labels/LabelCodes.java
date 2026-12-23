@@ -23,7 +23,7 @@ import java.util.Set;
  * {@code _ActPrivacyLaw}, such as {@code 42CFRPart2}.</li>
  * <li>Handling: v3 ActCode's obligation and refrain policies, every code
  * under {@code ObligationPolicy} and {@code RefrainPolicy}, such as
- * {@code NORDSCLCDS}.</li>
+ * {@code NORDSCLCD}.</li>
  * </ul>
  *
  * @author Jonas Barnett
@@ -49,8 +49,18 @@ public final class LabelCodes
     /** The Part 2 privacy law. */
     public static final String PART2 = "42CFRPart2";
 
-    /** The refrain policy a Part 2 record must carry (42 CFR 2.32). */
-    public static final String NO_REDISCLOSURE = "NORDSCLCDS";
+    /**
+     * The refrain on redisclosure without a consent directive (42 CFR
+     * 2.32): what the product itself puts on a record, and the code in
+     * HL7's draft Part 2 labels.
+     */
+    public static final String NO_REDISCLOSURE = "NORDSCLCD";
+
+    /**
+     * The same refrain, naming the information subject's own directive.
+     * Also active in v3 ActCode, so a declaration may use either.
+     */
+    public static final String NO_REDISCLOSURE_SUBJECT = "NORDSCLCDS";
 
     /** The least confidentiality a declared intake or facility needs. */
     public static final String RESTRICTED = "R";
@@ -79,8 +89,9 @@ public final class LabelCodes
             "MASK", "MINEC", "PERSISTLABEL", "PRIVMARK", "PSEUD", "REDACT",
             "UPGRDLABEL", "NOAUTH", "NOCOLLECT", "NODSCLCD", "NODSCLCDS",
             "NOINTEGRATE", "NOLIST",
-            "NOMOU", "NOORGPOL", "NOPAT", "NOPERSISTP", "NORDSCLCD",
-            NO_REDISCLOSURE, "NORDSCLW", "NORDSLCD", "NORELINK", "NOREUSE",
+            "NOMOU", "NOORGPOL", "NOPAT", "NOPERSISTP",
+            NO_REDISCLOSURE, NO_REDISCLOSURE_SUBJECT, "NORDSCLW",
+            "NORDSLCD", "NORELINK", "NOREUSE",
             "NOVIP", "ORCON");
 
     /**
@@ -167,6 +178,19 @@ public final class LabelCodes
     public static Set<String> policies()
     {
         return POLICY;
+    }
+
+    /**
+     * Whether a code is a refrain on redisclosure without a consent
+     * directive, one of which a Part 2 declaration must have.
+     *
+     * @param code the code
+     * @return true if it is {@code NORDSCLCD} or {@code NORDSCLCDS}
+     */
+    public static boolean noRedisclosure(String code)
+    {
+        return NO_REDISCLOSURE.equals(code)
+                || NO_REDISCLOSURE_SUBJECT.equals(code);
     }
 
     /**

@@ -13,5 +13,5 @@ sdh:
             declared: part2
             confidentiality: R
             policy: [42CFRPart2]
-            handling: [NORDSCLCDS]
+            handling: [NORDSCLCD]
             reason: "Sandbox: the folder part2-clinic stands for a Part 2 program's extracts (labels-check)"

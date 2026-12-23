@@ -6,7 +6,7 @@ APIs running. Through the control APIs only, as an operator would:
     tier 1 grant (codes shown, values not: DEBUG-ACCESS.md §5);
   - reads each item's lineage at each stage and checks the labels on its rows (confidentiality, policy and the
     landing-prefix facility's digest) and, at transform, the security labels on the gold bundles:
-      ccda: the document whose custodian is the Part 2 facility has 42CFRPart2 and NORDSCLCDS on every resource and
+      ccda: the document whose custodian is the Part 2 facility has 42CFRPart2 and NORDSCLCD on every resource and
             R at least on each and on the Bundle (DS3); the other document has neither;
       csv:  each row from the Part 2 folder has them, and R even where its own column said N (DS5); a row from the
             other folder keeps its own R; a row with no labels has none; the prefix's digest on every row from the
@@ -37,7 +37,7 @@ _spec.loader.exec_module(dac)
 REASON = "Sandbox rehearsal OPS-7: DS4P security labels, DS6"
 CONFIDENTIALITY = "http://terminology.hl7.org/CodeSystem/v3-Confidentiality"
 ORDER = ["U", "L", "M", "N", "R", "V"]
-PART2 = {"42CFRPart2", "NORDSCLCDS"}
+PART2 = {"42CFRPart2", "NORDSCLCD"}
 
 report = dac.report
 
@@ -131,7 +131,7 @@ def ccda_checks(stages, items, bearer, case_id, fingerprint, private):
             labelled = [r for r in every if PART2 <= {code for _, code in codes(r)}
                         and at_least_r(confidentiality(r))]
             report(every and len(labelled) == len(every),
-                   f"  42CFRPart2, NORDSCLCDS and R at least on {len(labelled)} of {len(every)} resources (DS3)")
+                   f"  42CFRPart2, NORDSCLCD and R at least on {len(labelled)} of {len(every)} resources (DS3)")
             missing = [r for r in every if not any(r is each for each in labelled)]
             if missing:
                 print("     without them: " + ", ".join(r.get("resourceType", "?") for r in missing))
@@ -181,7 +181,7 @@ def csv_checks(stages, items, bearer, case_id, fingerprint, private):
             raised = [r for r in every if PART2 <= {code for _, code in codes(r)}
                       and at_least_r(confidentiality(r))]
             report(len(gold) == 2 and every and len(raised) == len(every),
-                   f"  {len(gold)} gold bundles: 42CFRPart2, NORDSCLCDS and R at least on {len(raised)} of"
+                   f"  {len(gold)} gold bundles: 42CFRPart2, NORDSCLCD and R at least on {len(raised)} of"
                    f" {len(every)} resources, the row whose column said N included (DS5)")
         else:
             kinds = sorted(sorted({confidentiality(r) or "-" for r in resources(bundle)}) for bundle in gold)

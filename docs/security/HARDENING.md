@@ -297,6 +297,10 @@ encryption is a second layer.
 - **The audit archive's bucket** (HIPAA-OPERATIONS.md §3.4): Object Lock in compliance mode for counsel's
   period, required by the hipaa profile (`audit-archive-lock`); the stages' identities `PutObject`, `GetObject`
   and `ListBucket` only; its own key where the KMS allows; ideally in another account.
+- **Gold read by approved readers alone:** a bucket policy refusing `GetObject` and `GetObjectVersion` to every
+  role but the transform stage's and the approved readers' (the reference's `GoldReadByApprovedReadersOnly`), as a
+  second barrier to the FHIR KEK's policy. Neither shows whether an approved reader uses `connector-queue-reader`
+  (HIPAA-OPERATIONS.md §2.5). Not applied to a live bucket yet.
 - **Refuse plaintext** (a bucket policy denying `aws:SecureTransport` false) and public access (Block Public
   Access on, at the account level).
 - **Logging:** CloudTrail data events on the buckets (or server access logs), to the SIEM.

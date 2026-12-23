@@ -311,9 +311,9 @@ public record LabelSettings(SortedMap<String, IntakeLabels> intakes)
 
     /**
      * The settings an intake or facility declared {@code part2} lacks
-     * ({@code labels-part2}): {@code 42CFRPart2}, {@code NORDSCLCDS} or
-     * confidentiality of at least {@code R}. A facility's labels count
-     * with its intake's.
+     * ({@code labels-part2}): {@code 42CFRPart2}, {@code NORDSCLCD} (or
+     * {@code NORDSCLCDS}), or confidentiality of at least {@code R}. A
+     * facility's labels count with its intake's.
      *
      * @return the settings, by name
      */
@@ -326,7 +326,8 @@ public record LabelSettings(SortedMap<String, IntakeLabels> intakes)
             {
                 gaps.add(base + ".policy");
             }
-            if (!labels.handling().contains(LabelCodes.NO_REDISCLOSURE))
+            if (labels.handling().stream().noneMatch(
+                    LabelCodes::noRedisclosure))
             {
                 gaps.add(base + ".handling");
             }

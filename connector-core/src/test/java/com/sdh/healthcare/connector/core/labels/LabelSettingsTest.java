@@ -260,6 +260,24 @@ class LabelSettingsTest
     }
 
     /**
+     * Either active code for no redisclosure without a consent directive
+     * meets the check; a block on disclosure isn't one of them.
+     */
+    @Test
+    void part2TakesEitherRedisclosureCode()
+    {
+        Map<String, String> settings = example();
+        for (String code : List.of("NORDSCLCD", "NORDSCLCDS"))
+        {
+            settings.put(SUD + "handling[0]", code);
+            assertThat(read(settings).part2Gaps()).isEmpty();
+        }
+        settings.put(SUD + "handling[0]", "NODSCLCD");
+        assertThat(read(settings).part2Gaps())
+                .containsExactly(SUD + "handling");
+    }
+
+    /**
      * A specialty facility lacking a sensitivity code or restricted
      * confidentiality is named; its intake's labels count with its own.
      */

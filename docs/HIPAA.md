@@ -162,7 +162,7 @@ insurers, and the agents of either.
 | **Proposed Security Rule overhaul** | NPRM of 2025-01-06, cited as 90 FR 898 | **Proposed, not final.** A Federal Register search on 2026-11-25 finds the NPRM (90 FR 898, 2025-01-06) and no final rule. Secondary sources from up to October 2026 report that OCR missed its May 2026 target and that the Unified Agenda lists July 2027; the Unified Agenda wasn't checked. | Not binding. §7 measures the system against it |
 | Reproductive health care privacy amendments | Final rule, 89 FR 32976 (2024-04-26) | **Vacated nationwide,** according to secondary sources: *Purl v. HHS* (N.D. Tex., 2025-06-18), appeal dismissed 2025-09-10, leaving only the notice-of-privacy-practices changes made for Part 2. Not verified against a primary source. The eCFR still carries 2024 text in § 164.520 (89 FR 33064), and lists § 164.509 (attestations). | None for the pipeline. It doesn't classify records by subject, and gives no attestation |
 | Confidentiality of SUD patient records | 42 CFR Part 2, as revised in 2024 (89 FR 12472, 2024-02-16); effective 2024-04-16, compliance required by 2026-02-16 (checked 2026-11-25) | In force | Only if an intake carries records from a Part 2 program (§4.5) |
-| Information blocking | 45 CFR Part 171 (21st Century Cures Act) | In force | Applies to "actors", such as providers and developers of certified health IT, not to this pipeline as such (§4.6) |
+| Information blocking | 45 CFR Part 171 (21st Century Cures Act) | In force | Applies to "actors", such as providers and developers of certified health IT, not to this pipeline as such; what the lockbox holds back must meet an exception where the buyer is one (§4.6) |
 
 **State law:**
 - § 160.203(b) leaves in place state law that "relates to the privacy of individually identifiable health
@@ -361,10 +361,29 @@ reduced by these controls, never removed, and belongs in the customer's risk ana
 
 ### 4.6 Information blocking (45 CFR Part 171)
 
-The pipeline never discards data, and its failures are visible and recoverable. Every failure is kept in the fail
-store and reported to the producer (STAGES §15.1). That supports an actor's duty not to interfere with access,
-exchange or use of electronic health information. Latency from landing to gold is a measured target
-([PERFORMANCE.md](PERFORMANCE.md)).
+**Who it binds** (§ 171.102, checked 2026-12-23): health care providers, developers of certified health IT, and
+health information networks and exchanges. The product isn't certified health IT, and a plan isn't an actor as such.
+A buyer often is one, and a managed service that sets the terms of exchange among more than two unaffiliated parties
+may be a network: for counsel. The certification rule of 2026-10-28 (91 FR 67916) amended Parts 170 and 172 only.
+
+**What helps an actor:** the pipeline never discards data, and its failures are visible and recoverable. Every
+failure is kept in the fail store and reported to the producer (STAGES §15.1). Latency from landing to gold is a
+measured target ([PERFORMANCE.md](PERFORMANCE.md)).
+
+**What could look like interference:** the lockbox and Part 2 handling hold records back. Holding back isn't
+information blocking where the law requires it (§ 171.103(a)) or an exception is met in full. For counsel to confirm:
+
+| What is held back | Likely basis | What the actor must have |
+|---|---|---|
+| Care paid in full, from a health plan (§ 164.522(a)(1)(vi)) | required by law | the person's request, and that the care was paid for |
+| A Part 2 record with no consent | § 171.202(b), a precondition not satisfied | written policies saying when the precondition is met, with training, or each case documented; reasonable help to a person whose consent form falls short, and no encouragement to withhold it |
+| What a person asked not to be shared (§ 164.522(a) agreed, a lockbox) | § 171.202(e), the individual's request | a request the actor didn't encourage, documented in reasonable time and applied consistently; ended only as (e)(4) allows |
+| A whole record, because it embeds its source document or can't be filtered | § 171.204(a)(2), segmentation, if it can't be unambiguously separated | the reason, and that section's reply to the requester (§ 171.204(b)) |
+| What a new restriction has found, from every reader, for about an hour while it is `resolving` | (e) covers what was asked; whether it covers the rest is a question for counsel | the shortest maintenance interval that suits, and `SdhRestrictionResolvingTooLong` acted on |
+| Everything, while the register can't be read | § 171.205, health IT performance, if its conditions are met | an availability incident's record: when, why, how long |
+
+The register and the audit journal are evidence for these: each instruction, its versions, and each read held back.
+The policies, the training and the replies to requesters are the actor's.
 
 ### 4.7 The 2026 Privacy Rule changes (91 FR 74848)
 

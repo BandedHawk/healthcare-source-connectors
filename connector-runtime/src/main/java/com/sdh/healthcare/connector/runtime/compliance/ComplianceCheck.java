@@ -288,7 +288,7 @@ public enum ComplianceCheck
 
     /**
      * A transform stage with an intake or facility declared {@code part2}
-     * whose labels lack {@code 42CFRPart2}, {@code NORDSCLCDS} or
+     * whose labels lack {@code 42CFRPart2}, {@code NORDSCLCD} or
      * confidentiality of at least {@code R} (DS4P-TAGGING.md T7; 42 CFR
      * 2.12(d), 2.32). The lockbox's {@code restrictions-part2}.
      */

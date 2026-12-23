@@ -54,6 +54,11 @@ them for `apply.sh`:
 | `convert-stage` | `3895c96d861b` |
 | `transform-stage` | `57e92894b1ba` |
 
+**These images are out of date since DESIGN.md (ku) and (kv)** (2026-12-23: the self-pay check, the redisclosure code
+and the refused unrestricted reader, the gold check's own reader among them): run `build-images.sh` again before
+session 1, once both are committed. The loads stand. Neither has run on the sandbox yet: run `lockbox-check` and
+`labels-check` there first.
+
 A later change to a stage needs `build-images.sh` again; one to the test documents or the mapping's baselines, the
 loads too.
 

@@ -13,7 +13,7 @@ sdh:
             declared: part2
             confidentiality: R
             policy: [42CFRPart2]
-            handling: [NORDSCLCDS]
+            handling: [NORDSCLCD]
             reason: "Sandbox: the segmentation fixture clinic stands for a Part 2 program (labels-check)"
           # Told by landing prefix, which a pushed item never matches: split warns labels.prefix_not_applied once.
           - prefix: "inbound/hiv-clinic/"

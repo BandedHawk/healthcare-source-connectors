@@ -355,6 +355,61 @@ class QueueReaderLockboxTest
     }
 
     /**
+     * A table marked as kept under a register refuses a reader that says
+     * none applies, one already running included, before it reads or audits
+     * anything; a reader with the register, an operator tool and a stage
+     * still read it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void refusesAnUnrestrictedReaderWhereARegisterIsKept() throws Exception
+    {
+        RecordLocation before = gold((String) null).get(0);
+        try (QueueReader running = plain().unrestricted().build())
+        {
+            assertThat(running.readRecord(before, 1 << 20)).isNotEmpty();
+            reads.clear();
+
+            table.updateProperties().set(QueueReader.RESTRICTIONS_REGISTER,
+                    "true").commit();
+            RecordLocation after = gold((String) null).get(0);
+            for (RecordLocation each : List.of(after, before))
+            {
+                assertThatThrownBy(() -> running.readRecord(each, 1 << 20))
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("restrictions-register");
+            }
+            assertThat(reads).isEmpty();
+            try (QueueReader restricted = reader().build();
+                 QueueReader operator = plain().operatorView().build();
+                 QueueReader stage = plain().withinStage().build())
+            {
+                for (QueueReader each : List.of(restricted, operator, stage))
+                {
+                    assertThat(each.readRecord(after, 1 << 20)).isNotEmpty();
+                }
+            }
+        }
+        assertThatThrownBy(() -> plain().operatorView().restrictions(
+                register.readerLogin, register.schema))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> reader().operatorView())
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    /**
+     * Starts a reader that hasn't said whether the lockbox applies.
+     *
+     * @return the builder
+     */
+    private QueueReader.Builder plain()
+    {
+        return QueueReader.builder().catalog(catalog).keyProvider(kms)
+                .auditAs("svc-plain").purpose("TREAT").audit(reads::add);
+    }
+
+    /**
      * A reader outside the stages must say whether the lockbox applies,
      * and give its purpose with the register; it can't say both.
      */

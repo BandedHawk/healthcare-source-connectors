@@ -879,7 +879,7 @@ final class Lockbox
      * @param overrides    the reader's override grants that opened what
      *                     would have been held back, by ID; empty for none
      * @param refrain      whether what is opened carries {@code
-     *                     NORDSCLCDS}, as a grant on emergency treatment
+     *                     NORDSCLCD}, as a grant on emergency treatment
      *                     asks (45 CFR 164.522(a)(1)(iv))
      * @param accessed     the restrictions in force covering the record
      *                     that don't apply to this reader, for its

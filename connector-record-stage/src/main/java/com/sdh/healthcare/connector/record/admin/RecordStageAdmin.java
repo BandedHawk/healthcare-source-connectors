@@ -847,7 +847,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 // An operator view: its command asks the lockbox first
                 // (LockboxAdmin, LOCKBOX.md §6.4); retries read it only
                 // to send it back through the pipeline.
-                .unrestricted()
+                .operatorView()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -1063,7 +1063,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .keyProvider(keys().wrap())
                 // An operator view: its command asks the lockbox first
                 // (LockboxAdmin, LOCKBOX.md §6.4).
-                .unrestricted()
+                .operatorView()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -1166,7 +1166,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .keyProvider(keys().wrap())
                 // An operator view: its command asks the lockbox first
                 // (LockboxAdmin, LOCKBOX.md §6.4).
-                .unrestricted()
+                .operatorView()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -1253,7 +1253,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .keyProvider(keys().wrap())
                 // An operator view: its command asks the lockbox first
                 // (LockboxAdmin, LOCKBOX.md §6.4).
-                .unrestricted()
+                .operatorView()
                 // A read under a debug grant, in the operation's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -1638,7 +1638,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 // The person's own request (patients), or a view that
                 // asks the lockbox record by record (find-items):
                 // LockboxAdmin, LOCKBOX.md §6.4.
-                .unrestricted()
+                .operatorView()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build())
@@ -1769,7 +1769,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                 .keyProvider(keys().wrap())
                 // Read for issues, which never quote a value: no record
                 // is shown, so the lockbox doesn't apply (§6.4).
-                .unrestricted()
+                .operatorView()
                 // An operator's read of PHI, in the command's journal.
                 .auditAs(AdminCli.ADMIN_READER).purpose("HOPERAT")
                 .audit(new TelemetryReadAudit()).build();

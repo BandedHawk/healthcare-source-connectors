@@ -639,8 +639,10 @@ class LockboxTest
     void matchesConnectorCore()
     {
         assertThat(Lockbox.PART2).isEqualTo(LabelCodes.PART2);
+        assertThat(BundleFilter.NO_REDISCLOSURE)
+                .isEqualTo(LabelCodes.NO_REDISCLOSURE);
         assertThat(Lockbox.BLOCK).allMatch(LabelCodes::block);
-        assertThat(Set.of("NORDSCLCDS", "NOCOLLECT", "NOREUSE", "AUDIT"))
+        assertThat(Set.of("NORDSCLCD", "NOCOLLECT", "NOREUSE", "AUDIT"))
                 .noneMatch(LabelCodes::block);
         assertThat(Lockbox.PART2_CONSENT)
                 .isEqualTo(RestrictionBasis.PART2_CONSENT.code());

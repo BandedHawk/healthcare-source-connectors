@@ -922,7 +922,8 @@ An administrator with `s3:PutBucketPolicy` can still change that policy: the sep
 platform administrator's own rights allow.
 
 ```sh
-# run 2026-12-01: as the key custodians' role
+# run 2026-12-01: as the key custodians' role. gold_reader_role_arns: the same list as in platform's tfvars, since
+# 2026-12-23, where it also decides who may read the gold bucket's objects
 cd deploy/reference/aws/terraform/keys
 cat > <record>/keys.tfvars <<'EOF'
 pipeline                = "claims"

@@ -161,6 +161,12 @@ QueueReader.builder()
   options for each kind of source, and every reader setting, are in
   [security/PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md).
 
+- **`unrestricted()` is refused where a register is kept** (DESIGN.md (kv)): the transform stage marks gold's table,
+  and the reader's first read fails with `restrictions-register`. Build it with `restrictions(...)`.
+  `operatorView()` is for the product's own tools: refuse it in a review of any other application.
+- **Approve an application, not only its role.** The library runs inside it, so its right to the FHIR KEK would let it
+  read without the library, and no storage policy can tell. Review its code for direct reads before the grant, and
+  compare the store's data events for its role with its `reader.record_read` events (HIPAA.md §4.3).
 - **A reader is checked against the pipeline as it is built** (LOCKBOX.md §6.8, built 2026-12-22): the transform
   stage records its jurisdictions, what its `sdh.labels` declare Part 2, and whether counsel's answer is recorded
   (`sdh.stage.part2-counsel`), and the reader refuses to build if it doesn't fit: under both `ontario-phipa` and

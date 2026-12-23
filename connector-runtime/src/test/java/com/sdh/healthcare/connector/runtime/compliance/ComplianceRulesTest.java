@@ -546,7 +546,7 @@ class ComplianceRulesTest
 
         transform.put(sud + "confidentiality", "R");
         transform.put(sud + "policy[0]", "42CFRPart2");
-        transform.put(sud + "handling[0]", "NORDSCLCDS");
+        transform.put(sud + "handling[0]", "NORDSCLCD");
         transform.put(sud + "reason", "Programme X is a Part 2 program");
         transform.put(regional + "sensitivity[0]", "BH");
         assertThat(refused(transform)).isEmpty();

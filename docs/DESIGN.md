@@ -300,6 +300,34 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-23 (kv), built: **a reader can't say no register applies where one is kept,** from a second review
+of the product briefs. `unrestricted()` was the application's word alone: one wrong line skipped every person's
+restriction. The transform stage now marks its sink as it starts with a register (the table property
+`sdh.restrictions-register`; `RecordStageRuntime.requireRegister`), and an unrestricted `QueueReader` is refused at
+its first read of a marked table, before anything is decrypted or audited. The mark stays if the stage later starts
+without the register's key. A reader already running sees it once it reads a record newer than its copy of the
+table's metadata. The product's own operator tools, which ask the lockbox themselves or show no record, say
+`operatorView()` instead, as does `GoldCheck`, which reads everything to show none was lost. **The reference setup:**
+the gold bucket's policy refuses object reads to all but the transform stage and `gold_reader_role_arns` (validated,
+not applied). **What neither stops:** an approved application that reads without the library, which runs in its own
+process with its own right to the FHIR KEK. Only a read service holding that right would (KNOWN-GAPS.md §5).
+Documents: information blocking (HIPAA.md §4.6), care while the register is down (PRIVACY-RUNBOOK.md §9), Ontario's
+network providers (LOCKBOX.md §4), PIPEDA (DATA-BOUNDARY.md). Tests: `QueueReaderLockboxTest`
+(`refusesAnUnrestrictedReaderWhereARegisterIsKept`), `StageTablesTest` (`marksTheSinkAsKeptUnderARegister`).
+
+Revision 2026-12-23 (ku), built: **two corrections from a review of the product briefs against the law.** **Paid in
+full:** a self-pay Consent with no purpose, or with treatment among them, was taken, held the record back from every
+reader it reached, treatment included, and could be overridden on no ground, an emergency included. 45 CFR
+164.522(a)(1)(vi) covers only disclosure to a health plan for payment or health care operations. The profile now
+takes one only if its purposes are `HPAYMT`, `HOPERAT` or both (`self-pay-purpose`); a withdrawal is taken whatever
+it lists. One already in a register isn't changed: send it again, or withdraw it. **The refrain on redisclosure:** v3
+ActCode has two active codes, `NORDSCLCD` and `NORDSCLCDS` (the subject's own directive). The product used the second
+alone, and `labels-part2` refused a declaration with the first, the one HL7's draft Part 2 labels use. Either now
+meets the check, and the product itself adds `NORDSCLCD`; a record already labelled keeps its code. **Found and left
+open** (KNOWN-GAPS.md): SUD counseling notes (§ 2.31(b)) and the § 2.32 statement's text and scope. Tests:
+`ConsentProfileTest` (`limitsPaidInFullToPaymentAndOperations`), `LabelSettingsTest`
+(`part2TakesEitherRedisclosureCode`), `LockboxTest`.
+
 Revision 2026-12-23 (kt), built: **the catalog's row security ((jl)) tried in SQL with each stage's own login**, for
 the next AWS session (AWS-SESSION-PLAN.md, P6). `deploy/aws/k8s/harness/row-security.sh check` logs in as each of the
 harness's four stage roles, over TLS with its password, and runs `row-security.sql`: the login has nothing that

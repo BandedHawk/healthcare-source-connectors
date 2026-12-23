@@ -260,6 +260,23 @@ the custodian's or controller's**. The product has to let them carry it out and 
 As an agent, it must follow a restriction the custodian imposes (s. 17(4)(a)). As a service provider that isn't an
 agent, it may not disclose at all (s. 6(1)), so a disclosure through it is the custodian's.
 
+**Who is a health information network provider** (O. Reg. 329/04 s. 6(2), read on e-Laws 2026-12-23): whoever
+serves two or more custodians, primarily so they can disclose health information to one another electronically,
+agent or not. The regulation doesn't use the term "electronic service provider"; s. 6(1) covers any supplier of
+electronic services that isn't an agent. Sections 6.1 and 6.2 are revoked. What s. 6(3) asks of a provider, and what
+the product gives it:
+
+| s. 6(3) | Asks | From the product |
+|---|---|---|
+| 1 | Tell custodians at the first reasonable opportunity of an unauthorized access, use, disclosure or disposal | the audit journal and its alerts; the telling is the operator's |
+| 2, 3 | A plain-language description of the services and safeguards, for custodians and the public, with the provider's policies | to be written by the operator |
+| 4 | On request, a record of every access and transfer: who, when, to whom | the access log ([ACCESS-LOG.md](ACCESS-LOG.md)) |
+| 5 | A written assessment of threats, risks and effects on privacy, given to each custodian | to be written by the operator; the security documents are its input |
+| 6 | Subcontractors bound to the same restrictions | the operator's contracts |
+| 7 | A written agreement with each custodian: the services, the safeguards, compliance with the Act | the operator's contracts |
+
+The operator is the buyer, or the vendor under a managed service (security/KNOWN-GAPS.md §4).
+
 **What it has:**
 
 - **DS4P labels** from C-CDA at three levels, with handling codes on resources and the high-water confidentiality
@@ -301,7 +318,7 @@ questions (§8) don't block building.
 | L6 | **Telling the recipient** | **Decided per reader:** `phipa` marks what it gets as incomplete (ss. 20(3), 38(2), 50(2)), never saying what was left out; `none` gives no sign (EHDS Art. 8). The default comes from the jurisdiction setting. A pipeline under both `ontario-phipa` and `eu-ehds` must set it for each reader, or the stage refuses to start | One behaviour for all (breaks one rule or the other) |
 | L7 | **Overrides** | **A break-glass grant on the DA5 machinery:** one reader or operator, a ground from the jurisdiction's list (§6.6), a short lifetime (OLIS's: 8 hours on express consent, 4 for risk of harm; a buyer may lengthen consent overrides to at most 7 days, off by default), audited. Express consent and emergencies are granted by one person, who **records the consent or purpose and re-authenticates** (as Decision 144 accepted), and are reviewed afterwards; other grounds need four eyes. **Every ground the law gives is always available** (the IPC's 2021 finding); risk of harm to the person and to others are separate grounds, since their notices differ. Each override emits a notice event for the custodian's privacy official | A reason only, with no grant; no override in the product, leaving it outside the pipeline |
 | L8 | **When restrictions can't be read** | **Fail closed:** `QueueReader` refuses to open a record, operator views refuse, and an alert fires (O7). An unreadable register is handled as an availability incident in the runbooks: a leaked locked record can't be undone, a delayed read can | Fail open and log it |
-| L9 | **Part 2 records** | **Closed by default:** a record labelled Part 2 (told from the gold row before decrypting, §6.4a) goes only to readers that a permitting `Consent` names. A single consent for treatment, payment and operations opens it to readers declaring those purposes; no reader declaring a legal-proceedings purpose gets it without a specific consent. Every record it opens carries the policy `42CFRPart2` and the refrain `NORDSCLCDS`, so the reader attaches the § 2.32 statement; this is the DS4P labelling the 2024 preamble names as acceptable. **Switched on only once counsel confirms the pipeline is a business associate or qualified service organization (§8 Q6)**; until then, a pipeline of its own | Treated as any record, with Part 2 left to the reader; a pipeline of its own only (today's interim, HIPAA.md §4.5) |
+| L9 | **Part 2 records** | **Closed by default:** a record labelled Part 2 (told from the gold row before decrypting, §6.4a) goes only to readers that a permitting `Consent` names. A single consent for treatment, payment and operations opens it to readers declaring those purposes; no reader declaring a legal-proceedings purpose gets it without a specific consent. Every record it opens carries the policy `42CFRPart2` and the refrain `NORDSCLCD`, so the reader attaches the § 2.32 statement; this is the DS4P labelling the 2024 preamble names as acceptable. **Switched on only once counsel confirms the pipeline is a business associate or qualified service organization (§8 Q6)**; until then, a pipeline of its own | Treated as any record, with Part 2 left to the reader; a pipeline of its own only (today's interim, HIPAA.md §4.5) |
 | L10 | **Who may make or end one** | **A new permission, `consent.manage`**, for the control operation; the custodian's feed is signed by a key the pipeline trusts. Both are audited, and neither audit event names the patient | `phi.export`; no operator operation at all |
 
 ## 6. The design, as recommended
@@ -351,7 +368,8 @@ A FHIR R4 `Consent` (§10), validated before it is taken:
 - `patient`: a reference to a **contained `Patient`** holding every identifier the custodian knows for the person.
   A `Reference` carries only one logical identifier, and matching is by identifier (§6.3);
 - `policyRule` (R4 rule ppc-1 needs it or a `policy`): the basis. Where HL7 has a code, it is used: `hipaa-self-pay`
-  (consentpolicycodes; `HIPAASelfPay` from v3 ActCode too) for the paid-in-full restriction, and from v3
+  (consentpolicycodes; `HIPAASelfPay` from v3 ActCode too) for the paid-in-full restriction, which must list
+  `HPAYMT`, `HOPERAT` or both as its purposes and no other (`self-pay-purpose`; DESIGN.md (ku)), and from v3
   ActPrivacyLaw `HIPAAConsent` (§ 164.522) and `42CFRPart2` (a deny is § 2.26, a permit a § 2.31 consent).
   `GDPRCONSENT` names consent as the lawful basis, not a restriction, so it names no basis here (corrected in LB1).
   HL7 has no code for PHIPA, GDPR Art. 18 or 21, or EHDS, so those come from a code
@@ -377,7 +395,7 @@ A FHIR R4 `Consent` (§10), validated before it is taken:
 `securityLabel` to the pinned lists (DS4P-TAGGING.md T6), a `category` required (R4), a modifier extension refused
 (its meaning can't be known), and bounds: 64 KiB, 32 identifiers of the person, 64 entries in a list. A date with no
 time is read in UTC, an end up to the start of the next day, month or year. Each refusal names its reason
-(`ConsentRefusal`: 27 of them) and where, never a value. LB3 adds a `permit` basis of the product's own,
+(`ConsentRefusal`: 28 of them) and where, never a value. LB3 adds a `permit` basis of the product's own,
 `consent-directive`, for a consent that opens a record its source blocked (§6.3).
 
 FHIR's Canadian sample cases for withholding or withdrawing consent are a domain (lab, imaging), a specific record, a
@@ -514,9 +532,16 @@ operations, so its routes are covered with the CLI's. **Limits:** a record that 
 and so no row in the register, so its earlier forms aren't held back by a restriction (the failure's own labels still
 restrict its tier 0 view); a record matched only by a document `setId` (§6.3) is held back once it is matched.
 
-**Reading gold's tables directly, bypassing `QueueReader`, defeats this.** The documents say that every reader of
-gold must go through `QueueReader`. The stage logins' row security (DESIGN.md (jl)) keeps gold's catalog rows from
-other logins.
+**Reading gold's tables directly, bypassing `QueueReader`, defeats this,** and only an approved reader could: gold is
+encrypted, and only the transform stage and the readers the privacy official approves may unwrap the FHIR KEK
+(security/KEYS.md §4.1). In the reference setup the gold bucket's policy also refuses everyone else its objects, and
+row security keeps gold's catalog rows from other logins (DESIGN.md (jl)). An approved application that leaves the
+library out isn't stopped, since the library runs inside it; the documents require it, and the store's own access log
+shows reads the audit journal lacks.
+
+**A reader can't opt out where a register is kept** (DESIGN.md (kv)): the transform stage marks gold's table, and a
+reader built `unrestricted()` is refused at its first read of it. `operatorView()` is for the product's own tools
+alone.
 
 ### 6.4a Labels and a person's restriction
 
@@ -557,8 +582,11 @@ notice in that case: as OLIS warns of a block whether or not anything is returne
 added, a withheld record is reported as not found, and the returned Bundle is indistinguishable from one that never
 held those resources.
 
-A record a Part 2 `permit` opens carries the refrain `NORDSCLCDS` (no redisclosure without the person's consent
-directive) and the policy `42CFRPart2`, and the reader attaches the § 2.32 statement's text.
+A record a Part 2 `permit` opens carries the refrain `NORDSCLCD` (no redisclosure without a consent directive) and
+the policy `42CFRPart2`. `QueueReader` tells the application it is one (`Opened.part2`); **the application attaches
+the § 2.32 statement, and the copy of the consent or explanation of its scope that § 2.32(b) asks for.** The reader
+gives it neither text yet, and a Part 2 consent opens SUD counseling notes with the rest of the record, though §
+2.31(b) asks for a consent of their own: both are to be closed before Part 2 handling is switched on (KNOWN-GAPS.md).
 
 **As built in LB3** (DESIGN.md (ke); `Lockbox`, `BundleFilter` and `QueueReader` in connector-queue-reader):
 
@@ -603,20 +631,22 @@ DA5 machinery (DEBUG-ACCESS.md §7). The grounds for each basis:
 | Basis | Grounds |
 |---|---|
 | `ontario-phipa` | `express-consent` (from the person or their substitute decision-maker, which the grant records, as Ontario Health's override does); `risk-of-harm-to-individual` and `risk-of-harm-to-others` (s. 40(1); in the EHR s. 55.7(2), (3), with the IPC notified for the second) |
-| `hipaa-164.522`, `part2-2.26` | `emergency-treatment`; the returned record carries the refrain `NORDSCLCDS`, the computable form of asking the provider not to use or disclose it further (§ 164.522(a)(1)(iv), § 2.26(a)(4)) |
+| `hipaa-164.522`, `part2-2.26` | `emergency-treatment`; the returned record carries the refrain `NORDSCLCD`, the computable form of asking the provider not to use or disclose it further (§ 164.522(a)(1)(iv), § 2.26(a)(4)) |
 | `part2-consent` | `medical-emergency` (§ 2.51) |
 | `gdpr-18` | `consent`, `legal-claims`, `rights-of-another`, `public-interest` |
 | `eu-ehds-8`, `eu-ehds-10` | `vital-interests` |
 
-The grant records who gave the consent (the person or their substitute decision-maker) or the purpose, and the granter
-signs in again to make it. `express-consent` is granted by one person for at most 8 hours by default; a buyer may
-lengthen it to at most 7 days (a setting, off by default), the window the IPC accepted in Decision 144;
+The grant records who gave the consent (the person or their substitute decision-maker) or the purpose, and the
+granter signs in again to make it. `express-consent` is granted by one person for at most 8 hours by default; a buyer
+may lengthen it to at most 7 days (a setting, off by default), the window the IPC accepted in Decision 144;
 `emergency-treatment`, `medical-emergency`, both risk-of-harm grounds and `vital-interests` by one person for at most
 4 hours, as OLIS's overrides last. Each is reviewed afterwards. Every other ground needs four eyes. A buyer can't
 switch a ground off: the IPC's 2021 review found overrides that weren't possible on every ground the law gives, and
 recommended people be told while they weren't. A grant can never override a `hipaa-164.522-paid-in-full` restriction
-to a health plan. Each grant emits `restriction.overridden` (no patient named) and puts the case on the custodian's
-review list, so the custodian can give the notices the law gives it (s. 55.7(7), § 2.51(c), Art. 11(5)).
+to a health plan: § 164.522(a)(1)(iii)'s emergency exception is for restrictions the entity agreed to, and since (ku)
+a paid-in-full one reaches only payment and operations, never treatment. The person may withdraw it. Each grant emits
+`restriction.overridden` (no patient named) and puts the case on the custodian's review list, so the custodian can
+give the notices the law gives it (s. 55.7(7), § 2.51(c), Art. 11(5)).
 
 **As built in LB5** (DESIGN.md (kh)). Grants are the transform stage's control API operations, not a CLI command:
 `override-request` (permission `restriction.override`), then `override-approve` or `override-reject`,
@@ -634,7 +664,7 @@ debug grant stays no override.
 | Four eyes | every other ground: waits up to a day for someone with `restriction.review` who neither asked nor is the grantee |
 | Lengths | 15 minutes at least; consent up to `sdh.stage.consent-override-max` (8 h, at most 7 days); emergencies 4 h; other grounds 24 h |
 | Refused | a permit, a ground the basis doesn't give, any ground on `hipaa-164.522-paid-in-full` |
-| A reader | a deny its grant overrides holds nothing back; a closed record opens; `emergency-treatment` adds `NORDSCLCDS`; audited `outcome` `overridden` |
+| A reader | a deny its grant overrides holds nothing back; a closed record opens; `emergency-treatment` adds `NORDSCLCD`; audited `outcome` `overridden` |
 | An operator | a held record opens if every deny covering it is overridden for them; spans and `find-items` stay held |
 | Audit | `restriction.overridden` (W) when in force, `restriction.override_ended` when revoked or expired; no patient named |
 | Review list | grants that were in force and aren't reviewed, until reviewed by neither who asked nor the grantee |
@@ -803,7 +833,9 @@ won't start without it; the harness's `restore` scenario covers the lockbox at L
 7. Decisions 144 and 148 say PHIPA doesn't require a technological barrier. Is the product's hard block, which goes
    further, ever a problem: for example where a buyer's clinicians need a record and the override is slower than a
    flag would be?
-8. Decision 144 was read only through Decision 148 and a summary, and Decision 192's outcome is pending. Counsel
+8. Is holding back more than was asked, for a time or for want of a way to separate it, within the information
+   blocking exceptions (HIPAA.md §4.6)?
+9. Decision 144 was read only through Decision 148 and a summary, and Decision 192's outcome is pending. Counsel
    reads 144 in full, and watches for 192's final decision on notifying agents of a withdrawal.
 
 ## 9. Order of building and tests

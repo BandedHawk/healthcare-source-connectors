@@ -439,6 +439,12 @@ written before this release carry no block codes on their rows, so they read as 
 transform stage keeps the three codes on the rows it writes from now on. Going back: the release before ignores the
 codes in `policy`, and its readers don't apply the register.
 
+**From the release after** (DESIGN.md (kv)), a transform stage with a register marks its table at its next start, and
+a reader built `unrestricted()` is refused there. Change such readers to `restrictions(...)` first. The mark stays
+when going back, and the release before doesn't mind it. The reference's Terraform also closes the gold bucket's
+objects to all but the transform stage and `gold_reader_role_arns`: **list every approved reader's role before
+applying it,** or its reads fail.
+
 ### 3.14 Taking the release that matches restrictions to records
 
 From this release (DESIGN.md (kf), LOCKBOX.md LB2), a transform stage given `sdh.crypto.keys.restrictions-kek` matches

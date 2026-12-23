@@ -385,7 +385,7 @@ public enum Attr
     /**
      * An intake's or facility's configured security labels, as one line of
      * HL7 v3 codes, such as {@code declared=part2 confidentiality=R
-     * policy=42CFRPart2 handling=NORDSCLCDS}: codes, never a record's
+     * policy=42CFRPart2 handling=NORDSCLCD}: codes, never a record's
      * content (DS4P-TAGGING.md §5.7).
      */
     LABEL_CODES("sdh.label_codes"),

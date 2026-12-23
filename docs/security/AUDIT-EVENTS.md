@@ -106,7 +106,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.key_role` | which of a stage's message keys is being replaced | `inbox` (its own, which messages are sealed to), `upstream-signer` (the stage before's signing key) |
 | `sdh.kid`, `sdh.kid_previous` | a message key, by the ID message headers name it by; the old key of a replacement | an ID, never key material |
 | `sdh.kind` | what kind of item was landed | `file`, `message`, … |
-| `sdh.label_codes` | an intake's or facility's configured security labels | HL7 v3 codes, such as `declared=part2 confidentiality=R policy=42CFRPart2 handling=NORDSCLCDS` |
+| `sdh.label_codes` | an intake's or facility's configured security labels | HL7 v3 codes, such as `declared=part2 confidentiality=R policy=42CFRPart2 handling=NORDSCLCD` |
 | `sdh.labels_digest` | the security labels in force at a start, reasons left out | SHA-256, hex |
 | `sdh.labels_digest_received` | the label digest a record's message carried from the stage before, where it differs from the stage's own | SHA-256, hex |
 | `sdh.labels_reason` | why an intake's labels are what they are, as its privacy officer configured it | text about the source, ≤ 200 characters |

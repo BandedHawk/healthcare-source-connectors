@@ -57,8 +57,8 @@ final class BundleFilter
     /** The flag that some of a record was filtered out. */
     static final String REDACTED = "REDACTED";
 
-    /** No redisclosure without the person's consent directive. */
-    static final String NO_REDISCLOSURE = "NORDSCLCDS";
+    /** No redisclosure without a consent directive. */
+    static final String NO_REDISCLOSURE = "NORDSCLCD";
 
     /** Reads and writes records. */
     private static final ObjectMapper JSON = JsonMapper.builder().build();
@@ -80,8 +80,8 @@ final class BundleFilter
      *                 {@code REDACTED}
      * @param part2    whether it is a Part 2 record opened by consent, to
      *                 carry the policy {@code 42CFRPart2} and the refrain
-     *                 {@code NORDSCLCDS}
-     * @param refrain  whether it carries {@code NORDSCLCDS}, opened by an
+     *                 {@code NORDSCLCD}
+     * @param refrain  whether it carries {@code NORDSCLCD}, opened by an
      *                 override grant on emergency treatment (LOCKBOX.md
      *                 §6.6)
      * @return the record as the reader gets it; empty if it is to be held

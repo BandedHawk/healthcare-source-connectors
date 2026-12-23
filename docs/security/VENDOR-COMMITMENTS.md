@@ -73,6 +73,16 @@ maintains and transmits the customer's PHI, and is the customer's business assoc
 service's agreements say who holds the keys, which of the vendor's staff may reach PHI, and which of the operator's
 duties are the vendor's ([KNOWN-GAPS.md](KNOWN-GAPS.md) §4).
 
+**What the contract should say about the lockbox,** whoever operates it: the custodian or covered entity gives every
+identifier it knows for a person, and bears a record missed for want of one; the operator applies what it was given,
+watches the alerts and tells the other of a miss at once; each reader application reads through the supplied library;
+and what happens while the restrictions register is down, when nothing is released. Where the customer operates the
+product, these are terms of the licence and its documents, not of a BAA with the vendor, which isn't its business
+associate. Under a managed service they belong in the BAA, the Part 2 terms (a qualified service organization
+agreement, if counsel finds the vendor is one) and, in Ontario, the network provider's agreement (LOCKBOX.md §4).
+
+> **For review (V14): the lockbox terms above.** Counsel to confirm them and draft the clauses. Answer: *open*.
+
 > **For review (V1a): access-based support.** The product's owner and counsel to decide whether the vendor offers
 > it to a customer that operates the product, and if so under what BAA: its scope (debugging inside a case only),
 > the engineers it names, how their copies are deleted and attested, and its breach-notice terms. If it isn't
@@ -178,6 +188,7 @@ SBOMs do the same (V5).
 | V9 | For federal buyers: will the vendor give CISA's secure software development attestation, against NIST SP 800-218, to an agency that asks? OMB M-26-05 (2026-01-23) rescinded M-22-18 and M-23-16, so agencies may ask for it but needn't, and may require a current SBOM on request instead (HIPAA.md §8.4) | product owner, counsel | *open* |
 | V10 | Is FIPS 140 support planned, and when (HIPAA.md §11.1 P8)? | product owner | *open* |
 | V11–V13 | For payer data exchange: IG versions kept current, mapping defects fixed as High, and where a managed service sits: in [PAYER-DATA-EXCHANGE.md](PAYER-DATA-EXCHANGE.md) §8 | product owner, counsel | *open* |
+| V14 | Do the contracts say who bears a record missed for want of an identifier, that readers use the supplied library, and what happens while the register is down (§1.3)? | product owner, counsel | *open* |
 
 ## Sources
 
