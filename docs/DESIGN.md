@@ -373,9 +373,9 @@ unavailable results and both fetch results at 0, `revocationCountersAtZero`), an
 every code at split, and the one each at landing and intake, `itemsFailedAtZero`). `AlertCountersTest`.
 **sandbox.sh:** a port-forward is stopped with its
 kubectl child (`killtree`, `unforward`): killing `minikube kubectl`'s PID left kubectl forwarding to a pod gone,
-answering a probe of the port while refusing every call, in every check that forwarded. **AWS, written, not
-applied:** the persistent stack's `access-subjects` and `restrictions` KEKs per pipeline (about $1 a month each,
-pre-tax) and their grants (split: access-subjects; transform: both, and the intake bucket read for the feed);
+answering a probe of the port while refusing every call, in every check that forwarded. **AWS, applied 2026-12-23:**
+the persistent stack's `access-subjects` and `restrictions` KEKs per pipeline (about $1 a month each, pre-tax) and
+their grants (split: access-subjects; transform: both, and the intake bucket read for the feed). Written, not run:
 `SDH_POC_PRIVACY=1` in `apply.sh` adds `privacy-<stage>.yml` and the C-CDA labels as second YAML documents and the
 consent key's public half; `check-config.sh` passes. Not covered locally: a register outage seen by the stages
 themselves, four-eyes override grounds (PHIPA's are single-person), and a whole-database restore (the harness's
@@ -1322,7 +1322,7 @@ closes, a closed one never again (`AccountingDuty.due`). Record stages' `Registr
 its period isn't closed (a UUIDv7 bound, `lowestAt`; nothing pruned while unknown), and a stage refuses
 `retention.after` under the deadline and a day. The reads give each period's standing and the signed report's
 digest and place. Keys: `aws_kms_key.accounting` in the reference keys/ (landing alone signs), the PoC's
-persistent Terraform (`<p>-accounting`, `harness-accounting`; not applied), the sandbox's Vault (`<p>-accounting`)
+persistent Terraform (`<p>-accounting`, `harness-accounting`; applied), the sandbox's Vault (`<p>-accounting`)
 and the Testcontainers harness. The harness targets on Testcontainers and the sandbox count one-minute periods every
 15 seconds (`Target.closesPeriods`), and the `accounting` scenario waits for its periods to close. Docs:
 HIPAA-OPERATIONS.md §3.5 (the key, the archive's six years, standings, checking a report, retention), DEPLOYMENT,

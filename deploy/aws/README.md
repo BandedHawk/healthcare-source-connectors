@@ -175,8 +175,8 @@ somewhere safe.
 
 ## What's never removed automatically
 
-These stay through `down`, and cost about $18 a month in all (the control harness's keys $7 of it):
-- the KMS keys;
+These stay through `down`, and cost about $22 a month in all, pre-tax (the control harness's keys $8 of it):
+- the 19 KMS keys, at $1 each (the access log's and the lockbox's added 2026-12-23);
 - the S3 buckets;
 - the ECR images;
 - the two state volumes and their last 3 snapshots;

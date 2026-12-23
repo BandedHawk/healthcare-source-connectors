@@ -1,5 +1,5 @@
 # The persistent layer of the AWS proof of concept (docs/AWS-POC.md). It is created once and kept while the PoC
-# is shut down, and it costs about $18 a month then (the control harness's keys $7 of it):
+# is shut down, and it costs about $22 a month then (the control harness's keys $8 of it):
 #   - the S3 buckets;
 #   - the KMS keys;
 #   - the ECR repositories;
@@ -47,7 +47,8 @@ data "aws_route_tables" "default" { vpc_id = data.aws_vpc.default.id }
 # The control harness's own pipeline, harness (scripts/harness.sh aws, docs/CONTROL-API-DESIGN.md §15.12), has
 # keys of its own, so that its scenarios (which rotate, re-key and erase) never touch ccda-push's: a KEK for its
 # landed items and one for its records, a second of each for its keys scenario to rotate to, and a signing key for
-# each of its three stages. It has no transform stage, so no fhir KEK. About $7 a month while kept; like the
+# each of its three stages, with an accounting key. It has no transform stage, so no fhir KEK.
+# About $8 a month while kept; like the
 # others, they can't be deleted at once (30 days' notice). It isn't one of var.pipelines, which would make keys
 # it doesn't use.
 locals {
@@ -57,7 +58,7 @@ locals {
   harness_signings = ["harness-landing-signing", "harness-splitter-signing", "harness-convert-signing",
   "harness-accounting"]
   # Each pipeline's access log subject register's KEK (ACCESS-LOG.md §5) and the lockbox register's (LOCKBOX.md
-  # §6.1), added 2026-12-22 for the access log and lockbox on the PoC (SOAK-TESTS.md §5): $1 a month each.
+  # §6.1), applied 2026-12-23 for the access log and lockbox on the PoC (SOAK-TESTS.md §5): $1 a month each.
   keks = concat(flatten([for p in var.pipelines : [for k in ["landed-items", "records", "fhir", "access-subjects",
   "restrictions"] : "${p}-${k}"]]), local.harness_keks)
   signings = concat(flatten([for p in var.pipelines : [for s in ["landing", "splitter", "convert", "transform"] :
