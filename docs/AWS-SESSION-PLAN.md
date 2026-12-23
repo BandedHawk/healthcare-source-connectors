@@ -9,8 +9,8 @@ items 1 to 8 of KNOWN-GAPS.md §6, "The next AWS session". The 72-hour soak (SOA
   the PoC's 8-hour day, so neither needs `--long-test`.
 - **Cost: about $17 before tax, likely between $12 and $23.** Approval is asked for up to **$25 before tax**; the
   work stops if it would pass that (§5).
-- **Preparation first, on the laptop, at no AWS cost** (§3). Five of the eight items can't be run as the scripts
-  stand. No session starts until its preparation has passed on the sandbox.
+- **Preparation is done** (§3): P1 to P6 built and tried on the sandbox, P7's images and loads on AWS, all by
+  2026-12-23. Nothing of it has run in the cluster on AWS yet.
 - **Two items can only be partly closed on this PoC:** the catalog's row security (5) and OCSP against a real CA (6).
   §2 says what is left of each.
 
@@ -41,10 +41,34 @@ says which it is. That run is in the upper cost figure.
 | P4 | The PoC's Prometheus has no alert rules loaded | **Built 2026-12-23** (DESIGN.md (kr)): `poc.sh up` loads `deploy/reference/prometheus-rules.yaml`; `deploy/aws/k8s/infra/alerts.sh rules`, `firing`, `wait <alert>` and `fired`; `lockbox.sh drill refused`, `unreadable` and `stuck` cause session 2's three alerts, and `drill-end` undoes them | `scripts/sandbox.sh session-alerts-check` passed 2026-12-23: 17 of 17 rules loaded, the three alerts fired. On Prometheus 3.15.0 (the PoC pins 3.15.1) |
 | P5 | The harness reads its revocation list from a file; there is no list server or OCSP responder in the cluster | **Built 2026-12-23** (DESIGN.md (ks)): `deploy/aws/k8s/harness/revocation.sh check alerts`, with the harness pipeline up: first with the list server and responder down (refused, both alerts), then up (let in), then a revoked client by each. It makes its own CAs, and puts the landing node's settings back | `scripts/sandbox.sh revocation-check` passed 2026-12-23; not yet run on AWS |
 | P6 | Row security is tested by the suites and the harness, not by hand on AWS | **Built 2026-12-23** (DESIGN.md (kt)): `deploy/aws/k8s/harness/row-security.sh check`, once `poc.sh harness-up` has finished; a few seconds, and nothing is changed | `scripts/sandbox.sh row-security-check` passed 2026-12-23, on a database made from `deploy/reference/postgres.sql` (the sandbox's harness shares one catalog role); not yet run on AWS |
-| P7 | The images in ECR are of 2026-12-20, before the access log, labels and lockbox | `build-images.sh`, from committed code in both repositories; the loads staged beforehand (`SDH_LOAD_STAGE_ONLY=1`), one at a time | image digests noted; staging counted |
+| P7 | The images in ECR are of 2026-12-20, before the access log, labels and lockbox | **Done 2026-12-23**: images and loads below | digests read back from ECR; objects counted in S3 |
 
-P7 uploads to ECR and S3: cents, and no cluster. If a clean build needs the SBOM's online Maven step, that is asked
-for first. The gold check's lockbox mode isn't given purged items on AWS (`PURGED_ITEMS`); this plan purges nothing
+**P7's images**, tagged `0.1.0-SNAPSHOT-20261223T1847Z`, from connectors `fac52e8`, transformer `60422ae` and mapping
+`b4e098e`, all committed (an incremental build, so no online SBOM step). `images.env` in the state directory names
+them for `apply.sh`:
+
+| Image | Digest (first 12) |
+|---|---|
+| `landing-connector` | `d8cd25043d48` |
+| `split-stage` | `055372102bed` |
+| `convert-stage` | `3895c96d861b` |
+| `transform-stage` | `57e92894b1ba` |
+
+A later change to a stage needs `build-images.sh` again; one to the test documents or the mapping's baselines, the
+loads too.
+
+**P7's loads**, distinct (P1), staged in the intake bucket, which expires nothing:
+
+| Staged load | Objects | For | Run with |
+|---|---|---|---|
+| `load-20261223T184911Z` | 35,000, 3.4 GB, 4,525 patients | runs 1 and 2, drill A3 | `SDH_LOAD_FROM=` it, `SDH_LOAD_RATE=100`, `1000 0` |
+| `load-20261223T185705Z` | 24,500, 2.4 GB, 3,175 patients | run 3 | `SDH_LOAD_RUN=` it, `SDH_LOAD_RATE=35`, `700 0` |
+| `load-20261223T184855Z` | 400, 74 MB, with 10 of each error input | the close | `SDH_LOAD_RUN=` it, no rate, `10 10` |
+
+`SDH_LOAD_FROM` leaves a load staged; `SDH_LOAD_RUN` deletes it when the run ends, so the 35,000's last run may use
+that.
+
+The gold check's lockbox mode isn't given purged items on AWS (`PURGED_ITEMS`); this plan purges nothing
 on the PoC's own pipeline, so it isn't needed.
 
 ## 4. The sessions
