@@ -227,6 +227,7 @@ scripts/sandbox.sh lockbox-gold-check  # lockbox-check's gold check alone
 scripts/sandbox.sh lockbox-keys-check  # its register at a purge, moved to a second key and rebuilt without the first
 scripts/sandbox.sh lockbox-session-check  # the AWS session's lockbox and restore tool, tried whole
 scripts/sandbox.sh session-alerts-check  # the session's alert rules, and the lockbox's alerts seen firing (25 min)
+scripts/sandbox.sh revocation-check    # after harness-up: fetched revocation lists and an OCSP responder
 scripts/sandbox.sh node-loss-check     # a worker VM destroyed mid-load (300 documents); every item ends once
 scripts/sandbox.sh recent-check        # all of SOAK-TESTS.md §5 in order, then the harness; one report in state/
 scripts/sandbox.sh accounting-check    # after check, gateway-up: accounting with transform and gold, receipts, a drill
@@ -402,6 +403,12 @@ reference rules in a second Prometheus in the `lgtm` pod, which reads the stages
 the three lockbox alerts with `lockbox.sh drill` and waits until each fires: about 25 minutes, 15 of them the time
 `SdhRestrictionResolvingTooLong` must hold. The register is unreadable for a few minutes meanwhile, when the
 transform stage's batches fail and are tried again.
+
+**Revocation over the network** (`revocation-check`, after `harness-up`; DESIGN.md (ks)) runs
+`deploy/aws/k8s/harness/revocation.sh` on the harness pipeline's landing node: a good client is refused while neither
+the list server nor the OCSP responder can be reached, and let in once they can; a client on the fetched list, and
+one the responder says is revoked, are refused, each audited with where the answer came from. The two revocation
+alerts' expressions are asked of the sandbox's Prometheus. The node's settings are put back at the end.
 
 **Node loss** (`node-loss-check [count]`, SOAK-TESTS.md §5): the worker VM a transform pod runs on is destroyed with
 `virsh destroy` once a quarter of the documents are stored (a Kafka broker goes with it), and started again a minute

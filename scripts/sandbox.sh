@@ -29,6 +29,9 @@
 #                                  on the harness pipeline (harness-up), add a second control API for its split
 #                                  stage, taking client certificates, and try it beside the token one
 #                                  (CONTROL-API-DEPLOYMENT.md §1); harness-down removes it with the pipeline
+#   scripts/sandbox.sh revocation-check
+#                                  on the harness pipeline (harness-up), the AWS session's revocation check
+#                                  (deploy/aws/k8s/harness/revocation.sh): fetched lists and an OCSP responder
 #   scripts/sandbox.sh harness-down
 #                                  delete the harness pipeline and everything it stored, and start the demo
 #                                  pipelines again
@@ -1506,6 +1509,39 @@ control_modes_check() {
   else
     echo "  ok   the mtls pod's log holds no token or key"
   fi
+  return "$status"
+}
+
+# revocation_check: the AWS session's revocation check, deploy/aws/k8s/harness/revocation.sh, tried on the sandbox's
+# harness pipeline (harness-up): a list server and OCSP responder in the cluster, asked by the landing node. The two
+# alerts' expressions are asked of the sandbox's Prometheus, which holds no rules; that SdhCrlFetchFailing must hold
+# for 15 minutes is promtool's to test (session-alerts-check runs the rules themselves).
+revocation_check() {
+  local status=0
+  kc get ns "$(ns "$HARNESS")" >/dev/null 2>&1 \
+    || { echo "No harness pipeline: run scripts/sandbox.sh harness-up" >&2; exit 1; }
+  export SDH_POC_STATE="$STATE"
+  # shellcheck source=deploy/aws/k8s/harness/revocation.sh
+  source "$ROOT/deploy/aws/k8s/harness/revocation.sh"
+  REV_DIR="$STATE/pki/revocation" REV_CLIENT="/O=SDH Sandbox/CN=producer-1" REV_SERVER_CA="$STATE/pki/ca.crt"
+  REV_PRODUCERS_CA="$STATE/pki/ca.crt" REV_BUSYBOX=docker.io/library/busybox:1.37.0
+  rev_kc() { kc -n "$REV_NS" "$@"; }
+  rv_fires() {  # <alert>: its rule's expression gives a series for the harness pipeline
+    local expression
+    expression="$(python3 -I - "$ROOT" "$1" <<'PY'
+import importlib.util, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("rules", root / "scripts/alert-rules-check.py")
+rules = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rules)
+print(dict(rules.rule_expressions((root / "deploy/reference/prometheus-rules.yaml").read_text()))[sys.argv[2]])
+PY
+)"
+    infra exec statefulset/lgtm -- curl -sSg --data-urlencode "query=$expression" http://127.0.0.1:9090/api/v1/query \
+      | grep -q '"service_namespace":"harness"'
+  }
+  rev_alert() { wait_for "$(($2 * 60))" rv_fires "$1"; }
+  rev_cmd_check alerts || status=1
   return "$status"
 }
 
@@ -3845,6 +3881,7 @@ case "${1:-}" in
   status) status ;;
   harness-up) harness_up ;;
   control-modes-check) start_cluster; control_modes_check ;;
+  revocation-check) start_cluster; revocation_check ;;
   harness-down) harness_down ;;
   gateway-up) gateway_up ;;
   gateway-check) gateway_check ;;

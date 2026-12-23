@@ -5,7 +5,7 @@ items 1 to 8 of KNOWN-GAPS.md §6, "The next AWS session". The 72-hour soak (SOA
 
 ## 1. In short
 
-- **Two sessions on two days,** 4 h 45 min for load, then 5 h 30 min for recovery and security. Each stays inside
+- **Two sessions on two days,** 4 h 45 min for load, then 5 h 50 min for recovery and security. Each stays inside
   the PoC's 8-hour day, so neither needs `--long-test`.
 - **Cost: about $17 before tax, likely between $12 and $23.** Approval is asked for up to **$25 before tax**; the
   work stops if it would pass that (§5).
@@ -39,7 +39,7 @@ says which it is. That run is in the upper cost figure.
 | P2 | `apply.sh` fixed the accounting period at a day with an hour's grace, and transform's maintenance interval and lockbox key | **Built 2026-12-23** (DESIGN.md (kp)), in `settings.sh`: `SDH_ACCOUNTING_LENGTH`, `_DEADLINE`, `_GRACE` and `_INTERVAL`; `SDH_TRANSFORM_MAINTENANCE_INTERVAL`; `SDH_RESTRICTIONS_KEY=restrictions-2`. Set for every `poc.sh` command that deploys, as one left out goes back; the length changes only with a reset | `check-config.sh` with each; `PocSettingsTest` binds them as the stages do |
 | P3 | The PoC's own pipeline has no control API; the sandbox's lockbox checks use one | **Built 2026-12-23** (DESIGN.md (kq)): `deploy/aws/k8s/pipeline/lockbox.sh`, a command for each step: `people`, `feed`, `add`, `withdraw`, `status`, `settled`; `kept` and `save` before the database is taken back, then `restore-check`, `restore-repair` and `restored`; `rekeyed`; and `control-up`, `override` and `control-down`, as an override needs the control API | `scripts/sandbox.sh lockbox-session-check` passed 2026-12-23: every command, the repairs under the `hipaa` CLI rules, the register moved to a second key and back |
 | P4 | The PoC's Prometheus has no alert rules loaded | **Built 2026-12-23** (DESIGN.md (kr)): `poc.sh up` loads `deploy/reference/prometheus-rules.yaml`; `deploy/aws/k8s/infra/alerts.sh rules`, `firing`, `wait <alert>` and `fired`; `lockbox.sh drill refused`, `unreadable` and `stuck` cause session 2's three alerts, and `drill-end` undoes them | `scripts/sandbox.sh session-alerts-check` passed 2026-12-23: 17 of 17 rules loaded, the three alerts fired. On Prometheus 3.15.0 (the PoC pins 3.15.1) |
-| P5 | The harness reads its revocation list from a file; there is no list server or OCSP responder in the cluster | a small pod serving both for the harness's CA, a network policy for it, `crl-fetch` and `ocsp` set, and a revoked client | the harness's sandbox level |
+| P5 | The harness reads its revocation list from a file; there is no list server or OCSP responder in the cluster | **Built 2026-12-23** (DESIGN.md (ks)): `deploy/aws/k8s/harness/revocation.sh check alerts`, with the harness pipeline up: first with the list server and responder down (refused, both alerts), then up (let in), then a revoked client by each. It makes its own CAs, and puts the landing node's settings back | `scripts/sandbox.sh revocation-check` passed 2026-12-23; not yet run on AWS |
 | P6 | Row security is tested by the suites and the harness, not by hand on AWS | a short SQL check with each stage's login | the harness's database on the sandbox |
 | P7 | The images in ECR are of 2026-12-20, before the access log, labels and lockbox | `build-images.sh`, from committed code in both repositories; the loads staged beforehand (`SDH_LOAD_STAGE_ONLY=1`), one at a time | image digests noted; staging counted |
 
@@ -68,7 +68,7 @@ baseline for this plan, and §16 only a guide. Times are estimates from the 2026
 | 8 | Reset. **Run 3:** 24,500 at 35 a second, privacy on, for latency | 7, 8 | 50 |
 | 9 | Reports and pod logs saved; `poc.sh down` | | 20 |
 
-### Session 2: recovery and security (about 5 h 30 min up)
+### Session 2: recovery and security (about 5 h 50 min up)
 
 | Step | What | Items | Minutes |
 |---|---|---|---|
@@ -77,7 +77,7 @@ baseline for this plan, and §16 only a guide. Times are estimates from the 2026
 | 3 | **The re-key:** the register moved to `restrictions-2`; the next run moves nothing; then a restore of the register, which takes the copies under the key set; moved back | 8 | 30 |
 | 4 | The three lockbox alerts: a refused feed file; the register out of reach; and a restriction kept resolving, its passes kept from finishing, which the rule waits over 15 minutes for | 8 | 40 |
 | 5 | **The close:** reset, a period of 60 minutes with a short grace and deadline; a small load with failures in it; the period left to end and close; the report read, checked and acknowledged | 1 | 70 |
-| 6 | The harness's AWS level, with fetched lists, OCSP and the two revocation alerts; the row security check | 5, 6 | 40 |
+| 6 | The harness's AWS level, with fetched lists, OCSP and the two revocation alerts (`revocation.sh check alerts`: about 20 of the minutes are `SdhCrlFetchFailing`'s hold); the row security check | 5, 6 | 60 |
 | 7 | Reports and pod logs saved; `poc.sh down`; temporary edits put back | | 20 |
 
 The harness holds the PoC's own pipeline while it runs, so steps 5 and 6 can't overlap. If time runs short, step 6
@@ -104,11 +104,11 @@ sessions of 2026-12-14, 19 hours with fewer loads an hour, came to about $1.16 a
 | | Hours up | At $1.57 an hour |
 |---|---|---|
 | Session 1 | 4.75 | $7.50 |
-| Session 2 | 5.5 | $8.60 |
+| Session 2 | 5.8 | $9.10 |
 | Image and load uploads | none | under $0.50 |
-| **Expected** | **10.25** | **about $17** |
-| Low: at the 2026-12-14 rate | 10.25 | about $12 |
-| High: one repeated run, the extra run of §2, and both sessions an hour over | 14.25 | about $23 |
+| **Expected** | **10.6** | **about $17** |
+| Low: at the 2026-12-14 rate | 10.6 | about $12 |
+| High: one repeated run, the extra run of §2, and both sessions an hour over | 14.6 | about $23 |
 
 Not in these figures: the $23 a month the PoC costs while down, which is paid either way. More KMS calls for the
 access log's and lockbox's registers are expected to add cents; run 2 measures it. The monthly budget alarm of $80

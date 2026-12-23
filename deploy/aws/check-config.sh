@@ -401,6 +401,26 @@ assert 0 < poc.index('infra/alerts.sh\" load') < poc.index('infra/telemetry.yaml
 check "the load test's metric queries match a job with its pipeline's name" bash -c "
   ! grep -nE 'job=\\\"[a-z-]+\\\"' '$P/load-test.sh' '$P/measure.sh' && grep -qF 'job=~\"(.+/)?transform-stage\"' '$P/load-test.sh'"
 
+# The harness's revocation check (k8s/harness/revocation.sh, P5): its list and responder, answered here by OpenSSL.
+# scripts/sandbox.sh revocation-check runs all of it in a cluster.
+check "the revocation check's list and certificates say what it expects" bash -c '
+  set -e
+  mkdir -p "$1/rev/harness/pki"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=t" -keyout "$1/rev/t.key" \
+    -out "$1/rev/harness/pki/ca.crt" 2>/dev/null
+  export SDH_POC_STATE="$1/rev"; source "$2"; rev_pki; cd "$REV_DIR"
+  serial() { openssl x509 -in "$1.crt" -noout -serial | cut -d= -f2; }
+  listed="$(openssl crl -in clients.crl -CAfile lists.crt -noout -text 2>&1)"
+  grep -q "verify OK" <<<"$listed"
+  grep -q "$(serial lists-revoked)" <<<"$listed" && ! grep -q "$(serial lists-good)" <<<"$listed"
+  for c in good revoked; do
+    openssl ocsp -issuer ocsp.crt -cert "ocsp-$c.crt" -reqout "$c.req" -no_nonce >/dev/null 2>&1
+    openssl ocsp -index index.txt -CA ocsp.crt -rsigner responder.crt -rkey responder.key -reqin "$c.req" \
+      -respout "$c.resp" -nmin 5 >/dev/null 2>&1
+    openssl ocsp -respin "$c.resp" -issuer ocsp.crt -cert "ocsp-$c.crt" -CAfile ocsp.crt -no_nonce 2>/dev/null \
+      | grep -q "ocsp-$c.crt: $c"
+  done' _ "$work" "$K8S/harness/revocation.sh"
+
 echo
 if ((failures)); then echo "check-config.sh: $failures check(s) failed"; exit 1; fi
 echo "check-config.sh: all checks passed"

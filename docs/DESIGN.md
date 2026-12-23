@@ -300,6 +300,19 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-23 (ks), built: **revocation over the cluster's network**, for the next AWS session
+(AWS-SESSION-PLAN.md, P5). `deploy/aws/k8s/harness/revocation.sh` puts a certificate authority's list server and OCSP
+responder in the harness's namespace (busybox and OpenSSL's test responder, from images the session has anyway), lets
+the landing node alone reach them, and sets the node to fetch lists and ask OCSP. Two CAs are made for each run: the
+node uses a CA's list, once it has one, for all of that CA's certificates, and asks OCSP only where no list says, so
+one CA could never show both. Every client has the harness producer's name, so only its status can refuse it. The
+order matters too: `SdhCrlFetchFailing` stays quiet for an hour after any list was fetched, so the case with nothing
+to be reached comes first. The node's settings are changed by its environment and put back at the end.
+Tried on the sandbox (`scripts/sandbox.sh revocation-check`): all eight checks passed, each refusal audited with its
+source. The sandbox's Prometheus holds no rules here, so there the alerts' expressions are asked, not their 15-minute
+hold. The first run failed at OCSP: OpenSSL's responder answers one caller at a time and hangs for good on a
+connection closed without a question, as a TCP probe's is, so its probes ask it one. Not run on AWS.
+
 Revision 2026-12-23 (kr), built: **the alert rules in the PoC's Prometheus** for the next AWS session
 (AWS-SESSION-PLAN.md, P4). `poc.sh` puts `deploy/reference/prometheus-rules.yaml` in a ConfigMap the session's
 Prometheus mounts, and `deploy/aws/k8s/infra/alerts.sh` says whether every rule is loaded and evaluates, and which

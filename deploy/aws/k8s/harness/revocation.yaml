@@ -1,0 +1,80 @@
+# A certificate authority's revocation list and OCSP responder, for trying client certificates' revocation over the
+# cluster's network (revocation.sh; docs/AWS-SESSION-PLAN.md, P5): the list served by busybox, OCSP answered by
+# OpenSSL's own responder, from the Postgres image, which the session has anyway. OpenSSL calls that responder a test
+# tool: it stands for a customer's CA, and is never part of a deployment. Its key signs answers for a CA made for the
+# check alone. Filled in by revocation.sh (${K8S_NS}, ${BUSYBOX}).
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: revocation, namespace: ${K8S_NS} }
+spec:
+  replicas: 0                              # revocation.sh starts it, after trying with none
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: revocation } }
+  template:
+    metadata: { labels: { app: revocation } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: lists
+          image: ${BUSYBOX}
+          command: [httpd, -f, -p, "8080", -h, /www]
+          ports: [{ name: lists, containerPort: 8080 }]
+          readinessProbe: { tcpSocket: { port: lists }, periodSeconds: 5 }
+          securityContext: &locked
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 16Mi } }
+          volumeMounts: [{ name: lists, mountPath: /www, readOnly: true }]
+        - name: ocsp
+          image: postgres:18.4
+          command: [openssl, ocsp, -port, "2560", -index, /pki/index.txt, -CA, /pki/ca.crt, -rsigner,
+                    /pki/responder.crt, -rkey, /pki/responder.key, -nmin, "5", -ignore_err]
+          ports: [{ name: ocsp, containerPort: 2560 }]
+          # Asked a question, never only connected to: this responder hangs for good on a connection closed without one.
+          readinessProbe: &asked
+            exec: { command: [openssl, ocsp, -issuer, /pki/ca.crt, -serial, "1", -noverify, -url,
+                              "http://127.0.0.1:2560"] }
+            periodSeconds: 5
+            timeoutSeconds: 4
+          livenessProbe: *asked
+          securityContext: *locked
+          resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 64Mi } }
+          volumeMounts: [{ name: responder, mountPath: /pki, readOnly: true }]
+      volumes:
+        - { name: lists, configMap: { name: revocation-lists } }
+        - { name: responder, secret: { secretName: revocation-responder, defaultMode: 0440 } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: revocation, namespace: ${K8S_NS} }
+spec:
+  selector: { app: revocation }
+  ports: [{ name: lists, port: 80, targetPort: lists }, { name: ocsp, port: 2560, targetPort: ocsp }]
+---
+# The landing node asks, and nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: revocation-from-landing, namespace: ${K8S_NS} }
+spec:
+  podSelector: { matchLabels: { app: revocation } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: landing } } }]
+      ports: [{ port: 8080 }, { port: 2560 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: landing-to-revocation, namespace: ${K8S_NS} }
+spec:
+  podSelector: { matchLabels: { app: landing } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app: revocation } } }]
+      ports: [{ port: 8080 }, { port: 2560 }]
