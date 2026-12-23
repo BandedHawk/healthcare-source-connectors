@@ -319,6 +319,44 @@ made = json.load(open(sys.argv[1] + '/manifest.json'))['distinct']
 assert made['patients'] == 5 and made['with_many_documents'][0]['documents'] == 2, made
 " "$work/distinct" "$work/docs2/one.xml"
 
+# The settings' switches (k8s/pipeline/settings.sh; docs/AWS-SESSION-PLAN.md, P2): each reaches the stages it is for
+# and no other, unset it changes nothing, and what a stage would refuse is refused here. PocSettingsTest
+# (connector-stage) reads what they write as the stages do.
+rendered() {  # <directory> [<switch>=<value>]...: the settings with those switches alone, for a pipeline named x
+  local d="$work/settings/$1"; shift; mkdir -p "$d"
+  env -i PATH="$PATH" PIPELINE=x ICEBERG_PREFIX=x "$@" bash -euo pipefail -c '. "$1/settings.sh"; render_settings "$2"' - "$P" "$d"
+}
+changed() { diff -rq "$work/settings/$1" "$work/settings/$2" | sed -nE 's/.* and .*\/([a-z]+)-application.yml differ/\1/p' | xargs; }
+check "the stages' settings are written" rendered plain
+check "and with the privacy features" rendered privacy SDH_POC_PRIVACY=1
+for c in "SDH_ACCOUNTING_LENGTH=60m|length: 60m" "SDH_ACCOUNTING_DEADLINE=2h|deadline: 2h" \
+    "SDH_ACCOUNTING_GRACE=5m|grace: 5m" "SDH_ACCOUNTING_INTERVAL=2m|interval: 2m"; do
+  d="${c%%=*}"
+  rendered "$d" "${c%|*}"
+  check "${c%|*} is every stage's" test "$(changed plain "$d")" = "convert landing splitter transform" \
+    -a "$(tail -qn1 "$work/settings/$d"/*.yml | sort -u)" = "    ${c#*|}"
+done
+rendered interval SDH_TRANSFORM_MAINTENANCE_INTERVAL=5m
+check "SDH_TRANSFORM_MAINTENANCE_INTERVAL is the transform stage's alone" test "$(changed plain interval)" = transform \
+  -a "$(tail -n1 "$work/settings/interval/transform-application.yml")" = "  maintenance: { interval: 5m }"
+rendered second SDH_POC_PRIVACY=1 SDH_RESTRICTIONS_KEY=restrictions-2
+check "the lockbox's key is the first, unless SDH_RESTRICTIONS_KEY names the second" test \
+  "$(changed privacy second)" = transform \
+  -a "$(grep -h 'restrictions-kek:' "$work/settings/privacy/transform-application.yml" | xargs)" \
+    = "restrictions-kek: alias/sdh-poc-x-restrictions" \
+  -a "$(grep -h 'restrictions-kek:' "$work/settings/second/transform-application.yml" | xargs)" \
+    = "restrictions-kek: alias/sdh-poc-x-restrictions-2"
+for c in SDH_ACCOUNTING_LENGTH=7m SDH_ACCOUNTING_LENGTH=90s SDH_ACCOUNTING_LENGTH=2d SDH_ACCOUNTING_GRACE=7h \
+    SDH_ACCOUNTING_DEADLINE=soon SDH_TRANSFORM_MAINTENANCE_INTERVAL=0m SDH_RESTRICTIONS_KEY=restrictions-2 \
+    "SDH_POC_PRIVACY=1 SDH_RESTRICTIONS_KEY=other"; do
+  # shellcheck disable=SC2086
+  if rendered refused $c 2>/dev/null; then fail "$c is refused"; else pass "$c is refused"; fi
+done
+check "the load test reads the periods' length from the deployed settings" bash -c "
+  . '$(func "$P/load-test.sh" period_minutes)'
+  test \"\$(period_minutes < '$work/settings/plain/landing-application.yml')\" = 1440 \
+    -a \"\$(period_minutes < '$work/settings/SDH_ACCOUNTING_LENGTH/landing-application.yml')\" = 60"
+
 echo
 if ((failures)); then echo "check-config.sh: $failures check(s) failed"; exit 1; fi
 echo "check-config.sh: all checks passed"

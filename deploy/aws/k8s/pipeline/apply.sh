@@ -31,45 +31,10 @@ export AWS_PROFILE="${AWS_PROFILE:-claude-poc}" AWS_REGION=us-east-2 AWS_PAGER="
 export KUBECONFIG="$STATE/kubeconfig"   # always the PoC's, never a sandbox's
 ACCOUNT=493469777520
 PIPELINES="${SDH_PIPELINES:-ccda-push}"
-# How messages are sealed (sdh.crypto.jose.provider: jdk, accp or conscrypt) and how long the audit journal waits
-# to fill a batch (sdh.telemetry.journal.linger), for every stage (docs/PERFORMANCE.md §13).
-export JOSE_PROVIDER="${SDH_JOSE_PROVIDER:-accp}" JOURNAL_LINGER="${SDH_JOURNAL_LINGER:-100ms}"
-# The split reconciler's grace (how long a landed item may wait for its message) and how often it runs
-# (sdh.landing.reconcile.*; the product's defaults). Shorter, a load test sees its passes under a backlog.
-export SPLIT_RECONCILE_GRACE="${SDH_SPLIT_RECONCILE_GRACE:-10m}"
-export SPLIT_RECONCILE_INTERVAL="${SDH_SPLIT_RECONCILE_INTERVAL:-15m}"
-# What the split stage splits (sdh.split.format, and sdh.split.options / sdh.convert.options as JSON-style flow
-# maps): C-CDA, the pipeline's own, unless a load test of another format asks (docs/PERFORMANCE.md §13.2). The
-# transform stage's set reads C-CDA only, so it keeps another format's records as they came (TRANSFORM_UNSUPPORTED).
-# The empty map is a variable: in "${X:-{}}" bash ends the default at the first }, so a set X gained a stray }.
-no_options='{}'
-export SPLIT_FORMAT="${SDH_SPLIT_FORMAT:-ccda}" SPLIT_OPTIONS="${SDH_SPLIT_OPTIONS:-$no_options}"
-export CONVERT_OPTIONS="${SDH_CONVERT_OPTIONS:-$no_options}"
-# The split pods' pool for their registry, leases and checkpoints (sdh.lease.jdbc.pool-size; 2, the product's
-# default), each wait for one of its connections timed as split's pool_wait (docs/PERFORMANCE.md §13.3). PgBouncer
-# gives a role 40 server connections (k8s/infra/state.yaml), so 6 pods of more than 6 can queue there instead.
-export SPLIT_POOL_SIZE="${SDH_SPLIT_POOL_SIZE:-2}"
-[[ "$SPLIT_POOL_SIZE" =~ ^[1-9][0-9]*$ ]] || { echo "apply.sh: SDH_SPLIT_POOL_SIZE is a count: $SPLIT_POOL_SIZE" >&2; exit 2; }
-# How many items' registry statements of one kind a split pod gathers into one (sdh.split.registry-batch; 64, the
-# product's default; 1 runs each alone, as before STAGES.md §18).
-export SPLIT_REGISTRY_BATCH="${SDH_SPLIT_REGISTRY_BATCH:-64}"
-[[ "$SPLIT_REGISTRY_BATCH" =~ ^[1-9][0-9]*$ ]] \
-  || { echo "apply.sh: SDH_SPLIT_REGISTRY_BATCH is a count: $SPLIT_REGISTRY_BATCH" >&2; exit 2; }
-# Registry retention (sdh.stage.retention.*, the convert and transform stages; docs/DEPLOYMENT.md "Registry
-# retention"): unset, every row is kept, the product's default. SDH_STAGE_RETENTION_AFTER turns it on. The stage
-# refuses an after shorter than its input queue's retention or its reconciler's lookback, each plus a day, so a
-# test of it shortens both: SDH_STAGE_QUEUE_RETENTION, which also sets the stage inputs' Kafka retention.ms to it
-# (unset: the broker's default, 7 days, and any such override removed), and SDH_RECONCILE_LOOKBACK (2d unset). A
-# queue kept so briefly drops a backlog older than that; the reconcilers would rebuild its records.
-# The privacy features (SOAK-TESTS.md §5): SDH_POC_PRIVACY=1 turns on the access log, the DS4P labels and the
-# lockbox (privacy-<stage>.yml and deploy/sandbox/pipeline/labels-ccda.yml, as second YAML documents). Needs the
-# persistent stack's access-subjects and restrictions KEKs (terraform/persistent, main.tf).
-PRIVACY="${SDH_POC_PRIVACY:-0}"
-RETENTION_AFTER="${SDH_STAGE_RETENTION_AFTER:-}" QUEUE_RETENTION="${SDH_STAGE_QUEUE_RETENTION:-}"
-RECONCILE_LOOKBACK="${SDH_RECONCILE_LOOKBACK:-}" RETENTION_INTERVAL="${SDH_STAGE_RETENTION_INTERVAL:-1h}"
-for d in "$QUEUE_RETENTION" "$RECONCILE_LOOKBACK" "$RETENTION_INTERVAL" "${RETENTION_AFTER:-1h}"; do
-  [[ -z "$d" || "$d" =~ ^[1-9][0-9]*[smhd]$ ]] || { echo "apply.sh: a retention duration is <n><s|m|h|d>: $d" >&2; exit 2; }
-done
+# The settings' switches (SDH_JOSE_PROVIDER, SDH_POC_PRIVACY, SDH_ACCOUNTING_LENGTH and the rest), each described there,
+# and render_settings.
+# shellcheck source=deploy/aws/k8s/pipeline/settings.sh
+source "$HERE/settings.sh"
 export KAFKA_BROKERS="kafka-0.kafka.sdh-infra.svc:9094"   # SASL_SSL, the only listener on the network
 export INTAKE_BUCKET="sdh-poc-intake-$ACCOUNT" BRONZE_BUCKET="sdh-poc-bronze-$ACCOUNT"
 export SILVER_BUCKET="sdh-poc-silver-$ACCOUNT" GOLD_BUCKET="sdh-poc-gold-$ACCOUNT"
@@ -295,32 +260,7 @@ deploy_pipeline() {
   RECIPIENT_SHA256="$(fingerprint "$k-fhir-recipient-public.pem")"
   CONSUMER_SHA256="$(fingerprint "$k-consumer-public.pem")"
 
-  local vars='$PIPELINE $ICEBERG_PREFIX $INBOX_SHA256 $CONVERT_INBOX_SHA256 $RECIPIENT_SHA256 $CONSUMER_SHA256'
-  vars+=' $KAFKA_BROKERS $AWS_REGION $INTAKE_BUCKET $BRONZE_BUCKET $SILVER_BUCKET $GOLD_BUCKET $AUDIT_BUCKET'
-  vars+=' $JOSE_PROVIDER $JOURNAL_LINGER $SPLIT_RECONCILE_GRACE $SPLIT_RECONCILE_INTERVAL'
-  vars+=' $SPLIT_FORMAT $SPLIT_OPTIONS $CONVERT_OPTIONS $SPLIT_POOL_SIZE $SPLIT_REGISTRY_BATCH'
-  local stage
-  for stage in landing splitter convert transform; do
-    envsubst "$vars" < "$HERE/$stage-application.yml" > "$work/$stage-application.yml"
-  done
-  # Retention, when asked for, as a second YAML document, which Spring reads over the first.
-  if [[ -n "$RETENTION_AFTER" ]]; then
-    for stage in convert transform; do
-      { echo "---"; echo "sdh:"
-        echo "  stage:"
-        printf '    retention: { after: %s, queue-retention: %s, interval: %s }\n' \
-          "$RETENTION_AFTER" "${QUEUE_RETENTION:-7d}" "$RETENTION_INTERVAL"
-        [[ -z "$RECONCILE_LOOKBACK" ]] || printf '  reconcile: { lookback: %s }\n' "$RECONCILE_LOOKBACK"
-      } >> "$work/$stage-application.yml"
-    done
-  fi
-  if [[ "$PRIVACY" == 1 ]]; then
-    for stage in splitter convert transform; do
-      { echo "---"; envsubst "$vars" < "$HERE/privacy-$stage.yml"
-        echo "---"; envsubst '$PIPELINE' < "$ROOT/deploy/sandbox/pipeline/labels-ccda.yml"
-      } >> "$work/$stage-application.yml"
-    done
-  fi
+  render_settings "$work"
   queue_retention "$p"
 
   # Secrets: keys, the servers' CA, and passwords and Kafka logins only. AWS credentials come from Pod Identity.

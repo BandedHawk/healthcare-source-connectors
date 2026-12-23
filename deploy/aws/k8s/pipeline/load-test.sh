@@ -1006,7 +1006,7 @@ if [[ -n "$outage_state" ]]; then
 fi
 say "  resends noted as copies by the split stage: $copies (expected $ERROR_COPIES, and 1 an object written twice)"
 # The pipeline's own accounting of the run (PIPELINE-ACCOUNTING.md §10.4), beside the verdict above, which it is to
-# replace once the two agree over runs: each UTC day the run's items landed in, balanced from the counts the stages
+# replace once the two agree over runs: each period (a UTC day, or SDH_ACCOUNTING_LENGTH) the run's items landed in, balanced from the counts the stages
 # keep on their schedule (sdh.accounting.interval, 15 minutes), once every stage, gold included, has counted it
 # after the run ended. A count by hand (accounting-count) is an action, which the hipaa profile lets the CLI run only
 # with --break-glass, so the load test waits for the scheduled ones instead, up to SDH_LOAD_ACCOUNTING_WAIT_MIN (20)
@@ -1024,32 +1024,38 @@ admin_in() {  # <namespace> <pod name prefix> <command> <argument>...
   kubectl -n "$ns" exec "$pod" -- java @/app/jvm.options @/app/container.options @/app/admin.args "$@" \
     --operator load-test 2>&1
 }
+period_minutes() {  # the accounting periods' length, from landing's deployed application.yml on stdin: its last one counts
+  local l n; l="$(sed -nE 's/^ {4}length: *([0-9]+[smhd]).*/\1/p' | tail -1)"; l="${l:-1d}"; n="${l%?}"
+  case "$l" in *s) echo $((n / 60)) ;; *m) echo "$n" ;; *h) echo $((n * 60)) ;; *d) echo $((n * 1440)) ;; esac
+}
 if [[ "${SDH_LOAD_ACCOUNTING:-1}" == 1 ]]; then
   acct_wait=$(( ${SDH_LOAD_ACCOUNTING_WAIT_MIN:-20} * 60 ))
   ended="$(cat "$out/t1")"
-  say "Accounting (the pipeline's own, PIPELINE-ACCOUNTING.md): each day the run's items landed in, from the" \
+  acct_minutes="$(kubectl -n "$N" get configmap landing-config -o jsonpath='{.data.application\.yml}' | period_minutes)"
+  say "Accounting (the pipeline's own, PIPELINE-ACCOUNTING.md): each $acct_minutes-minute period of the run, from the" \
     "stages' scheduled counts after the run ended ($ended)"
   acct_landing_in=0 acct_ok=yes
-  for day in $(db "SELECT DISTINCT to_char(d, 'YYYY-MM-DD') FROM generate_series(date_trunc('day', '$t0_db'::timestamptz
-      AT TIME ZONE 'UTC'), date_trunc('day', '$ended'::timestamptz AT TIME ZONE 'UTC'), interval '1 day') d
-      ORDER BY 1" 2>/dev/null); do
+  for period in $(db "SELECT to_char(d, 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM generate_series(
+      date_bin('$acct_minutes minutes', '$t0_db'::timestamptz AT TIME ZONE 'UTC', '2000-01-01'),
+      '$ended'::timestamptz AT TIME ZONE 'UTC', interval '$acct_minutes minutes') d ORDER BY 1" 2>/dev/null); do
     waited=0
     until [[ "$(db "SELECT count(DISTINCT stage) FROM control_$PREFIX.sdh_accounting_count
-        WHERE period = '${day}T00:00:00Z' AND counted_at >= '$ended'
+        WHERE period = '$period' AND counted_at >= '$ended'
         AND stage IN ('landing', 'split', 'convert', 'transform', 'gold')" 2>/dev/null)" == 5 ]]; do
       if ((waited >= acct_wait)); then
-        say "  $day: not every stage counted it after the run within $((acct_wait / 60)) minutes:" \
+        say "  $period: not every stage counted it after the run within $((acct_wait / 60)) minutes:" \
           "$(db "SELECT string_agg(stage || ' ' || to_char(counted_at, 'HH24:MI:SS'), ', ' ORDER BY stage)
-            FROM control_$PREFIX.sdh_accounting_count WHERE period = '${day}T00:00:00Z'" 2>/dev/null)"
+            FROM control_$PREFIX.sdh_accounting_count WHERE period = '$period'" 2>/dev/null)"
         acct_ok=NO; break
       fi
       sleep 30; waited=$((waited + 30))
     done
-    admin_in "$N" landing accounting --schema "control_$PREFIX" --period "$day" > "$out/accounting-$day" 2>&1 || true
-    sed 's/^/  /' "$out/accounting-$day" | tee -a "$report"
-    grep -q "^period .*: \(BALANCED\|OPEN\)$" "$out/accounting-$day" || acct_ok=NO
-    grep -q "buckets differ" "$out/accounting-$day" && acct_ok=NO
-    n="$(sed -n 's/^  landing: \([0-9]*\) in,.*/\1/p' "$out/accounting-$day" | head -1)"
+    admin_in "$N" landing accounting --schema "control_$PREFIX" --period "$period" --length "$acct_minutes" \
+      > "$out/accounting-$period" 2>&1 || true
+    sed 's/^/  /' "$out/accounting-$period" | tee -a "$report"
+    grep -q "^period .*: \(BALANCED\|OPEN\)$" "$out/accounting-$period" || acct_ok=NO
+    grep -q "buckets differ" "$out/accounting-$period" && acct_ok=NO
+    n="$(sed -n 's/^  landing: \([0-9]*\) in,.*/\1/p' "$out/accounting-$period" | head -1)"
     [[ "$n" =~ ^[0-9]+$ ]] && acct_landing_in=$((acct_landing_in + n))
   done
   agree=NO; [[ "$acct_landing_in" == "$items" ]] && agree=yes

@@ -19,4 +19,4 @@ sdh:
   crypto:
     keys:
       access-subjects-kek: alias/sdh-poc-${PIPELINE}-access-subjects
-      restrictions-kek: alias/sdh-poc-${PIPELINE}-restrictions
+      restrictions-kek: alias/sdh-poc-${PIPELINE}-${RESTRICTIONS_KEY}

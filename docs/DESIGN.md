@@ -300,6 +300,16 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-23 (kp), built: **the PoC's settings switches** for the next AWS session (AWS-SESSION-PLAN.md, P2).
+The switches and what writes the stages' `application.yml` moved from `apply.sh` to `settings.sh`, which needs no
+cluster, so they can be tested; with the old switches it writes the same files. New: the accounting periods' length,
+deadline, grace and interval, at all four stages, since they must agree; the transform stage's maintenance interval,
+which paces the lockbox's passes and the re-key; and which of the two restrictions KEKs seals the register. Values a
+stage would refuse at startup are refused before anything is deployed. `check-config.sh` checks that each switch
+reaches its stages and no other, and `PocSettingsTest` binds what they write with the product's own settings. The load
+test's accounting reads the length from the landing node's deployed settings and balances each such period of the run,
+where it had assumed days.
+
 Revision 2026-12-23 (ko), built: **a load of distinct documents** for the next AWS session (AWS-SESSION-PLAN.md, P1).
 A gold record's ID is a keyed hash of its bundle, and the mapping ignores the load test's marker, so every copy of a
 test document had the same one: point F's receipts, the patient index and the lockbox's passes met about 20 records
