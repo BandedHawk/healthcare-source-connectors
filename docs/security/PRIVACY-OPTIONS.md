@@ -80,7 +80,16 @@ it. Each read is audited with the outcome `restricted`.
 
 OLIS's own block flag arrives in HL7 v2 messages, which the product doesn't read yet
 ([HL7V2-FUTURE-WORK.md](../HL7V2-FUTURE-WORK.md)), or, in its FHIR R4 query guide (v2.0.2), as an extension on the
-`ServiceRequest`, which no mapping reads yet.
+`ServiceRequest`, which no mapping reads yet. **Reading a source's block is this product's job,** in every format:
+nothing after the pipeline can recover a block it dropped. So OLIS isn't supported, in either format, until its flag
+is read and tested ([DEPLOYMENT.md](../DEPLOYMENT.md), "Formats"). What isn't the product's: showing the user that
+something was withheld (the receiving application, from the reader's `notice`), and overriding a block in OLIS itself
+(the buyer, under Ontario Health's terms).
+
+**An extract made from OLIS, or from any source with blocks, loses them unless the buyer acts.** A CSV column that
+says "blocked" does nothing today, whatever the set maps it to (§4). Until it can, the buyer either sends the
+blocked rows as files in a folder of their own, declared as a facility whose `handling` lists `NODSCLCD`, or leaves
+them out of the extract and records that it did. Never send them among the others.
 
 ## 3. The options, by source format
 
@@ -120,7 +129,8 @@ system and value, and the pipeline has no master patient index (LOCKBOX.md §6.3
 data (`class`, such as `Observation`) works on the resources a row's Bundle holds. One scoped to a specific
 document needs the set to give each Bundle an identifier.
 
-**Not yet for CSV:** a block or other handling code per row (no `kit::Handling` helper), and anything inferred
+**Not yet for CSV:** a block or other handling code per row (no `kit::Handling` helper; §2 says what to do with a
+source's blocked rows), and anything inferred
 from the data, such as reading a diagnosis code as sensitive. The product doesn't infer labels for any format
 (KNOWN-GAPS.md §5).
 

@@ -214,6 +214,12 @@ later release, not worked around in the field. Turning a preview into a supporte
 | HL7 v2 | Not in the release | no splitter, converter, intake or set ([HL7V2-FUTURE-WORK.md](HL7V2-FUTURE-WORK.md)) |
 | A plugin splitter (`format: <plugin>`) | The customer's | the product loads it; testing it is the customer's |
 
+**A condition on any new source or format: its blocks are read first.** Where a source marks records its patients
+have blocked, support for it isn't released until the mapping carries the mark as a refrain
+([DS4P-TAGGING.md](DS4P-TAGGING.md) T1) and a test shows the reader holds such a record back. Ontario's laboratory
+system (OLIS) is the known case: it isn't supported, over HL7 v2 or FHIR R4, until its block flag is read and tested
+([security/PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md) §2).
+
 What has been tested, format by format:
 
 **Only C-CDA has been tested end to end and under load with a mapping set.** It has one (US Core 6.1, in the

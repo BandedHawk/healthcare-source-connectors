@@ -69,6 +69,9 @@ Size: M.
   and from C-CDA.
 - **Confidentiality:** v2 rarely carries DS4P. Decide where the gold row's `confidentiality` comes from: the
   `ARV` segment (access restrictions, from v2.6), `PV1` VIP indicators, the sender, or a customer's list.
+- **A patient's block at the source,** a condition of release (DEPLOYMENT.md, "Formats"): a flag such as OLIS's must
+  become a refrain (`NODSCLCD`) on the resources it covers, so the reader holds them back (LOCKBOX.md §6.3). Test it
+  with a blocked result before any such feed is supported.
 - **Provenance:** each FHIR element traceable to its segment, field, component and repeat, for operators and for
   data checks' positions (the line and column of today's issues become segment and field).
 - **Acknowledgements:** what the pipeline answers, and when (§3.4).

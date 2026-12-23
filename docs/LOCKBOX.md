@@ -495,6 +495,8 @@ from an object store only (no push or SFTP yet; KNOWN-GAPS.md).
   rejected as the signal (the floor raises a Bundle to its resources' highest, so it would hold back far too much),
   and so was a whole source declared blocked (OLIS blocks a record, not a source). HL7 v2, which carries OLIS's own
   flag, is future work; a C-CDA sender's DS4P refrains block today, as do an intake's or facility's `handling`.
+  **Reading the flag is the product's job, not a later system's** (2026-12-23): once dropped it can't be recovered.
+  OLIS isn't supported in either format until its flag is read and tested (DEPLOYMENT.md, "Formats").
 
 ### 6.4 The exits
 
