@@ -380,6 +380,24 @@ def restore(args):
         state = latest(api, cora, name)
         report(state.get("status") in want.split("|"), f"a restriction back as {state.get('status')} (want {want})")
 
+    if args.withdraw:
+        # A withdrawal is the restriction's latest Consent, unsealed and taken again as inactive.
+        print(">> A restriction put back, withdrawn: its Consent opens")
+        status, answer = api.json("POST", "/restrictions/withdraw", cora,
+                                  {"reason": REASON, "restriction": args.withdraw})
+        report(status == 200 and answer.get("change") == "withdrawn", f"withdrawn ({status}, {answer.get('change')})")
+    if args.purge:
+        # Asked for only: the workers, held now, carry it out.
+        print(">> A restricted item's purge asked for, four eyes")
+        status, asked = api.json("POST", f"/items/{args.purge}/purge", dana, {"reason": REASON, "ticket": "OPS-9"})
+        operation = asked.get("id") or asked.get("operationId")
+        status2, _ = api.json("POST", f"/operations/{operation}/approve", dirk, {"reason": REASON})
+        deadline, listed = time.monotonic() + 60, False
+        while not listed and time.monotonic() < deadline:
+            time.sleep(2)
+            listed = args.purge in json.dumps(api.json("GET", "/purges", dana)[1])
+        report(listed, f"the purge is taken ({status}, {status2})")
+
     print(("FAILED: %d failed" % dac.failures) if dac.failures else "PASSED: 0 failed")
     return 1 if dac.failures else 0
 
@@ -410,6 +428,8 @@ def main():
             p.add_argument("--people", required=True, help="JSON: each person's restriction and identifier")
         else:
             p.add_argument("--expect", required=True, help="JSON: restriction names and the status each is back as")
+            p.add_argument("--withdraw", help="a restriction to withdraw once it is back")
+            p.add_argument("--purge", help="an item to ask the purge of, at the transform stage")
     args = parser.parse_args()
     return {"documents": documents, "feed": feed, "operator": operator, "restore": restore}[args.command](args)
 

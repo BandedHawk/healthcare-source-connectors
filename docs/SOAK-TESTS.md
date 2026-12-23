@@ -164,6 +164,18 @@ with lockbox changes after T, and the lockbox alerts.
 | `accounting-check` | today's period balanced at every stage and gold, the loader's receipts; failed on the two parts that need a past period with gold, which the sandbox has none of (its earlier days took no documents to gold): left to the AWS session's item 1 |
 | harness sandbox level | passed, all 15 scenarios (outages, failover, restore, erasure among them) |
 
+**Added 2026-12-23 (DESIGN.md (km), (kn)):** `lockbox-keys-check`, run after the laptop's upgrade to Mint 27: passed,
+26 checks. 16 sealed rows moved to a second Vault key, once, and the next run moved none; with the first key taken
+from the stage and the register emptied, `restore-repair` put back all 40 versions from their copies under the second
+key, and a withdrawal opened a Consent put back; a restricted item's purge took its rows and left the restriction and
+another person's rows; the register moved back to the first key. Not covered: `erase` (it ends the pipeline;
+`DataLifecycleTest`), and a key a provider names otherwise than the setting does (the AWS session's item 8).
+
+The whole `lockbox-check` was run again the same day: 85 checks passed and one failed, the gold check, which couldn't
+read the record of the item purged earlier: its message is still on the topic, its record gone from gold. The check
+now takes the purged items (`PURGED_ITEMS`) and fails if one can still be read; run again alone (`lockbox-gold-check`)
+it passed: 9 records held and refused, 422 read whole, 2 purged and gone.
+
 **Found:** the lockbox's alert counters started each pod's series at its first count, so `SdhConsentFeedRefused` never
 fired on a pod's refused file; fixed (DESIGN.md (kl)). Three older alerts watched counters of rare events the same way
 (`SdhClientRevocationUnavailable`, `SdhCrlFetchFailing`, `SdhFailuresRising`); fixed the same day, by unit test only

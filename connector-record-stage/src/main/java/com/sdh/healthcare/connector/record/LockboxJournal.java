@@ -12,6 +12,8 @@ import com.sdh.healthcare.connector.core.restrictions.RestrictionRegister;
 import com.sdh.healthcare.connector.stage.ControlLog;
 import com.sdh.healthcare.connector.stage.admin.RestoreCommands;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -127,9 +129,9 @@ public final class LockboxJournal
     public Replay replay(List<ControlLog.Entry> entries, boolean repair)
     {
         List<RestoreCommands.Change> changes = new ArrayList<>();
-        // A version kept again under another KEK (KEYS.md §5) is put back
-        // from its newest entry, which the KEKs in use can open.
-        Map<String, Kept> newest = new LinkedHashMap<>();
+        // A version moved to another KEK has an entry under each
+        // (KEYS.md §5): one of them is chosen below.
+        Map<String, List<Kept>> copies = new LinkedHashMap<>();
         Map<UUID, Granted> grants = new LinkedHashMap<>();
         for (ControlLog.Entry entry : entries)
         {
@@ -137,10 +139,9 @@ public final class LockboxJournal
             {
                 Kept kept = new Kept(entry, RestrictionJournal.kept(
                         entry.fields()));
-                newest.merge(kept.version().id() + "\n"
-                        + kept.version().version(), kept,
-                        (one, other) -> other.entry().at().isAfter(
-                                one.entry().at()) ? other : one);
+                copies.computeIfAbsent(kept.version().id() + "\n"
+                        + kept.version().version(),
+                        key -> new ArrayList<>()).add(kept);
             }
             else if (entry.kind() == ControlLog.Kind.OVERRIDE)
             {
@@ -152,7 +153,7 @@ public final class LockboxJournal
                                         one.grant()) ? other : one);
             }
         }
-        List<Kept> versions = new ArrayList<>(newest.values());
+        List<Kept> versions = new ArrayList<>(chosen(copies.values()));
         versions.sort(Comparator.comparing((Kept each) -> each.version().id())
                 .thenComparingInt(each -> each.version().version()));
         List<String> toPass = new ArrayList<>();
@@ -190,6 +191,26 @@ public final class LockboxJournal
                     granted.grant(), repair)));
         }
         return new Replay(changes, toPass);
+    }
+
+    /**
+     * The copy of each version to put back: the one under the KEK the
+     * register seals under now, or else the newest. The newest alone isn't
+     * enough: a register moved to another KEK and back has its newest
+     * copies under the one left, which may be gone.
+     *
+     * @param copies each version's copies in the log
+     * @return one copy of each version
+     */
+    private List<Kept> chosen(Collection<List<Kept>> copies)
+    {
+        String current = copies.stream().anyMatch(each -> each.size() > 1)
+                ? register.currentKek() : null;
+        Comparator<Kept> best = Comparator.comparing((Kept each) ->
+                each.version().kekRef().equals(current))
+                .thenComparing(each -> each.entry().at());
+        return copies.stream().map(each -> Collections.max(each, best))
+                .toList();
     }
 
     /**

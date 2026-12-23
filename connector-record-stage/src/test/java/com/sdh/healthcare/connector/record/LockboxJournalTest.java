@@ -253,6 +253,57 @@ class LockboxJournalTest
     }
 
     /**
+     * A register moved to another KEK and back is rebuilt from the entries
+     * under the KEK set, though those under the one left are newer: it may
+     * be gone.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void rebuildsUnderTheKekSetAfterAMoveThereAndBack() throws Exception
+    {
+        KeyGenerator aes = KeyGenerator.getInstance("AES");
+        aes.init(256);
+        SecretKey first = aes.generateKey();
+        AtomicReference<String> kek = new AtomicReference<>(KEK);
+        RestrictionRegister both = new RestrictionRegister(database, schema,
+                new AesKeyWrapProvider(Map.of(KEK, first,
+                        "restrictions-kek/2", aes.generateKey())), kek::get,
+                new RecordIds(new byte[32]));
+        LockboxJournal journal = new LockboxJournal(both, overrides, log);
+        Restriction kept = restriction("urn:uuid:kept", "gdpr-18");
+        both.receive(kept, "operator", "alice");
+        journal.keep();
+        for (String next : List.of("restrictions-kek/2", KEK))
+        {
+            Thread.sleep(5);
+            kek.set(next);
+            assertThat(both.rekey()).isEqualTo(1);
+            journal.keep();
+        }
+        assertThat(log.entries()).hasSize(2);
+
+        // The database lost, and the KEK left with it.
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.execute("DROP SCHEMA " + schema + " CASCADE");
+            statement.execute("CREATE SCHEMA " + schema);
+        }
+        RestrictionRegister after = new RestrictionRegister(database, schema,
+                new AesKeyWrapProvider(Map.of(KEK, first)), kek::get,
+                new RecordIds(new byte[32]));
+        after.create();
+        LockboxJournal rebuilt = new LockboxJournal(after,
+                new RestrictionOverrides(database, schema, after,
+                        OverrideGround.DEFAULT_CONSENT), log);
+
+        assertThat(states(rebuilt.replay(log.entries(), true)))
+                .containsExactly("replayed");
+        assertThat(after.consent(kept.id(), 1)).isPresent();
+    }
+
+    /**
      * Takes the database back to T, as a restore would: the restriction
      * made since gone, the grant revoked since in force again, the grant
      * approved since gone.

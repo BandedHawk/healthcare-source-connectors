@@ -702,7 +702,8 @@ counsel's answer (`sdh.stage.part2-counsel`, new). The checks, as built:
   the old one still able to unwrap. Within one `sdh.maintenance.interval` the restriction duty moves every Consent
   and kept feed file to the new key (audited `restriction.rekeyed`) and keeps each version moved in the store's
   control log again, so a restore no longer needs the old key; disable the old one once no database backup from
-  before the move is kept (KEYS.md §5).
+  before the move is kept (KEYS.md §5). A restore puts back each version's copy under the key set, or else its
+  newest: so set the key to be used before `restore-repair` (DESIGN.md (kn)).
 
 ### 6.10 Telemetry
 

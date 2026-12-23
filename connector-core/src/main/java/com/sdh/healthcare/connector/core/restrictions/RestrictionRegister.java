@@ -1551,13 +1551,11 @@ public final class RestrictionRegister
                 {
                     continue;
                 }
-                // A provider may name the key otherwise than the setting
-                // does (Azure, a version of it): learnt from one wrap, so
-                // what is already under it isn't moved again each run.
+                // Learnt only when needed, so what is already under it
+                // isn't moved again each run.
                 if (current == null)
                 {
-                    current = keys.wrap(to, new byte[DATA_KEY_BYTES])
-                            .keyRef();
+                    current = currentKek();
                 }
                 if (from.equals(current))
                 {
@@ -1571,6 +1569,19 @@ public final class RestrictionRegister
             }
         }
         return moved;
+    }
+
+    /**
+     * The KEK the register seals under now, as its rows name it. A
+     * provider may name the key otherwise than the setting does (AWS by
+     * its ARN, Azure and Google Cloud by a version of it), so it is learnt
+     * from one wrap.
+     *
+     * @return its reference
+     */
+    public String currentKek()
+    {
+        return keys.wrap(kek.get(), new byte[DATA_KEY_BYTES]).keyRef();
     }
 
     /**

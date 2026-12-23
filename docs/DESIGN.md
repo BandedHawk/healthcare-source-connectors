@@ -300,6 +300,19 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-23 (kn), built: the copy of a restriction a restore takes, found while writing the sandbox's check of
+(km). A register moved to another KEK **and back** had its newest entries in the control log under the KEK it had
+left: the entry under the one it returned to was there already, and the log never writes one again. A restore took the
+newest, so with the KEK left behind gone it put back Consents nobody could open. `LockboxJournal.replay` now takes, of
+a version's entries, the one under the KEK the register seals under now (`RestrictionRegister.currentKek`, learnt from
+one wrap, as the re-key learns it), and the newest only where there is none. Test:
+`LockboxJournalTest.rebuildsUnderTheKekSetAfterAMoveThereAndBack`. **`scripts/sandbox.sh lockbox-keys-check`**, run by
+`lockbox-check` and `recent-check` too: two restricted people's documents; the register moved to a second Vault key;
+the first withdrawn from the stage's policy, the register emptied and rebuilt by `restore-repair`, and a restriction
+withdrawn, which opens its Consent; an item's purge; the register moved back (docs/SANDBOX.md). **The sandbox's CA**
+had no key usage extension, which Python 3.13 and later refuse: `deploy` makes its certificate again from the same
+key.
+
 Revision 2026-12-22 (km), built: the lockbox's register at a purge, a re-key and an erasure, the gap found writing
 [PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) (KNOWN-GAPS §5), closed at the user's "we may as well complete this now".
 **Purge:** `PurgePass.deleting(table)` names database tables whose rows of a purged item, by `item_id`, are deleted
@@ -320,8 +333,8 @@ register can be rebuilt once the old KEK is gone. Entries kept before keep their
 (their versions are already marked kept); replay reads either name, matching by the version's own fields. Tests:
 `RestrictionRegisterTest.movesItsSealedRowsToTheKekSetNow`,
 `LockboxJournalTest.rebuildsFromTheNewestEntriesAfterAReKey`,
-`DataLifecycleTest.aDeletingTableLosesThePurgedItemsRows` and the erase test's register rows. Not yet run on the
-sandbox or AWS.
+`DataLifecycleTest.aDeletingTableLosesThePurgedItemsRows` and the erase test's register rows. Purge and re-key run on
+the sandbox 2026-12-23 (kn); erasure and AWS not yet.
 
 Revision 2026-12-22 (kl), built: the local test before the next AWS session ([SOAK-TESTS.md](SOAK-TESTS.md) §5),
 step LB8 of [LOCKBOX.md](LOCKBOX.md) §9, after the user's "we should ensure that we have a comprehensive local test

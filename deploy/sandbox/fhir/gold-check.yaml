@@ -35,6 +35,7 @@ spec:
           env:
             - { name: WORK, value: /work }
             - { name: READ_THREADS, value: "4" }
+            - { name: PURGED_ITEMS, value: "${PURGED_ITEMS}" }
             - { name: TOPIC, value: "${PIPELINE}.fhir" }
             - { name: KAFKA_BROKERS, value: "${KAFKA_BROKERS}" }
             - { name: GOLD_CATALOG, value: sdh-gold }

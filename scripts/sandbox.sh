@@ -46,6 +46,11 @@
 #                                  C-CDA pushed, or, with SDH_PIPELINES=csv-files (deployed alone: deploy holds the
 #                                  other demo pipeline), CSV files dropped in its folder of the intake bucket; brings
 #                                  the gateway up and down itself (scripts/labels-check.py)
+#   scripts/sandbox.sh lockbox-gold-check
+#                                  lockbox-check's gold check alone: gold read as its own reader reads it
+#   scripts/sandbox.sh lockbox-keys-check
+#                                  the lockbox's register at an item's purge, moved to a second KEK, and rebuilt
+#                                  from the control log with the first KEK gone; lockbox-check runs it at its end
 #   scripts/sandbox.sh lockbox-check
 #                                  the lockbox end to end on the first pipeline, with its failures and recovery
 #                                  (LOCKBOX.md §9, SOAK-TESTS.md §5): the consent feed, an operator's restriction,
@@ -535,6 +540,9 @@ setup_vault() {
     vault_policy "convert-$p" "$(kek_paths $records)
       path \"transit/sign/$p-convert-signing/*\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-convert-signing\" { capabilities = [\"read\"] }"
+    # The lockbox's KEK; lockbox-keys-check moves the first pipeline's register to a second one and back.
+    local restrictions="$p-restrictions"
+    [[ "$p" != "$GATEWAY_PIPELINE" ]] || restrictions="${LB_RESTRICTIONS_KEKS:-$restrictions}"
     # Encrypt as well as decrypt with the records KEK: a stage checks each KEK at startup with a round trip.
     vault_policy "fhir-$p" "
       path \"transit/encrypt/$p-records\" { capabilities = [\"update\"] }
@@ -543,8 +551,7 @@ setup_vault() {
       path \"transit/decrypt/$p-fhir\" { capabilities = [\"update\"] }
       path \"transit/encrypt/$p-access-subjects\" { capabilities = [\"update\"] }
       path \"transit/decrypt/$p-access-subjects\" { capabilities = [\"update\"] }
-      path \"transit/encrypt/$p-restrictions\" { capabilities = [\"update\"] }
-      path \"transit/decrypt/$p-restrictions\" { capabilities = [\"update\"] }
+$(kek_paths $restrictions)
       path \"transit/keys/$p-convert-signing\" { capabilities = [\"read\"] }
       path \"transit/sign/$p-transform-signing/*\" { capabilities = [\"update\"] }
       path \"transit/keys/$p-transform-signing\" { capabilities = [\"read\"] }"
@@ -708,7 +715,16 @@ pki() {
   local dir="$STATE/pki"
   if [[ ! -s "$dir/ca.crt" ]]; then
     (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
-      -subj "/O=SDH Sandbox/CN=SDH Sandbox CA" -keyout "$dir/ca.key" -out "$dir/ca.crt" 2>/dev/null)
+      -subj "/O=SDH Sandbox/CN=SDH Sandbox CA" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+      -keyout "$dir/ca.key" -out "$dir/ca.crt" 2>/dev/null)
+  fi
+  # A CA made before 2026-12-23 has no key usage, which Python 3.13 and later refuse: its certificate is made again
+  # from the same key and name, so every certificate it signed stays good.
+  if ! openssl x509 -in "$dir/ca.crt" -noout -ext keyUsage 2>/dev/null | grep -q "Certificate Sign"; then
+    openssl req -x509 -key "$dir/ca.key" -days 3650 -subj "/O=SDH Sandbox/CN=SDH Sandbox CA" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign" -out "$dir/ca.crt.new"
+    cp --update=none "$dir/ca.crt" "$dir/ca-no-key-usage.crt"
+    mv "$dir/ca.crt.new" "$dir/ca.crt"
   fi
   issue "$dir/producer" "/O=SDH Sandbox/CN=producer-1" "extendedKeyUsage=clientAuth"
   local p n
@@ -1715,9 +1731,29 @@ lineage_controls_down() {
   done
   K8S_NS="$n" envsubst '$K8S_NS' < "$DEPLOY/harness/issuer.yaml" | kc delete --ignore-not-found -f - >/dev/null
   kc -n "$n" delete --ignore-not-found configmap/jwks >/dev/null
+  # Split first. It may come back on the other worker, leaving behind the collector and the producer, which keep convert
+  # off their node: they follow it, and then convert has one.
   kc -n "$n" annotate scaledobject/splitter autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
+  wait_for 180 split_followed "$n" || echo "  the collector and the producer aren't on split's node" >&2
   kc -n "$n" annotate scaledobject/convert autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
   say "Pipeline $p's split and convert control APIs removed; the stages scale again"
+}
+
+# split_followed <namespace>: split's pod has a node, and the collector and the producer are on it. A pod of theirs on
+# another node is deleted, for its Deployment to make it again there.
+split_followed() {
+  local node each ns app other followed=0
+  node="$(kc -n "$1" get pods -l app=splitter -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null)" || return 1
+  [[ -n "$node" ]] || return 1
+  for each in "sdh-infra otel-collector" "sdh-producers producer"; do
+    ns="${each% *}"; app="${each#* }"
+    other="$(kc -n "$ns" get pods -l "app=$app" --field-selector "spec.nodeName!=$node" -o name)"
+    if [[ -n "$other" ]]; then
+      kc -n "$ns" delete pods -l "app=$app" --field-selector "spec.nodeName!=$node" --wait=false >/dev/null
+      followed=1
+    fi
+  done
+  return "$followed"
 }
 
 # debug_access_check: tries debug access, DA1 to DA7 (docs/DEBUG-ACCESS.md §13), on the transform stage's control
@@ -2015,6 +2051,81 @@ labels_check() {
   return "$status"
 }
 
+# lockbox_helpers: what lockbox-check and lockbox-keys-check share. They read their caller's p, n, x, run and work,
+# and lb_fail sets its status.
+lockbox_helpers() {
+  lb_db() { infra exec postgres-0 -- psql -U postgres -d sdh -At -F'|' -c "$1"; }
+  lb_fail() { echo "  FAIL $*"; status=1; }
+  lb_ok() { echo "  ok   $*"; }
+  lb_name() { echo "urn:sdh:lockbox-check|$run-$1"; }
+  lb_status() {  # <person>: their restriction's latest status
+    lb_db "SELECT status FROM transform_$x.sdh_restriction WHERE restriction_id = '$(lb_name "$1")'
+           ORDER BY version DESC LIMIT 1"
+  }
+  lb_is() { [[ "$(lb_status "$1")" == "$2" ]]; }
+  lb_ended() {
+    [[ "$(lb_db "SELECT count(*) FROM transform_$x.stage_item WHERE item_id = '$1' AND done >= 1")" == 1 ]]
+  }
+  lb_feed_state() {
+    lb_db "SELECT count(*) FROM transform_$x.sdh_consent_feed WHERE name LIKE '%$run%' AND state = '$1'"
+  }
+  lb_feed_count() { [[ "$(lb_feed_state "$1")" -ge "$2" ]]; }
+  # The feed: SeaweedFS through a port-forward, written with the sandbox's admin key, as the custodian's consent
+  # system would.
+  lb_store_up() {
+    local tries=0
+    infra port-forward svc/seaweedfs 18333:8333 >/dev/null 2>&1 &
+    until (exec 3<>"/dev/tcp/127.0.0.1/18333") 2>/dev/null; do
+      (( ++tries < 60 )) || { lb_fail "the forward to SeaweedFS didn't open"; unforward 18333; return 1; }
+      sleep 0.5
+    done
+  }
+  lb_put() {  # <file> <name>
+    curl -sS --fail --aws-sigv4 "aws:amz:us-east-1:s3" --user "sandbox-admin:$(secret s3-sandbox-admin)" \
+      -T "$1" "http://127.0.0.1:18333/$INTAKE_BUCKET/consents/$p/$2" >/dev/null
+  }
+  lb_sign() {  # <file> <key> <passphrase>: <file>.sig, DER, as openssl dgst -sign makes it
+    openssl dgst -sha256 -sign "$2" -passin "pass:$3" -out "$1.sig" "$1"
+  }
+  lb_forwards() {  # the gateway (18443) and split's and convert's control APIs (18453, 18454), once their pods are up
+    local svc each t
+    unforward 18443 18453 18454
+    kc -n envoy-gateway-system wait pod -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+      --for=condition=Ready --timeout=300s >/dev/null || return 1
+    kc -n sdh-fhir rollout status "deploy/sdh-control-transform-$p" --timeout=300s >/dev/null || return 1
+    kc -n "$n" rollout status deploy/sdh-control-split --timeout=300s >/dev/null || return 1
+    kc -n "$n" rollout status deploy/sdh-control-convert --timeout=300s >/dev/null || return 1
+    svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
+      -o jsonpath='{.items[0].metadata.name}')"
+    kc -n envoy-gateway-system port-forward "svc/$svc" 18443:443 >/dev/null 2>&1 &
+    kc -n "$n" port-forward svc/sdh-control-split 18453:8443 >/dev/null 2>&1 &
+    kc -n "$n" port-forward svc/sdh-control-convert 18454:8443 >/dev/null 2>&1 &
+    for each in 18443 18453 18454; do
+      t=0
+      until (exec 3<>"/dev/tcp/127.0.0.1/$each") 2>/dev/null; do
+        (( ++t < 60 )) || { echo "The forward on port $each didn't open" >&2; unforward 18443 18453 18454
+                            return 1; }
+        sleep 0.5
+      done
+    done
+  }
+  lb_controls() {  # <lockbox-check.py command> <arguments>...: with the gateway and split's and convert's APIs up
+    local rc=0
+    lineage_controls_up || return 1
+    lb_forwards || { lineage_controls_down; return 1; }
+    python3 -I "$ROOT/scripts/lockbox-check.py" "$1" --url "https://localhost:18443" \
+      --prefix "/pipelines/$p/stages/transform" --ca "$STATE/pki/ca.crt" \
+      --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
+      --split-url https://localhost:18453 --convert-url https://localhost:18454 "${@:2}" || rc=1
+    unforward 18443 18453 18454
+    lineage_controls_down
+    return "$rc"
+  }
+  lb_convert_ready() {
+    [[ "$(kc -n "$n" get deploy convert -o jsonpath='{.status.readyReplicas}')" -ge 1 ]]
+  }
+}
+
 # lockbox_check: the lockbox end to end on the first pipeline (LOCKBOX.md §9, LB8; SOAK-TESTS.md §5), with its
 # failures and its recovery. Five people, one synthetic document each, from google-synthea-sample1.xml with an
 # identifier of the run's own: A restricted by an operator, B by the signed consent feed before B's document comes
@@ -2032,7 +2143,7 @@ labels_check() {
 #      restore-check finds the changes, restore-repair puts them back.
 # Prints item IDs (shortened), counts and states: never a record's value, an identifier or a Consent.
 lockbox_check() {
-  local p="$GATEWAY_PIPELINE" n x run work status=0 forward tries
+  local p="$GATEWAY_PIPELINE" n x run work status=0
   n="$(ns "$p")"; x="$(prefix "$p")"
   run="$(date -u +%Y%m%d%H%M%S)"
   [[ "$(pipeline_kind "$p")" == ccda ]] || { echo "lockbox-check pushes C-CDA: deploy a C-CDA pipeline" >&2; exit 1; }
@@ -2042,22 +2153,7 @@ lockbox_check() {
     || { echo "The gateway is up, holding $p's transform stage: run scripts/sandbox.sh gateway-down first" >&2
          exit 1; }
   work="$(mktemp -d)"
-  lb_db() { infra exec postgres-0 -- psql -U postgres -d sdh -At -F'|' -c "$1"; }
-  lb_fail() { echo "  FAIL $*"; status=1; }
-  lb_ok() { echo "  ok   $*"; }
-  lb_name() { echo "urn:sdh:lockbox-check|$run-$1"; }
-  lb_status() {  # <person>: their restriction's latest status
-    lb_db "SELECT status FROM transform_$x.sdh_restriction WHERE restriction_id = '$(lb_name "$1")'
-           ORDER BY version DESC LIMIT 1"
-  }
-  lb_is() { [[ "$(lb_status "$1")" == "$2" ]]; }
-  lb_ended() {
-    [[ "$(lb_db "SELECT count(*) FROM transform_$x.stage_item WHERE item_id = '$1' AND done >= 1")" == 1 ]]
-  }
-  lb_feed_state() {
-    lb_db "SELECT count(*) FROM transform_$x.sdh_consent_feed WHERE name LIKE '%$run%' AND state = '$1'"
-  }
-  lb_feed_count() { [[ "$(lb_feed_state "$1")" -ge "$2" ]]; }
+  lockbox_helpers
   say "The lockbox on pipeline $p, run $run"
   [[ "$(lb_db "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'transform_$x'
                AND table_name = 'sdh_restriction'")" == 1 ]] \
@@ -2085,23 +2181,7 @@ lockbox_check() {
   done
   lb_ok "A's, C's and D's documents in gold (${item[A]:0:8}, ${item[C]:0:8}, ${item[D]:0:8})"
 
-  # The feed: SeaweedFS through a port-forward, written with the sandbox's admin key, as the custodian's consent
-  # system would.
-  infra port-forward svc/seaweedfs 18333:8333 >/dev/null 2>&1 &
-  forward=$!
-  tries=0
-  until (exec 3<>"/dev/tcp/127.0.0.1/18333") 2>/dev/null; do
-    (( ++tries < 60 )) || { lb_fail "the forward to SeaweedFS didn't open"; unforward 18333; rm -rf "$work"
-                            return 1; }
-    sleep 0.5
-  done
-  lb_put() {  # <file> <name>
-    curl -sS --fail --aws-sigv4 "aws:amz:us-east-1:s3" --user "sandbox-admin:$(secret s3-sandbox-admin)" \
-      -T "$1" "http://127.0.0.1:18333/$INTAKE_BUCKET/consents/$p/$2" >/dev/null
-  }
-  lb_sign() {  # <file> <key> <passphrase>: <file>.sig, DER, as openssl dgst -sign makes it
-    openssl dgst -sha256 -sign "$2" -passin "pass:$3" -out "$1.sig" "$1"
-  }
+  lb_store_up || { rm -rf "$work"; return 1; }
   python3 -I "$ROOT/scripts/lockbox-check.py" feed --out "$work/feed-$run-1.json" \
     "$(lb_name B)=$work/docs/B.id" "$(lb_name C)=$work/docs/C.id" >/dev/null
   lb_sign "$work/feed-$run-1.json" "$STATE/keys/$p-consent-signer.pem" "$(secret "consent-signer-passphrase-$p")"
@@ -2158,40 +2238,6 @@ print(json.dumps({k: {"restriction": names[i], "identifier": open(ids[i]).read()
     "$(lb_name A)" "$(lb_name B)" "$(lb_name C)" "$(lb_name D)" "$(lb_name E)" \
     "$work/docs/A.id" "$work/docs/B.id" "$work/docs/C.id" "$work/docs/D.id" "$work/docs/E.id")"
   items="{\"A\": \"${item[A]}\", \"B\": \"${item[B]}\", \"C\": \"${item[C]}\", \"D\": \"${item[D]}\"}"
-  lb_forwards() {  # the gateway (18443) and split's and convert's control APIs (18453, 18454), once their pods are up
-    local svc each t
-    unforward 18443 18453 18454
-    kc -n envoy-gateway-system wait pod -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
-      --for=condition=Ready --timeout=300s >/dev/null || return 1
-    kc -n sdh-fhir rollout status "deploy/sdh-control-transform-$p" --timeout=300s >/dev/null || return 1
-    kc -n "$n" rollout status deploy/sdh-control-split --timeout=300s >/dev/null || return 1
-    kc -n "$n" rollout status deploy/sdh-control-convert --timeout=300s >/dev/null || return 1
-    svc="$(kc -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=sdh-control \
-      -o jsonpath='{.items[0].metadata.name}')"
-    kc -n envoy-gateway-system port-forward "svc/$svc" 18443:443 >/dev/null 2>&1 &
-    kc -n "$n" port-forward svc/sdh-control-split 18453:8443 >/dev/null 2>&1 &
-    kc -n "$n" port-forward svc/sdh-control-convert 18454:8443 >/dev/null 2>&1 &
-    for each in 18443 18453 18454; do
-      t=0
-      until (exec 3<>"/dev/tcp/127.0.0.1/$each") 2>/dev/null; do
-        (( ++t < 60 )) || { echo "The forward on port $each didn't open" >&2; unforward 18443 18453 18454
-                            return 1; }
-        sleep 0.5
-      done
-    done
-  }
-  lb_controls() {  # <lockbox-check.py command> <arguments>...: with the gateway and split's and convert's APIs up
-    local rc=0
-    lineage_controls_up || return 1
-    lb_forwards || { lineage_controls_down; return 1; }
-    python3 -I "$ROOT/scripts/lockbox-check.py" "$1" --url "https://localhost:18443" \
-      --prefix "/pipelines/$p/stages/transform" --ca "$STATE/pki/ca.crt" \
-      --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
-      --split-url https://localhost:18453 --convert-url https://localhost:18454 "${@:2}" || rc=1
-    unforward 18443 18453 18454
-    lineage_controls_down
-    return "$rc"
-  }
   gateway_up
   lb_controls operator --items "$items" --people "$people" || status=1
   gateway_down
@@ -2265,9 +2311,6 @@ print(json.dumps({k: {"restriction": names[i], "identifier": open(ids[i]).read()
     kc -n "$n" scale deploy/landing --replicas=1 >/dev/null
     return "$rc"
   }
-  lb_convert_ready() {
-    [[ "$(kc -n "$n" get deploy convert -o jsonpath='{.status.readyReplicas}')" -ge 1 ]]
-  }
   lb_restored_controls || status=1
   gateway_down
   infra exec postgres-0 -- rm -f "/tmp/lockbox-$run.dump"
@@ -2276,11 +2319,183 @@ print(json.dumps({k: {"restriction": names[i], "identifier": open(ids[i]).read()
   return "$status"
 }
 
+# lockbox_keys_check: the register at a purge and at a move to another KEK (LOCKBOX.md §6.9, DESIGN.md (km)), on the
+# first pipeline. Two people, F and G, one synthetic document each, both restricted by the signed feed. The stage's
+# maintenance runs each minute meanwhile. In order:
+#   1. F's and G's documents to gold, and their restrictions through both passes.
+#   2. restrictions-kek set to a second Vault key, the first still usable: every sealed Consent and feed file moves,
+#      once, and each version is kept in the control log again; the next runs move nothing.
+#   3. The first key withdrawn from the stage. The register's restrictions and records lost, the workers held;
+#      restore-repair rebuilds them from the log; G's restriction withdrawn, which opens its Consent; F's purge asked.
+#   4. The workers back: F's rows go with the purge, F's restriction stays, and so do the others' rows.
+#   5. The register moved back to the first key, and the settings as deploy made them, whatever failed before.
+# Prints counts and states, never a value or an identifier.
+lockbox_keys_check() {
+  local p="$GATEWAY_PIPELINE" n x run work status=0 who before after events
+  n="$(ns "$p")"; x="$(prefix "$p")"
+  run="$(date -u +%Y%m%d%H%M%S)"
+  local first="$p-restrictions" second="$p-restrictions-2" config="transform-$GATEWAY_PIPELINE-config"
+  local -A item
+  ! kc -n sdh-fhir get "deploy/sdh-control-transform-$p" >/dev/null 2>&1 \
+    || { echo "The gateway is up, holding $p's transform stage: run scripts/sandbox.sh gateway-down first" >&2
+         exit 1; }
+  work="$(mktemp -d)"
+  lockbox_helpers
+  lk_keys() {  # <KEK>...: the lockbox KEKs the transform stage may use, now and whenever Vault is set up again
+    LB_RESTRICTIONS_KEKS="$*" setup_vault
+  }
+  lk_config() {  # <KEK> <interval>: the transform stage's settings with these, its pods restarted
+    sed -e "s/restrictions-kek: .*/restrictions-kek: $1/" \
+        -e "s/maintenance: { interval: [0-9a-z]* }/maintenance: { interval: $2 }/" \
+      "$work/application.yml" > "$work/changed.yml"
+    grep -q "restrictions-kek: $1\$" "$work/changed.yml" && grep -q "interval: $2 }" "$work/changed.yml" \
+      || { lb_fail "the transform stage's settings aren't as this check expects"; return 1; }
+    kc -n sdh-fhir create configmap "$config" --from-file=application.yml="$work/changed.yml" \
+      --dry-run=client -o yaml | kc apply -f - >/dev/null
+    kc -n sdh-fhir rollout restart "deploy/transform-$p" >/dev/null
+    kc -n sdh-fhir rollout status "deploy/transform-$p" --timeout=600s >/dev/null \
+      || { lb_fail "transform didn't restart"; return 1; }
+  }
+  lk_not_under() {  # <KEK>: sealed rows under any other
+    lb_db "SELECT (SELECT count(*) FROM transform_$x.sdh_restriction WHERE kek_ref <> '$1')
+                + (SELECT count(*) FROM transform_$x.sdh_consent_feed WHERE kek_ref <> '$1')"
+  }
+  lk_moved() { [[ "$(lk_not_under "$1")" == 0 ]]; }
+  lk_kept() { [[ "$(lb_db "SELECT count(*) FROM transform_$x.sdh_restriction WHERE NOT journaled")" == 0 ]]; }
+  lk_events() { audited sdh-fhir "transform-$p" "restriction\.rekeyed"; }
+  lk_rows() {  # <person>: the records their restriction covers of their item
+    lb_db "SELECT count(*) FROM transform_$x.sdh_restricted_record WHERE restriction_id = '$(lb_name "$1")'
+           AND item_id = '${item[$1]}'"
+  }
+  lk_has_rows() { [[ "$(lk_rows "$1")" -ge 1 ]]; }
+  lk_no_rows() { [[ "$(lk_rows "$1")" == 0 ]]; }
+  lk_versions() {
+    lb_db "SELECT md5(restriction_id), version, consent_digest FROM transform_$x.sdh_restriction ORDER BY 1, 2"
+  }
+  lk_purged() {
+    [[ "$(lb_db "SELECT lower(state) FROM transform_$x.sdh_control_purges WHERE item_id = '${item[F]}'")" == done ]]
+  }
+  # The gateway removed, and the stages placed again in the order they fit (docs/SANDBOX.md "Memory"): convert, whose
+  # one possible node the gateway's pods or transform's may fill, then landing, and transform last, held meanwhile.
+  lk_gateway_down() {
+    gateway_down
+    kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+    wait_for 300 lb_convert_ready || lb_fail "convert didn't start again"
+    kc -n "$n" scale deploy/landing --replicas=1 >/dev/null
+    kc -n "$n" rollout status deploy/landing --timeout=300s >/dev/null || lb_fail "landing didn't start again"
+    kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas- >/dev/null
+  }
+
+  # One step a function, so one that can't go on still leaves the last to put the settings back.
+  lk_steps() {
+    say "The lockbox's register at a purge and a move to another KEK, on pipeline $p, run $run"
+    lk_config "$first" 1m || return 1
+    say "1. F's and G's documents and restrictions"
+    python3 -I "$ROOT/scripts/lockbox-check.py" documents --run "$run" --out "$work/docs" \
+      --base "$ROOT/connector-core/src/test/resources/ccda/google-synthea-sample1.xml" F G >/dev/null \
+      || { lb_fail "no documents"; return 1; }
+    for who in F G; do
+      item[$who]="$(push "$p" "$work/docs/$who.xml" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+      [[ -n "${item[$who]}" ]] || { lb_fail "$who's document wasn't landed"; return 1; }
+    done
+    for who in F G; do
+      wait_for 900 lb_ended "${item[$who]}" || { lb_fail "$who's document didn't reach gold"; return 1; }
+    done
+    lb_store_up || return 1
+    python3 -I "$ROOT/scripts/lockbox-check.py" feed --out "$work/feed-$run-1.json" \
+      "$(lb_name F)=$work/docs/F.id" "$(lb_name G)=$work/docs/G.id" >/dev/null
+    lb_sign "$work/feed-$run-1.json" "$STATE/keys/$p-consent-signer.pem" "$(secret "consent-signer-passphrase-$p")"
+    lb_put "$work/feed-$run-1.json" "feed-$run-1.json" && lb_put "$work/feed-$run-1.json.sig" "feed-$run-1.json.sig" \
+      || lb_fail "the feed's file wasn't written"
+    unforward 18333
+    for who in F G; do
+      wait_for 600 lb_is "$who" active || { lb_fail "$who's restriction is $(lb_status "$who")"; return 1; }
+      lk_has_rows "$who" && lb_ok "$who's restriction active, covering $(lk_rows "$who") of their records" \
+        || { lb_fail "$who's restriction covers none of their records"; return 1; }
+    done
+
+    say "2. The register moved to a second key"
+    vault_sh "vault read transit/keys/$second >/dev/null 2>&1 \
+      || vault write -f transit/keys/$second type=aes256-gcm96" >/dev/null
+    before="$(lk_not_under "$second")"
+    lk_keys "$first" "$second"
+    lk_config "$second" 1m || return 1
+    wait_for 300 lk_moved "$second" && lb_ok "every sealed row moved to the second key ($before)" \
+      || { lb_fail "$(lk_not_under "$second") of $before sealed rows not moved"; return 1; }
+    wait_for 120 lk_kept && lb_ok "each version kept in the control log again" \
+      || { lb_fail "versions moved weren't kept in the control log"; return 1; }
+    events="$(lk_events)"
+    [[ "$events" -ge 1 ]] && lb_ok "restriction.rekeyed audited ($events)" || lb_fail "restriction.rekeyed not audited"
+    sleep 75  # One more run of the duty, which must move nothing.
+    [[ "$(lk_events)" == "$events" ]] && lb_ok "the next run moved nothing" || lb_fail "a later run moved rows again"
+
+    say "3. The first key withdrawn, the register lost, and rebuilt from the control log"
+    lk_keys "$second"
+    [[ "$(vault_sh "vault token capabilities $(cat "$STATE/secrets/vault-token-fhir-$p") transit/decrypt/$first")" \
+        == deny ]] && lb_ok "the stage can't use the first key" || lb_fail "the stage can still use the first key"
+    export LB_RESTRICTIONS_KEKS="$second"  # gateway-up sets Vault up again.
+    gateway_up
+    lk_versions > "$work/before"
+    lb_db "TRUNCATE transform_$x.sdh_restriction, transform_$x.sdh_restricted_record" >/dev/null
+    lb_ok "the register lost: $(wc -l < "$work/before") versions"
+    kc -n "$n" scale deploy/landing --replicas=0 >/dev/null
+    lb_controls restore --expect "{\"$(lb_name F)\": \"resolving|active\", \"$(lb_name G)\": \"resolving|active\"}" \
+      --withdraw "$(lb_name G)" --purge "${item[F]}" || status=1
+    lk_versions > "$work/after"
+    if [[ -s "$work/before" && -z "$(comm -23 <(sort "$work/before") <(sort "$work/after"))" ]]; then
+      lb_ok "every version is back, its Consent the same ($(wc -l < "$work/after") now)"
+      lk_moved "$second" && lb_ok "each from its copy under the second key" \
+        || lb_fail "$(lk_not_under "$second") put back under a key the stage can't use"
+    else lb_fail "versions are missing after the repair"
+    fi
+    lk_has_rows F && lb_ok "F's records found again ($(lk_rows F))" || lb_fail "F's records weren't found again"
+    lk_gateway_down
+
+    say "4. F's item purged"
+    wait_for 900 lk_purged && lb_ok "the purge is done" || { lb_fail "the purge isn't done"; return 1; }
+    lk_no_rows F && lb_ok "F's rows went with it" || lb_fail "F's rows are left: $(lk_rows F)"
+    wait_for 600 lb_is F active && lb_ok "F's restriction stays, active" || lb_fail "F's restriction is $(lb_status F)"
+    lk_no_rows F && lb_ok "its passes found nothing of the purged item" || lb_fail "a pass found the purged item"
+    lk_has_rows G && lb_ok "G's rows stay ($(lk_rows G))" || lb_fail "G's rows went too"
+  }
+  kc -n sdh-fhir get configmap "$config" -o jsonpath='{.data.application\.yml}' > "$work/application.yml"
+  grep -q "restrictions-kek: $first\$" "$work/application.yml" \
+    || { echo "Pipeline $p's transform stage doesn't keep its register under $first: run scripts/sandbox.sh deploy" >&2
+         rm -rf "$work"; exit 1; }
+  lk_steps || status=1
+
+  say "5. The register moved back, and the settings as they were"
+  unset LB_RESTRICTIONS_KEKS
+  unforward 18333
+  ! kc -n sdh-fhir get "deploy/sdh-control-transform-$p" >/dev/null 2>&1 || lk_gateway_down
+  if lk_moved "$first"; then
+    lb_ok "nothing is under the second key"
+  else
+    lk_keys "$first" "$second"
+    lk_config "$first" 1m || true
+    if wait_for 300 lk_moved "$first" && wait_for 120 lk_kept; then
+      lb_ok "every sealed row back under the first key"
+    else
+      # Its settings and keys left able to open every row: put right, then run deploy.
+      lb_fail "$(lk_not_under "$first") sealed rows still under $second, which the stage may still use"
+      rm -rf "$work"; say "lockbox-keys-check FAILED"; return 1
+    fi
+  fi
+  lk_keys "$first"
+  lk_config "$first" 10m || true
+  rm -rf "$work"
+  if ((status)); then say "lockbox-keys-check FAILED"; else say "lockbox-keys-check PASSED"; fi
+  return "$status"
+}
+
 # gold_check_lockbox <pipeline>: the gold check's lockbox mode as a Job (deploy/sandbox/fhir/gold-check.yaml), with
 # the transform stage held at none while it reads (no room beside two transform pods). Prints its lines.
 gold_check_lockbox() {
-  local p="$1" x work job="gold-check-$1"
+  local p="$1" x work job="gold-check-$1" purged
   x="$(prefix "$p")"
+  # The items the transform stage has purged: their messages are still on the topic, their records gone from gold.
+  purged="$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c \
+    "SELECT string_agg(item_id::text, ',') FROM transform_$x.sdh_control_purges WHERE state = 'done'")"
   need_images
   work="$(mktemp -d)"
   (cd "$TRANSFORMER" && ./mvnw -o -q -pl transform-stage test-compile) >&2 || { rm -rf "$work"; return 1; }
@@ -2300,7 +2515,7 @@ gold_check_lockbox() {
   wait_for 300 transform_held "$p" >&2 || true
   kc -n sdh-fhir delete job "$job" --ignore-not-found --wait=true >/dev/null
   TRANSFORM_IMAGE="$transform_stage" PIPELINE="$p" ICEBERG_PREFIX="$x" KAFKA_BROKERS="$KAFKA_BROKERS" \
-    envsubst '$TRANSFORM_IMAGE $PIPELINE $ICEBERG_PREFIX $KAFKA_BROKERS' < "$DEPLOY/fhir/gold-check.yaml" \
+    PURGED_ITEMS="$purged" envsubst '$TRANSFORM_IMAGE $PIPELINE $ICEBERG_PREFIX $KAFKA_BROKERS $PURGED_ITEMS' < "$DEPLOY/fhir/gold-check.yaml" \
     | kc apply -f - >/dev/null
   # Ended either way: a reader refused everything fails the Job, which a wait for Complete alone outwaits.
   gc_ended() {
@@ -2492,6 +2707,7 @@ recent_check() {
   }
   echo "recent-check $(date -u +%FT%TZ), pipeline $GATEWAY_PIPELINE" > "$report"
   rc_run lockbox-check lockbox_check
+  rc_run lockbox-keys-check lockbox_keys_check
   wait_for 600 rc_stages_up || echo "FAILED  the stages didn't all come back after lockbox-check" >> "$report"
   rc_run labels-check labels_check
   wait_for 600 rc_stages_up || echo "FAILED  the stages didn't all come back after labels-check" >> "$report"
@@ -3377,7 +3593,15 @@ case "${1:-}" in
   debug-access-check) debug_access_check ;;
   access-log-check) access_log_check ;;
   labels-check) labels_check ;;
-  lockbox-check) start_cluster; lockbox_check ;;
+  lockbox-check)
+    start_cluster
+    failed=0
+    lockbox_check || failed=1
+    lockbox_keys_check || failed=1
+    exit "$failed"
+    ;;
+  lockbox-gold-check) gold_check_lockbox "$GATEWAY_PIPELINE" ;;
+  lockbox-keys-check) start_cluster; lockbox_keys_check ;;
   node-loss-check) start_cluster; node_loss_check "${2:-}" ;;
   recent-check) start_cluster; recent_check ;;
   accounting-check) accounting_check ;;
