@@ -288,6 +288,37 @@ for f in glob.glob(sys.argv[1] + '/c*.xml'):
     assert root[-1].tag == '{urn:sdh-poc:load}sdhLoadCopy' and root[-1].get('run') == 'run1', f
 " "$work/inputs"
 
+# A load of distinct documents (SDH_LOAD_DISTINCT=1): each copy's own ID, wherever the document repeats it, and its
+# patient's are its own, a comment's and another's are left, and taking the suffixes off gives the document again.
+# healthcare-data-transformer's LoadInputsTest maps such a load and holds each copy to its document.
+mkdir -p "$work/docs2"
+cat > "$work/docs2/one.xml" <<'XML'
+<?xml version="1.0"?>
+<ClinicalDocument xmlns="urn:hl7-org:v3"><!-- <id root="9.9"/> --><id root="1.2"/><setId root="1.2" extension="s"/>
+<recordTarget><patientRole><id root="1.3" extension="p"/><patient/></patientRole></recordTarget>
+<author><id root="1.4" extension="a"/></author><relatedDocument><parentDocument><id root="1.2"/></parentDocument></relatedDocument>
+</ClinicalDocument>
+XML
+check "the load test makes a load of distinct documents" \
+  python3 -I "$P/load-inputs.py" "$work/distinct" run1 20 0 "$work/docs2" "$ROOT/connector-core/src/test/resources/ccda" 0 1
+check "each distinct copy has its own IDs, and is its document again without them" python3 -I -c "
+import glob, json, re, sys
+original = open(sys.argv[2], 'rb').read()
+documents, patients = set(), []
+for f in glob.glob(sys.argv[1] + '/c*.xml'):
+    copy = open(f, 'rb').read()
+    own = re.findall(rb'sdhload-[0-9a-f]{8}-c[0-9]+', copy)
+    assert len(own) == 3 and len(set(own)) == 1, f
+    documents.add(own[0])
+    patients += re.findall(rb'p-sdhload-[0-9a-f]{8}-p[0-9]+', copy)
+    copy = re.sub(rb'<sdhLoadCopy [^>]*/>', b'', copy)
+    copy = re.sub(rb' extension=\"sdhload-[0-9a-f]{8}-[cp][0-9]+\"|-sdhload-[0-9a-f]{8}-[cp][0-9]+', b'', copy)
+    assert copy == original, f
+assert len(documents) == 20 and len(patients) == 20 and len(set(patients)) == 5, (len(documents), len(set(patients)))
+made = json.load(open(sys.argv[1] + '/manifest.json'))['distinct']
+assert made['patients'] == 5 and made['with_many_documents'][0]['documents'] == 2, made
+" "$work/distinct" "$work/docs2/one.xml"
+
 echo
 if ((failures)); then echo "check-config.sh: $failures check(s) failed"; exit 1; fi
 echo "check-config.sh: all checks passed"

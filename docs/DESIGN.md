@@ -300,6 +300,18 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-23 (ko), built: **a load of distinct documents** for the next AWS session (AWS-SESSION-PLAN.md, P1).
+A gold record's ID is a keyed hash of its bundle, and the mapping ignores the load test's marker, so every copy of a
+test document had the same one: point F's receipts, the patient index and the lockbox's passes met about 20 records
+and a few dozen patients, whatever the load. With `SDH_LOAD_DISTINCT=1`, `load-inputs.py` gives each copy's own ID and
+`setId`, and its patient's IDs, a suffix (an extension, for an ID with a root alone), everywhere the document repeats
+them: changing the header alone made a document that names itself as its own parent lose that warning. A tenth of each
+document's copies go to one patient, the rest five to a patient, and the manifest lists the patients with many
+documents. `GoldCheck` takes the suffixes off to name a copy's document (`original`) and holds the bundle to the copy
+itself. `LoadInputsTest` (transformer, opt-in: `-Dsdh.load.inputs=<folder>`) converts and maps such a load: each copy
+the same rules on the same lines, the same resources, and a bundle no other copy has. The default load is unchanged,
+byte for byte.
+
 Revision 2026-12-23 (kn), built: the copy of a restriction a restore takes, found while writing the sandbox's check of
 (km). A register moved to another KEK **and back** had its newest entries in the control log under the KEK it had
 left: the entry under the one it returned to was there already, and the log never writes one again. A restore took the

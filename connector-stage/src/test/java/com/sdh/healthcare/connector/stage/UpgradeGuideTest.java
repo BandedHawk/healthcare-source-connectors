@@ -255,7 +255,9 @@ class UpgradeGuideTest
 
     /**
      * The stages' main Java sources: this repository's, and the transform
-     * stage's when its repository is checked out beside this one.
+     * stage's when its repository is checked out beside this one. Only the
+     * modules' sources are walked: a file of a build's output can go while
+     * it is listed, as this test's own reports do.
      *
      * @return their paths
      * @throws IOException if a tree can't be walked
@@ -269,13 +271,21 @@ class UpgradeGuideTest
             {
                 continue;
             }
-            try (Stream<Path> walk = Files.walk(root))
+            List<Path> modules;
+            try (Stream<Path> all = Files.list(root))
             {
-                walk.filter(path -> path.toString().endsWith(".java")
-                        && path.toString().contains("/src/main/java/")
-                        && !NOT_A_STAGE.contains(root.relativize(path)
-                                .getName(0).toString()))
-                        .forEach(sources::add);
+                modules = all.filter(module -> !NOT_A_STAGE.contains(
+                        module.getFileName().toString()))
+                        .map(module -> module.resolve("src/main/java"))
+                        .filter(Files::isDirectory).toList();
+            }
+            for (Path module : modules)
+            {
+                try (Stream<Path> walk = Files.walk(module))
+                {
+                    walk.filter(path -> path.toString().endsWith(".java"))
+                            .forEach(sources::add);
+                }
             }
         }
         return sources;

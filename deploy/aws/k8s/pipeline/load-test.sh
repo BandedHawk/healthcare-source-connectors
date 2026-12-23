@@ -56,6 +56,10 @@
 # commits, KMS calls, cost), then runs the gold check; SDH_LOAD_GOLD_CHECK=0 skips the check, whose reading is as
 # slow as split's on a large load (docs/PERFORMANCE.md §2.1).
 #
+# SDH_LOAD_DISTINCT=1 gives each copy a document ID of its own and spreads the copies over patients, a few with many
+# documents (load-inputs.py), so that gold's record IDs are distinct, as a real feed's are (docs/AWS-SESSION-PLAN.md,
+# P1). It is chosen when the load is staged; a run of a staged load takes it as it was made. The report says which.
+#
 # How: the inputs go to a staging prefix in the intake bucket first, then are copied server-side under <p>/ at t0,
 # so the push isn't limited by this machine's upload. All at once by default; SDH_LOAD_RATE (objects a second) feeds
 # them at that pace instead, a steady load (docs/PERFORMANCE.md §10): staged in slices of 100, one slice copied
@@ -234,7 +238,7 @@ if [[ -n "$REUSE" ]]; then
   [[ -n "$RATE" || ! -f "$out/slices" ]] || die "$REUSE was staged in slices: run it with SDH_LOAD_RATE"
 else
   python3 -I "$HERE/load-inputs.py" "$out/inputs" "$run" "$COPIES" "$ERROR_COPIES" "$docs" \
-    "$ROOT/connector-core/src/test/resources/ccda" "$CSV_ROWS"
+    "$ROOT/connector-core/src/test/resources/ccda" "$CSV_ROWS" "${SDH_LOAD_DISTINCT:-0}"
   mv "$out/inputs/manifest.json" "$out/manifest.json"
   if [[ -n "$RATE" ]]; then
     # Slices of SLICE objects, in name order (a copy of each document, then the next copy), s00000/ on.
@@ -256,6 +260,9 @@ if ((CSV_ROWS > 0)); then
   say "Run $run: $files objects, $((bytes / 1048576)) MB (CSV items of $CSV_ROWS rows each: $((files * CSV_ROWS)) records)"
 else
   say "Run $run: $files objects, $((bytes / 1048576)) MB ($COPIES copies of each of $documents test documents; $ERROR_COPIES of each of 5 error inputs)"
+  say "  $(python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])).get("distinct")
+print("documents distinct, of %d patients, %d of them with many documents" % (d["patients"], len(d["with_many_documents"]))
+      if d else "copies of the same documents: gold repeats a record ID for each copy")' "$out/manifest.json")"
 fi
 if [[ -z "$REUSE" ]]; then
   say "Staging them in $staging"

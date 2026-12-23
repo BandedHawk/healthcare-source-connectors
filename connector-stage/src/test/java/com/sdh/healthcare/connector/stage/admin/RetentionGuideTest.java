@@ -188,12 +188,23 @@ class RetentionGuideTest
      */
     private static List<Path> sources() throws IOException
     {
-        try (Stream<Path> walk = Files.walk(ROOT))
+        // The modules' sources only: a build's output can go while listed.
+        List<Path> modules;
+        try (Stream<Path> all = Files.list(ROOT))
         {
-            return walk.filter(path -> path.toString().endsWith(".java")
-                    && path.toString().contains("/src/main/java/"))
-                    .toList();
+            modules = all.map(module -> module.resolve("src/main/java"))
+                    .filter(Files::isDirectory).toList();
         }
+        List<Path> sources = new ArrayList<>();
+        for (Path module : modules)
+        {
+            try (Stream<Path> walk = Files.walk(module))
+            {
+                walk.filter(path -> path.toString().endsWith(".java"))
+                        .forEach(sources::add);
+            }
+        }
+        return sources;
     }
 
     /**
