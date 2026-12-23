@@ -779,7 +779,8 @@ won't start without it; the harness's `restore` scenario covers the lockbox at L
   express them as `permit` provisions within a Consent (§6.2), but the product sets none itself.
 - **Inferring sensitivity from clinical codes:** a security labelling service's job (KNOWN-GAPS.md §5, item 9's
   out of scope).
-- **Patient matching across identifiers:** a master patient index's job.
+- **Patient matching across identifiers:** a master patient index's job, or an MDM product's, which the vendor may
+  offer separately (DESIGN.md §17).
 - **Secondary use opt-out (EHDS Art. 71):** health data access bodies apply it to permits. A pipeline that supplies
   datasets for secondary use would add a `purpose` of `secondary` with a `deny` from the opt-out, with no other
   change. Not built until a buyer needs it.

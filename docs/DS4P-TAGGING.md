@@ -400,9 +400,12 @@ code doesn't already give.
 
 - **Deciding which feeds are Part 2 programs or specialty sources:** the buyer's privacy officer declares it. The
   product refuses an undeclared label set, not an undeclared program.
-- **Inferring sensitivity from clinical codes:** a security labelling service's job. That is the buyer's, or a
-  later project's (KNOWN-GAPS.md §5). Its place in the pipeline is decided (§5.3: after the mapping, before the
-  floor), and DS2 leaves the `LabelSource` step for it.
+- **Inferring sensitivity from clinical codes:** a security labelling service's job, as is labelling by state or
+  jurisdiction rules. That is the buyer's, a partner's, or a separate product the vendor may offer, not this
+  pipeline's (DESIGN.md §17). Run downstream of gold, it must label records before they go to anyone a rule
+  protects against, and `QueueReader` doesn't hold records back on such labels. If one is ever
+  called from the pipeline, its place is decided (§5.3: after the mapping, before the floor), and DS2 leaves the
+  `LabelSource` step for it.
 - **What a recipient does with a label:** the reader's system attaches the § 2.32 notice and honours refrains.
 - **Strict DS4P conformance testing** against a receiving system: the buyer's integration testing.
 

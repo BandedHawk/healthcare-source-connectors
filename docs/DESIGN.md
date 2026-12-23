@@ -4558,6 +4558,11 @@ These are checked first, in a build spike before the full implementation. Spike 
 
 ## 17. Out of scope (for now)
 
+- **MDM, semantic standardisation and a security labelling service (SLS)** (user, 2026-12-23): this project is the
+  ingestion pipeline that produces FHIR data. The vendor may offer these as separate products; none is part of this
+  one, or promised. What stays here: exact identifiers with no matching of patients across them; the code mapping a
+  WSTL set needs to produce FHIR; and declared labels with the floor, and the empty `LabelSource` step where an SLS
+  could be called ([DS4P-TAGGING.md](DS4P-TAGGING.md) §5.3).
 - Multi-instance or high-availability operation. The lease enforces a single writer, and the directory claim keeps each inbound directory to one connector (§9.5).
 - **Operator-defined pipelines:** defining the source type, endpoint and handling through a console or API, without editing configuration by hand. Planned with pipeline monitoring, management and remediation. It will need versioned definitions that apply between files, roles with approval for changes that redirect PHI, audit events for every change, secrets by reference only, and per-environment allow-lists of endpoints, destinations and queues (§5.3).
 - **Several types of content in one pipeline,** or in one landing or splitter namespace (§5.3): each type gets its own pipeline.
