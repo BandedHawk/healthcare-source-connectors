@@ -228,6 +228,7 @@ scripts/sandbox.sh lockbox-keys-check  # its register at a purge, moved to a sec
 scripts/sandbox.sh lockbox-session-check  # the AWS session's lockbox and restore tool, tried whole
 scripts/sandbox.sh session-alerts-check  # the session's alert rules, and the lockbox's alerts seen firing (25 min)
 scripts/sandbox.sh revocation-check    # after harness-up: fetched revocation lists and an OCSP responder
+scripts/sandbox.sh row-security-check  # each stage's login against the Iceberg catalog's row security
 scripts/sandbox.sh node-loss-check     # a worker VM destroyed mid-load (300 documents); every item ends once
 scripts/sandbox.sh recent-check        # all of SOAK-TESTS.md §5 in order, then the harness; one report in state/
 scripts/sandbox.sh accounting-check    # after check, gateway-up: accounting with transform and gold, receipts, a drill
@@ -409,6 +410,10 @@ transform stage's batches fail and are tried again.
 the list server nor the OCSP responder can be reached, and let in once they can; a client on the fetched list, and
 one the responder says is revoked, are refused, each audited with where the answer came from. The two revocation
 alerts' expressions are asked of the sandbox's Prometheus. The node's settings are put back at the end.
+
+**The catalog's row security** (`row-security-check`; DESIGN.md (kt)) runs `deploy/aws/k8s/harness/row-security.sh`
+with each stage's login on a database made for it from `deploy/reference/postgres.sql`, since the sandbox's own share
+one catalog role. It then breaks row security two ways, which the check must notice, and removes the database.
 
 **Node loss** (`node-loss-check [count]`, SOAK-TESTS.md §5): the worker VM a transform pod runs on is destroyed with
 `virsh destroy` once a quarter of the documents are stored (a Kafka broker goes with it), and started again a minute

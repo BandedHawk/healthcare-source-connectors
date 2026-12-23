@@ -300,6 +300,17 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-23 (kt), built: **the catalog's row security ((jl)) tried in SQL with each stage's own login**, for
+the next AWS session (AWS-SESSION-PLAN.md, P6). `deploy/aws/k8s/harness/row-security.sh check` logs in as each of the
+harness's four stage roles, over TLS with its password, and runs `row-security.sql`: the login has nothing that
+passes the policies by (superuser, `BYPASSRLS`, the catalog role); it adds, changes and removes its own tables' rows,
+split's `split_access_subjects` included; it reads every other row and can't change, remove or add one, make its own
+another's, or turn row security off; and it may write none of the other stages' tables. Which rows are whose is
+written in the check, not read from the policies. All of it is one transaction, rolled back, so it runs beside live
+stages. The sandbox's own databases share one catalog role, so `scripts/sandbox.sh row-security-check` makes a
+database from `deploy/reference/postgres.sql`, checks that, then breaks row security two ways (split's policy widened
+to convert's table; row security off) and needs the check to fail each time. Passed on the sandbox; not run on AWS.
+
 Revision 2026-12-23 (ks), built: **revocation over the cluster's network**, for the next AWS session
 (AWS-SESSION-PLAN.md, P5). `deploy/aws/k8s/harness/revocation.sh` puts a certificate authority's list server and OCSP
 responder in the harness's namespace (busybox and OpenSSL's test responder, from images the session has anyway), lets

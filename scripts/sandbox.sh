@@ -32,6 +32,9 @@
 #   scripts/sandbox.sh revocation-check
 #                                  on the harness pipeline (harness-up), the AWS session's revocation check
 #                                  (deploy/aws/k8s/harness/revocation.sh): fetched lists and an OCSP responder
+#   scripts/sandbox.sh row-security-check
+#                                  the AWS session's check of the catalog's row security with each stage's login
+#                                  (deploy/aws/k8s/harness/row-security.sh), on a database made for it
 #   scripts/sandbox.sh harness-down
 #                                  delete the harness pipeline and everything it stored, and start the demo
 #                                  pipelines again
@@ -1542,6 +1545,67 @@ PY
   }
   rev_alert() { wait_for "$(($2 * 60))" rv_fires "$1"; }
   rev_cmd_check alerts || status=1
+  return "$status"
+}
+
+# row_security_check: the AWS session's row security check, deploy/aws/k8s/harness/row-security.sh, on a database made
+# for it from deploy/reference/postgres.sql, as the PoC's harness database and customers' are: the sandbox's own,
+# the harness pipeline's included, share one catalog role, which row security doesn't hold. The stages' rows are put
+# in as they would make them. Then row security is broken two ways, and the check must say so each time. The
+# database and its roles, all named rowcheck, are removed at the end.
+row_security_check() {
+  local status=0 role
+  # shellcheck source=deploy/aws/k8s/harness/row-security.sh
+  source "$ROOT/deploy/aws/k8s/harness/row-security.sh"
+  RS_PIPELINE=rowcheck RS_TLS="sslmode=disable"   # the sandbox's Postgres has no certificate
+  rs_password() { secret "db-$1-rowcheck"; }
+  rs_exec() { infra exec -i postgres-0 -- "$@"; }
+  rs_sql() { rs_exec env PGOPTIONS="-c client_min_messages=warning" \
+    psql -X -q -v ON_ERROR_STOP=1 -v pipeline=rowcheck -U postgres -d "$1" >/dev/null; }
+  rs_drop() {
+    rs_sql postgres <<'SQL'
+SET client_min_messages TO warning;
+DROP DATABASE IF EXISTS sdh_rowcheck WITH (FORCE);
+DROP ROLE IF EXISTS landing_rowcheck, splitter_rowcheck, convert_rowcheck, fhir_rowcheck, catalog_rowcheck,
+  access_log_rowcheck, restrictions_reader_rowcheck;
+SQL
+  }
+  rs_broken() {  # <what> <sql>: the check must fail with it
+    local out
+    rs_sql sdh_rowcheck <<<"$2"
+    if out="$(rs_cmd_check)"; then echo "  FAIL not noticed: $1"; status=1; return; fi
+    if grep -qE "ERROR|FATAL|no answer" <<<"$out"; then echo "$out"; status=1; return; fi
+    echo "  ok   noticed: $1"
+  }
+  say "A database from deploy/reference/postgres.sql, for the check"
+  rs_drop
+  awk -v layout="$ROOT/deploy/reference/postgres-layout.sql" \
+      '$0 == "\\ir postgres-layout.sql" { while ((getline line < layout) > 0) print line; next } { print }' \
+      "$ROOT/deploy/reference/postgres.sql" | rs_sql postgres
+  for role in landing splitter convert fhir; do
+    echo "ALTER ROLE ${role}_rowcheck PASSWORD '$(rs_password "$role")';"
+  done | rs_sql postgres
+  rs_sql sdh_rowcheck <<'SQL'
+INSERT INTO public.iceberg_tables (catalog_name, table_namespace, table_name, metadata_location, iceberg_type) VALUES
+  ('sdh', 'rowcheck_landing', 'landed_items', 'seed', 'TABLE'),
+  ('sdh', 'rowcheck_landing', 'landing_ledger', 'seed', 'TABLE'),
+  ('sdh', 'rowcheck', 'split_records', 'seed', 'TABLE'), ('sdh', 'rowcheck', 'records', 'seed', 'TABLE');
+CREATE TABLE convert_rowcheck.stage_item (id int);
+ALTER TABLE convert_rowcheck.stage_item OWNER TO convert_rowcheck;
+SQL
+  say "Row security as shipped"
+  rs_cmd_check || status=1
+  if [[ "$(rs_exec psql -X -At -U postgres -d sdh_rowcheck \
+      -c "SELECT count(*) FROM iceberg_tables WHERE metadata_location = 'seed'")" == 4 ]]; then
+    echo "  ok   the catalog's rows are as they were"
+  else
+    echo "  FAIL the check left the catalog changed"; status=1
+  fi
+  say "Row security broken"
+  rs_broken "split allowed convert's table" "ALTER POLICY sdh_split ON public.iceberg_tables
+    USING (table_namespace = 'rowcheck') WITH CHECK (table_namespace = 'rowcheck');"
+  rs_broken "row security off" "ALTER TABLE public.iceberg_tables DISABLE ROW LEVEL SECURITY;"
+  rs_drop
   return "$status"
 }
 
@@ -3882,6 +3946,7 @@ case "${1:-}" in
   harness-up) harness_up ;;
   control-modes-check) start_cluster; control_modes_check ;;
   revocation-check) start_cluster; revocation_check ;;
+  row-security-check) start_cluster; start_services; row_security_check ;;
   harness-down) harness_down ;;
   gateway-up) gateway_up ;;
   gateway-check) gateway_check ;;

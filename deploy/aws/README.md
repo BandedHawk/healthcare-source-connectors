@@ -140,6 +140,13 @@ The gold check alone (needs about 1 CPU and 2.5 GiB free, a burst node or the st
 deploy/aws/k8s/pipeline/gold-check.sh [bundles-validated-per-document]
 ```
 
+The Iceberg catalog's row security, tried with each stage's own login, with the harness pipeline up (`poc.sh
+harness-up`); nothing is changed:
+
+```bash
+deploy/aws/k8s/harness/row-security.sh check
+```
+
 Client certificates' revocation over the network, with the harness pipeline up (`poc.sh harness-up`); with `alerts`
 it also waits for the two revocation alerts, about 20 minutes:
 
