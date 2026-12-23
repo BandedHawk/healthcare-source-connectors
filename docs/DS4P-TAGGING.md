@@ -52,7 +52,7 @@ The lockbox depends on it (LOCKBOX.md):
 | 45 CFR 164.514(d) | Minimum necessary for uses and disclosures | A reader can filter by label before opening a record |
 | HL7 FHIR DS4P 1.0.0 (STU 1) | The sender labels what it sends: confidentiality on the resource and the Bundle (high-water mark), sensitivity, purpose, obligations and refrains on the resource; sensitivity codes kept out of a Bundle's labels, since they say what it holds | Sensitivity stays on resources, inside the sealed record (as (fe) decided) |
 | HL7 CDA DS4P R1 | Document, section and entry labels | Built in (ff) for C-CDA |
-| ONC 45 CFR 170.315(b)(7), (b)(8) | Certified EHRs send and receive DS4P-labelled documents, at document level | Many sources won't label below the document, or at all: the feed's labels are the floor |
+| ONC 45 CFR 170.315(b)(7), (b)(8), **removed from 2026-12-28** (HTI-5 final rule, 91 FR 67916) | Until then, an EHR may be certified to send and receive DS4P-labelled documents, at document level. It was voluntary, and few were. The rule cites that low uptake and difficulty in use, looks to FHIR-based labelling, and doesn't stop systems that label from going on | Even fewer sources can be counted on to label, and certification is no sign that one does: the feed's labels are the floor |
 | PHIPA ss. 37–38, 50 (lockbox), OLIS's block | A block set at the source travels with the record | A source's own block marking is carried as a label (HL7 v2 is future work: HL7V2-FUTURE-WORK.md) |
 | GDPR Art. 9 | Special categories need a condition for processing; no marking is required | Nothing here is required by the GDPR; the labels serve the buyer's own rules |
 
@@ -440,5 +440,8 @@ Estimated at one to two weeks, across this repository, `mapping` (the manifest f
 - HL7 Terminology (THO): v3 Confidentiality and v3 ActCode (information sensitivity, privacy law, security
   policy); the release pinned at DS1.
 - 42 CFR Part 2, as amended 2024 (89 FR 12472), § 2.32 and the preamble on labelling; read for LOCKBOX.md §10.
-- 45 CFR 164.514(d); 45 CFR 170.315(b)(7), (b)(8).
+- 45 CFR 164.514(d); 45 CFR 170.315(b)(7), (b)(8), until their removal on 2026-12-28.
+- ONC Deregulatory Actions To Unleash Prosperity (HTI-5) final rule, 91 FR 67916 (2026-10-28), the "Security Tags"
+  part of the preamble and the effective date; read 2026-12-23 on govinfo.gov. The DS4P CDA standard itself stays
+  adopted in 45 CFR 170.205(o).
 - LOCKBOX.md, ACCESS-LOG.md, DEBUG-ACCESS.md, security/CLEARINGHOUSE-PART2.md, HIPAA.md §4.5, §8.1, P9.
