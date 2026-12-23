@@ -46,7 +46,7 @@ locals {
       # The intake bucket read-only for the lockbox's consent feed, under consents/<pipeline>/ (LOCKBOX.md §6.2).
       rw_buckets = ["gold"], ro_buckets = ["silver", "intake"]
       keks = flatten([for p in var.pipelines : ["${p}-records", "${p}-fhir", "${p}-access-subjects",
-      "${p}-restrictions"]])
+      "${p}-restrictions", "${p}-restrictions-2"]])
       signing    = [for p in var.pipelines : "${p}-transform-signing"]
     }
   }

@@ -1,5 +1,5 @@
 # The persistent layer of the AWS proof of concept (docs/AWS-POC.md). It is created once and kept while the PoC
-# is shut down, and it costs about $22 a month then (the control harness's keys $8 of it):
+# is shut down, and it costs about $23 a month then (the control harness's keys $8 of it):
 #   - the S3 buckets;
 #   - the KMS keys;
 #   - the ECR repositories;
@@ -59,8 +59,9 @@ locals {
   "harness-accounting"]
   # Each pipeline's access log subject register's KEK (ACCESS-LOG.md §5) and the lockbox register's (LOCKBOX.md
   # §6.1), applied 2026-12-23 for the access log and lockbox on the PoC (SOAK-TESTS.md §5): $1 a month each.
+  # restrictions-2: what the re-key test moves the lockbox register to (KNOWN-GAPS.md, next AWS session, item 8).
   keks = concat(flatten([for p in var.pipelines : [for k in ["landed-items", "records", "fhir", "access-subjects",
-  "restrictions"] : "${p}-${k}"]]), local.harness_keks)
+  "restrictions", "restrictions-2"] : "${p}-${k}"]]), local.harness_keks)
   signings = concat(flatten([for p in var.pipelines : [for s in ["landing", "splitter", "convert", "transform"] :
   "${p}-${s}-signing"]]), [for p in var.pipelines : "${p}-accounting"], local.harness_signings)
 }

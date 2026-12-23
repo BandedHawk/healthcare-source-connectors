@@ -668,7 +668,7 @@ cmd_down() {
   close_sessions
   prune_snapshots
   leftovers
-  say "down. Kept: buckets, keys, images, state volumes and snapshots (about \$22 a month)"
+  say "down. Kept: buckets, keys, images, state volumes and snapshots (about \$23 a month)"
 }
 
 # Stops intake, then waits until every stage has caught up: no consumer group has lag. Up to 20 minutes, then it
