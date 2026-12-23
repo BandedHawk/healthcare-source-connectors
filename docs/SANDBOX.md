@@ -226,6 +226,7 @@ scripts/sandbox.sh lockbox-check       # the lockbox end to end, with failures a
 scripts/sandbox.sh lockbox-gold-check  # lockbox-check's gold check alone
 scripts/sandbox.sh lockbox-keys-check  # its register at a purge, moved to a second key and rebuilt without the first
 scripts/sandbox.sh lockbox-session-check  # the AWS session's lockbox and restore tool, tried whole
+scripts/sandbox.sh session-alerts-check  # the session's alert rules, and the lockbox's alerts seen firing (25 min)
 scripts/sandbox.sh node-loss-check     # a worker VM destroyed mid-load (300 documents); every item ends once
 scripts/sandbox.sh recent-check        # all of SOAK-TESTS.md §5 in order, then the harness; one report in state/
 scripts/sandbox.sh accounting-check    # after check, gateway-up: accounting with transform and gold, receipts, a drill
@@ -395,6 +396,12 @@ the second key it says so and leaves the stage both keys. It brings the gateway 
 changes and an override after a restore's point, the register's tables put back to that point with every stage
 stopped, each stage checked and repaired in a one-off pod under the `hipaa` profile's CLI rules, and the register
 moved to the second key and back. It needs no gateway, and puts the settings and the policy back at its end.
+
+**The AWS session's alerts** (`session-alerts-check`; DESIGN.md (kr)) runs the PoC's own Prometheus settings and the
+reference rules in a second Prometheus in the `lgtm` pod, which reads the stages' series from the first. It causes
+the three lockbox alerts with `lockbox.sh drill` and waits until each fires: about 25 minutes, 15 of them the time
+`SdhRestrictionResolvingTooLong` must hold. The register is unreadable for a few minutes meanwhile, when the
+transform stage's batches fail and are tried again.
 
 **Node loss** (`node-loss-check [count]`, SOAK-TESTS.md §5): the worker VM a transform pod runs on is destroyed with
 `virsh destroy` once a quarter of the documents are stored (a Kafka broker goes with it), and started again a minute

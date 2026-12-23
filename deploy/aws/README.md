@@ -140,6 +140,17 @@ The gold check alone (needs about 1 CPU and 2.5 GiB free, a burst node or the st
 deploy/aws/k8s/pipeline/gold-check.sh [bundles-validated-per-document]
 ```
 
+The alert rules (`deploy/reference/prometheus-rules.yaml`), which `poc.sh up` loads into the session's Prometheus, and
+the alerts that fired in the last hour (`firing`, `wait <alert>` too; nothing is sent, as there is no Alertmanager):
+
+```bash
+deploy/aws/k8s/infra/alerts.sh rules
+```
+
+```bash
+deploy/aws/k8s/infra/alerts.sh fired 60
+```
+
 The lockbox with `SDH_POC_PRIVACY=1`, and each stage's `restore-check` and `restore-repair` once `poc.sh db-restore`
 has left the stages stopped (run it with no command for the list; `scripts/sandbox.sh lockbox-session-check` tries
 all of it):

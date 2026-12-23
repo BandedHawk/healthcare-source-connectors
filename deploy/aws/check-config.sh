@@ -385,6 +385,22 @@ check "the lockbox tool finds the patients of a distinct load" bash -c "
     && grep -qE '^urn:oid:1\.3\|p-sdhload-[0-9a-f]{8}-p0\$' '$work/people/0.id'"
 check "and refuses a restriction's name that isn't one" bash -c "! '$P/lockbox.sh' withdraw \"x' OR 1=1\""
 
+# The alert rules in the session's Prometheus (k8s/infra/alerts.sh, P4). scripts/sandbox.sh session-alerts-check runs
+# the settings and the rules together, and sees the lockbox's alerts fire.
+check "Prometheus loads the alert rules and keeps the label they go by" python3 -I -c "
+import re, sys
+text = open(sys.argv[1]).read()
+assert 'rule_files: [/etc/prometheus-rules/*.yaml]' in text
+assert '{ name: rules, mountPath: /etc/prometheus-rules, readOnly: true }' in text
+assert '{ name: rules, configMap: { name: prometheus-rules } }' in text
+assert 'service.namespace' in re.search(r'promote_resource_attributes: (.*)', text).group(1)
+poc = open(sys.argv[2]).read()
+assert 0 < poc.index('infra/alerts.sh\" load') < poc.index('infra/telemetry.yaml')
+" "$K8S/infra/telemetry.yaml" "$K8S/../poc.sh"
+# The job label is <pipeline>/<service.name> since the stages send the pipeline's name.
+check "the load test's metric queries match a job with its pipeline's name" bash -c "
+  ! grep -nE 'job=\\\"[a-z-]+\\\"' '$P/load-test.sh' '$P/measure.sh' && grep -qF 'job=~\"(.+/)?transform-stage\"' '$P/load-test.sh'"
+
 echo
 if ((failures)); then echo "check-config.sh: $failures check(s) failed"; exit 1; fi
 echo "check-config.sh: all checks passed"

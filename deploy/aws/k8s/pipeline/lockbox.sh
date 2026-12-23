@@ -24,6 +24,11 @@
 #   lockbox.sh override <name> [minutes]          an operator's override of a restriction, for 15 minutes; needs
 #                                                 control-up
 #   lockbox.sh overrides                          the overrides by state
+#   lockbox.sh drill refused | unreadable | stuck      what each lockbox alert is for, caused: a feed file signed by a
+#                                                 stranger; the stage's role without its rights on the register (its
+#                                                 batches fail and are tried again); the passes over stored records
+#                                                 never noted, so a restriction added after it stays resolving
+#   lockbox.sh drill-end                          the last two undone. Always run it afterwards
 #
 # Prints counts, states and times, and the names given here: never an identifier, a value or a Consent. Sourced by
 # scripts/sandbox.sh lockbox-session-check, which tries all of it there with its own lbx_db, lbx_put and lbx_kek_ref.
@@ -379,6 +384,41 @@ o = json.loads(sys.stdin.read().rsplit("\n", 2)[0]); print(o["id"][:8], o["state
 lbx_cmd_overrides() {
   lbx_db "SELECT '  overrides ' || state || ': ' || count(*) FROM $(lbx_schema).sdh_restriction_override
     GROUP BY state ORDER BY state"
+}
+
+lbx_owner() {  # the register table's owner, which is the stage's role
+  lbx_db "SELECT relowner::regrole FROM pg_class WHERE oid = '$(lbx_schema).sdh_restriction'::regclass"
+}
+lbx_cmd_drill() {
+  local s work file; s="$(lbx_schema)"
+  case "${1:-}" in
+    refused)
+      work="$(mktemp -d)"; file="drill-$(date -u +%Y%m%d%H%M%S)-$$.json"
+      echo '{"resourceType": "Bundle", "type": "collection"}' > "$work/$file"
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/key" 2>/dev/null
+      openssl dgst -sha256 -sign "$work/key" -out "$work/$file.sig" "$work/$file"
+      lbx_put "$work/$file" "$file" && lbx_put "$work/$file.sig" "$file.sig" || { rm -rf "$work"; return 1; }
+      rm -rf "$work"
+      lbx_say "a feed file signed by a stranger is put as $file" ;;
+    unreadable)
+      lbx_db "REVOKE ALL ON $s.sdh_restriction FROM $(lbx_owner)" >/dev/null || return
+      lbx_say "the stage can't read or write the register, until drill-end" ;;
+    stuck)
+      # Dropped, not refused: the pass finds its version changed under it, as after another pod's pass.
+      lbx_db "CREATE OR REPLACE FUNCTION $s.sdh_drill_stuck() RETURNS trigger LANGUAGE plpgsql AS
+          'BEGIN IF NEW.passes > OLD.passes THEN RETURN NULL; END IF; RETURN NEW; END';
+        CREATE OR REPLACE TRIGGER sdh_drill_stuck BEFORE UPDATE ON $s.sdh_restriction
+          FOR EACH ROW EXECUTE FUNCTION $s.sdh_drill_stuck()" >/dev/null || return
+      lbx_say "no pass is noted, until drill-end: add a restriction now" ;;
+    *) lbx_die "drill refused | unreadable | stuck" ;;
+  esac
+}
+lbx_cmd_drill-end() {
+  local s; s="$(lbx_schema)"
+  lbx_db "GRANT ALL ON $s.sdh_restriction TO $(lbx_owner);
+    DROP TRIGGER IF EXISTS sdh_drill_stuck ON $s.sdh_restriction;
+    DROP FUNCTION IF EXISTS $s.sdh_drill_stuck()" >/dev/null 2>&1 || lbx_die "the drill isn't undone" || return
+  lbx_say "the register is as it was"
 }
 
 lbx_cmd_restore-check() { lbx_restore restore-check "$@"; }

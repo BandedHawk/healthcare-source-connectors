@@ -158,11 +158,13 @@ tests:
         alertname: SdhTelemetryMissing
         exp_alerts: []
 
-  # Failures open from 30 minutes on fire an hour later; a stage with none
-  # open stays quiet.
+  # Failures open from 30 minutes on fire an hour later, once for a stage
+  # whose two pods both report them; a stage with none open stays quiet.
   - interval: 1m
     input_series:
-      - series: 'sdh_stage_failures_open{service_namespace="claims",job="claims/convert-stage"}'
+      - series: 'sdh_stage_failures_open{service_namespace="claims",job="claims/convert-stage",instance="a"}'
+        values: '0x30 2x70'
+      - series: 'sdh_stage_failures_open{service_namespace="claims",job="claims/convert-stage",instance="b"}'
         values: '0x30 2x70'
       - series: 'sdh_stage_failures_open{service_namespace="claims",job="claims/transform-stage"}'
         values: '0x100'

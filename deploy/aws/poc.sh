@@ -302,6 +302,7 @@ start_services() {
   infra scale statefulset/postgres statefulset/kafka --replicas=1 >/dev/null
   kubectl apply -f "$K8S/infra/cluster-autoscaler.yaml" >/dev/null
   # The stages' metrics, for measure.sh (docs/PERFORMANCE.md §10); kept only while the session is up.
+  "$K8S/infra/alerts.sh" load
   kubectl apply -f "$K8S/infra/telemetry.yaml" >/dev/null
   infra rollout status statefulset/postgres --timeout=600s >/dev/null
   infra rollout status statefulset/kafka --timeout=600s >/dev/null

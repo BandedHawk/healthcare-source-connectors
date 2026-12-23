@@ -65,11 +65,14 @@ apiVersion: v1
 kind: ConfigMap
 metadata: { name: prometheus, namespace: sdh-infra }
 data:
-  # Nothing to scrape: the collector pushes. The resource's service.name becomes the job label.
+  # Nothing to scrape: the collector pushes. The job label is <pipeline>/<service.name>, and the pipeline also the
+  # service_namespace label, which the alert rules go by. The rules are deploy/reference/prometheus-rules.yaml, in
+  # the ConfigMap prometheus-rules (alerts.sh load, which poc.sh runs first).
   prometheus.yml: |
-    global: { scrape_interval: 1m }
+    global: { scrape_interval: 1m, evaluation_interval: 1m }
+    rule_files: [/etc/prometheus-rules/*.yaml]
     otlp:
-      promote_resource_attributes: [service.instance.id, k8s.pod.name]
+      promote_resource_attributes: [service.instance.id, service.namespace, k8s.pod.name]
 ---
 apiVersion: v1
 kind: Service
@@ -104,9 +107,11 @@ spec:
             limits: { memory: 512Mi }
           volumeMounts:
             - { name: config, mountPath: /etc/prometheus, readOnly: true }
+            - { name: rules, mountPath: /etc/prometheus-rules, readOnly: true }
             - { name: data, mountPath: /prometheus }
       volumes:
         - { name: config, configMap: { name: prometheus } }
+        - { name: rules, configMap: { name: prometheus-rules } }
         - { name: data, emptyDir: { sizeLimit: 2Gi } }
 ---
 # The pipeline namespaces send their metrics in, as they reach Postgres and Kafka (namespace.yaml); the collector

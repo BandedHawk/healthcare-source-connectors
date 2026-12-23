@@ -436,15 +436,15 @@ for pod in sorted(rec, key=lambda p: -rec[p]):
     "$1" "$w" "$nodes" \
     "$(kubectl -n sdh-fhir get pods -l "app=transform-$P" -o go-template='{{range .items}}{{.metadata.name}} {{.spec.nodeName}}{{"\n"}}{{end}}' 2>/dev/null || true)" \
     "$(prom_by "$at" 'sum by (service_instance_id) (increase('"$h"'_count{sdh_stage="transform",sdh_phase="process"}['"$w"'s]))')" \
-    "$(prom_by "$at" 'sum by (service_instance_id) (increase(sdh_process_cpu_time_seconds_total{job="transform-stage"}['"$w"'s]))')" \
-    "$(prom_by "$at" 'sum by (service_instance_id) (increase(sdh_process_cpu_wait_seconds_total{job="transform-stage"}['"$w"'s]))')"
+    "$(prom_by "$at" 'sum by (service_instance_id) (increase(sdh_process_cpu_time_seconds_total{job=~"(.+/)?transform-stage"}['"$w"'s]))')" \
+    "$(prom_by "$at" 'sum by (service_instance_id) (increase(sdh_process_cpu_wait_seconds_total{job=~"(.+/)?transform-stage"}['"$w"'s]))')"
 }
 step_line() {  # <pods> <seconds to all ready> <window seconds> <records ended>
   local h=sdh_stage_phase_duration_seconds w="$3" at
   at="$(date -u +%s)"
   local cnt='increase('"$h"'_count{sdh_stage="transform",sdh_phase="process"}['"$w"'s])'
-  local m='sum(increase(sdh_process_cpu_time_seconds_total{job="transform-stage"}['"$w"'s])) / '"$w"
-  local q='avg(increase(sdh_process_cpu_wait_seconds_total{job="transform-stage"}['"$w"'s])) / '"$w"
+  local m='sum(increase(sdh_process_cpu_time_seconds_total{job=~"(.+/)?transform-stage"}['"$w"'s])) / '"$w"
+  local q='avg(increase(sdh_process_cpu_wait_seconds_total{job=~"(.+/)?transform-stage"}['"$w"'s])) / '"$w"
   local b='sum(increase('"$h"'_sum{sdh_stage="transform",sdh_phase="batch"}['"$w"'s])) / sum(increase('"$h"'_count{sdh_stage="transform",sdh_phase="batch"}['"$w"'s]))'
   local r='sum(increase('"$h"'_sum{sdh_stage="transform",sdh_phase="process"}['"$w"'s])) / sum('"$cnt"')'
   local c='sum('"$cnt"') / sum(increase('"$h"'_count{sdh_stage="transform",sdh_phase="batch"}['"$w"'s]))'

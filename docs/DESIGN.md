@@ -300,6 +300,23 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-23 (kr), built: **the alert rules in the PoC's Prometheus** for the next AWS session
+(AWS-SESSION-PLAN.md, P4). `poc.sh` puts `deploy/reference/prometheus-rules.yaml` in a ConfigMap the session's
+Prometheus mounts, and `deploy/aws/k8s/infra/alerts.sh` says whether every rule is loaded and evaluates, and which
+alerts are pending, firing or have fired; there is no Alertmanager, so nothing is sent. The PoC's Prometheus didn't
+keep `service.namespace` as a label, which the rules group by; it does now. `lockbox.sh drill` causes what each
+lockbox alert is for: a feed file signed by a stranger; the stage's role without its rights on the register; and
+passes that are never noted, by a trigger that drops only that update, so a restriction stays resolving. `drill-end`
+undoes the last two.
+**Fixed:** the load test's per-pod CPU figures (cores and share waiting, in stepped loads) had been empty since the
+stages began sending the pipeline's name on 2026-11-28: Prometheus then names the job `<pipeline>/transform-stage`,
+and the queries asked for `transform-stage`. No figure in PERFORMANCE.md from before then is affected.
+**Changed:** `SdhFailuresOpen` fired once per pod for one condition (14 alerts on the sandbox); each pod of a stage
+reports the same count, so it now fires once per stage.
+`scripts/sandbox.sh session-alerts-check` passed on 2026-12-23: all 17 rules loaded and evaluated under the PoC's
+settings, and the three lockbox alerts, each caused, fired (the last after its 15 minutes' hold). `promtool test
+rules` passes. Both ran Prometheus 3.15.0, the sandbox's; the PoC pins 3.15.1. Not yet run on AWS.
+
 Revision 2026-12-23 (kq), built: **the lockbox and restore tool** for the next AWS session (AWS-SESSION-PLAN.md, P3),
 and a fix it found. `deploy/aws/k8s/pipeline/lockbox.sh` works the PoC pipeline's register as its operators would,
 without a control API: a signed feed file, `restriction-add` and `restriction-withdraw` through the stage's CLI, the

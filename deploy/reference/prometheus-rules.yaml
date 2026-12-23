@@ -260,9 +260,12 @@ groups:
   - name: sdh-failures
     rules:
       - alert: SdhFailuresOpen
+        # Every pod of a stage reports the same count, so one alert a stage.
         expr: >
-          min_over_time(sdh_stage_failures_open[1h]) > 0
-          or sdh_stage_failures_oldest_age_seconds > 86400
+          max by (service_namespace, job)
+            (min_over_time(sdh_stage_failures_open[1h])) > 0
+          or max by (service_namespace, job)
+            (sdh_stage_failures_oldest_age_seconds) > 86400
         labels:
           severity: warn
         annotations:

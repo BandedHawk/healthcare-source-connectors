@@ -54,6 +54,9 @@
 #   scripts/sandbox.sh lockbox-session-check
 #                                  the AWS session's lockbox and restore tool (deploy/aws/k8s/pipeline/lockbox.sh),
 #                                  tried whole on the first pipeline
+#   scripts/sandbox.sh session-alerts-check
+#                                  the AWS session's alert rules under its Prometheus's settings, and the lockbox's
+#                                  three alerts caused and seen firing (25 minutes)
 #   scripts/sandbox.sh lockbox-check
 #                                  the lockbox end to end on the first pipeline, with its failures and recovery
 #                                  (LOCKBOX.md §9, SOAK-TESTS.md §5): the consent feed, an operator's restriction,
@@ -2643,6 +2646,106 @@ lockbox_session_check() {
   return "$status"
 }
 
+# session_alerts_check: the AWS session's alert rules and its three lockbox alerts, seen firing (docs/AWS-SESSION-
+# PLAN.md, P4), through alerts.sh and lockbox.sh drill. A second Prometheus in the lgtm pod runs the PoC's own
+# settings (deploy/aws/k8s/infra/telemetry.yaml) with the reference rules; it reads the stages' series from the
+# pod's first one, and a made-up pipeline's sent to it as the PoC's collector sends them, which tests its labels.
+# About 25 minutes: SdhRestrictionResolvingTooLong must hold for 15.
+session_alerts_check() {
+  local p="$GATEWAY_PIPELINE" x run work status=0 config="transform-$GATEWAY_PIPELINE-config" at=127.0.0.1:19099
+  x="$(prefix "$p")"; run="$(date -u +%m%d%H%M%S)"; work="$(mktemp -d)"
+  ! kc -n sdh-fhir get "deploy/sdh-control-transform-$p" >/dev/null 2>&1 \
+    || { echo "The gateway is up, holding $p's transform stage: run scripts/sandbox.sh gateway-down first" >&2
+         exit 1; }
+  lockbox_helpers
+  export SDH_PIPELINE="$p" SDH_POC_STATE="$STATE" SDH_LOCKBOX_WAIT_MIN=10
+  # shellcheck source=deploy/aws/k8s/pipeline/lockbox.sh
+  source "$ROOT/deploy/aws/k8s/pipeline/lockbox.sh"
+  # shellcheck source=deploy/aws/k8s/infra/alerts.sh
+  source "$ROOT/deploy/aws/k8s/infra/alerts.sh"
+  lbx_kc() { kc "$@"; }
+  lbx_put() { lb_put "$1" "$2"; }
+  alr_get() { infra exec statefulset/lgtm -- curl -sSg "http://$at/api/v1/$1"; }
+  sa_do() { if "$@"; then lb_ok "${*#*_cmd_}"; else lb_fail "${*#*_cmd_}"; return 1; fi; }
+  sa_interval() {
+    sed -e "s/maintenance: { interval: [0-9a-z]* }/maintenance: { interval: $1 }/" "$work/application.yml" \
+      > "$work/changed.yml"
+    kc -n sdh-fhir create configmap "$config" --from-file=application.yml="$work/changed.yml" \
+      --dry-run=client -o yaml | kc apply -f - >/dev/null
+    kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+    wait_for 300 transform_held "$p" || lb_fail "transform didn't stop"
+    kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas- >/dev/null
+    wait_for 300 sa_transform || lb_fail "transform didn't start again"
+  }
+  sa_transform() { [[ "$(kc -n sdh-fhir get deploy "transform-$p" -o jsonpath='{.status.readyReplicas}')" -ge 1 ]]; }
+  sa_stop() { infra exec statefulset/lgtm -- sh -c 'kill $(cat /tmp/poc-prometheus/pid) 2>/dev/null
+      rm -rf /tmp/poc-prometheus' || true; }
+  sa_ready() { infra exec statefulset/lgtm -- curl -sSf "http://$at/-/ready"; }
+  sa_label() { alr_get "query?query=sdh_intake_up_ratio" | grep -q '"service_namespace":"made-up"'; }
+  sa_steps() {
+    say "1. The PoC's Prometheus settings and the reference rules"
+    python3 -I - "$ROOT/deploy/aws/k8s/infra/telemetry.yaml" > "$work/prometheus.yml" <<'PY' || return 1
+import re, sys
+text = open(sys.argv[1]).read()
+body = re.search(r"  prometheus\.yml: \|\n((?:    .*\n)+)", text).group(1)
+print(re.sub(r"^    ", "", body, flags=re.M).replace("/etc/prometheus-rules/", "/tmp/poc-prometheus/"))
+print("remote_read: [{ url: 'http://127.0.0.1:9090/api/v1/read', read_recent: true }]")
+PY
+    infra exec statefulset/lgtm -- mkdir -p /tmp/poc-prometheus
+    infra exec -i statefulset/lgtm -- sh -c 'cat > /tmp/poc-prometheus/config.yml' < "$work/prometheus.yml"
+    infra exec -i statefulset/lgtm -- sh -c 'cat > /tmp/poc-prometheus/prometheus-rules.yaml' < "$ALR_RULES"
+    infra exec statefulset/lgtm -- sh -c 'cd /tmp/poc-prometheus
+      nohup /otel-lgtm/prometheus/prometheus --config.file=config.yml --storage.tsdb.path=data \
+        --web.enable-otlp-receiver --web.listen-address='"$at"' > log 2>&1 & echo $! > /tmp/poc-prometheus/pid'
+    wait_for 60 sa_ready || { lb_fail "it didn't start"; infra exec statefulset/lgtm -- tail -5 /tmp/poc-prometheus/log
+                             return 1; }
+    python3 -I -c 'import json, time
+value = lambda k, v: {"key": k, "value": {"stringValue": v}}
+print(json.dumps({"resourceMetrics": [{"resource": {"attributes": [value("service.name", "landing-connector"),
+    value("service.namespace", "made-up"), value("service.instance.id", "x")]}, "scopeMetrics": [{"metrics": [
+    {"name": "sdh.intake.up", "unit": "1", "gauge": {"dataPoints": [{"asDouble": 0,
+     "timeUnixNano": str(time.time_ns()), "attributes": [value("sdh.intake", "x")]}]}}]}]}]}))' \
+      | infra exec -i statefulset/lgtm -- curl -sSf -X POST -H 'Content-Type: application/json' --data-binary @- \
+        "http://$at/api/v1/otlp/v1/metrics" >/dev/null || lb_fail "it takes no OTLP metrics"
+    wait_for 30 sa_label && lb_ok "a pipeline's name is kept as the label the rules go by" \
+      || lb_fail "no service_namespace label"
+    wait_for 120 alr_cmd_rules; sa_do alr_cmd_rules || return 1
+    sa_do alr_cmd_wait SdhSourceUnreachable 3
+
+    say "2. The register out of reach"
+    lb_store_up || return 1
+    sa_interval 1m
+    sa_do lbx_cmd_drill unreadable || return 1
+    sa_do alr_cmd_wait SdhRestrictionsUnavailable 10
+    sa_do lbx_cmd_drill-end || return 1
+
+    say "3. A feed file refused, and a restriction kept resolving"
+    printf 'urn:oid:2.999|alerts-%s' "$run" > "$work/one.id"
+    sa_do lbx_cmd_drill refused
+    sa_do lbx_cmd_drill stuck || return 1
+    sa_do lbx_cmd_add "alerts-$run=$work/one.id" || return 1
+    sa_do alr_cmd_wait SdhConsentFeedRefused 10
+    sa_do alr_cmd_wait SdhRestrictionResolvingTooLong 30
+    sa_do lbx_cmd_drill-end || return 1
+    sa_do lbx_cmd_settled 10
+    sa_do lbx_cmd_withdraw "alerts-$run"
+    say "The alerts now, and those that fired"
+    alr_cmd_firing; alr_cmd_fired 60
+  }
+  kc -n sdh-fhir get configmap "$config" -o jsonpath='{.data.application\.yml}' > "$work/application.yml"
+  sa_stop
+  sa_steps || status=1
+  lbx_cmd_drill-end || status=1
+  [[ "$(lb_db "SELECT count(*) FROM pg_trigger WHERE tgname = 'sdh_drill_stuck'")" == 0 ]] \
+    || lb_fail "the drill's trigger is left"
+  sa_stop
+  unforward 18333
+  sa_interval 10m
+  rm -rf "$work"
+  if ((status)); then say "session-alerts-check FAILED"; else say "session-alerts-check PASSED"; fi
+  return "$status"
+}
+
 # gold_check_lockbox <pipeline>: the gold check's lockbox mode as a Job (deploy/sandbox/fhir/gold-check.yaml), with
 # the transform stage held at none while it reads (no room beside two transform pods). Prints its lines.
 gold_check_lockbox() {
@@ -3758,6 +3861,7 @@ case "${1:-}" in
   lockbox-gold-check) gold_check_lockbox "$GATEWAY_PIPELINE" ;;
   lockbox-keys-check) start_cluster; lockbox_keys_check ;;
   lockbox-session-check) start_cluster; lockbox_session_check ;;
+  session-alerts-check) start_cluster; session_alerts_check ;;
   node-loss-check) start_cluster; node_loss_check "${2:-}" ;;
   recent-check) start_cluster; recent_check ;;
   accounting-check) accounting_check ;;
