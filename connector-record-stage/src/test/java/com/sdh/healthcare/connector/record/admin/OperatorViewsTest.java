@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.record.admin;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -17,7 +18,9 @@ import com.sdh.healthcare.connector.stage.admin.Invocation;
 import com.sdh.healthcare.connector.stage.admin.LockboxAdmin;
 import com.sdh.healthcare.connector.stage.admin.Operation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
+import java.io.ByteArrayInputStream;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -98,5 +101,27 @@ class OperatorViewsTest
         });
         assertThat(RecordStageAdmin.commands()).extracting(
                 AdminCommand::name).contains("restriction-add");
+    }
+
+    /**
+     * {@code restriction-add} reads its Consent only when it runs: the CLI
+     * binds a command once to check its rules and again to run it, and
+     * standard input can be read only once.
+     *
+     * @throws Exception never
+     */
+    @Test
+    void aConsentIsReadOnlyWhenItRuns() throws Exception
+    {
+        byte[] consent = "{}".getBytes(UTF_8);
+        AdminArgs arguments = AdminArgs.parse(List.of("restriction-add"),
+                Set.of()).withInput(new ByteArrayInputStream(consent));
+        ConsentCommands.AddRestriction<RecordStageSettings> command =
+                new ConsentCommands.AddRestriction<>();
+
+        command.bind(arguments, null);
+
+        assertThat(command.bind(arguments, null).get())
+                .isEqualTo(consent);
     }
 }

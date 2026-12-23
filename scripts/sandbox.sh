@@ -51,6 +51,9 @@
 #   scripts/sandbox.sh lockbox-keys-check
 #                                  the lockbox's register at an item's purge, moved to a second KEK, and rebuilt
 #                                  from the control log with the first KEK gone; lockbox-check runs it at its end
+#   scripts/sandbox.sh lockbox-session-check
+#                                  the AWS session's lockbox and restore tool (deploy/aws/k8s/pipeline/lockbox.sh),
+#                                  tried whole on the first pipeline
 #   scripts/sandbox.sh lockbox-check
 #                                  the lockbox end to end on the first pipeline, with its failures and recovery
 #                                  (LOCKBOX.md §9, SOAK-TESTS.md §5): the consent feed, an operator's restriction,
@@ -2488,6 +2491,158 @@ lockbox_keys_check() {
   return "$status"
 }
 
+# lockbox_session_check: the AWS session's own tool, deploy/aws/k8s/pipeline/lockbox.sh, tried whole on the first
+# pipeline before a paid session uses it (docs/AWS-SESSION-PLAN.md, P3); only where the feed's file is put and how a
+# key is named differ. The stage's maintenance runs each minute meanwhile. In order:
+#   1. Documents of two patients with many, from a small load of distinct documents (load-inputs.py), to gold.
+#   2. Both restricted by the feed; a third person by the CLI, and one withdrawn by it; status, settled, kept.
+#   3. The register's tables backed up (T); then a restriction, a withdrawal and an override (control-up).
+#   4. The stages stopped and the tables put back to T: restored must say so; restore-check and restore-repair on all
+#      four stages, each in a pod of its own, the CLI's rules those of the hipaa profile; restored must then pass.
+#   5. The stages back; the register moved to a second key and back (rekeyed).
+lockbox_session_check() {
+  local p="$GATEWAY_PIPELINE" n x run work status=0 config="transform-$GATEWAY_PIPELINE-config" f i
+  n="$(ns "$p")"; x="$(prefix "$p")"; run="$(date -u +%m%d%H%M%S)"
+  ! kc -n sdh-fhir get "deploy/sdh-control-transform-$p" >/dev/null 2>&1 \
+    || { echo "The gateway is up, holding $p's transform stage: run scripts/sandbox.sh gateway-down first" >&2
+         exit 1; }
+  work="$(mktemp -d)"
+  lockbox_helpers
+  export SDH_PIPELINE="$p" SDH_POC_STATE="$STATE" SDH_ONEOFF_MEMORY=1Gi SDH_LOCKBOX_WAIT_MIN=10 \
+    SDH_LOCKBOX_NEXT_RUN_S=75
+  # shellcheck source=deploy/aws/k8s/pipeline/lockbox.sh
+  source "$ROOT/deploy/aws/k8s/pipeline/lockbox.sh"
+  lbx_kc() { kc "$@"; }
+  lbx_put() { lb_put "$1" "$2"; }
+  lbx_kek_ref() { echo "$p-$1"; }
+  ls_do() {  # <command> <argument>...: one of lockbox.sh's, which must succeed
+    if "lbx_cmd_$1" "${@:2}"; then lb_ok "lockbox.sh $1"; else lb_fail "lockbox.sh $1"; return 1; fi
+  }
+  ls_config() {  # <KEK> <interval>: with the stage held at none meanwhile: a second pod may not fit beside the first
+    sed -e "s/restrictions-kek: .*/restrictions-kek: $1/" \
+        -e "s/maintenance: { interval: [0-9a-z]* }/maintenance: { interval: $2 }/" \
+      "$work/application.yml" > "$work/changed.yml"
+    kc -n sdh-fhir create configmap "$config" --from-file=application.yml="$work/changed.yml" \
+      --dry-run=client -o yaml | kc apply -f - >/dev/null
+    kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+    wait_for 300 transform_held "$p" || lb_fail "transform didn't stop"
+    kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas- >/dev/null
+    wait_for 300 ls_transform || lb_fail "transform didn't start again"
+  }
+  ls_stop() {
+    for f in "$n splitter" "$n convert" "sdh-fhir transform-$p"; do
+      kc -n "${f% *}" annotate "scaledobject/${f#* }" autoscaling.keda.sh/paused-replicas=0 --overwrite >/dev/null
+    done
+    kc -n "$n" scale deploy/landing --replicas=0 >/dev/null
+    wait_for 300 lbx_stopped || lb_fail "the stages didn't stop"
+  }
+  ls_start() {  # In the order they fit (docs/SANDBOX.md "Memory"): split, convert, landing, transform.
+    kc -n "$n" annotate scaledobject/splitter autoscaling.keda.sh/paused-replicas- >/dev/null
+    kc -n "$n" annotate scaledobject/convert autoscaling.keda.sh/paused-replicas- >/dev/null
+    wait_for 300 lb_convert_ready || lb_fail "convert didn't start again"
+    kc -n "$n" scale deploy/landing --replicas=1 >/dev/null
+    kc -n "$n" rollout status deploy/landing --timeout=300s >/dev/null || lb_fail "landing didn't start again"
+    kc -n sdh-fhir annotate "scaledobject/transform-$p" autoscaling.keda.sh/paused-replicas- >/dev/null
+    wait_for 300 ls_transform || lb_fail "transform didn't start again"
+  }
+  ls_transform() { [[ "$(kc -n sdh-fhir get deploy "transform-$p" -o jsonpath='{.status.readyReplicas}')" -ge 1 ]]; }
+  ls_all_ended() {
+    [[ "$(lb_db "SELECT count(*) FROM transform_$x.stage_item WHERE done >= 1 AND item_id IN ($items)")" == "$count" ]]
+  }
+
+  ls_steps() {
+    local items="" count=0 id tables=(-t "transform_$x.sdh_restriction" -t "transform_$x.sdh_restricted_record"
+      -t "transform_$x.sdh_restriction_override" -t "transform_$x.sdh_consent_feed"
+      -t "transform_$x.sdh_consent_feed_chunk")
+    say "The session's lockbox tool on pipeline $p, run $run"
+    ls_config "$p-restrictions" 1m
+    say "1. Documents of patients with many"
+    python3 -I "$ROOT/deploy/aws/k8s/pipeline/load-inputs.py" "$work/load" "session-$run" 20 0 \
+      "$TRANSFORMER/transform-stage/target/test-documents/documents" "$ROOT/connector-core/src/test/resources/ccda" 0 1 \
+      || { lb_fail "no load"; return 1; }
+    ls_do people "$work/load/manifest.json" "$work/people" 4 || return 1
+    for i in 0 1; do
+      for f in $(grep -lF "extension=\"$(cut -d'|' -f2 "$work/people/$i.id")\"" "$work"/load/c*.xml); do
+        id="$(push "$p" "$f" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+        [[ -n "$id" ]] || { lb_fail "a document wasn't landed"; return 1; }
+        items+="${items:+,}'$id'"; count=$((count + 1))
+      done
+    done
+    wait_for 900 ls_all_ended && lb_ok "$count documents through transform" \
+      || { lb_fail "documents didn't reach gold"; return 1; }
+
+    say "2. The register, by the feed and the CLI"
+    lb_store_up || return 1
+    ls_do feed "$run-a=$work/people/0.id" "$run-b=$work/people/1.id" || return 1
+    ls_do settled 10 || return 1
+    [[ "$(lb_db "SELECT count(DISTINCT record_id) FROM transform_$x.sdh_restricted_record
+                 WHERE restriction_id = '$(lbx_name "$run-a")'")" -ge 2 ]] \
+      && lb_ok "the first patient's restriction holds several records" || lb_fail "it holds too few records"
+    ls_do add "$run-c=$work/people/2.id" || return 1
+    ls_do withdraw "$run-b" || return 1
+    ls_do settled 10; ls_do kept; ls_do status
+
+    say "3. A restore's point, and changes after it"
+    infra exec postgres-0 -- pg_dump -U postgres -d sdh -Fc --data-only -f "/tmp/session-$run.dump" "${tables[@]}" \
+      || { lb_fail "the register wasn't backed up"; return 1; }
+    ls_do feed "$run-d=$work/people/3.id" "$run-c=$work/people/2.id:inactive" || return 1
+    ls_do control-up || return 1
+    ls_do override "$run-a" || return 1
+    ls_do kept; ls_do save "$work/versions"; ls_do overrides
+    ls_do control-down
+
+    say "4. The register at the restore's point; each stage checked and repaired"
+    ls_stop
+    lb_db "TRUNCATE transform_$x.sdh_restriction, transform_$x.sdh_restricted_record,
+      transform_$x.sdh_restriction_override, transform_$x.sdh_consent_feed, transform_$x.sdh_consent_feed_chunk" \
+      >/dev/null
+    infra exec postgres-0 -- pg_restore -U postgres -d sdh --data-only --disable-triggers "/tmp/session-$run.dump" \
+      || { lb_fail "the register wasn't put back"; return 1; }
+    if lbx_cmd_restored "$work/versions" 2>/dev/null; then lb_fail "restored didn't see the changes missing"
+    else lb_ok "restored says the changes since T are missing"
+    fi
+    # The CLI's rules under the hipaa profile, as on AWS: a repair needs its four-eyes waiver and break-glass.
+    export SDH_ONEOFF_JAVA=-Dsdh.compliance.profile=hipaa
+    ls_do restore-check
+    ls_do restore-repair OPS-10 || return 1
+    unset SDH_ONEOFF_JAVA
+    ls_do restored "$work/versions"
+    [[ "$(lb_db "SELECT count(*) FROM transform_$x.sdh_restriction_override WHERE state = 'active'
+                 AND restriction_id = '$(lbx_name "$run-a")'")" == 0 ]] \
+      && lb_ok "the override given after T isn't in force again" || lb_fail "an override came back in force"
+    ls_start
+
+    say "5. The register moved to the second key"
+    vault_sh "vault read transit/keys/$p-restrictions-2 >/dev/null 2>&1 \
+      || vault write -f transit/keys/$p-restrictions-2 type=aes256-gcm96" >/dev/null
+    LB_RESTRICTIONS_KEKS="$p-restrictions $p-restrictions-2" setup_vault
+    ls_config "$p-restrictions-2" 1m
+    ls_do rekeyed restrictions-2
+  }
+  kc -n sdh-fhir get configmap "$config" -o jsonpath='{.data.application\.yml}' > "$work/application.yml"
+  grep -q "restrictions-kek: $p-restrictions\$" "$work/application.yml" \
+    || { echo "Pipeline $p's transform stage doesn't keep its register under $p-restrictions: run scripts/sandbox.sh" \
+           "deploy" >&2; rm -rf "$work"; exit 1; }
+  ls_steps || status=1
+
+  say "The register back under the first key, and the settings as they were"
+  unforward 18333; unforward 18455
+  ! kc -n sdh-fhir get "deploy/sdh-control-transform-$p" >/dev/null 2>&1 || lbx_cmd_control-down
+  ls_transform || ls_start
+  if [[ "$(lb_db "SELECT count(*) FROM transform_$x.sdh_restriction WHERE kek_ref <> '$p-restrictions'")" != 0 ]]; then
+    ls_config "$p-restrictions" 1m
+    SDH_LOCKBOX_NEXT_RUN_S=1
+    ls_do rekeyed restrictions \
+      || { echo "Sealed rows are left under $p-restrictions-2, which the stage may still use" >&2; rm -rf "$work"; return 1; }
+  fi
+  LB_RESTRICTIONS_KEKS="$p-restrictions" setup_vault
+  ls_config "$p-restrictions" 10m
+  infra exec postgres-0 -- rm -f "/tmp/session-$run.dump"
+  rm -rf "$work"
+  if ((status)); then say "lockbox-session-check FAILED"; else say "lockbox-session-check PASSED"; fi
+  return "$status"
+}
+
 # gold_check_lockbox <pipeline>: the gold check's lockbox mode as a Job (deploy/sandbox/fhir/gold-check.yaml), with
 # the transform stage held at none while it reads (no room beside two transform pods). Prints its lines.
 gold_check_lockbox() {
@@ -3602,6 +3757,7 @@ case "${1:-}" in
     ;;
   lockbox-gold-check) gold_check_lockbox "$GATEWAY_PIPELINE" ;;
   lockbox-keys-check) start_cluster; lockbox_keys_check ;;
+  lockbox-session-check) start_cluster; lockbox_session_check ;;
   node-loss-check) start_cluster; node_loss_check "${2:-}" ;;
   recent-check) start_cluster; recent_check ;;
   accounting-check) accounting_check ;;

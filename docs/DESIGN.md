@@ -300,6 +300,25 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-23 (kq), built: **the lockbox and restore tool** for the next AWS session (AWS-SESSION-PLAN.md, P3),
+and a fix it found. `deploy/aws/k8s/pipeline/lockbox.sh` works the PoC pipeline's register as its operators would,
+without a control API: a signed feed file, `restriction-add` and `restriction-withdraw` through the stage's CLI, the
+passes' times, and, once a restore has left every stage stopped, `restore-check` and `restore-repair` in a one-off pod
+of each stage's own. `stage-pod.py` makes that pod from the stage's live Deployment, so it has the stage's image,
+account and Secrets and no more. An override is a control API operation only, so the tool can also give the transform
+stage one pod in control mode, by client certificate, reached by a port-forward and removed afterwards. Under the
+`hipaa` profile the CLI refuses a repair, which needs a second person: the one-off pod waives `cli-four-eyes` for its
+one command, with a reason, which is for a drill on synthetic data only.
+**Fixed:** `restriction-add` never worked from the CLI. The CLI binds a command once to check its rules and again to
+run it, and this command read its Consent when bound, so the second time standard input was empty and it was refused.
+It reads it when it runs now, as every other command that takes input does
+(`OperatorViewsTest.aConsentIsReadOnlyWhenItRuns`). The control API was never affected, and nothing was lost: the
+command failed and said so.
+`scripts/sandbox.sh lockbox-session-check` tries all of it on the sandbox and passed on 2026-12-23: two versions
+changed after the restore's point were replayed, the overrides given after it weren't given again, all four stages
+were whole after their repairs, and the register moved to a second key and back. Not yet run on AWS, where the feed's
+folder is in S3 and the keys are KMS's.
+
 Revision 2026-12-23 (kp), built: **the PoC's settings switches** for the next AWS session (AWS-SESSION-PLAN.md, P2).
 The switches and what writes the stages' `application.yml` moved from `apply.sh` to `settings.sh`, which needs no
 cluster, so they can be tested; with the old switches it writes the same files. New: the accounting periods' length,

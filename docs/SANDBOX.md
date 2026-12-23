@@ -225,6 +225,7 @@ SDH_PIPELINES=csv-files scripts/sandbox.sh labels-check  # the same on CSV files
 scripts/sandbox.sh lockbox-check       # the lockbox end to end, with failures and a restore (SOAK-TESTS.md §5)
 scripts/sandbox.sh lockbox-gold-check  # lockbox-check's gold check alone
 scripts/sandbox.sh lockbox-keys-check  # its register at a purge, moved to a second key and rebuilt without the first
+scripts/sandbox.sh lockbox-session-check  # the AWS session's lockbox and restore tool, tried whole
 scripts/sandbox.sh node-loss-check     # a worker VM destroyed mid-load (300 documents); every item ends once
 scripts/sandbox.sh recent-check        # all of SOAK-TESTS.md §5 in order, then the harness; one report in state/
 scripts/sandbox.sh accounting-check    # after check, gateway-up: accounting with transform and gold, receipts, a drill
@@ -388,6 +389,12 @@ transform stage's maintenance interval to a minute while it runs, and its `restr
 register and rebuilds it from the control log, and asks for a purge of a restricted item. At the end, whatever
 failed, it moves the register back to the first key and puts the settings and the policy back; if rows are left under
 the second key it says so and leaves the stage both keys. It brings the gateway up and down once.
+
+**The AWS session's lockbox tool** (`lockbox-session-check`; DESIGN.md (kq)) tries every command of
+`deploy/aws/k8s/pipeline/lockbox.sh` here before a paid session relies on it: restrictions by the feed and the CLI,
+changes and an override after a restore's point, the register's tables put back to that point with every stage
+stopped, each stage checked and repaired in a one-off pod under the `hipaa` profile's CLI rules, and the register
+moved to the second key and back. It needs no gateway, and puts the settings and the policy back at its end.
 
 **Node loss** (`node-loss-check [count]`, SOAK-TESTS.md §5): the worker VM a transform pod runs on is destroyed with
 `virsh destroy` once a quarter of the documents are stored (a Kafka broker goes with it), and started again a minute

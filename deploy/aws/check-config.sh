@@ -357,6 +357,34 @@ check "the load test reads the periods' length from the deployed settings" bash 
   test \"\$(period_minutes < '$work/settings/plain/landing-application.yml')\" = 1440 \
     -a \"\$(period_minutes < '$work/settings/SDH_ACCOUNTING_LENGTH/landing-application.yml')\" = 60"
 
+# The session's lockbox and restore tool (k8s/pipeline/lockbox.sh, P3): the pods it makes from a stage's Deployment have
+# the stage's image, account and Secrets, and run what is asked. scripts/sandbox.sh lockbox-session-check runs all of it.
+cat > "$work/stage.json" <<'JSON'
+{"metadata": {"namespace": "sdh-fhir"}, "spec": {"template": {"spec": {"serviceAccountName": "transform",
+ "affinity": {"podAntiAffinity": {}, "nodeAffinity": {}}, "volumes": [], "containers": [{"image": "i@sha256:1",
+ "env": [{"name": "SPRING_CONFIG_ADDITIONAL_LOCATION", "value": "file:/config/"}], "readinessProbe": {},
+ "envFrom": [{"secretRef": {"name": "e"}}], "volumeMounts": []}]}}}}
+JSON
+check "a restore's one-off pod is the stage's own, and waives four eyes for its one command" python3 -I -c "
+import json, subprocess, sys
+make = lambda *a: json.loads(subprocess.run([sys.executable, '-I', sys.argv[1], *a], stdin=open(sys.argv[2]),
+                                            capture_output=True, check=True).stdout)
+pod = make('admin', 'oneoff', '2Gi', 'restore-repair', '--ticket', 'T 1')
+spec = pod['spec']; c = spec['containers'][0]
+assert pod['kind'] == 'Pod' and spec['restartPolicy'] == 'Never' and spec['serviceAccountName'] == 'transform'
+assert c['image'] == 'i@sha256:1' and c['envFrom'] and 'readinessProbe' not in c
+assert c['command'][-4:] == ['admin', 'restore-repair', '--ticket', 'T 1']
+assert any(a.startswith('-Dsdh.compliance.waive.cli-four-eyes=') for a in c['command'])
+assert spec['affinity'] == {'nodeAffinity': {}}
+control = make('control', 'c', '1Gi')['spec']['template']['spec']['containers'][0]
+assert control['args'] == ['control'] and control['env'][0]['value'] == 'file:/config/,file:/control/'
+assert not any('waive' in str(v) for v in control.values())
+" "$P/stage-pod.py" "$work/stage.json"
+check "the lockbox tool finds the patients of a distinct load" bash -c "
+  '$P/lockbox.sh' people '$work/distinct/manifest.json' '$work/people' 1 \
+    && grep -qE '^urn:oid:1\.3\|p-sdhload-[0-9a-f]{8}-p0\$' '$work/people/0.id'"
+check "and refuses a restriction's name that isn't one" bash -c "! '$P/lockbox.sh' withdraw \"x' OR 1=1\""
+
 echo
 if ((failures)); then echo "check-config.sh: $failures check(s) failed"; exit 1; fi
 echo "check-config.sh: all checks passed"

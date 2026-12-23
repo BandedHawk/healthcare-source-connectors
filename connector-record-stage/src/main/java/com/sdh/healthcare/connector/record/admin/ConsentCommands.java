@@ -25,11 +25,10 @@ import com.sdh.healthcare.connector.stage.admin.Answering;
 import com.sdh.healthcare.connector.stage.admin.Answers;
 import com.sdh.healthcare.connector.stage.admin.CliOperation;
 import com.sdh.healthcare.connector.stage.admin.FailureCommands;
+import com.sdh.healthcare.connector.stage.admin.Given;
 import com.sdh.healthcare.connector.stage.admin.Invocation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
-import java.io.IOException;
 import java.io.PrintStream;
-import java.io.UncheckedIOException;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -394,7 +393,7 @@ final class ConsentCommands
      * @param <P> the stage's settings
      */
     static final class AddRestriction<P extends RecordStageSettings>
-            extends Taking<P, byte[]>
+            extends Taking<P, Given<byte[]>>
     {
 
         /** Created by {@link ConsentCommands#all()}. */
@@ -404,34 +403,26 @@ final class ConsentCommands
                     Set.of());
         }
 
+        /**
+         * Reads nothing yet: the CLI binds a command again to run it, and
+         * standard input can be read only once.
+         */
         @Override
-        public byte[] bind(AdminArgs arguments, RecordStageAdmin<P> context)
+        public Given<byte[]> bind(AdminArgs arguments,
+                RecordStageAdmin<P> context)
         {
-            try
-            {
-                byte[] consent = FailureCommands.input(arguments.input(
-                        context::reasonInput), ConsentProfile.MAX_BYTES,
-                        "consent");
-                if (consent.length == 0)
-                {
-                    throw new AdminArgs.UsageException("A FHIR R4 Consent"
-                            + " is required, on standard input or as"
-                            + " consent");
-                }
-                return consent;
-            }
-            catch (IOException unread)
-            {
-                throw new UncheckedIOException(unread);
-            }
+            return () -> FailureCommands.input(
+                    arguments.input(() -> context.reasonInput()),
+                    ConsentProfile.MAX_BYTES, "consent");
         }
 
         @Override
-        public Received run(byte[] consent, RecordStageAdmin<P> context,
-                Invocation invocation) throws Exception
+        public Received run(Given<byte[]> consent,
+                RecordStageAdmin<P> context, Invocation invocation)
+                throws Exception
         {
-            return take(context, context.restrictionRegister(), consent,
-                    invocation);
+            return take(context, context.restrictionRegister(),
+                    consent.get(), invocation);
         }
     }
 
