@@ -994,6 +994,7 @@ every operator view applies them (LOCKBOX.md).
   entity's own records. The register keeps what it was sent, and every version, for as long as the records it
   covers (RETENTION.md).
 - **Ending it** when the person asks, or as § 164.522(a)(2) lets the covered entity, and telling the person.
+- **In Canada,** every notice to the person, a recipient or a regulator (§6.2).
 
 **The pipeline's part:** the custodian's consent system sends each restriction as a signed FHIR Consent, or the
 consent desk adds it by hand (`consent.manage`). It holds back what it finds at once, and is `active` about an hour
@@ -1050,7 +1051,7 @@ break-glass approver can't grant one: it needs `restriction.override`, and four 
    unbreached key is secured (HIPAA.md §5).
 5. **Notify:** the covered entity's notices (§§ 164.404–408), or, for a business associate, notice to the covered
    entity within 60 days (§ 164.410). Keep the audit export, the `audit-verify` result and the KMS logs: § 164.414(b)
-   puts the burden of proof on the operator.
+   puts the burden of proof on the operator. In Canada, the buyer tells the people affected (§6.2).
 
 **Incidents particular to labels and the lockbox** ([PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) §8):
 
@@ -1115,6 +1116,33 @@ The same through the CLI, in the stage's pod: `keys`, `rotate --kek <reference>`
 --to <reference> [--wait <minutes>]` (refused under the `hipaa` profile, which needs two people). Each is audited
 (`sdh.audit.control.rotate`, `.rekey`, with `sdh.kek_from`, `sdh.kek_to`); the pods record `keys.kek_active`,
 `keys.kek_refused`, `keys.rekeyed` and `keys.rekey_failed`.
+
+### 6.2 In Canada: telling the people affected is the buyer's duty
+
+**The product never contacts a patient, a regulator or another organisation.** It gives the evidence: who was
+affected, what was read, by whom and when. In a Canadian jurisdiction the buyer sends the notices:
+
+| When | Who must be told | Law |
+|---|---|---|
+| Personal health information is stolen, lost, or used or disclosed without authority | the person, at the first reasonable opportunity, with a statement that they may complain to the Commissioner; the Commissioner too, in the prescribed circumstances | PHIPA s. 12(2), (3) |
+| A consent directive in Ontario's provincial record is overridden | the person, at the first reasonable opportunity; for a risk to others, the Commissioner too, in writing, with no one identified | PHIPA s. 55.7(7), (8) |
+| Restricted records make a disclosure for care incomplete | the recipient. The supplied reader gives the signal; the buyer's application must show it | PHIPA ss. 20(3), 38(2), 50(2) |
+| A breach creates a real risk of significant harm | the person and the Privacy Commissioner of Canada, as soon as feasible; any organisation that could reduce the harm | PIPEDA ss. 10.1, 10.2 |
+| Information is disclosed without consent in an emergency | the person, if alive, in writing without delay | PIPEDA s. 7(3)(e) |
+| A person withdraws consent | the person, of what withdrawing means | PIPEDA Schedule 1, 4.3.8 |
+
+- **A buyer that isn't the custodian,** but its agent or its provider, tells the custodian, at the first reasonable
+  opportunity, and the custodian tells the person (PHIPA s. 17(4)(b); O. Reg. 329/04 s. 6(3) for a health information
+  network provider). Under PIPEDA the duty is that of the organisation in control of the information. The contracts
+  say who does what.
+- **Under a managed service** the vendor tells the buyer, and the buyer still tells the people affected, unless
+  their agreement says otherwise.
+- **Other provinces and territories** have their own rules, not read yet (DATA-BOUNDARY.md §2): the buyer's counsel
+  confirms them.
+- **To do it:** decide before real PHI who writes and sends each notice. Steps 2 and 3 above name the people
+  affected; the override review list names each override to be told of
+  ([PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) §6.4). Keep the notices with the incident's records: PIPEDA asks for a
+  record of **every** breach (s. 10.3), notified or not.
 
 ## 7. Backups, recovery and contingency (§ 164.308(a)(7))
 
@@ -1781,11 +1809,11 @@ in detail, is [DATA-FAULT-RUNBOOK.md](DATA-FAULT-RUNBOOK.md).
 
 BAAs or MOUs with every provider (cloud, KMS, broker, SIEM); the risk analysis and risk management; a named security
 official; workforce policies, training and sanctions; MFA and access reviews; the reviews in §3; the incident
-response plan and breach notices; contingency plans and their tests; the retention periods; responses to
-individuals' requests; the penetration test and its fixes (§11); evaluating again after each operational change,
-such as a new intake or WSTL set, with its change ticket (security/UPGRADES.md §3.4, §3.5); deciding whether the
-clearinghouse and Part 2 rules apply (HIPAA.md §1, §4.5); and keeping this documentation for 6 years from when
-it was last in effect (§ 164.316(b)(2)(i)).
+response plan and breach notices (in Canada, §6.2); contingency plans and their tests; the retention periods;
+responses to individuals' requests; the penetration test and its fixes (§11); evaluating again after each
+operational change, such as a new intake or WSTL set, with its change ticket (security/UPGRADES.md §3.4, §3.5);
+deciding whether the clearinghouse and Part 2 rules apply (HIPAA.md §1, §4.5); and keeping this documentation for 6
+years from when it was last in effect (§ 164.316(b)(2)(i)).
 
 ## 11. Penetration testing: the customer's, and what to secure first
 

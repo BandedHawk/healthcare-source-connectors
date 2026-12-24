@@ -616,7 +616,8 @@ recipient; a sealed answer opened by someone else; a copy not deleted at a grant
 5. **Notice,** if it is a breach of unsecured PHI (HITECH § 13402): a business associate tells the covered entity
    without unreasonable delay and within 60 days of discovery (§ 164.410(b)); the covered entity tells individuals,
    HHS and, over 500 residents of a state, the media (§§ 164.404–164.408). The burden of proof is theirs
-   (§ 164.414(b)): keep the evidence.
+   (§ 164.414(b)): keep the evidence. **In Canada** the buyer tells the people affected, and the regulator where
+   the law asks (HIPAA-OPERATIONS.md §6.2).
 
 Data that stays encrypted to keys an attacker didn't have isn't "unsecured" (§ 164.402; 74 FR 42742): a sealed
 answer intercepted unopened is not a breach of what it holds.

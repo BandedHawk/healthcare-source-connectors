@@ -334,7 +334,7 @@ pipeline (ACCESS-LOG.md §6.1). Built in LB1 as `sdh_restriction` and `sdh_restr
 | Column | Holds |
 |---|---|
 | `restriction_id`, `version` | the Consent's identifier (`system|value`) and the version the register gives it: a Consent unlike the latest is a new version, the same one again changes nothing (told by a keyed digest, `consent_digest`). The Consent's `meta.versionId` isn't used |
-| `status` | `resolving` (new, until matching has run: its patient's records are all covered meanwhile, L8), `active` (matched), `superseded` (a later version replaced it), `withdrawn` (an `inactive` Consent). Ended is told from `ended_at`, not stored |
+| `status` | `resolving` (new, until matching has run: each record it is found to cover is held back whole from every reader meanwhile, L8), `active` (matched), `superseded` (a later version replaced it), `withdrawn` (an `inactive` Consent). Ended is told from `ended_at`, not stored |
 | `kind` | `deny` (a lockbox, a § 164.522 or § 2.26 restriction, GDPR Art. 18, EHDS Art. 8) or `permit` (a Part 2 consent) |
 | `basis` | `ontario-phipa`, `hipaa-164.522`, `hipaa-164.522-paid-in-full`, `part2-2.26`, `part2-consent`, `gdpr-18`, `gdpr-21`, `eu-ehds-8`, `eu-ehds-10`, each mapped to the Consent's `policyRule` (§6.2) |
 | `subject_key` | the keyed hashes of each patient identifier, as the patient index keys them, so matching is a key equality |
@@ -442,7 +442,7 @@ from an object store only (no push or SFTP yet; KNOWN-GAPS.md).
   message is sent.
 - **The gap between them:** a restriction made while a batch is in flight is resolved again after one maintenance
   interval, from its `effective_at`. Until both passes have run, the restriction's status is `resolving` and readers
-  treat its patient's records as wholly restricted (fail closed, L8).
+  treat each record it has been found to cover as wholly restricted (fail closed, L8; "Meanwhile", below).
 - **Identifiers are matched exactly.** The pipeline has no master patient index (ACCESS-LOG.md §9). The custodian
   sends every identifier it knows for the person, each with its issuer (Ontario Health's form takes a health card
   number, or an MRN with the organisation that issued it), and the documents say so.
@@ -801,7 +801,8 @@ won't start without it; the harness's `restore` scenario covers the lockbox at L
 
 - **Deciding whether to agree:** a covered entity decides whether to agree to a § 164.522 request; the custodian
   decides how to take a lockbox. The pipeline carries out what it is sent.
-- **The notice's wording, and telling the person:** these are the custodian's (s. 55.7(7), § 2.51, Art. 18(3)),
+- **The notice's wording, and telling the person:** these are the custodian's (s. 55.7(7), § 2.51, Art. 18(3);
+  in Canada, HIPAA-OPERATIONS.md §6.2 lists the buyer's notices),
   as are confirming a restriction to the person, checking the requester's authority (a substitute decision-maker,
   for example), helping reformulate one too vague to carry out, recognizing a withdrawal made informally (Decision
   192), raising the lock option with a patient worried about access (Decision 102), training its staff on locks, and

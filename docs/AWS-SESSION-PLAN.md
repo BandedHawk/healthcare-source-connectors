@@ -43,21 +43,20 @@ says which it is. That run is in the upper cost figure.
 | P6 | Row security is tested by the suites and the harness, not by hand on AWS | **Built 2026-12-23** (DESIGN.md (kt)): `deploy/aws/k8s/harness/row-security.sh check`, once `poc.sh harness-up` has finished; a few seconds, and nothing is changed | `scripts/sandbox.sh row-security-check` passed 2026-12-23, on a database made from `deploy/reference/postgres.sql` (the sandbox's harness shares one catalog role); not yet run on AWS |
 | P7 | The images in ECR are of 2026-12-20, before the access log, labels and lockbox | **Done 2026-12-23**: images and loads below | digests read back from ECR; objects counted in S3 |
 
-**P7's images**, tagged `0.1.0-SNAPSHOT-20261223T1847Z`, from connectors `fac52e8`, transformer `60422ae` and mapping
+**P7's images**, tagged `0.1.0-SNAPSHOT-20261223T2248Z`, from connectors `5a07591`, transformer `0d363c9` and mapping
 `b4e098e`, all committed (an incremental build, so no online SBOM step). `images.env` in the state directory names
-them for `apply.sh`:
+them for `apply.sh`. They replace the set of 18:47 UTC, built before DESIGN.md (ku) and (kv):
 
 | Image | Digest (first 12) |
 |---|---|
-| `landing-connector` | `d8cd25043d48` |
-| `split-stage` | `055372102bed` |
-| `convert-stage` | `3895c96d861b` |
-| `transform-stage` | `57e92894b1ba` |
+| `landing-connector` | `123ad1866ff0` |
+| `split-stage` | `396fd967db34` |
+| `convert-stage` | `1700dd9ed75a` |
+| `transform-stage` | `41a4c60e1c86` |
 
-**These images are out of date since DESIGN.md (ku) and (kv)** (2026-12-23: the self-pay check, the redisclosure code
-and the refused unrestricted reader, the gold check's own reader among them): run `build-images.sh` again before
-session 1, once both are committed. The loads stand. Neither has run on the sandbox yet: run `lockbox-check` and
-`labels-check` there first.
+The same commits' images passed the sandbox's checks on 2026-12-23: `lockbox-check`, 86 checks (60, and 26 for the
+purge and the move to another KEK), and `labels-check` on C-CDA (17) and CSV (23), none failed. No sandbox check asks
+an unrestricted reader to be refused (DESIGN.md (kv)); the modules' tests do.
 
 A later change to a stage needs `build-images.sh` again; one to the test documents or the mapping's baselines, the
 loads too.

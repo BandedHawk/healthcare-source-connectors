@@ -146,6 +146,10 @@ discovering it (no later than 60 days, § 164.410(b)), with what § 164.410(c) a
 10.2 The Vendor cooperates in the Customer's investigation, its risk assessment (§ 164.402), and any notice the
 Customer gives.
 
+10.3 For a Canadian Customer, the Customer gives every notice to individuals, regulators and other organisations; the
+Vendor gives it what those notices need. `[Counsel: confirm for each province, and where the Customer isn't the
+custodian.]`
+
 ## DS-11. Subcontractors
 
 11.1 No subcontractor works under this schedule without the Customer's written consent, and then only under a

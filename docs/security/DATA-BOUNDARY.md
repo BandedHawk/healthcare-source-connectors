@@ -39,11 +39,12 @@ and Canada (the user, 2026-12-20)**; the rows for later markets are in §5, kept
 | Canada, Nova Scotia | PIIDPA (public bodies and their service providers) | Storage of and access to personal information **in Canada only**, unless the head of the public body allows it for the body's operations. Health authorities are public bodies. |
 | Canada, British Columbia | FIPPA (public bodies, health authorities included) | The strict in-Canada rule (former s. 30.1) was repealed in 2021. Disclosure outside Canada now follows s. 33.1 and its regulation, with a privacy impact assessment for sensitive information. |
 | Canada, Québec | Private sector Act s. 17; public bodies Act s. 70.1; Act respecting health and social services information (2023) | A privacy impact assessment before information leaves Québec, and an agreement giving it equivalent protection. |
-| Canada, federal | PIPEDA | No localisation. The organisation stays accountable for what it transfers for processing, and gives it comparable protection by contract (Schedule 1, 4.1.3); consent (4.3); safeguards to the sensitivity (4.7); openness about processing outside Canada. Applies to commercial activity, and to information crossing a provincial or national border; Ontario's custodians are exempt only for what they collect, use and disclose **within Ontario** (SOR/2005-399). A buyer that isn't a custodian may be under it inside Ontario too. **For counsel:** read from search results and the regulator's guidance on 2026-12-23, not from the Act (its site refuses automated readers) |
+| Canada, federal | PIPEDA | No localisation. Applies to personal information handled in the course of **commercial activity** (s. 4(1)(a)), including what crosses a provincial or national border, whichever province the business is in. The organisation stays accountable for what it transfers for processing, and gives it comparable protection by contract (Schedule 1, 4.1.3); the Privacy Commissioner's guidance also asks it to be open about processing outside Canada. Ontario's custodians are exempt only for what they collect, use and disclose **within Ontario** (s. 26(2)(b); SOR/2005-399); a buyer that isn't a custodian may be under it inside Ontario too. The rest of what it asks, and its changes since 2007: §2.1 |
 | Canada, other provinces and territories | Alberta HIA, Saskatchewan HIPA, Manitoba PHIA, New Brunswick PHIPAA, Newfoundland and Labrador PHIA, PEI HIA, and the territories' acts, with each province's public sector act for health authorities | To check: their rules on disclosure outside the province, and whether any requires storage in Canada for public bodies or their service providers. |
 | United States, states | State health privacy and insurance laws, and state agencies' own policies | To check, for each state a buyer serves: residency is usually set by the agency's or plan's contract, not by statute. |
 
-So the buyer must, for each pipeline:
+In every Canadian jurisdiction, **telling the people affected is the buyer's duty**, not the product's:
+HIPAA-OPERATIONS.md §6.2 lists the notices. So the buyer must, for each pipeline:
 
 1. **Decide its boundary:** the countries or regions the data may be held in, processed in and seen from.
 2. **Keep every store, key and copy inside it:** buckets, database, broker, catalog, KMS or Vault, backups and the
@@ -53,6 +54,30 @@ So the buyer must, for each pipeline:
    approval, a contract term), recorded before the flow starts.
 4. **Hold its producers and readers to it:** a producer outside the boundary receiving failure reports and results,
    and the buyer's FHIR loader writing gold to a server, are disclosures.
+
+### 2.1 PIPEDA: what was read, and what has changed
+
+Read 2026-12-23 in the Department of Justice's consolidation, **current to 2026-11-29 and last amended 2025-03-04**:
+Part 1, Schedule 1 and the amendments not in force. Its regulations, and the order exempting Ontario's custodians
+(SOR/2005-399), weren't read. How it applies to a buyer is for that buyer's counsel.
+
+| Provision | What it asks | Where it touches the product |
+|---|---|---|
+| Schedule 1, 4.3 and 4.3.8; s. 6.1 (2015) | consent, valid only if its consequences can be understood; it can be withdrawn, subject to legal or contractual restrictions and reasonable notice, and the organisation tells the person what withdrawing means | the lockbox can hold the records back, but has no PIPEDA basis to record it under (KNOWN-GAPS.md §5) |
+| s. 7(2)(b), 7(3)(e) | use, and disclosure to a person who needs it, without consent in an emergency threatening life, health or security; a living person is told in writing without delay | an emergency override: the review list gives the cases, and the organisation tells the person |
+| Schedule 1, 4.7 | safeguards to the information's sensitivity; medical records are almost always sensitive (4.3.4) | encryption, access by role, the audit journal |
+| s. 8(3), Schedule 1, 4.9 | access within 30 days of a request, with an account of the use made of the information and of the third parties it was disclosed to (4.9.1, 4.9.3) | the access log (ACCESS-LOG.md); the record itself is the source's to give |
+| ss. 10.1 to 10.3, 28 (in force 2018-11-01) | a breach with a real risk of significant harm reported to the Commissioner and the person; a record kept of **every** breach; knowingly failing to is an offence, fined up to $100,000. The duty is that of the organisation in control: the Commissioner's guidance reads that as the principal, not its processor, which its contract binds | the incident runbook's evidence, from which the buyer sends the notices (HIPAA-OPERATIONS.md §6.2); a managed service's contract |
+
+**Changes that aren't in force:**
+
+- **Data mobility** (ss. 10.4 to 10.6; Bill C-15, 2025-2026, royal assent 2026-03-26): a person may have their
+  information sent to another organisation, where both are under a framework set by regulation. It starts on a day
+  fixed by order, and the consolidation still lists it as not in force.
+- **Bill C-36** (introduced 2026-06-15; debated at second reading 2026-11-30) would replace Part 1 with a Protecting
+  Privacy and Consumer Data Act. As introduced, it asks equivalent protection from a service provider by contract
+  (s. 11), lets a person withdraw consent in part (s. 17), and has a service provider tell the organisation of any
+  breach (s. 61). Look again before a Canadian contract is signed.
 
 ## 3. What the product must provide (B1–B8, not built)
 

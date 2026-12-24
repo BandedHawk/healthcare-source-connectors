@@ -36,7 +36,7 @@ rules apply to your organization.
 
 | Role | Does | Permission (control API) |
 |---|---|---|
-| **Privacy official** | Decides which feeds and facilities are Part 2 or specialty, and gives the reason; decides how the custodian takes a lockbox; reviews overrides and `restriction.accessed` events; tells the person and the regulator what the law asks the custodian to tell them | `restriction.review` |
+| **Privacy official** | Decides which feeds and facilities are Part 2 or specialty, and gives the reason; decides how the custodian takes a lockbox; reviews overrides and `restriction.accessed` events; tells the person and the regulator what the law asks the custodian to tell them: the product sends no notices (in Canada, HIPAA-OPERATIONS.md §6.2) | `restriction.review` |
 | **Consent desk** (the privacy official's delegates) | Takes a person's request the consent system can't send, adds and withdraws restrictions by hand, follows up a refused Consent or a feed file | `consent.manage` |
 | **Clinician or authorised staff** asking to see a restricted record | Asks for an override on a ground the law gives, with the reason | `restriction.override` |
 | **Pipeline operator** | Sets `sdh.labels` and the lockbox's settings, keeps the stages up, acts on the alerts, runs a restore | `pipeline.operate`, `pipeline.view`; `data.admin` for a restore |
@@ -306,7 +306,10 @@ is the grantee, reviews it: `POST /api/v1/restriction-overrides/<id>/review {"re
 - the ground was true, and the basis gives it;
 - the length was no more than needed, and it was revoked when done;
 - the custodian's notices were given where the law asks: PHIPA s. 55.7(7) and the IPC for risk of harm to others;
-  Part 2 § 2.51(c) for a medical emergency; EHDS Art. 11(5), which the person sees through the access log.
+  PIPEDA s. 7(3)(e) for an emergency disclosure; Part 2 § 2.51(c) for a medical emergency; EHDS Art. 11(5), which
+  the person sees through the access log.
+
+The product sends none of these notices. In Canada the buyer tells the person (HIPAA-OPERATIONS.md §6.2).
 
 Escalate a grant whose ground doesn't hold up as a privacy incident (HIPAA-OPERATIONS.md §6).
 

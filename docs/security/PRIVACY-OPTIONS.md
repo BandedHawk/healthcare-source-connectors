@@ -171,6 +171,8 @@ QueueReader.builder()
 - **A record carrying its source document** (a `DocumentReference` with data, a `Binary`) is held back whole when
   anything in it is restricted: the document may hold what was left out.
 - **Records stored before an organization facility's declaration** keep their earlier labels until reprocessed.
+- **The product tells no one.** In Canada, telling a patient of a breach or an override, and a recipient that a record
+  is incomplete, is the buyer's duty, whatever the source format (HIPAA-OPERATIONS.md §6.2).
 - **A consent feed's full set must be one file** (64 MiB), and the feed is read from an object store only (§8).
 
 ## 7. To review once the privacy work is done
