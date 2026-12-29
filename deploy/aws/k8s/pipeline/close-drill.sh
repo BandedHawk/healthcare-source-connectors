@@ -5,14 +5,15 @@
 #   close-drill.sh purge [item id]        purges a document at landing and at transform, and waits (15 minutes) until
 #                                         both are done. Without an ID, the newest that passed transform
 #   close-drill.sh close <period> <dir>   waits (45 minutes) for the period (its start, as 2026-12-27T00:15:00Z) to
-#                                         close; its signed report into <dir>, its signature and digest checked, and
-#                                         what it says of failures and purges; then acknowledges it if it has any
+#                                         close; its signed report's signature and digest checked by the landing
+#                                         node (into <dir>), and what it says of failures and purges; then
+#                                         acknowledges it if it has any
 #   close-drill.sh last <file> <file>     sends the first document alone, purges it at landing, restarts landing, and
 #                                         sends the second. The intake must be idle
 #
 # Each command runs in a pod of its own (lockbox.sh admin): beside a stage it could pass the container's memory.
-# Prints IDs, counts, states and times. Sourced by scripts/sandbox.sh close-drill-check, with its own cld_send,
-# cld_get and cld_key.
+# Prints IDs, counts, states and times. Sourced by scripts/sandbox.sh close-drill-check, with its own cld_send
+# and cld_key.
 set -euo pipefail
 # shellcheck source=deploy/aws/k8s/pipeline/lockbox.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lockbox.sh"
@@ -25,7 +26,6 @@ CLD_CONTROL="control_$CLD_X"
 cld_send() {  # <file>: into the pipeline's intake
   aws s3 cp --only-show-errors "$1" "s3://sdh-poc-intake-493469777520/$LBX_P/close-drill-$(date -u +%H%M%S)-$RANDOM.xml"
 }
-cld_get() { aws s3 cp --only-show-errors "$1" "$2"; }  # <s3 URL> <file>
 cld_key() {  # the accounting key's public half, as PEM
   { echo '-----BEGIN PUBLIC KEY-----'
     aws kms get-public-key --key-id "alias/sdh-poc-$LBX_P-accounting" --query PublicKey --output text | fold -w 64
@@ -85,7 +85,7 @@ cld_cmd_purge() {
 }
 
 cld_cmd_close() {
-  local period="${1:?close <period> <dir>}" dir="${2:?close <period> <dir>}" digest location standing open
+  local period="${1:?close <period> <dir>}" dir="${2:?close <period> <dir>}" standing open
   [[ "$period" =~ ^[0-9T:Z-]+$ ]] || lbx_die "not a period: $period" || return
   mkdir -p "$dir"
   cld_wait 2700 cld_closed "$period" || lbx_die "$period didn't close within 45 minutes" || return
@@ -94,27 +94,14 @@ cld_cmd_close() {
   lbx_db "SELECT '  ' || stage || ': ' || in_units || ' in, ' || passed || ' passed, ' || purged || ' purged, '
     || unbalanced || ' unbalanced' FROM $CLD_CONTROL.sdh_accounting_count WHERE period = '$period' ORDER BY stage"
   standing="$(cld_period "$period" standing)"; open="$(cld_period "$period" open_failures)"
-  digest="$(cld_period "$period" digest)"; location="$(cld_period "$period" location)"
-  location="${location%.jws}"; location="${location%.json}.jws"
-  cld_get "$location" "$dir/report.jws" && cld_key > "$dir/accounting.pem" || return
-  python3 -I - "$dir/report.jws" "$dir/accounting.pem" "$digest" <<'PY' || return
-import base64, hashlib, json, re, sys
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
-raw = open(sys.argv[1], "rb").read()
-part = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
-head, body, sign = raw.decode().strip().split(".")
-r, s = (int.from_bytes(half, "big") for half in (part(sign)[:32], part(sign)[32:]))
-key = serialization.load_pem_public_key(open(sys.argv[2], "rb").read())
-key.verify(encode_dss_signature(r, s), f"{head}.{body}".encode(), ec.ECDSA(hashes.SHA256()))
-print("  the report's signature is good")
-if hashlib.sha256(raw).hexdigest() != sys.argv[3]:
-    sys.exit("  the report isn't the one the table names")
-print("  its digest is the table's")
-for number in sorted(set(re.findall(r"\d+ purged by request", part(body).decode()))):
-    print("  it says:", number)
-PY
+  # The landing node reads the report with its own role: the deployer may not decrypt the pipeline's data. The key it
+  # is checked with is the one named here, not the node's.
+  if ! lbx_cmd_admin landing accounting-verify --schema "$CLD_CONTROL" --period "$period" \
+      --public-key "$(cld_key | grep -v -- ----- | tr -d '\n')" > "$dir/verify.txt" 2>&1; then
+    grep -E "NOT GOOD|good, sha256" "$dir/verify.txt" || tail -5 "$dir/verify.txt" | cut -c1-240
+    lbx_die "$period's signed report isn't good"; return 1
+  fi
+  grep -E "good, sha256|the report says|purged by request" "$dir/verify.txt"
   [[ "$(cld_period "$period" unexplained)" == f ]] || lbx_die "$period has something unexplained" || return
   [[ "$open" != 0 ]] || { lbx_say "$period is $standing: nothing to acknowledge"; return; }
   lbx_cmd_admin landing accounting-acknowledge --schema "$CLD_CONTROL" --period "$period" --ticket DRILL-CLOSE \

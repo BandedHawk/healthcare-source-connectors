@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.core.maintenance.JdbcReplacedFiles;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.maintenance.TableMaintenance;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import java.time.Clock;
@@ -51,6 +52,9 @@ import org.slf4j.LoggerFactory;
  */
 public final class MaintenanceScheduler implements AutoCloseable
 {
+
+    /** Its name in the counter of the stage's duties' runs. */
+    private static final String DUTY = "maintenance";
 
     /** Logs runs and failures, with no PHI. */
     private static final Logger LOG =
@@ -489,6 +493,7 @@ public final class MaintenanceScheduler implements AutoCloseable
         executor = Executors.newSingleThreadScheduledExecutor(
                 Thread.ofPlatform().name("sdh-maintenance").daemon(true)
                         .factory());
+        Telemetry.get().dutyAtZero(DUTY);
         long every = schedule.tick().toMillis();
         lastFullRun = clock.instant();
         executor.scheduleWithFixedDelay(this::tick, every, every,
@@ -504,6 +509,7 @@ public final class MaintenanceScheduler implements AutoCloseable
         if (!writer.tryLock())
         {
             LOG.info("maintenance.skipped reason=item_in_progress");
+            Telemetry.get().dutyRan(DUTY);
             return;
         }
         try
@@ -556,6 +562,7 @@ public final class MaintenanceScheduler implements AutoCloseable
         finally
         {
             writer.unlock();
+            Telemetry.get().dutyRan(DUTY);
         }
     }
 

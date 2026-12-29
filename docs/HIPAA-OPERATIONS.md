@@ -54,6 +54,7 @@ the records are the evidence an auditor asks for (§ 164.316(b)).
 | Each working day | Review the accounting: alerts, the periods, each exception, sign-offs | Operations lead | ACCOUNTING-RUNBOOK.md §2 to §5 |
 | Each day | A base backup of the database (or the managed service's own) | Platform administrator | §7 |
 | As alerted | `SdhAuditArchiveBehind` (the audit archive behind), `SdhAccountingPeriodLate`, `SdhAccountingPeriodUnacknowledged`, `SdhClientRevocationUnavailable` and `SdhCrlFetchFailing` (clients' revocation can't be checked, so they are refused, or let in under the `revocation-soft-fail` waiver) | Whoever the security official names for each | §3, §3.5, ACCOUNTING-RUNBOOK.md §2, CONTROL-API-DEPLOYMENT.md §3.2 |
+| As alerted | `SdhDutiesStopped`: a stage's recovery (`claim_sweep`, `reconcile`) or clean-up (`maintenance`) has not finished a run in over an hour. No data is lost, but records whose messages were lost wait, and retention and purges aren't carried out. Find the pod with `stage.duties_taken` last in its logs, take a thread dump (`kill -3` in a debug container) for the vendor, and restart it | Operator | OBSERVABILITY.md §6.1 |
 | Each week | `audit-verify --archive` on every stage | Security analyst | §3.2 |
 | Each week | Review the week's closed periods, sign-offs and any unexplained line, as a possible breach | Privacy official | ACCOUNTING-RUNBOOK.md §6 |
 | Each working day | The consent feed's files and any restriction still resolving | Consent desk | PRIVACY-RUNBOOK.md §4 |
@@ -780,7 +781,9 @@ feed, about half an hour after the period ends.
 `<archive location>/control_<pipeline>/accounting/<period>.jws` (a JWS, ES256, signed by the accounting key; its
 `kid` names the key), beside the same report unsigned as `.json`. Check that the `.jws`'s SHA-256 is the
 `sdh.report_digest` of its `accounting.period_closed` audit event, and its signature against the accounting key's
-public half. The store's lock keeps both for its retention: nobody, the product included, can change or remove
+public half. Without the right to read the archive, run `accounting-verify --schema control_<pipeline> --period
+<start> --public-key <base64>` in the landing node's pod: it checks the report, its amendments and its
+acknowledgement with the key you give it, and exits with status 1 if one is missing or wrong. The store's lock keeps both for its retention: nobody, the product included, can change or remove
 them.
 
 **After a period closes with exceptions.** Split, convert and transform watch its failures. Each time one changes

@@ -19,6 +19,7 @@ import com.sdh.healthcare.connector.contract.position.SourcePosition;
 import com.sdh.healthcare.connector.contract.table.DataFileRows;
 import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import com.sdh.healthcare.connector.core.labels.LabelCodes;
+import com.sdh.healthcare.connector.core.threads.WorkThreads;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -47,9 +48,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.apache.iceberg.DataFile;
@@ -848,25 +847,15 @@ public final class CommittedRecords
         Map<UUID, Set<String>> found = new ConcurrentHashMap<>();
         long fromMicros = micros(from);
         long toMicros = micros(to);
-        Semaphore slots = new Semaphore(SCAN_FILES_AT_ONCE);
         List<Future<?>> reads = new ArrayList<>(files.size());
         try (ExecutorService pool =
-                Executors.newVirtualThreadPerTaskExecutor())
+                WorkThreads.upTo("committed-scan", SCAN_FILES_AT_ONCE))
         {
             for (DataFile file : files)
             {
-                slots.acquireUninterruptibly();
                 reads.add(pool.submit(() ->
                 {
-                    try
-                    {
-                        readCommitted(table, file, fromMicros, toMicros,
-                                found);
-                    }
-                    finally
-                    {
-                        slots.release();
-                    }
+                    readCommitted(table, file, fromMicros, toMicros, found);
                     return null;
                 }));
             }

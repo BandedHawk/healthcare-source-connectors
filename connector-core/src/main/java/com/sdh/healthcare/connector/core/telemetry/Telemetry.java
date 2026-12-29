@@ -209,6 +209,9 @@ public final class Telemetry
     /** Times the register couldn't be read or written, by stage. */
     private final LongCounter restrictionsUnavailable;
 
+    /** Runs of a stage's duties that ended, by duty. */
+    private final LongCounter dutyRuns;
+
     /** Consent feed files read, by outcome: taken, or why refused. */
     private final LongCounter consentFeedFiles;
 
@@ -371,6 +374,11 @@ public final class Telemetry
                 "sdh.restrictions.unavailable").setUnit("{failure}")
                 .setDescription("Times the lockbox's register couldn't be"
                         + " read or written, by stage")
+                .build();
+        dutyRuns = meter.counterBuilder("sdh.duties.runs")
+                .setUnit("{run}")
+                .setDescription("Runs of a stage's duties that ended,"
+                        + " whether they did their work or failed, by duty")
                 .build();
         consentFeedFiles = meter.counterBuilder("sdh.consent_feed.files")
                 .setUnit("{file}")
@@ -855,6 +863,32 @@ public final class Telemetry
     {
         restrictionsUnavailable.add(1, Fields.of(Attr.STAGE, stage)
                 .toAttributes());
+    }
+
+    /**
+     * Counts a run of one of a stage's duties that ended (DESIGN.md (lk)):
+     * an alert fires when none has for over an hour, as when the pod that
+     * does them is stuck.
+     *
+     * @param duty {@code claim_sweep}, {@code reconcile} or
+     *             {@code maintenance}
+     */
+    public void dutyRan(String duty)
+    {
+        dutyRuns.add(1, Fields.of(Attr.DUTY, duty).toAttributes());
+    }
+
+    /**
+     * Starts a duty's counter at 0. Each pod that may do the duty does so
+     * as it starts, whether it does it or waits, so the alert's series is
+     * there even if the pod doing it is stuck before its first run ends,
+     * or can't send its metrics.
+     *
+     * @param duty the duty, as {@link #dutyRan} names it
+     */
+    public void dutyAtZero(String duty)
+    {
+        dutyRuns.add(0, Fields.of(Attr.DUTY, duty).toAttributes());
     }
 
     /**

@@ -25,6 +25,7 @@ import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import com.sdh.healthcare.connector.core.threads.WorkThreads;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.InboundDirectoryClaim;
 import java.io.IOException;
@@ -40,9 +41,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
@@ -702,24 +701,16 @@ public final class IntakeService implements LandingIntake
         }
         List<ListedItem> items = List.copyOf(atSource);
         List<Future<Void>> finishing = new ArrayList<>();
-        Semaphore permits = new Semaphore(at);
         try (ExecutorService threads =
-                Executors.newVirtualThreadPerTaskExecutor())
+                WorkThreads.upTo("intake-finish",
+                        Math.min(at, items.size())))
         {
             for (ListedItem item : items)
             {
                 finishing.add(threads.submit(() ->
                 {
-                    permits.acquire();
-                    try
-                    {
-                        source.afterLanding(item);
-                        return null;
-                    }
-                    finally
-                    {
-                        permits.release();
-                    }
+                    source.afterLanding(item);
+                    return null;
                 }));
             }
         }

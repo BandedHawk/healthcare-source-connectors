@@ -317,6 +317,30 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-29 (lk), after the user's "Fix both": **a stage can no longer freeze on virtual threads**, and a signed
+accounting report is checked without reading the archive.
+- **The fault** (AWS-SESSION-PLAN.md §11.2): transform's duties pod did nothing for 23 minutes after a start, with no
+  error. A virtual thread holds its carrier while a class is initialized, whether it initializes it or waits for it,
+  and a pod has as many carriers as CPUs. Both of a two-CPU pod's were held, one waiting for the application jar's
+  lock, whose holder waited for a virtual thread with no carrier to run on. (dk) had met the same in Parquet's codecs,
+  and loaded those classes beforehand.
+- **The fix:** the six places that worked on virtual threads (the reconciler's scan, gold's files, split's batches,
+  landing's reads, its messages' sealing and its finishing at the source) use platform threads (`WorkThreads`), as many
+  at once as before. Loading more classes beforehand would hold only until a library changed, and more carriers
+  (`jdk.virtualThreadScheduler.parallelism`) only make it rarer. No setting is needed. `WorkThreadsTest` runs the scan
+  in a JVM whose only carrier is held for good: it never ended before, and ends now; and it fails if a stage's code
+  starts a virtual thread again. (dk)'s loading stays, for a reader of the library that uses virtual threads itself.
+- **An alert, `SdhDutiesStopped`** (warn): `sdh.duties.runs`, new, counts each run of `claim_sweep`, `reconcile` and
+  `maintenance` that ends, a failed one too, and the alert fires when none of a duty has for over an hour. Every pod
+  that may do the first two sends them from 0, so a pod stuck before its first run ends, or that can't send its
+  metrics, as this one couldn't, is noticed. It says nothing of a run that fails each time, which is logged.
+- **`accounting-verify`**, at the landing node: a closed period's signed report, amendments and acknowledgement are
+  read from the audit archive with the node's role, and checked with a public key the caller gives.
+  `close-drill.sh close` had downloaded the report as the deployer, whose policy denies decryption on purpose, so on
+  AWS the signature went unchecked. It runs this command now.
+- **On the sandbox:** `close-drill-check` passed, the report's signature checked by the landing node; the alert rules'
+  tests passed (promtool), and all four stages sent the new counter. Not yet on AWS.
+
 Revision 2026-12-29 (lj), after the user's "Fix them first": two faults left from the AWS sessions of 2026-12-27, and one
 the tests found.
 - **A restriction's second pass no longer waits an hour** (LOCKBOX.md §6.3). It waited one `sdh.maintenance.interval`

@@ -483,7 +483,10 @@ them.
   Written by the landing node only; read by every stage. Then audited, `accounting.period_closed`, with the
   standing, the items landed and the digest.
 - **Checking a report:** fetch the `.jws`, check its SHA-256 against the audit event's `sdh.report_digest`, and its
-  signature against the accounting key's public half (from the KMS, or pinned at the key ceremony).
+  signature against the accounting key's public half (from the KMS, or pinned at the key ceremony). Someone who may not
+  read the archive runs `accounting-verify --schema <s> --period <start> --public-key <base64>` at the landing node
+  (2026-12-29, DESIGN.md (lk)): the node reads the report, its amendments and its acknowledgement, and checks each with
+  that key. It isn't an independent check of the node itself; the first way is.
 
 ### 12.3 Late periods
 

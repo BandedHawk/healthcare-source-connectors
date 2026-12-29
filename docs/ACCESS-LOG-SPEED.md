@@ -1,7 +1,7 @@
 # A faster access log lookup: a proposal
 
 Status: **AS1 and AS2 built 2026-12-28** (DESIGN.md (lg)), after the user's "Build and time it", and timed on the
-sandbox (§8); **AS3** (DESIGN.md (lh), §9) **and AS4** ((li), §10) **built the same day**. The AWS run (AS6) is left. Proposed the same day (DESIGN.md (lf)). It changes how
+sandbox (§8); **AS3** (DESIGN.md (lh), §9) **and AS4** ((li), §10) **built the same day**. **AS6 passed on AWS 2026-12-29** (§11). Proposed the same day (DESIGN.md (lf)). It changes how
 the lookup of [ACCESS-LOG.md](ACCESS-LOG.md) reads and stores its data, not what the log says or who may ask for it.
 
 ## 1. The problem
@@ -150,3 +150,15 @@ every day since.
   same. `access-log-check` passed, 26 checks.
 
 **Not shown:** AWS, and a register of years.
+
+## 11. AS6, on AWS (2026-12-29)
+
+| | Target | Measured |
+|---|---|---|
+| The patient with 400 documents among 35,000, straight after the load | 60 s | **28.3 s**, then 8.6 s asked again |
+| The same, merged | 15 s | **3.4 to 6.4 s** |
+| A span of 90 seconds of the load, 71,087 rows | none set | 21.9 and 26.0 s, and 12 s to fetch 130 MB, whole both times |
+| A load with the journal's indexes | no loss beyond the spread | split done in 444 s (471 without), Postgres' CPU the same |
+
+**Not shown:** the archive (`--archive`), a register of years, a journal of hundreds of millions of events, and how long
+its indexes take to build there.

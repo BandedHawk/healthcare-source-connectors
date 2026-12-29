@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.stage;
 import com.sdh.healthcare.connector.contract.table.DataFileRows;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.threads.WorkThreads;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -23,9 +24,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileScanTask;
@@ -190,24 +189,15 @@ final class GoldFiles
             return List.of();
         }
         List<Record> found = Collections.synchronizedList(new ArrayList<>());
-        Semaphore slots = new Semaphore(FILES_AT_ONCE);
         List<Future<?>> reads = new ArrayList<>(overlapping.size());
         try (ExecutorService pool =
-                Executors.newVirtualThreadPerTaskExecutor())
+                WorkThreads.upTo("gold-files", FILES_AT_ONCE))
         {
             for (DataFile file : overlapping)
             {
-                slots.acquireUninterruptibly();
                 reads.add(pool.submit(() ->
                 {
-                    try
-                    {
-                        read(file, ids, wanted, found);
-                    }
-                    finally
-                    {
-                        slots.release();
-                    }
+                    read(file, ids, wanted, found);
                     return null;
                 }));
             }

@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.stage.admin;
 
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -77,6 +78,20 @@ public interface AccountingAdmin
      * @return the database
      */
     DataSource accountingDatabase();
+
+    /**
+     * The audit archive, opened for one command: at the landing node, which
+     * keeps the signed reports there and checks them ({@code
+     * accounting-verify}). The caller closes it.
+     *
+     * @param sharedSchema the pipeline's shared control schema, whose
+     *                     directory the reports are in
+     * @return the archive; empty at another stage, or with none set
+     */
+    default Optional<AuditArchive> accountingArchive(String sharedSchema)
+    {
+        return Optional.empty();
+    }
 
     /**
      * Gold, where the stage writes it: at the transform stage, which lists

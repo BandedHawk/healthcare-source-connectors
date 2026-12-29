@@ -23,6 +23,7 @@ import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import com.sdh.healthcare.connector.core.threads.WorkThreads;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.stage.StageFailures;
 import java.util.ArrayList;
@@ -34,7 +35,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -185,7 +185,9 @@ public final class SplitHandler implements BatchHandler
                 left.add(message);
             }
         }
-        ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
+        // One each: items of a batch may wait for one another's commits.
+        ExecutorService threads = WorkThreads.upTo("split",
+                Math.max(1, left.size()));
         try
         {
             List<Future<Outcome>> splits = new ArrayList<>(left.size());

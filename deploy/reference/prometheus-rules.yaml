@@ -101,6 +101,29 @@ groups:
             or the collector is down; audit events are waiting in the
             journal.
 
+      - alert: SdhDutiesStopped
+        # DESIGN.md (lk): no run of one of a stage's duties (claim_sweep,
+        # reconcile, maintenance) has ended in 30 minutes, for 45: the pod
+        # that does them is stuck, or none does them. Every pod that may do
+        # them sends the count from 0, so a pod stuck in its first run, or
+        # that can't send its metrics, is noticed too. If
+        # sdh.*.reconcile.interval or the maintenance intervals are set
+        # above 30 minutes, lengthen both times.
+        expr: >
+          sum by (service_namespace, job, sdh_duty)
+            (increase(sdh_duties_runs_total[30m])) == 0
+        for: 45m
+        labels:
+          severity: warn
+        annotations:
+          summary: "A stage's recovery or clean-up has stopped"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: no run of
+            {{ $labels.sdh_duty }} has ended for over an hour. Records whose
+            messages were lost aren't found, or old data isn't removed. Take
+            a thread dump of the pod that holds the duties, then restart it
+            (HIPAA-OPERATIONS.md §1.1).
+
   - name: sdh-audit
     rules:
       - alert: SdhAuditArchiveBehind

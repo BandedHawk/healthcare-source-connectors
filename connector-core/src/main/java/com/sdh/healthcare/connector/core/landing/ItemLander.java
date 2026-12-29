@@ -22,6 +22,7 @@ import com.sdh.healthcare.connector.core.storage.IngestTables;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import com.sdh.healthcare.connector.core.threads.WorkThreads;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
 import java.io.IOException;
@@ -51,7 +52,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.LongConsumer;
 import java.util.function.Supplier;
@@ -881,8 +881,8 @@ public final class ItemLander
 
     /**
      * A group's items, read in order, up to a number at once ahead of the
-     * one taken (docs/PERFORMANCE.md §3.4). Each is read whole, on its own
-     * virtual thread; closing waits for the reads still running and zeroes
+     * one taken (docs/PERFORMANCE.md §3.4). Each is read whole, on a
+     * thread of its own; closing waits for the reads still running and zeroes
      * the bytes read but not taken.
      */
     private static final class Reads implements AutoCloseable
@@ -919,7 +919,7 @@ public final class ItemLander
             this.maxItemBytes = maxItemBytes;
             this.ahead = readers;
             this.threads = readers > 1
-                    ? Executors.newVirtualThreadPerTaskExecutor() : null;
+                    ? WorkThreads.upTo("landing-read", readers) : null;
         }
 
         /**

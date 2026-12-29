@@ -267,7 +267,7 @@ API's held results, which row 3 covers; latency at 35 a second, which passed; an
 | N3 | **Nothing to run.** On the PoC each stage adds the shared tables' new columns at its start (`AccountingCounts.createIfMissing`), and its own `claimed_at`; the layout script is for installations laid out by `deploy/reference/` | row 1 |
 | N4 | **Done 2026-12-29:** the 16 integration test classes that touch these changes pass, `HarnessIT` among them. The transports' own (SFTP, SMB, SQS, Event Hubs and the like), whose code hasn't changed, weren't run | cheaper to fail here |
 | N5 | **Done 2026-12-29:** `scripts/sandbox.sh close-drill-check` passed: a period with a failure and a purge closed, its signature and digest checked, acknowledged; landing restarted after its last item was purged, and took another | a script's fault costs $1.44 an hour on AWS |
-| N6 | The user's commit, then `build-images.sh`: four images, uploaded | the images in ECR are of 2026-12-27 and hold none of this; built from a commit, they can be traced |
+| N6 | **Done 2026-12-29:** the four images built from commits `618247a` (connectors) and `dad1428` (transformer) and uploaded as `0.1.0-SNAPSHOT-20261229T0740Z`; `apply.sh` takes their digests from `images.env` | built from a commit, they can be traced |
 
 The staged loads are still in the intake bucket (seen 2026-12-28): `load-20261223T184911Z` (35,000), which steps 3 and
 5 share, and `load-20261223T184855Z` (400). Their object counts are checked before the start.
@@ -321,3 +321,51 @@ should go before step 5; it is deleted only on the user's word.
 
 As §7. Results go in §11 here, PERFORMANCE.md, ACCESS-LOG-SPEED.md (AS6) and KNOWN-GAPS.md §5, where each row passed
 closes its gap.
+
+## 11. The session of 2026-12-29: results
+
+Images from commits `618247a` and `dad1428`. Up 4 h 2 min; about $5.80 before tax at $1.44 an hour, an estimate until Cost
+Explorer has the day (S3 requests a document with it). The evidence is in
+`~/.local/state/sdh-poc/load/session-20261229/`.
+
+| # | Question | Result |
+|---|---|---|
+| 1 | A release onto a pipeline with data | **Passed.** Every stage ready; the `purged` and `claimed_at` columns there; both journal indexes built at all four stages, none failed. The journals held under 3,000 events each, so the build's time at size isn't shown |
+| 2 | The patient's log at size | **Passed.** 400 documents among 35,000, 4,055 rows: **28.3 s straight after the load** (8.6 s asked again), target 60 s; **3.4 to 6.4 s merged**, target 15 s |
+| 3 | A span's log | **Passed.** 90 seconds of the load, 95,979 events in the journals and 71,087 rows in the log, whole both times: 26.0 and 21.9 s to make, 12 s to fetch 130 MB |
+| 4 | What the journal's indexes cost | **None seen.** Split did 35,000 in 444 s (471 without the indexes), Postgres 0.50 cores on average (0.52). End to end can't be compared: Spot gave transform 6 pods at first (§11.1) |
+| 5 | Compaction | **Passed.** `split_access_subjects` 35,000 files into 6, then 1, then none rewritten in the runs after; the same at every table with a second run. S3 requests a document: not read yet |
+| 6 | A restore's tail | **Nothing lost; the time just missed.** Every item ended once at every stage. The last ended **38 minutes** after the restart (68 before, about 35 asked). Every stage's `restore-check` ended with a report |
+| 7 | A period with failures and a purge closes | **Passed, but for the signature check.** Closed with exceptions 8 minutes after its end: 224 open failures (20 at split, 10 at convert, 194 at transform), one purge, nothing unexplained; acknowledged. The report's signature wasn't checked (§11.3) |
+| 8 | Landing after its last item is purged | **Passed.** It started, audited `landing.last_item_removed`, and landed a new document |
+| 9 | The two faults of (lj) | **Passed.** Both restrictions added during the load active within 207 s (limit 10 minutes); the accounting read after the load, landing not restarted |
+| 10 | The unreadable register's alert | **Passed.** Fired after 44 s, cleared 11 minutes later |
+
+### 11.1 Spot was short
+
+AWS refused burst nodes for most of the day (`MaxSpotInstanceCountExceeded`, then `UnfulfillableCapacity`). Load 1 had
+12 burst nodes at first and 15 at most (16 on 2026-12-27). After the drill the autoscaler had released every burst node
+and was backing off, so split's pod waited over 7 minutes and the reset before the close failed; restarting the
+autoscaler cleared its wait, and nodes came within a minute.
+
+### 11.2 Found: a duties pod can deadlock as it starts
+
+Transform's duties pod, restarted at 09:41, did nothing for 23 minutes: no maintenance, no reconciling, no accounting,
+no error and no alert. A thread dump shows why. It has two CPUs, so two carrier threads for its virtual threads. The
+reconciler read data files on virtual threads (`CommittedRecords.committedBetween`); one was initializing Parquet's
+`RowGroup` class and waited for the application jar's lock, another waited for that class, and both held their
+carriers. The jar's lock was held by the metrics thread, which waited for a lock whose holder had no carrier to run on.
+It is the fault of DESIGN.md (dk) in classes (dk) doesn't load beforehand.
+
+For the rest of the session the duties and one-off pods ran with
+`-Djdk.virtualThreadScheduler.parallelism=16` (`JDK_JAVA_OPTIONS`), and none stopped again. That makes it less likely; it
+isn't the fix, which came the same day (DESIGN.md (lk)).
+
+### 11.3 Not done
+
+- **The report's signature.** `close-drill.sh close` downloads the signed report as the deployer, whose policy denies
+  `kms:Decrypt` on purpose. The report is in the locked audit bucket
+  (`db-20261229T163634Z/ccda-push/control_ccda_push/accounting/2026-12-29T17-00-00Z.jws`), for someone who may read
+  it. Since fixed: the script has the landing node check it, with `accounting-verify` (DESIGN.md (lk)).
+- **The tail's 38 minutes:** about 26 until convert's pass could begin (the backlog cleared, then 15 minutes of quiet),
+  4.5 for the pass, which opened 35,000 files not yet merged, and 7 for the last 1,068 items at one pod a stage.

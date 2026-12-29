@@ -70,6 +70,12 @@ public enum Attr
     RESULT("sdh.result"),
 
     /**
+     * One of a stage's duties: {@code claim_sweep}, {@code reconcile} or
+     * {@code maintenance}.
+     */
+    DUTY("sdh.duty"),
+
+    /**
      * An accounting period, by its start, such as {@code
      * 2026-12-14T00:00:00Z} (docs/PIPELINE-ACCOUNTING.md §10).
      */

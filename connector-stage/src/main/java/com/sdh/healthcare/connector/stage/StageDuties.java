@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.core.checkpoint.LeaseStatus;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseStore;
 import com.sdh.healthcare.connector.core.checkpoint.LeasedCommitter;
 import com.sdh.healthcare.connector.core.checkpoint.TableCommitter;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
 import java.time.Duration;
@@ -52,6 +53,12 @@ public final class StageDuties implements AutoCloseable
 
     /** How long closing waits for the duties to stop. */
     static final Duration STOP_WAIT = Duration.ofSeconds(60);
+
+    /** The sweeper's name, in the log and the counter of runs. */
+    private static final String SWEEP = "claim_sweep";
+
+    /** The reconciler's name, likewise. */
+    private static final String RECONCILE = "reconcile";
 
     /** Logs taking and losing the duties, without PHI. */
     private static final Logger LOG =
@@ -276,6 +283,14 @@ public final class StageDuties implements AutoCloseable
     /** Starts waiting for the lease, on a thread of its own. */
     public synchronized void start()
     {
+        if (sweeper != null)
+        {
+            Telemetry.get().dutyAtZero(SWEEP);
+        }
+        if (reconciler != null)
+        {
+            Telemetry.get().dutyAtZero(RECONCILE);
+        }
         thread = Thread.ofPlatform().name("sdh-" + stage + "-duties")
                 .start(this::run);
     }
@@ -357,12 +372,11 @@ public final class StageDuties implements AutoCloseable
                         LOG.info("stage.duties_handed_back stage={}", stage);
                         return;
                     }
-                    runTask(sweeper, "claim_sweep", sweepInterval);
+                    runTask(sweeper, SWEEP, sweepInterval);
                     long now = System.nanoTime();
                     if (now - nextReconcile >= 0)
                     {
-                        runTask(reconciler, "reconcile",
-                                reconcileInterval);
+                        runTask(reconciler, RECONCILE, reconcileInterval);
                         now = System.nanoTime();
                         nextReconcile = now + reconcileInterval.toNanos();
                     }
@@ -492,6 +506,7 @@ public final class StageDuties implements AutoCloseable
         try
         {
             task.reconcile();
+            Telemetry.get().dutyRan(name);
         }
         catch (InterruptedException interrupted)
         {
@@ -507,6 +522,7 @@ public final class StageDuties implements AutoCloseable
                 fatal.exit(reason.get());
                 throw new InterruptedException();
             }
+            Telemetry.get().dutyRan(name);
             LOG.warn("stage.{}_failed stage={} error={} next_in_s={}", name,
                     stage, failure.getClass().getSimpleName(),
                     interval.toSeconds());

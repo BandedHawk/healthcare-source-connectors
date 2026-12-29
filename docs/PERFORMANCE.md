@@ -2309,3 +2309,22 @@ restore begun 420 s in. Tables made with both changes of (kz).
 14 restriction versions and 3 consent feed files, by redeploying with the other KEK. Every sealed row had moved before
 the redeploy's own checks ended (the duty runs as the stage starts), each way; the control log kept every version, and
 the duty's next run moved nothing.
+
+## 18. The fixes since, at size (AWS, 2026-12-29)
+
+DESIGN.md (kw) to (lj), privacy on, the limits and Graviton3 burst nodes of §17. Everything asked and answered is in
+AWS-SESSION-PLAN.md §11.
+
+| | 2026-12-27 | 2026-12-29 |
+|---|---|---|
+| Patient's access log, 400 documents of 35,000, not merged | no answer in 42 minutes | 28.3 s, then 8.6 s |
+| The same, merged | not reached | 3.4 to 6.4 s |
+| 35,000 at 100 a second: split done after | 471 s | 444 s |
+| the same, end to end | 620 s | 709 s, short of Spot nodes: not a comparison |
+| Postgres CPU, average / most | 0.52 / 1.04 cores | 0.50 / 1.22 cores |
+| Restore drill: from the stop to every stage running | 17 min 43 s | 17 min 20 s |
+| Restore drill: from there to the last item's end | 68 min | 38 min |
+
+- The journal's two indexes ((lh)) cost split and Postgres nothing that shows.
+- Merging took split's 35,000 register files to 6 in one run, and to 1 in the next.
+- A duties pod deadlocked as it started, on virtual threads and class loading: AWS-SESSION-PLAN.md §11.2.

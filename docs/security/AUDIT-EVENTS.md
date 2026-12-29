@@ -171,7 +171,7 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.waiver_reason` | why a compliance check was waived, as configured | text about the deployment |
 
 `Attr` has keys that only metrics, traces and logs use, never audit events: `sdh.archive`,
-`sdh.causes`, `sdh.phase`, `sdh.severity`, `sdh.sql_state`, `sdh.thrown_at`, `sdh.thrown_from`.
+`sdh.causes`, `sdh.duty`, `sdh.phase`, `sdh.severity`, `sdh.sql_state`, `sdh.thrown_at`, `sdh.thrown_from`.
 
 ## 3. Reading this catalogue
 
@@ -449,6 +449,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `accounting` | all | | `stage`, `period`, `state` (the period's verdict) |
 | `accounting-periods` | all | | `stage`, `count` (the periods listed) |
 | `accounting-report` | all | | `stage`, `period`, `state` (the period's verdict) |
+| `accounting-verify` | landing; in the pod only | | `stage`, `period`, `outcome` (`intact` or `changed`: a signed document missing or wrong). **Review:** a `changed` is an incident |
 | `accounting-bucket` | all | | `stage`, `period`, `count` (the identifiers found) |
 | `accounting-drill` | all | | `stage`, `period`, `item_id` (the item left out), `ticket`, `state` (`caught` or `missed`). **Review:** each against its drill ticket; a `missed` is a fault to report to the vendor |
 | `accounting-gold` | transform | | `stage`, `period`, `count` (the records listed) |

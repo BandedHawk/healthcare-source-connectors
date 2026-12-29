@@ -532,6 +532,12 @@ From this release (DESIGN.md (lj)) each record stage adds a column, `claimed_at`
 start: no row is rewritten. Nothing is to be run. While pods of the release before still run, a restriction's second
 pass may wait as long as it did. Going back: the column is left, and the release before neither reads nor writes it.
 
+### 3.23 Taking the release that counts the duties' runs
+
+From this release (DESIGN.md (lk)) every stage sends `sdh.duties.runs`. Load the alert rules again
+(`deploy/reference/prometheus-rules.yaml`) once every stage runs it, for `SdhDutiesStopped`. If a stage's reconcile or
+maintenance interval is set above 30 minutes, lengthen the rule's two times first. Nothing else is to be run.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

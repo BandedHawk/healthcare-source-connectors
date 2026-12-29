@@ -18,6 +18,7 @@ import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import com.sdh.healthcare.connector.core.threads.WorkThreads;
 import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
 import java.io.IOException;
 import java.time.Duration;
@@ -26,7 +27,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.Record;
@@ -289,7 +289,7 @@ public final class Announcer
 
     /**
      * Seals the messages of several items, up to {@link #sealers} at once,
-     * each on its own virtual thread.
+     * each on its own thread.
      *
      * @param announcements the items
      * @return their sealed messages, in the same order; null for one that
@@ -313,7 +313,7 @@ public final class Announcer
         // Each thread seals every slices-th item; closing waits for them
         // all, and so publishes what they wrote.
         try (ExecutorService threads =
-                Executors.newVirtualThreadPerTaskExecutor())
+                WorkThreads.upTo("announce-seal", slices))
         {
             for (int slice = 0; slice < slices; slice++)
             {

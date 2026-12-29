@@ -369,3 +369,28 @@ tests:
               summary: "A consent feed file was refused"
               description: "claims/transform-stage of claims refused a consent feed file (unsigned): the restrictions in it aren't in force. See consent_feed.refused and the consent-feed operation.\n"
 
+  # The reconciler's runs stop at one pipeline; another's go on, one each 15
+  # minutes, with a pod beside it that only waits.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_duties_runs_total{service_namespace="claims",job="claims/transform-stage",instance="pod-a",sdh_duty="reconcile"}'
+        values: '0x4 1x115'
+      - series: 'sdh_duties_runs_total{service_namespace="labs",job="labs/transform-stage",instance="pod-b",sdh_duty="reconcile"}'
+        values: '0x14 1x14 2x14 3x14 4x14 5x14 6x14 7x14'
+      - series: 'sdh_duties_runs_total{service_namespace="labs",job="labs/transform-stage",instance="pod-c",sdh_duty="reconcile"}'
+        values: '0x119'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: SdhDutiesStopped
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: SdhDutiesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+              sdh_duty: reconcile
+            exp_annotations:
+              summary: "A stage's recovery or clean-up has stopped"
+              description: "claims/transform-stage of claims: no run of reconcile has ended for over an hour. Records whose messages were lost aren't found, or old data isn't removed. Take a thread dump of the pod that holds the duties, then restart it (HIPAA-OPERATIONS.md §1.1).\n"

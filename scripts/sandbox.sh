@@ -2614,10 +2614,6 @@ close_drill_check() {
   source "$ROOT/deploy/aws/k8s/pipeline/close-drill.sh"
   lbx_kc() { kc "$@"; }
   cld_send() { push "$p" "$1"; }
-  cld_get() {
-    curl -sS --fail --aws-sigv4 "aws:amz:us-east-1:s3" --user "sandbox-admin:$(secret s3-sandbox-admin)" \
-      "http://127.0.0.1:18333/${1#s3://}" -o "$2"
-  }
   cld_key() { cat "$STATE/keys/$p-accounting-public.pem"; }
   cd_env() {  # <JSON>: into every stage's env Secret; then the stages started again
     for s in landing splitter convert; do kc -n "$n" patch secret "$s-env" --type merge -p "$1" >/dev/null; done
@@ -2660,7 +2656,7 @@ PY
     say "2. The period closed, its report checked, and acknowledged"
     lb_store_up || return 1
     if cld_cmd_close "$period" "$work/close" | tee "$work/close.txt"; then
-      grep -q "it says: 1 purged by request" "$work/close.txt" && lb_ok "the report says it was purged" \
+      grep -q "1 purged by request" "$work/close.txt" && lb_ok "the report says it was purged" \
         || lb_fail "the report doesn't say it was purged"
       grep -q "acknowledged; " "$work/close.txt" && lb_ok "closed with a failure, and acknowledged" \
         || lb_fail "nothing was acknowledged"

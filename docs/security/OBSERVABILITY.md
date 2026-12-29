@@ -230,6 +230,7 @@ The stages' own metrics. The names are as they leave the pod; §4 gives Promethe
 | `sdh.accounting.unacknowledged_periods` | gauge | the landing node, where it closes accounting periods | the periods closed with exceptions, not acknowledged, that closed longer ago than `sdh.accounting.acknowledge-within` ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §13) |
 | `sdh.stage.version_differs`, `sdh.stage.superseded_on_arrival`, `sdh.stage.reprocessed` | counter | record stages | records seen again under another version, stored after a newer one, or reprocessed |
 | `sdh.commit.duration`, `sdh.publish.duration`, `sdh.stage.phase_duration` | histogram (s) | all | time per commit, per send, and per phase of an item |
+| `sdh.duties.runs` | counter | all | runs of a stage's duties that ended, failed ones too, by `sdh.duty`: `claim_sweep`, `reconcile`, `maintenance` (at landing, `maintenance` only) |
 | `sdh.push.requests`, `sdh.push.wait_duration` | counter, histogram | landing (HTTP push) | pushes by result, and their wait |
 | `sdh.process.cpu_time`, `sdh.process.cpu_wait`, `sdh.process.gc_time` | counter (s) | all | the container's CPU, time throttled, time in GC |
 | `jvm.memory.used`, `jvm.gc.live.data.size`, `jvm.threads.live` | gauge | all | heap by pool, the heap a stage really needs, threads |
@@ -254,6 +255,7 @@ Tune the thresholds to your feeds after a few weeks; these are starting points.
 | Consent feed file refused (`SdhConsentFeedRefused`, warn) | `sdh.consent_feed.files` other than `taken` rose in an hour | a feed file was unsigned, signed by no trusted key, too large or not a Bundle: its restrictions aren't in force (LOCKBOX.md §6.2) |
 | Failures rising | rate of `sdh.stage.failures` or `sdh.items.failed` above its usual | a source or mapping problem |
 | No progress | rate of `sdh.records.stored` = 0 for 15 min on a stage while the one before it stores | a stage is stuck |
+| Duties stopped (`SdhDutiesStopped`, warn) | `sdh.duties.runs` didn't rise in 30 minutes for a duty (`sdh.duty`), for 45 | the pod that recovers lost records and cleans up is stuck, or none does it: restart it (HIPAA-OPERATIONS.md §1.1; DESIGN.md (lk)) |
 | CPU throttled | rate of `sdh.process.cpu_wait` / rate of `sdh.process.cpu_time` > 0.25 | raise the CPU limit |
 | Heap near full | `jvm.gc.live.data.size` / `jvm.memory.max` (heap) > 0.8 | raise the memory before it fails |
 | Telemetry missing | no series from a stage's `job` for 10 min | the export or the collector is down; audit events are waiting in the journal |

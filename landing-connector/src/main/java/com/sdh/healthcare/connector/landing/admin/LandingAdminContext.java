@@ -12,10 +12,12 @@ import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.LandingAccounting;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.accounting.ProducerAccounting;
+import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.landing.config.LandingProperties;
 import com.sdh.healthcare.connector.landing.intake.ResubmitRequests;
+import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.stage.AccountingSettings;
 import com.sdh.healthcare.connector.stage.ControlState;
@@ -326,6 +328,16 @@ final class LandingAdminContext implements DataAdmin, AccountingAdmin,
     public DataSource accountingDatabase()
     {
         return database.dataSource();
+    }
+
+    @Override
+    public Optional<AuditArchive> accountingArchive(String sharedSchema)
+    {
+        CommonSettings.Archive archive = properties.telemetry().journal()
+                .archive();
+        return archive == null || !archive.enabled() ? Optional.empty()
+                : Optional.of(AuditArchive.open(archive.location(),
+                        archive.properties(), sharedSchema));
     }
 
     @Override

@@ -212,6 +212,7 @@ are signed and raise their alerts is shown by the product's own tests and its re
 |---|---|---|---|
 | List the periods | `GET /api/v1/accounting/periods`, any stage | `accounting-periods` | `pipeline.view` |
 | Read a period's report | `GET /api/v1/accounting/periods/<period>`, any stage | `accounting-report --period <period>` | `pipeline.view` |
+| Check a closed period's signature | in the landing node's pod only | `accounting-verify --period <period> --public-key <base64>` | `pipeline.view` |
 | Balance a period from the counts kept | `GET /api/v1/accounting?period=<period>`, any stage | `accounting --period <period>` | `pipeline.view` |
 | Count a stage's point by hand | `POST /api/v1/accounting/counts`, each stage | `accounting-count --period <period>` | `pipeline.operate` |
 | List one bucket | `GET /api/v1/accounting/periods/<period>/buckets/<n>`, each stage | `accounting-bucket --period <period> --bucket <n>` | `pipeline.view` |

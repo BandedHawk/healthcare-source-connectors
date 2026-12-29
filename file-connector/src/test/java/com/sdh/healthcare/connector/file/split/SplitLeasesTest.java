@@ -15,15 +15,24 @@ import com.sdh.healthcare.connector.core.checkpoint.LeaseHeldException;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseKeeper;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseLostException;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
 import com.sdh.healthcare.connector.stage.StageDuties;
 import com.sdh.healthcare.connector.stage.StageProperties;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
@@ -276,6 +285,88 @@ class SplitLeasesTest
                 TIMINGS, null, Duration.ofHours(1), null, Duration.ZERO,
                 null, fatal::add))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Each run of a duty that ends is counted, one that fails too; and
+     * while the reconciler is stuck, nothing more is counted, which the
+     * alert watches ({@code SdhDutiesStopped}).
+     *
+     * @throws Exception if interrupted
+     */
+    @Test
+    void countsTheDutiesRunsUntilOneIsStuck() throws Exception
+    {
+        InMemoryMetricReader reader = InMemoryMetricReader.create();
+        CountDownLatch stuck = new CountDownLatch(1);
+        AtomicInteger reconciles = new AtomicInteger();
+        AtomicInteger sweeps = new AtomicInteger();
+        try (OpenTelemetrySdk sdk = OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder()
+                        .registerMetricReader(reader).build()).build())
+        {
+            Telemetry.install(sdk);
+            StageDuties duties = new StageDuties(leases, "split", "test",
+                    TIMINGS, () ->
+                    {
+                        if (reconciles.incrementAndGet() == 2)
+                        {
+                            stuck.await();
+                        }
+                    }, Duration.ofMillis(300), () ->
+                    {
+                        if (sweeps.incrementAndGet() == 1)
+                        {
+                            throw new IllegalStateException("database down");
+                        }
+                    }, Duration.ofMillis(50), (committer, exit) ->
+                            new MaintenanceScheduler(committer,
+                                    MaintenanceSettings.DEFAULT,
+                                    new MaintenanceScheduler.Schedule(false,
+                                            Duration.ofHours(1), false,
+                                            Duration.ofHours(1)),
+                                    List::of, new ReentrantLock(), exit,
+                                    Clock.systemUTC()), fatal::add);
+            try (duties)
+            {
+                duties.start();
+                long deadline = System.nanoTime()
+                        + Duration.ofSeconds(15).toNanos();
+                while (reconciles.get() < 2 && System.nanoTime() < deadline)
+                {
+                    Thread.sleep(20);
+                }
+                Map<String, Long> runs = runs(reader);
+                assertThat(runs).containsEntry("reconcile", 1L)
+                        .doesNotContainKey("maintenance")
+                        .containsEntry("claim_sweep", (long) sweeps.get());
+                Thread.sleep(500);
+                assertThat(runs(reader)).isEqualTo(runs);
+            }
+        }
+        finally
+        {
+            Telemetry.install(OpenTelemetry.noop());
+        }
+    }
+
+    /**
+     * The duties' runs counted.
+     *
+     * @param reader the metrics' reader
+     * @return each duty's count
+     */
+    static Map<String, Long> runs(InMemoryMetricReader reader)
+    {
+        Map<String, Long> runs = new HashMap<>();
+        reader.collectAllMetrics().stream()
+                .filter(metric -> metric.getName().equals("sdh.duties.runs"))
+                .flatMap(metric -> metric.getLongSumData().getPoints()
+                        .stream())
+                .forEach(point -> runs.put(point.getAttributes().get(
+                        AttributeKey.stringKey("sdh.duty")),
+                        point.getValue()));
+        return runs;
     }
 
     /**

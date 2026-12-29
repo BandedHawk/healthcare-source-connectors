@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.crypto.ECDSASigner;
@@ -15,12 +16,20 @@ import com.sdh.healthcare.connector.core.accounting.AccountingChanges;
 import com.sdh.healthcare.connector.core.accounting.AccountingCloses;
 import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
+import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.accounting.PointTally;
 import com.sdh.healthcare.connector.core.audit.AuditArchive;
+import com.sdh.healthcare.connector.stage.admin.AccountingAdmin;
+import com.sdh.healthcare.connector.stage.admin.AccountingVerifyCommand;
+import com.sdh.healthcare.connector.stage.admin.AdminArgs;
+import com.sdh.healthcare.connector.stage.admin.AuditRecord;
+import com.sdh.healthcare.connector.stage.admin.StatusParts;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
@@ -28,9 +37,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.apache.iceberg.inmemory.InMemoryFileIO;
@@ -275,6 +287,100 @@ class AccountingCloserTest
         assertThat(signed.getPayload().toString()).contains(
                 "split: 1 failed and open", "convert: 1 failed and open",
                 "transform: 1 failed and open");
+    }
+
+    /**
+     * {@code accounting-verify} finds a closed period's report, amendment
+     * and acknowledgement good with the accounting key, and says what the
+     * report says; with another key, or once a document was replaced, it
+     * names what is wrong and fails.
+     *
+     * @throws Exception if a command fails to run
+     */
+    @Test
+    void verifiesThePeriodsSignedDocuments() throws Exception
+    {
+        countAll(AFTER, 0, 1);
+        AccountingCloser closer = closer(AFTER);
+        closer.run();
+        assertThat(closer.run()).isEqualTo(1);
+        closes.acknowledge(DAY, "alice", "OPS-1", null, AFTER);
+        closer.run();
+        String own = Base64.getEncoder().encodeToString(
+                key.getPublic().getEncoded());
+
+        assertThat(verify(own)).contains("report: signature good",
+                "acknowledgement: signature good",
+                "the report says: CLOSED WITH EXCEPTIONS",
+                "gold: 1 failed and open").doesNotContain("NOT GOOD",
+                        "(failed)");
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        assertThat(verify(Base64.getEncoder().encodeToString(generator
+                .generateKeyPair().getPublic().getEncoded())))
+                .contains("report: NOT GOOD: it isn't signed with this key",
+                        "(failed)").doesNotContain("the report says");
+
+        String base = "accounting/" + DAY.replace(':', '-');
+        archive.writeObject(base + ".jws", archive.readObject(base
+                + "/acknowledgement.jws").orElseThrow());
+        assertThat(verify(own)).contains("report: NOT GOOD: it isn't the one"
+                + " the period's row names", "(failed)");
+        assertThatThrownBy(() -> verify("bm90IGEga2V5"))
+                .isInstanceOf(AdminArgs.UsageException.class);
+    }
+
+    /**
+     * Runs {@code accounting-verify} on the period.
+     *
+     * @param publicKey the key to check with, in base64
+     * @return what it printed, then {@code (failed)} if it failed
+     * @throws Exception if it fails to run
+     */
+    private String verify(String publicKey) throws Exception
+    {
+        AccountingAdmin landing = new AccountingAdmin()
+        {
+            @Override
+            public String stage()
+            {
+                return "landing";
+            }
+
+            @Override
+            public List<PointCount> countPoints(AccountingPeriod.Span span,
+                    Clock clock, Duration grace, Duration stuckAfter)
+            {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public DataSource accountingDatabase()
+            {
+                return database;
+            }
+
+            @Override
+            public Optional<AuditArchive> accountingArchive(String shared)
+            {
+                return Optional.of(archive);
+            }
+        };
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try
+        {
+            new AccountingVerifyCommand<>().run(AdminArgs.parse(List.of(
+                    "accounting-verify", "--schema", schema, "--period",
+                    DAY, "--public-key", publicKey), Set.of()), landing,
+                    new AuditRecord("alice"),
+                    new PrintStream(out, true, StandardCharsets.UTF_8));
+        }
+        catch (StatusParts.Unavailable failed)
+        {
+            return out.toString(StandardCharsets.UTF_8) + "(failed)";
+        }
+        return out.toString(StandardCharsets.UTF_8);
     }
 
     /**
