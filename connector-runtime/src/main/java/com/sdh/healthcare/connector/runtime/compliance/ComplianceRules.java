@@ -197,6 +197,7 @@ public final class ComplianceRules
                 CONTROL_CRL_URLS, CONTROL_CRL_FETCH, CONTROL_SOFT_FAIL,
                 PUSH_CRL_URLS, PUSH_CRL_FETCH, PUSH_SOFT_FAIL,
                 JURISDICTIONS, DataBoundary.BOUNDARY, DataBoundary.LOCATIONS,
+                LocationWatch.INTERVAL,
                 ACCESS_SUBJECTS_KEK, ACCESS_LOG_RETENTION,
                 ACCOUNTABLE, SUBJECT_COLUMNS, SPLIT_FORMAT));
         names.addAll(KEY_PROVIDERS);
@@ -354,6 +355,43 @@ public final class ComplianceRules
         {
             found.addAll(swap(hostFile));
         }
+        sort(found, waivers, refused, waived);
+        return new Outcome(profile, refused, waived);
+    }
+
+    /**
+     * An outcome with what the provider's answers add to it: a bucket or
+     * key outside the data boundary, or one it didn't tell of.
+     *
+     * @param before   the outcome of the settings alone
+     * @param asked    the boundary, with the provider's answers
+     * @param settings the settings, for the waivers
+     * @return the outcome of both
+     */
+    static Outcome with(Outcome before, DataBoundary asked,
+            Map<String, String> settings)
+    {
+        List<Finding> refused = new ArrayList<>(before.refused());
+        Map<Finding, String> waived = new LinkedHashMap<>(before.waived());
+        List<Finding> more = asked.findings().stream()
+                .filter(each -> !refused.contains(each)).toList();
+        sort(more, waivers(settings), refused, waived);
+        return new Outcome(before.profile(), refused, waived);
+    }
+
+    /**
+     * Puts each finding with those refused or, if its check is waived,
+     * those waived.
+     *
+     * @param found   the findings
+     * @param waivers the reason each waived check is waived
+     * @param refused what is refused, added to
+     * @param waived  what is waived, added to
+     */
+    private static void sort(List<Finding> found,
+            Map<ComplianceCheck, String> waivers, List<Finding> refused,
+            Map<Finding, String> waived)
+    {
         for (Finding finding : found)
         {
             String reason = waivers.get(finding.check());
@@ -366,7 +404,6 @@ public final class ComplianceRules
                 waived.put(finding, reason);
             }
         }
-        return new Outcome(profile, refused, waived);
     }
 
     /**

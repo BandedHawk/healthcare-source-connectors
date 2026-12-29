@@ -101,10 +101,10 @@ DESIGN.md §7).
 
 ### 4.1 What each identity needs
 
-The AWS KMS provider makes four calls: `Encrypt` and `Decrypt` with the KEKs, `Sign` and `GetPublicKey` with the
-signing keys (`AwsKmsKeyProvider`). Every `Encrypt` and `Decrypt` carries the encryption context
-`sdh:purpose=sdh-batch-data-key`, so a policy can require it and refuse the key's use for anything else. Grant
-these, per pipeline, and nothing more:
+With a data boundary set, a stage also asks where each key is (`DescribeKey`, CONFIGURATION.md §1.1). The AWS KMS
+provider makes four calls: `Encrypt` and `Decrypt` with the KEKs, `Sign` and `GetPublicKey` with the signing keys
+(`AwsKmsKeyProvider`). Every `Encrypt` and `Decrypt` carries the encryption context `sdh:purpose=sdh-batch-data-key`,
+so a policy can require it and refuse the key's use for anything else. Grant these, per pipeline, and nothing more:
 
 | Identity | Landed-items KEK | Records KEK | FHIR KEK | Signing keys |
 |---|---|---|---|---|
@@ -115,6 +115,9 @@ these, per pipeline, and nothing more:
 | Gold readers | — | — | `Decrypt` | — (they check signatures with the public key they are given) |
 | Key custodians | administration only | administration only | administration only | administration only |
 
+- **`DescribeKey` on every key a stage uses,** its signing key included, where a data boundary is set: it tells where the
+  key and its replicas are, and nothing of what it wrapped. It carries no encryption context, so it is a statement of
+  its own.
 - **The access log's and the lockbox's KEKs,** where kept (the reference keys module's `privacy_keks`): split and
   transform `Encrypt` and `Decrypt` with the access-subjects KEK; transform alone, with its control API, with the
   restrictions KEK. No gold reader needs either: a reader reads the register's plain columns through its database
@@ -157,6 +160,15 @@ key. For the records KEK, with the roles of one pipeline:
       "Condition": { "StringEquals": { "kms:EncryptionContext:sdh:purpose": "sdh-batch-data-key" } }
     },
     {
+      "Sid": "StagesAskWhereItIs",
+      "Effect": "Allow",
+      "Principal": { "AWS": ["arn:aws:iam::<account>:role/sdh-<pipeline>-splitter",
+                             "arn:aws:iam::<account>:role/sdh-<pipeline>-convert",
+                             "arn:aws:iam::<account>:role/sdh-<pipeline>-transform"] },
+      "Action": "kms:DescribeKey",
+      "Resource": "*"
+    },
+    {
       "Sid": "ReadersUnwrap",
       "Effect": "Allow",
       "Principal": { "AWS": "arn:aws:iam::<account>:role/sdh-<pipeline>-transform" },
@@ -172,7 +184,7 @@ Leave out the account root's `kms:*` statement that AWS's default key policy has
 the custodians' role, assumed with MFA, is then the only way to the key's administration, so apply the policy as
 that role (AWS refuses a policy that would leave its caller unable to change it) and keep a second custodian able to
 assume it. A signing key's policy is the same with its own stage's role
-granted `kms:Sign` and `kms:GetPublicKey`, and no condition (signing takes no encryption context).
+granted `kms:Sign`, `kms:GetPublicKey` and `kms:DescribeKey`, and no condition (signing takes no encryption context).
 
 **Google Cloud KMS:** grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` (or `…Decrypter` alone) on the key, and
 `roles/cloudkms.signerVerifier` plus `roles/cloudkms.publicKeyViewer` on a signing key, to each stage's service

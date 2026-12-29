@@ -317,6 +317,26 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-29 (lm), after the user's "Committed, start step 2": **a stage asks its cloud provider where its
+buckets, keys and their copies are** (DB2 of security/DATA-BOUNDARY.md §6.3).
+- **Asked:** `ProviderLocations` asks S3 (`HeadBucket`, `GetBucketReplication`), S3 Control for an access point's
+  buckets, AWS KMS (`DescribeKey`) and Google Cloud Storage. What it says replaces what the settings tell, and each
+  copy is a destination of its own. Only with a boundary set, and only once the settings alone pass.
+- **Not answered is refused** under `data-location`, unless declared or waived. Each call has 15 seconds.
+- **Daily:** `LocationWatch`, on a platform thread, asks again (`sdh.compliance.location-interval`), audits
+  `compliance.location_changed`, and sends the gauge `sdh.compliance.locations` for two alerts. It never stops the stage.
+- **Several crossings may name one destination,** one for each place its copies are in.
+- **Rights:** `s3:GetReplicationConfiguration` and `kms:DescribeKey`, in the reference Terraform and the PoC's. The
+  reference key policies named no `DescribeKey`: with a boundary, every stage deployed from them would have been refused.
+- **`compliance` still answers from the settings alone:** showing what the provider said is DB3.
+- **Tried against AWS** (2026-12-29, read-only, no cluster): the split stage's own distribution on a laptop, with the
+  PoC's settings, buckets and keys. A boundary of `CA` refused them, `US` let them through, a region set wrongly beside
+  the buckets was found out, and without credentials each bucket and key was refused as not told of.
+- **On the sandbox,** where nothing can be asked (its store isn't AWS): the split stage ran with a boundary and a watch
+  each minute, both gauges read 0, 12 documents went through, and the alert rules' tests passed.
+- **Not tried:** a real replica, a multi-Region key, an access point or Google Cloud (tests with stand-ins only), a
+  stage in the cluster with its own role, and a change found by the daily check on a running stage.
+
 Revision 2026-12-29 (ll), after the user's "Build step 1": **a pipeline can be told where its data may be** (DB1 of
 security/DATA-BOUNDARY.md §6.3).
 - **Settings:** `sdh.compliance.boundary` (cloud regions and countries), `.locations` (what the settings can't tell) and
@@ -329,7 +349,6 @@ security/DATA-BOUNDARY.md §6.3).
   hand. A newer region can be declared.
 - **Audit:** `compliance.boundary` and `compliance.crossing` at each start; `compliance` answers the boundary.
 - **The recovery guidance** (HIPAA-OPERATIONS.md §7, §7.3) now says to choose the recovery region inside the boundary.
-- **Not asked of the network:** a bucket's region is the one set beside it, until DB2.
 - **On the sandbox** (2026-12-29), the split stage running with a boundary: one of the US with the cluster in Canada, and
   one with nothing declared, each kept its pod from starting, naming the 12 settings. With Canada declared and the
   collector named as a crossing to the US it started, audited both events, answered `compliance` with the boundary, and

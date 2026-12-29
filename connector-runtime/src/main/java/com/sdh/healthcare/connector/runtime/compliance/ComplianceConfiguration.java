@@ -15,6 +15,7 @@ import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sun.management.HotSpotDiagnosticMXBean;
 import com.sun.management.VMOption;
 import java.lang.management.ManagementFactory;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.iceberg.Table;
 import org.slf4j.Logger;
@@ -104,6 +106,57 @@ public class ComplianceConfiguration
             audit(ComplianceGuard.lastBoundary());
             audit(ComplianceGuard.lastOutcome());
         };
+    }
+
+    /**
+     * Asks the provider again, each day, where the node's buckets and keys
+     * are, once the node has started.
+     *
+     * @return the watch, started; does nothing with no boundary set
+     */
+    @Bean(destroyMethod = "close")
+    static LocationWatcher sdhLocationWatcher()
+    {
+        return new LocationWatcher();
+    }
+
+    /**
+     * Starts the watch over locations when the node has started, and stops
+     * it with the node.
+     *
+     * @author Jonas Barnett
+     * @since 0.1.0
+     */
+    static final class LocationWatcher
+            implements SmartInitializingSingleton, AutoCloseable
+    {
+
+        /** The watch; null if no boundary is set. */
+        private LocationWatch watch;
+
+        /** Created by Spring. */
+        LocationWatcher()
+        {
+        }
+
+        @Override
+        public void afterSingletonsInstantiated()
+        {
+            watch = ComplianceGuard.newWatch();
+            if (watch != null)
+            {
+                watch.start();
+            }
+        }
+
+        @Override
+        public void close()
+        {
+            if (watch != null)
+            {
+                watch.close();
+            }
+        }
     }
 
     /**
@@ -240,6 +293,9 @@ public class ComplianceConfiguration
                 : fields.with(Attr.BOUNDARY,
                         String.join(",", boundary.allowed()))
                         .with(Attr.COUNT, boundary.destinations().size()));
+        boundary.declaredOnly().forEach(id -> telemetry.auditWarn(
+                "compliance.location_unanswered",
+                Fields.of(Attr.DESTINATION, id)));
         for (DataBoundary.Destination each : boundary.crossed())
         {
             telemetry.auditWarn("compliance.crossing",
@@ -268,6 +324,12 @@ public class ComplianceConfiguration
         /** The boundary of the last check, for the audit after startup. */
         private static volatile DataBoundary boundary;
 
+        /** Makes the watch over it; null if no boundary is set. */
+        private static volatile Supplier<LocationWatch> watch;
+
+        /** Asks the provider where buckets and keys are. */
+        private final Supplier<LocationAsker> asker;
+
         /** Reads JVM options. */
         private final Function<String, Optional<String>> jvmOption;
 
@@ -286,6 +348,21 @@ public class ComplianceConfiguration
         public ComplianceGuard(Function<String, Optional<String>> jvmOption,
                 Function<String, Optional<String>> hostFile)
         {
+            this(jvmOption, hostFile, ProviderLocations::new);
+        }
+
+        /**
+         * Creates the guard with a provider of its own.
+         *
+         * @param jvmOption reads a JVM option's value
+         * @param hostFile  reads a host file; empty if it can't
+         * @param asker     asks the provider; closed after each use
+         */
+        ComplianceGuard(Function<String, Optional<String>> jvmOption,
+                Function<String, Optional<String>> hostFile,
+                Supplier<LocationAsker> asker)
+        {
+            this.asker = asker;
             this.jvmOption = jvmOption;
             this.hostFile = hostFile;
         }
@@ -308,6 +385,31 @@ public class ComplianceConfiguration
         static DataBoundary lastBoundary()
         {
             return boundary;
+        }
+
+        /**
+         * A watch over the locations of the last check in this process.
+         *
+         * @return the watch, not started; null if no boundary is set
+         */
+        static LocationWatch newWatch()
+        {
+            Supplier<LocationWatch> made = watch;
+            return made == null ? null : made.get();
+        }
+
+        /**
+         * The boundary, with the provider's answers.
+         *
+         * @param settings the settings
+         * @return the boundary
+         */
+        private DataBoundary asked(Map<String, String> settings)
+        {
+            try (LocationAsker provider = asker.get())
+            {
+                return DataBoundary.of(settings, provider);
+            }
         }
 
         /**
@@ -335,8 +437,23 @@ public class ComplianceConfiguration
             Map<String, String> settings = settings(environment);
             ComplianceRules.Outcome outcome = ComplianceRules.evaluate(
                     settings, jvmOption, hostFile);
+            DataBoundary located = DataBoundary.of(settings);
+            watch = null;
+            if (located.set() && outcome.passed())
+            {
+                // Only once the settings alone pass: a node that won't
+                // start has nothing to ask.
+                Duration interval = LocationWatch.interval(settings);
+                DataBoundary first = asked(settings);
+                outcome = ComplianceRules.with(outcome, first, settings);
+                located = first;
+                boolean waived = ComplianceRules.waivers(settings)
+                        .containsKey(ComplianceCheck.DATA_LOCATION);
+                watch = () -> new LocationWatch(first,
+                        () -> asked(settings), interval, waived);
+            }
             last = outcome;
-            boundary = DataBoundary.of(settings);
+            boundary = located;
             SettingsLedger.remember(settings);
             LabelLedger.remember(settings, outcome.profile());
             IngestTables.whenOpened(storeGuard(outcome.profile(), settings));
@@ -446,7 +563,9 @@ public class ComplianceConfiguration
                     + " refuses these settings (design §7.6). Fix each, or"
                     + " accept it by setting " + ComplianceRules.WAIVE
                     + "<check> to the reason (for data-boundary, by naming"
-                    + " it in " + DataBoundary.CROSSINGS + "):");
+                    + " it in " + DataBoundary.CROSSINGS + "). A bucket or"
+                    + " key the provider wouldn't tell of needs the rights"
+                    + " in CONFIGURATION.md §1.1, or declaring:");
             for (ComplianceRules.Finding finding : outcome.refused())
             {
                 message.append("\n  ").append(finding.describe());

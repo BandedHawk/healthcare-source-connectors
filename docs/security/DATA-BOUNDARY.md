@@ -1,6 +1,6 @@
 # Data boundary: where a pipeline's data may be held and seen
 
-**Draft, 2026-12-20. Step DB1 of §6.3 is built (2026-12-29); the rest isn't.** This is not legal advice: the statutes below are listed so the
+**Draft, 2026-12-20. Steps DB1 and DB2 of §6.3 are built (2026-12-29); the rest isn't.** This is not legal advice: the statutes below are listed so the
 product can be designed for them. Each must be confirmed by counsel for the buyers it is sold to, as the
 agreements in [../agreements/](../agreements/README.md) are.
 
@@ -153,7 +153,7 @@ named crossing.
 | Step | What | Parts |
 |---|---|---|
 | DB1, **built 2026-12-29** (DESIGN.md (ll)) | the settings, the region list, declared locations and named crossings, and the check on what the settings alone tell; a caution in the recovery guidance, which now says "another region" and nothing of borders | B1, B3, half of B2, B4's text |
-| DB2 | asking the provider: buckets, access points, keys, replicas; the daily check and alert | rest of B2, B4 |
+| DB2, **built 2026-12-29** (DESIGN.md (lm)) | asking the provider: buckets, access points, keys, replicas; the daily check and alert | rest of B2, B4 |
 | DB3 | the location report (CLI, control API, support bundle), and stages with different boundaries found | B6, rest of B1 |
 | DB4 | callers' origin, allowed networks, a grant's and an export's location | B5 |
 | DB5 | the buyer's guide, shared responsibilities, install and onboarding steps | B7 |
@@ -161,7 +161,14 @@ named crossing.
 **As built, DB1:** two checks. `data-location` refuses a destination with no known location, and can be waived (R2).
 `data-boundary` refuses one outside, and can't: a named crossing is the way, since a waiver would let every destination
 pass. Both apply under every profile, `none` included. `cluster` stands for where the stage itself runs, and must be
-declared. A bucket's region is the one set beside it until DB2 asks the store. How to set it: CONFIGURATION.md §1.1.
+declared. How to set it: CONFIGURATION.md §1.1.
+
+**As built, DB2:** the provider is asked once the settings alone pass, before the stage opens anything. S3's `HeadBucket`
+tells a bucket's region, even of a bucket the stage may not read, so `s3:GetBucketLocation` isn't needed;
+`s3:GetReplicationConfiguration` and `kms:DescribeKey` are. A destination the provider won't tell of is refused, waived
+or declared (R2). The daily check audits and alerts, and never stops a stage (R4), but the next start is refused, so a
+stage that scales can't add pods until it is settled. Azure can't be asked: a storage account's region and second copy
+are the management plane's to tell.
 
 Each step brings its unit tests and a sandbox check. On AWS, one run in the existing region is enough for the refusal:
 a boundary of `CA` must refuse the PoC's `us-east-2` buckets and keys, and `US` must accept them. A Multi-Region Access

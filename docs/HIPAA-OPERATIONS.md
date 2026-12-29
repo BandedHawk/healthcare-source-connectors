@@ -54,6 +54,7 @@ the records are the evidence an auditor asks for (§ 164.316(b)).
 | Each working day | Review the accounting: alerts, the periods, each exception, sign-offs | Operations lead | ACCOUNTING-RUNBOOK.md §2 to §5 |
 | Each day | A base backup of the database (or the managed service's own) | Platform administrator | §7 |
 | As alerted | `SdhAuditArchiveBehind` (the audit archive behind), `SdhAccountingPeriodLate`, `SdhAccountingPeriodUnacknowledged`, `SdhClientRevocationUnavailable` and `SdhCrlFetchFailing` (clients' revocation can't be checked, so they are refused, or let in under the `revocation-soft-fail` waiver) | Whoever the security official names for each | §3, §3.5, ACCOUNTING-RUNBOOK.md §2, CONTROL-API-DEPLOYMENT.md §3.2 |
+| As alerted | `SdhDataOutsideBoundary`: a bucket, a key or a copy of one is outside the data boundary, most often a replication rule or key replica just added. Find it in the stage's audit log (`compliance.location_changed`), then have whoever added it take it away, or name it as a crossing if the privacy officer allows it ([CONFIGURATION.md](security/CONFIGURATION.md) §1.1). Data already copied there has left the boundary: tell the privacy officer. Until it is settled the stage runs, but a pod that restarts, or is added, doesn't start |
 | As alerted | `SdhDutiesStopped`: a stage's recovery (`claim_sweep`, `reconcile`) or clean-up (`maintenance`) has not finished a run in over an hour. No data is lost, but records whose messages were lost wait, and retention and purges aren't carried out. Find the pod with `stage.duties_taken` last in its logs, take a thread dump (`kill -3` in a debug container) for the vendor, and restart it | Operator | OBSERVABILITY.md §6.1 |
 | Each week | `audit-verify --archive` on every stage | Security analyst | §3.2 |
 | Each week | Review the week's closed periods, sign-offs and any unexplained line, as a possible breach | Privacy official | ACCOUNTING-RUNBOOK.md §6 |
@@ -1174,8 +1175,9 @@ replica, and each KEK's replicas. On AWS, `ca-central-1` pairs with `ca-west-1` 
 `us-west-2` in the United States; `ca-central-1` with `us-east-1` crosses the border. Some choices take the region for
 you: read where a dual-region or geo-redundant store keeps its second copy before turning it on. If the country has
 only one region, use a second account and more zones there, or record the crossing and what allows it. The settings'
-own check (`sdh.compliance.boundary`, [CONFIGURATION.md](security/CONFIGURATION.md) §1.1) sees neither replicas nor
-backups yet: write down where each is ([DATA-BOUNDARY.md](security/DATA-BOUNDARY.md)).
+own check (`sdh.compliance.boundary`, [CONFIGURATION.md](security/CONFIGURATION.md) §1.1) asks AWS for a bucket's
+replicas and a key's, but sees no database backup, nor an Azure account's second copy: write down where each is
+([DATA-BOUNDARY.md](security/DATA-BOUNDARY.md)).
 
 Not backed up: Kafka's messages, which the stages rebuild from the tables. Iceberg snapshots are not a backup: they
 expire after `snapshot-retention` (an hour), in the same bucket.

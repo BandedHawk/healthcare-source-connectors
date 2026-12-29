@@ -546,6 +546,15 @@ it on, set the boundary and the locations on every stage; one that would send da
 known location, then doesn't start and names each setting. Try it on one stage's new pod first: the old pods go on.
 A release from before this one ignores the settings.
 
+### 3.25 Taking the release that asks where buckets and keys are
+
+From this release (DESIGN.md (lm)) a stage with a data boundary set asks its cloud provider where its buckets, keys and
+their copies are, and doesn't start if one is outside or isn't told of. **Give the rights first,** or the stage is
+refused: `s3:GetReplicationConfiguration` in each stage's IAM policy, and `kms:DescribeKey` in each key's own policy
+(the reference Terraform's `platform/` and `keys/`, the second applied by the key custodians). Load the alert rules
+again, for `SdhDataOutsideBoundary` and `SdhDataLocationUnknown`. With no boundary set, nothing is asked and nothing
+changes.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

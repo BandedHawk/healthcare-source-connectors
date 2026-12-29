@@ -8,6 +8,11 @@ package com.sdh.healthcare.connector.runtime.compliance;
 
 import com.sdh.healthcare.connector.core.labels.LabelSettings;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceRules.Finding;
+import com.sdh.healthcare.connector.runtime.compliance.LocationAsker.Answer;
+import com.sdh.healthcare.connector.runtime.compliance.LocationAsker.Held;
+import com.sdh.healthcare.connector.runtime.compliance.LocationAsker.Kind;
+import com.sdh.healthcare.connector.runtime.compliance.LocationAsker.Login;
+import com.sdh.healthcare.connector.runtime.compliance.LocationAsker.Question;
 import com.sdh.healthcare.connector.runtime.config.SettingsView;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -37,10 +42,14 @@ import java.util.regex.Pattern;
  * a finding unless {@code sdh.compliance.crossings} names it, and one
  * whose location isn't known is a finding too.
  *
- * <p>Nothing is asked of the network here: a region set beside a bucket is
- * taken as the bucket's. What the settings don't name can't be seen: a
- * mounted directory's share, the database's backups, a bucket's replicas,
- * gold's readers.
+ * <p>{@link #of(Map)} asks nothing of the network: a region set beside a
+ * bucket is taken as the bucket's. {@link #of(Map, LocationAsker)} asks the
+ * provider where each bucket and key is, and its copies: what it says
+ * stands in place of what the settings tell, each copy is a destination
+ * too, and one that can't be asked must be declared.
+ *
+ * <p>What neither tells can't be seen: a mounted directory's share, the
+ * database's backups, an Azure account's second copy, gold's readers.
  *
  * <p>No message or finding holds a setting's value.
  *
@@ -74,6 +83,18 @@ public final class DataBoundary
     /** A crossing's parts. */
     private static final Set<String> PARTS =
             Set.of("destination", "location", "data", "basis");
+
+    /** Settings that name a key that wraps, by any form of their name. */
+    private static final Pattern WRAP_KEY =
+            Pattern.compile("[.-]?keks?(\\[[0-9]+\\])?$");
+
+    /** Settings that name a key that signs, by any form of their name. */
+    private static final Pattern SIGN_KEY =
+            Pattern.compile("[.]key[.-]?ref$");
+
+    /** An S3 access point's ARN, of one region or several. */
+    private static final Pattern ACCESS_POINT = Pattern.compile(
+            "arn:aws[a-z-]*:s3:[a-z0-9-]*:[0-9]+:accesspoint/.+");
 
     /** The countries' codes, ISO 3166-1 alpha-2. */
     private static final Set<String> COUNTRIES =
@@ -142,6 +163,12 @@ public final class DataBoundary
     private final List<Finding> findings;
 
     /**
+     * The destinations the provider didn't answer for, or not wholly, each
+     * with whether the operator declares it.
+     */
+    private final Map<String, Boolean> unanswered;
+
+    /**
      * A location.
      *
      * @param name    the cloud region, or the country's code if only the
@@ -170,6 +197,8 @@ public final class DataBoundary
     /** How a destination's location is known. */
     public enum Source
     {
+        /** The provider says so. */
+        FOUND,
         /** The settings tell it: a region, a host name, an ARN. */
         SETTINGS,
         /** The operator declares it. */
@@ -217,17 +246,23 @@ public final class DataBoundary
      * @param allowed      the boundary
      * @param destinations the destinations
      * @param findings     what was found against the boundary
+     * @param unanswered   what the provider didn't answer for, and whether
+     *                     it is declared
      */
     private DataBoundary(Set<String> allowed, List<Destination> destinations,
-            List<Finding> findings)
+            List<Finding> findings, Map<String, Boolean> unanswered)
     {
+        this.unanswered = Map.copyOf(unanswered);
         this.allowed = allowed;
         this.destinations = List.copyOf(destinations);
         this.findings = List.copyOf(findings);
     }
 
     /**
-     * Reads the boundary and every destination from a node's settings.
+     * Reads the boundary and every destination from a node's settings,
+     * asking no one. A bucket or key the settings don't locate, and that
+     * the provider can be asked about, is no finding: it is asked at the
+     * start.
      *
      * @param settings the settings, by canonical name
      * @return what was made of them
@@ -235,6 +270,23 @@ public final class DataBoundary
      *                                  the message names the setting only
      */
     public static DataBoundary of(Map<String, String> settings)
+    {
+        return of(settings, null);
+    }
+
+    /**
+     * Reads the boundary and every destination from a node's settings, and
+     * asks the provider where buckets, keys and their copies are, if a
+     * boundary is set.
+     *
+     * @param settings the settings, by canonical name
+     * @param asker    asks the provider; null to ask no one
+     * @return what was made of them
+     * @throws IllegalArgumentException if a boundary setting is malformed;
+     *                                  the message names the setting only
+     */
+    static DataBoundary of(Map<String, String> settings,
+            LocationAsker asker)
     {
         Map<String, String> given = new LinkedHashMap<>();
         for (String each : list(settings, LOCATIONS))
@@ -259,8 +311,56 @@ public final class DataBoundary
         List<Crossing> crossings = crossings(settings, given);
 
         List<Finding> findings = new ArrayList<>();
+        Finder finder = new Finder(settings);
+        Map<Place, Set<String>> places = finder.find();
+        Set<String> toAsk = new LinkedHashSet<>();
+        // A region that is set is judged as it is; one that isn't is asked.
+        finder.questions().keySet().stream()
+                .filter(each -> each.region() == null)
+                .forEach(each -> toAsk.add(each.id()));
+        Map<String, Boolean> unanswered = new LinkedHashMap<>();
+        if (asker != null && !allowed.isEmpty())
+        {
+            Map<Place, Set<String>> found = new LinkedHashMap<>();
+            finder.questions().forEach((question, names) ->
+            {
+                Answer answer = asker.ask(question);
+                for (Held held : answer.places())
+                {
+                    found.computeIfAbsent(new Place(held.id(),
+                            held.region() == null ? null
+                                    : known(held.region(), given)
+                                            .orElse(null), true),
+                            place -> new LinkedHashSet<>()).addAll(names);
+                }
+                if (!answer.whole())
+                {
+                    boolean said = said(question, declared);
+                    unanswered.put(question.id(), said);
+                    if (!said)
+                    {
+                        names.forEach(name -> findings.add(new Finding(
+                                ComplianceCheck.DATA_LOCATION, name)));
+                    }
+                }
+                if (!answer.places().isEmpty())
+                {
+                    places.keySet().removeIf(place ->
+                            place.id().equals(question.id()));
+                }
+            });
+            found.forEach((place, names) -> places.merge(place, names,
+                    (one, other) ->
+                    {
+                        one.addAll(other);
+                        return one;
+                    }));
+            misdeclared(found.keySet(), declared).ifPresent(findings::add);
+            toAsk.clear();
+        }
+
         List<Destination> destinations = new ArrayList<>();
-        new Finder(settings).find().forEach((place, names) ->
+        places.forEach((place, names) ->
         {
             Destination destination = judge(place, names, allowed, declared,
                     crossings);
@@ -270,25 +370,65 @@ public final class DataBoundary
                 return;
             }
             Location said = declared.get(place.id());
-            if (place.told() != null && said != null
+            if (place.told() != null && !place.found() && said != null
                     && !place.told().agrees(said))
             {
                 findings.add(new Finding(ComplianceCheck.DATA_LOCATION,
                         LOCATIONS));
             }
-            if (destination.location() == null
-                    || !destination.inside()
-                            && destination.crossing() == null)
+            if (destination.location() == null)
             {
-                ComplianceCheck check = destination.location() == null
-                        ? ComplianceCheck.DATA_LOCATION
-                        : ComplianceCheck.DATA_BOUNDARY;
-                names.forEach(name -> findings.add(new Finding(check,
-                        name)));
+                if (!toAsk.contains(place.id()))
+                {
+                    names.forEach(name -> findings.add(new Finding(
+                            ComplianceCheck.DATA_LOCATION, name)));
+                }
+            }
+            else if (!destination.inside() && destination.crossing() == null)
+            {
+                names.forEach(name -> findings.add(new Finding(
+                        ComplianceCheck.DATA_BOUNDARY, name)));
             }
         });
         return new DataBoundary(allowed, destinations,
-                findings.stream().distinct().toList());
+                findings.stream().distinct().toList(), unanswered);
+    }
+
+    /**
+     * Whether the operator declares where a destination is, so that it can
+     * go unanswered: by its own name, or a key by {@code aws-kms}.
+     *
+     * @param question the question about it
+     * @param declared the locations declared
+     * @return true if it is declared
+     */
+    private static boolean said(Question question,
+            Map<String, Location> declared)
+    {
+        return declared.containsKey(question.id())
+                || question.kind() == Kind.KMS_KEY
+                        && declared.containsKey(Finder.AWS_KMS);
+    }
+
+    /**
+     * The finding for a destination declared where the provider holds none
+     * of it.
+     *
+     * @param found    the places the provider told
+     * @param declared the locations declared
+     * @return the finding; empty if every declaration agrees with a place
+     */
+    private static Optional<Finding> misdeclared(Set<Place> found,
+            Map<String, Location> declared)
+    {
+        return found.stream().filter(place -> place.told() != null
+                && declared.containsKey(place.id())
+                && found.stream().filter(each -> each.told() != null
+                        && each.id().equals(place.id()))
+                        .noneMatch(each -> each.told().agrees(
+                                declared.get(place.id()))))
+                .findAny().map(place -> new Finding(
+                        ComplianceCheck.DATA_LOCATION, LOCATIONS));
     }
 
     /**
@@ -333,6 +473,71 @@ public final class DataBoundary
     }
 
     /**
+     * The destinations outside the boundary that no crossing allows.
+     *
+     * @return them; empty if no boundary is set
+     */
+    List<Destination> outside()
+    {
+        return destinations.stream().filter(each -> set()
+                && each.location() != null && !each.inside()
+                && each.crossing() == null).toList();
+    }
+
+    /**
+     * The destinations whose location, or whose copies, aren't known, and
+     * that aren't declared.
+     *
+     * @return their names; empty if no boundary is set
+     */
+    Set<String> unknown()
+    {
+        Set<String> unknown = new LinkedHashSet<>();
+        if (set())
+        {
+            destinations.stream().filter(each -> each.location() == null)
+                    .forEach(each -> unknown.add(each.id()));
+            unanswered.forEach((id, said) ->
+            {
+                if (!said)
+                {
+                    unknown.add(id);
+                }
+            });
+        }
+        return unknown;
+    }
+
+    /**
+     * The destinations the provider didn't answer for, or not wholly, that
+     * the operator's declaration stands for.
+     *
+     * @return their names; empty if none, or the provider wasn't asked
+     */
+    Set<String> declaredOnly()
+    {
+        Set<String> only = new LinkedHashSet<>();
+        unanswered.forEach((id, said) ->
+        {
+            if (said)
+            {
+                only.add(id);
+            }
+        });
+        return only;
+    }
+
+    /**
+     * Whether the provider answered everything it was asked.
+     *
+     * @return true if it did, or wasn't asked
+     */
+    boolean answered()
+    {
+        return unanswered.isEmpty();
+    }
+
+    /**
      * What was found against the boundary, by setting name.
      *
      * @return the findings; empty if no boundary is set
@@ -357,19 +562,20 @@ public final class DataBoundary
             List<Crossing> crossings)
     {
         Location location = place.told();
-        Source source = Source.SETTINGS;
+        Source source = place.found() ? Source.FOUND : Source.SETTINGS;
         if (location == null)
         {
             location = named(place.id(), declared).orElse(
                     inCluster(place.id()) ? declared.get(CLUSTER) : null);
             source = Source.DECLARED;
         }
-        Map<String, Crossing> named = new LinkedHashMap<>();
-        crossings.forEach(each -> named.put(each.destination(), each));
-        Crossing crossing = named(place.id(), named).orElse(null);
-        if (location == null && crossing != null)
+        Map<String, List<Crossing>> named = new LinkedHashMap<>();
+        crossings.forEach(each -> named.computeIfAbsent(each.destination(),
+                name -> new ArrayList<>()).add(each));
+        List<Crossing> own = named(place.id(), named).orElse(List.of());
+        if (location == null && !own.isEmpty())
         {
-            location = crossing.location();
+            location = own.getFirst().location();
         }
         if (location == null)
         {
@@ -378,10 +584,14 @@ public final class DataBoundary
         }
         boolean inside = allowed.contains(location.name())
                 || allowed.contains(location.country());
-        boolean covers = !inside && crossing != null
-                && covers(crossing.location(), location);
+        Location at = location;
+        // One destination may have copies in several places, each a
+        // crossing of its own.
+        Crossing crossing = inside ? null : own.stream()
+                .filter(each -> covers(each.location(), at)).findFirst()
+                .orElse(null);
         return new Destination(place.id(), List.copyOf(names), location,
-                source, inside, covers ? crossing : null);
+                source, inside, crossing);
     }
 
     /**
@@ -565,12 +775,13 @@ public final class DataBoundary
     }
 
     /**
-     * A destination and where the settings tell it is.
+     * A destination and where the settings, or the provider, tell it is.
      *
-     * @param id   the destination
-     * @param told its location; null if the settings don't tell
+     * @param id    the destination
+     * @param told  its location; null if they don't tell
+     * @param found whether the provider told it
      */
-    private record Place(String id, Location told)
+    private record Place(String id, Location told, boolean found)
     {
     }
 
@@ -588,6 +799,13 @@ public final class DataBoundary
 
         /** The locations as declared, for a newer region's country. */
         private final Map<String, String> given = new LinkedHashMap<>();
+
+        /** The destination that stands for the AWS KMS. */
+        static final String AWS_KMS = "aws-kms";
+
+        /** What a provider can be asked, with the settings that name it. */
+        private final Map<Question, Set<String>> questions =
+                new LinkedHashMap<>();
 
         /** The destinations found, each with the settings that name it. */
         private final Map<Place, Set<String>> found = new LinkedHashMap<>();
@@ -628,6 +846,54 @@ public final class DataBoundary
             keys();
             intakeBucket();
             return found;
+        }
+
+        /**
+         * What a provider can be asked of what was found.
+         *
+         * @return each question, with the settings that name what it is
+         *         about; to be read after {@link #find()}
+         */
+        Map<Question, Set<String>> questions()
+        {
+            return questions;
+        }
+
+        /**
+         * Adds a question.
+         *
+         * @param question the question
+         * @param name     the setting that names what it is about
+         */
+        private void ask(Question question, String name)
+        {
+            questions.computeIfAbsent(question,
+                    each -> new LinkedHashSet<>()).add(name);
+        }
+
+        /**
+         * Whether an endpoint is AWS's own, such as a private endpoint
+         * of a service, or none is set.
+         *
+         * @param endpoint the endpoint; null or blank if unset
+         * @return true if AWS answers there
+         */
+        private static boolean aws(String endpoint)
+        {
+            return endpoint == null || endpoint.isBlank()
+                    || lower(endpoint).matches("^https?://[^/?#]*"
+                            + "\\.amazonaws\\.com(\\.cn)?(:[0-9]+)?(/.*)?$");
+        }
+
+        /**
+         * Text, or null if it is blank.
+         *
+         * @param text the text; may be null
+         * @return it
+         */
+        private static String orNull(String text)
+        {
+            return text == null || text.isBlank() ? null : text.strip();
         }
 
         /**
@@ -686,6 +952,12 @@ public final class DataBoundary
                 {
                     add(arn.group(), arn.group(2), name);
                     any = true;
+                    if (ACCESS_POINT.matcher(arn.group()).matches())
+                    {
+                        ask(new Question(Kind.S3_ACCESS_POINT, arn.group(),
+                                arn.group(), orNull(arn.group(2)), null,
+                                null), name);
+                    }
                 }
             }
             Matcher gcp = GCP_LOCATION.matcher(value);
@@ -730,16 +1002,25 @@ public final class DataBoundary
             if (S3.contains(scheme))
             {
                 // Behind an endpoint of its own, a bucket is where that
-                // endpoint is, which is a setting too.
-                if (beside(name, "s3.endpoint") == null)
+                // endpoint is, which is a setting too; and behind an
+                // access point, where that leads.
+                String endpoint = beside(name, "s3.endpoint");
+                if (aws(endpoint) && beside(name, StoreVersioning
+                        .ACCESS_POINTS + authority) == null)
                 {
-                    add("s3://" + authority, beside(name, "client.region"),
+                    String region = beside(name, "client.region");
+                    add("s3://" + authority, region, name);
+                    ask(new Question(Kind.S3_BUCKET, "s3://" + authority,
+                            authority, region, endpoint, login(
+                                    beside(name, "s3.access-key-id"),
+                                    beside(name, "s3.secret-access-key"),
+                                    beside(name, "s3.session-token"))),
                             name);
                 }
             }
             else if ("gs".equals(scheme))
             {
-                add("gs://" + authority, null, name);
+                gcs(authority, beside(name, "gcs.service.host"), name);
             }
             else
             {
@@ -797,9 +1078,45 @@ public final class DataBoundary
             }
         }
 
-        /** Finds the AWS KMS, which key aliases don't name. */
+        /**
+         * Finds a Google Cloud Storage bucket. One behind another host,
+         * as a test's is, isn't asked about.
+         *
+         * @param bucket the bucket
+         * @param host   the service's host; null for Google's own
+         * @param name   the setting that names it
+         */
+        private void gcs(String bucket, String host, String name)
+        {
+            add("gs://" + bucket, null, name);
+            if (host == null)
+            {
+                ask(new Question(Kind.GCS_BUCKET, "gs://" + bucket, bucket,
+                        null, null, null), name);
+            }
+        }
+
+        /**
+         * A login set beside a bucket.
+         *
+         * @param id     the access key's ID; null if unset
+         * @param secret the secret key; null if unset
+         * @param token  the session's token; null if unset
+         * @return the login; null for the node's own
+         */
+        private static Login login(String id, String secret, String token)
+        {
+            return id == null || secret == null ? null
+                    : new Login(id, secret, token);
+        }
+
+        /**
+         * Finds the AWS KMS, which key aliases don't name, and the keys to
+         * ask it about.
+         */
         private void keys()
         {
+            String endpoint = settings.get("sdh.crypto.aws.endpoint");
             for (String role : List.of("wrap", "sign"))
             {
                 String provider = "sdh.crypto." + role + "-provider";
@@ -809,10 +1126,46 @@ public final class DataBoundary
                         && settings.getOrDefault("sdh.crypto.aws.endpoint",
                                 "").isBlank())
                 {
-                    add("aws-kms", region, region == null ? provider
+                    add(AWS_KMS, region, region == null ? provider
                             : "sdh.crypto.aws.region");
                 }
+                if (AWS_KMS.equalsIgnoreCase(settings.getOrDefault(
+                        provider, "").strip()) && aws(endpoint))
+                {
+                    keys("wrap".equals(role) ? WRAP_KEY : SIGN_KEY,
+                            orNull(region), orNull(endpoint));
+                }
             }
+        }
+
+        /**
+         * Finds the AWS KMS keys the settings name. Unlike a host's, a
+         * key's name has capitals that count.
+         *
+         * @param names    the settings that name them
+         * @param region   the region they are asked in; null for the
+         *                 node's own
+         * @param endpoint the KMS's endpoint; null for its own
+         */
+        private void keys(Pattern names, String region, String endpoint)
+        {
+            settings.forEach((name, value) ->
+            {
+                if (value == null || !name.startsWith("sdh.")
+                        || !names.matcher(name).find())
+                {
+                    return;
+                }
+                for (String each : value.split(","))
+                {
+                    if (!each.isBlank())
+                    {
+                        ask(new Question(Kind.KMS_KEY, lower(each),
+                                each.strip(), region, endpoint, null),
+                                name);
+                    }
+                }
+            });
         }
 
         /** Finds the bucket a landing node lists, named without a URI. */
@@ -822,20 +1175,25 @@ public final class DataBoundary
             String bucket = settings.getOrDefault(base + "name", "");
             String type = lower(settings.getOrDefault(
                     "sdh.landing.source.type", ""));
-            if (bucket.isBlank()
-                    || !settings.getOrDefault(base + "endpoint", "")
-                            .isBlank())
+            String endpoint = orNull(settings.get(base + "endpoint"));
+            if (bucket.isBlank())
             {
                 return;
             }
-            if ("s3".equals(type))
+            if ("s3".equals(type) && aws(endpoint))
             {
-                add("s3://" + lower(bucket), settings.get(base + "region"),
+                String region = orNull(settings.get(base + "region"));
+                add("s3://" + lower(bucket), region, base + "name");
+                ask(new Question(Kind.S3_BUCKET, "s3://" + lower(bucket),
+                        lower(bucket), region, endpoint, login(
+                                orNull(settings.get(base + "access-key-id")),
+                                orNull(settings.get(base
+                                        + "secret-access-key")), null)),
                         base + "name");
             }
-            else if ("gcs".equals(type))
+            else if ("gcs".equals(type) && endpoint == null)
             {
-                add("gs://" + lower(bucket), null, base + "name");
+                gcs(lower(bucket), null, base + "name");
             }
         }
 
@@ -911,7 +1269,7 @@ public final class DataBoundary
         private void add(String id, String region, String name)
         {
             found.computeIfAbsent(new Place(id, region == null ? null
-                    : known(region, given).orElse(null)),
+                    : known(region, given).orElse(null), false),
                     place -> new LinkedHashSet<>()).add(name);
         }
     }

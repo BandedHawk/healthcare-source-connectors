@@ -394,3 +394,43 @@ tests:
             exp_annotations:
               summary: "A stage's recovery or clean-up has stopped"
               description: "claims/transform-stage of claims: no run of reconcile has ended for over an hour. Records whose messages were lost aren't found, or old data isn't removed. Take a thread dump of the pod that holds the duties, then restart it (HIPAA-OPERATIONS.md §1.1).\n"
+
+  # A replica appears outside the boundary while a stage runs: at once.
+  # A key the provider won't tell of: after 3 hours.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_compliance_locations{service_namespace="claims",job="claims/file-connector",sdh_outcome="outside",instance="a"}'
+        values: '0x9 1x300'
+      - series: 'sdh_compliance_locations{service_namespace="claims",job="claims/file-connector",sdh_outcome="outside",instance="b"}'
+        values: '0x310'
+      - series: 'sdh_compliance_locations{service_namespace="labs",job="labs/file-connector",sdh_outcome="unknown"}'
+        values: '1x310'
+      - series: 'sdh_compliance_locations{service_namespace="labs",job="labs/file-connector",sdh_outcome="outside"}'
+        values: '0x310'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SdhDataOutsideBoundary
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: SdhDataOutsideBoundary
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/file-connector
+            exp_annotations:
+              summary: "Data is held outside the data boundary"
+              description: "claims/file-connector of claims: 1 of its buckets, keys or their copies are outside its data boundary, and no crossing allows them. Look for compliance.location_changed in its audit log (HIPAA-OPERATIONS.md §1.1).\n"
+      - eval_time: 170m
+        alertname: SdhDataLocationUnknown
+        exp_alerts: []
+      - eval_time: 190m
+        alertname: SdhDataLocationUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: labs
+              job: labs/file-connector
+            exp_annotations:
+              summary: "The location of data can't be checked"
+              description: "labs/file-connector of labs: the cloud provider hasn't said where 1 of its buckets or keys, or their copies, are. Check the stage's rights (CONFIGURATION.md §1.1).\n"

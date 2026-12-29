@@ -420,6 +420,7 @@ The hipaa profile checks it: each stage asks the store, as it opens each table, 
 and refuses to start if it doesn't, or if the store won't say (`store-versioning`, DESIGN.md §7.6). On S3 each
 stage's role needs `s3:GetBucketVersioning` on its buckets; on GCS, `storage.buckets.get`. Azure's versioning is a
 setting of the storage account, which a stage can't read: check it yourself and waive the check with that reason.
+With a data boundary set the role needs `s3:GetReplicationConfiguration` too (CONFIGURATION.md §1.1).
 The check doesn't see the lifecycle rule for noncurrent versions: check that when you deploy, and at each restore
 test.
 

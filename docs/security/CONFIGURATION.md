@@ -123,8 +123,8 @@ names every check.
 
 Where the pipeline's data may be held and handled ([DATA-BOUNDARY.md](DATA-BOUNDARY.md)). Unset, nothing is refused:
 the start audits `compliance.boundary` `unset`, and `GET /compliance` says none is set. Set, each stage checks at
-startup every destination its settings name. Give every stage of a pipeline the same three settings; nothing compares
-them yet.
+startup every destination its settings name, then asks the cloud provider where its buckets, its keys and their copies
+really are. Give every stage of a pipeline the same settings; nothing compares them yet.
 
 ```yaml
 sdh:
@@ -144,15 +144,36 @@ sdh:
   region in an AWS, Google Cloud or Azure host name, an ARN or a Google Cloud key's name. That wins over a declaration,
   and a declaration that differs is refused. Everything else is declared, `cluster` always. Hosts are written without
   their port, in any case.
-- **A bucket's region is taken from the settings, not asked of the store** yet: a bucket reached across regions with the
-  wrong region set isn't noticed.
+- **What the provider says stands in place of the settings.** It is asked with the stage's own identity, before the stage
+  opens anything:
+
+  | Asked about | What it tells | The right it needs |
+  |---|---|---|
+  | An S3 bucket | its region, and each bucket its replication rules copy it to, with that one's region; a rule that is off counts, since its earlier copies may remain | `s3:ListBucket`, `s3:GetReplicationConfiguration` |
+  | An S3 access point | each bucket it leads to, active or passive, asked as above | as for `store-versioning` (HIPAA-OPERATIONS.md §7.3) |
+  | An AWS KMS key | its region, and those of a multi-Region key's primary and replicas | `kms:DescribeKey`, in the key's own policy (KEYS.md §4) |
+  | A Google Cloud Storage bucket | its location, both regions of a dual-region | `storage.buckets.get` |
+
+- **A copy is a destination too:** a replica bucket by its own name (`s3://<replica>`), a key's replica by the key's
+  reference as the settings give it (`alias/<name>`). One outside the boundary needs a crossing.
+- **What the provider won't tell of is refused** (`data-location`), naming the setting: grant the right, or declare the
+  destination in `locations` (a key by its reference, or every key by `aws-kms`). Declared, the stage starts and audits
+  `compliance.location_unanswered`. A provider that can't be reached at a start is the same: the stage doesn't start,
+  and Kubernetes tries again. Behind an S3 endpoint whose policy lets through the pipeline's buckets only, as the
+  reference one's does, S3 may not tell a replica's region: declare the replica.
+- **Asked again each day while the stage runs** (`sdh.compliance.location-interval`, `24h`; at the latest after an hour
+  when it didn't answer). A change is audited as `compliance.location_changed` and never stops the stage; what is outside
+  raises `SdhDataOutsideBoundary`. **The next start of that stage is refused,** a pod added by scaling included.
+- **An S3-compatible store or a KMS at another address isn't asked:** it is where its host is, which you declare. AWS
+  behind a private endpoint is asked there.
 - **A crossing** names one destination, or `*.<suffix>`, with its `location`, its `data` (`phi`, `pseudonymous` or
   `none`) and its `basis`, one line: your assessment's or contract's reference. It covers the destination only in that
   location. Each one used is audited at every start as `compliance.crossing`. Telemetry that carries item IDs is
   `pseudonymous`.
 - **A region newer than the release** is added to `locations` as `<region>=<country>`.
-- **What it can't see:** a mounted directory intake's share, the database's backups, a store's and a key's replicas,
-  gold's readers, where operators connect from, and where a service forwards what it is sent (a collector's own
+- **What it can't see:** a mounted directory intake's share, the database's backups, an Azure account's second copy (a
+  geo-redundant one's), a Vault's replicas, where a replica bucket is copied to in its turn, a KMS key's external key
+  store, gold's readers, where operators connect from, and where a service forwards what it is sent (a collector's own
   back end). An in-cluster name that leads outside (`ExternalName`) counts as in the cluster unless declared by its
   own name. The identity provider is checked, the certificate authority's revocation lists aren't: neither is sent
   anything about a patient.

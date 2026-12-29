@@ -101,6 +101,42 @@ groups:
             or the collector is down; audit events are waiting in the
             journal.
 
+      - alert: SdhDataOutsideBoundary
+        # DATA-BOUNDARY.md R4: a stage asks its cloud provider at each start,
+        # then daily, where its buckets, keys and their copies are. A running
+        # stage isn't stopped, but its next start is refused. The stage
+        # audits compliance.location_changed, naming the destination.
+        expr: >
+          max by (service_namespace, job)
+            (sdh_compliance_locations{sdh_outcome="outside"}) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "Data is held outside the data boundary"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: {{ $value }}
+            of its buckets, keys or their copies are outside its data
+            boundary, and no crossing allows them. Look for
+            compliance.location_changed in its audit log
+            (HIPAA-OPERATIONS.md §1.1).
+
+      - alert: SdhDataLocationUnknown
+        # As above: the provider hasn't said where a destination or its
+        # copies are, for 3 hours. It is asked again each hour.
+        expr: >
+          max by (service_namespace, job)
+            (sdh_compliance_locations{sdh_outcome="unknown"}) > 0
+        for: 3h
+        labels:
+          severity: warn
+        annotations:
+          summary: "The location of data can't be checked"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: the cloud
+            provider hasn't said where {{ $value }} of its buckets or keys,
+            or their copies, are. Check the stage's rights
+            (CONFIGURATION.md §1.1).
+
       - alert: SdhDutiesStopped
         # DESIGN.md (lk): no run of one of a stage's duties (claim_sweep,
         # reconcile, maintenance) has ended in 30 minutes, for 45: the pod

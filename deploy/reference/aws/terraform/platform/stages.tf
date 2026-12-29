@@ -51,9 +51,12 @@ resource "aws_iam_role_policy" "stage" {
       [{
         # GetBucketVersioning: under the hipaa profile a stage asks whether its buckets keep versions, and won't
         # start if they don't (store-versioning, DESIGN.md §7.6).
-        Sid      = "ListBuckets"
-        Effect   = "Allow"
-        Action   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketVersioning"]
+        # GetReplicationConfiguration: where a bucket is copied to, for the data boundary (data-boundary,
+        # CONFIGURATION.md §1.1).
+        Sid    = "ListBuckets"
+        Effect = "Allow"
+        Action = ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketVersioning",
+        "s3:GetReplicationConfiguration"]
         Resource = [for b in concat(each.value.rw, each.value.ro) : aws_s3_bucket.this[b].arn]
       }],
       length(each.value.ro) == 0 ? [] : [{
@@ -86,9 +89,11 @@ resource "aws_iam_role_policy" "stage" {
         # The audit journal's archive (DESIGN.md §12.3, revision (jc)): each stage writes new copies and reads them
         # for audit-verify --archive; GetBucketObjectLockConfiguration is the hipaa profile's check that the bucket
         # locks them (audit-archive-lock). No DeleteObject: no stage removes a copy, and the lock forbids it anyway.
-        Sid      = "AuditArchiveBucket"
-        Effect   = "Allow"
-        Action   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketObjectLockConfiguration"]
+        # GetReplicationConfiguration as above.
+        Sid    = "AuditArchiveBucket"
+        Effect = "Allow"
+        Action = ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketObjectLockConfiguration",
+        "s3:GetReplicationConfiguration"]
         Resource = aws_s3_bucket.this["audit"].arn
         }, {
         Sid      = "AuditArchiveObjects"

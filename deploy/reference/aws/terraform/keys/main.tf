@@ -75,6 +75,10 @@ locals {
     Resource = "*"
   }
 
+  # The stages that use a KEK may ask where it is, and a multi-Region key's replicas, for the data boundary
+  # (data-boundary, CONFIGURATION.md §1.1). It tells of the key, never of what it wrapped, and takes no context.
+  stage_roles = values(local.role)
+
   # Every Encrypt and Decrypt the stages make carries this context; the key can't be used without it.
   purpose = { StringEquals = { "kms:EncryptionContext:sdh:purpose" = "sdh-batch-data-key" } }
 }
@@ -99,6 +103,13 @@ resource "aws_kms_key" "kek" {
         Action    = ["kms:Encrypt", "kms:Decrypt"]
         Resource  = "*"
         Condition = local.purpose
+        }, {
+        Sid    = "StagesAskWhereItIs"
+        Effect = "Allow"
+        Principal = { AWS = [for r in distinct(concat(each.value.wrap, each.value.unwrap)) : r
+        if contains(local.stage_roles, r)] }
+        Action   = "kms:DescribeKey"
+        Resource = "*"
       }],
       length(each.value.unwrap) == 0 ? [] : [{
         Sid       = "ReadersUnwrap"
@@ -135,8 +146,9 @@ resource "aws_kms_key" "signing" {
         Sid       = "OwnStageSigns"
         Effect    = "Allow"
         Principal = { AWS = each.value }
-        Action    = ["kms:Sign", "kms:GetPublicKey"]
-        Resource  = "*"
+        # DescribeKey: where the key is, for the data boundary (CONFIGURATION.md §1.1).
+        Action   = ["kms:Sign", "kms:GetPublicKey", "kms:DescribeKey"]
+        Resource = "*"
       },
     ]
   })
@@ -165,8 +177,9 @@ resource "aws_kms_key" "accounting" {
         Sid       = "LandingSignsReports"
         Effect    = "Allow"
         Principal = { AWS = local.role.landing }
-        Action    = ["kms:Sign", "kms:GetPublicKey"]
-        Resource  = "*"
+        # DescribeKey: where the key is, for the data boundary (CONFIGURATION.md §1.1).
+        Action   = ["kms:Sign", "kms:GetPublicKey", "kms:DescribeKey"]
+        Resource = "*"
       },
     ]
   })
