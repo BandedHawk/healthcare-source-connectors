@@ -20,6 +20,7 @@ import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
@@ -109,6 +110,49 @@ class ReferenceConfigurationTest
         assertThat(outcome.profile()).isEqualTo(ComplianceProfile.HIPAA);
         assertThat(outcome.refused()).as("refused").isEmpty();
         assertThat(outcome.waived()).as("waived").isEmpty();
+    }
+
+    /**
+     * Each stage's reference settings, in Ohio, pass a boundary of the
+     * United States with the cluster's, the database's and the brokers'
+     * locations declared, and are refused by one of Canada: so everything
+     * they reach is recognised (DATA-BOUNDARY.md, B2).
+     *
+     * @param stage the settings' file, before {@code -application.yml}
+     * @throws IOException if a file can't be read
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"landing", "splitter", "convert", "transform"})
+    void theReferenceSettingsStayInsideABoundary(String stage)
+            throws IOException
+    {
+        String text = Files.readString(ROOT.resolve("deploy/reference/"
+                + stage + "-application.yml"))
+                .replace("${AWS_REGION}", "us-east-2")
+                .replace("${POSTGRES_HOST}", "db.corp.example")
+                .replace("${KAFKA_BROKERS}", "k1.corp.example:9094,"
+                        + "k2.corp.example:9094")
+                .replaceAll("\\$\\{([A-Z][A-Z0-9_]*):?\\}", "x");
+        Path file = Files.writeString(
+                Files.createTempFile("settings", ".yml"), text);
+        Map<String, Object> declared = Map.of(DataBoundary.LOCATIONS,
+                "cluster=us-east-2,*.corp.example=us-east-2");
+
+        Map<String, String> settings = settings(file, declared);
+        settings.put(DataBoundary.BOUNDARY, "US");
+        DataBoundary boundary = DataBoundary.of(settings);
+        assertThat(boundary.findings()).isEmpty();
+        assertThat(boundary.destinations())
+                .extracting(DataBoundary.Destination::id)
+                .contains("cluster", "db.corp.example", "k1.corp.example",
+                        "k2.corp.example", "aws-kms", "s3://x",
+                        "otel-collector.sdh-infra.svc");
+
+        settings.put(DataBoundary.BOUNDARY, "CA");
+        assertThat(DataBoundary.of(settings).findings())
+                .allMatch(each -> each.check()
+                        == ComplianceCheck.DATA_BOUNDARY)
+                .hasSizeGreaterThan(5);
     }
 
     /**

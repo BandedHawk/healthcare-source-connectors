@@ -99,7 +99,11 @@ public class ComplianceConfiguration
     @Bean
     static SmartInitializingSingleton sdhComplianceAudit()
     {
-        return () -> audit(ComplianceGuard.lastOutcome());
+        return () ->
+        {
+            audit(ComplianceGuard.lastBoundary());
+            audit(ComplianceGuard.lastOutcome());
+        };
     }
 
     /**
@@ -203,18 +207,48 @@ public class ComplianceConfiguration
         }
         Telemetry telemetry = Telemetry.get();
         Fields profile = Fields.of(Attr.PROFILE, outcome.profile().id());
-        if (outcome.profile() == ComplianceProfile.NONE)
-        {
-            telemetry.auditWarn("compliance.off", profile);
-            return;
-        }
         outcome.waived().forEach((finding, reason) ->
                 telemetry.auditWarn("compliance.waived", profile
                         .with(Attr.CHECK, finding.check().id())
                         .with(Attr.SETTING, finding.setting())
                         .with(Attr.WAIVER_REASON, reason)));
+        if (outcome.profile() == ComplianceProfile.NONE)
+        {
+            telemetry.auditWarn("compliance.off", profile);
+            return;
+        }
         telemetry.audit("compliance.checked", profile
                 .with(Attr.COUNT, outcome.waived().size()));
+    }
+
+    /**
+     * Audits the data boundary the node started under, or that it has
+     * none, and each destination a crossing allows outside it.
+     *
+     * @param boundary the boundary; null if the guard didn't run
+     */
+    static void audit(DataBoundary boundary)
+    {
+        if (boundary == null)
+        {
+            return;
+        }
+        Telemetry telemetry = Telemetry.get();
+        Fields fields = Fields.of(Attr.OUTCOME,
+                boundary.set() ? "set" : "unset");
+        telemetry.audit("compliance.boundary", !boundary.set() ? fields
+                : fields.with(Attr.BOUNDARY,
+                        String.join(",", boundary.allowed()))
+                        .with(Attr.COUNT, boundary.destinations().size()));
+        for (DataBoundary.Destination each : boundary.crossed())
+        {
+            telemetry.auditWarn("compliance.crossing",
+                    Fields.of(Attr.DESTINATION, each.id())
+                            .with(Attr.LOCATION, each.location().name())
+                            .with(Attr.DATA_KIND, each.crossing().data())
+                            .with(Attr.CROSSING_BASIS,
+                                    each.crossing().basis()));
+        }
     }
 
     /**
@@ -230,6 +264,9 @@ public class ComplianceConfiguration
 
         /** The outcome of the last check, for the audit after startup. */
         private static volatile ComplianceRules.Outcome last;
+
+        /** The boundary of the last check, for the audit after startup. */
+        private static volatile DataBoundary boundary;
 
         /** Reads JVM options. */
         private final Function<String, Optional<String>> jvmOption;
@@ -264,6 +301,16 @@ public class ComplianceConfiguration
         }
 
         /**
+         * The data boundary of the last check in this process.
+         *
+         * @return the boundary; null if none has run
+         */
+        static DataBoundary lastBoundary()
+        {
+            return boundary;
+        }
+
+        /**
          * Keeps the environment to read the settings from.
          *
          * @param environment the node's environment
@@ -289,6 +336,7 @@ public class ComplianceConfiguration
             ComplianceRules.Outcome outcome = ComplianceRules.evaluate(
                     settings, jvmOption, hostFile);
             last = outcome;
+            boundary = DataBoundary.of(settings);
             SettingsLedger.remember(settings);
             LabelLedger.remember(settings, outcome.profile());
             IngestTables.whenOpened(storeGuard(outcome.profile(), settings));
@@ -397,7 +445,8 @@ public class ComplianceConfiguration
                     + "=" + outcome.profile().id()
                     + " refuses these settings (design §7.6). Fix each, or"
                     + " accept it by setting " + ComplianceRules.WAIVE
-                    + "<check> to the reason:");
+                    + "<check> to the reason (for data-boundary, by naming"
+                    + " it in " + DataBoundary.CROSSINGS + "):");
             for (ComplianceRules.Finding finding : outcome.refused())
             {
                 message.append("\n  ").append(finding.describe());

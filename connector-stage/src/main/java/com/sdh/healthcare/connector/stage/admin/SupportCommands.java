@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.stage.admin;
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceRules;
+import com.sdh.healthcare.connector.runtime.compliance.DataBoundary;
 import com.sdh.healthcare.connector.runtime.config.SettingsView;
 import com.sdh.healthcare.connector.stage.ControlState;
 import java.io.PrintStream;
@@ -378,7 +379,22 @@ public final class SupportCommands
                         "reason", reason)));
         return Answers.object("profile", outcome.profile().id(),
                 "passed", outcome.passed(), "refused", refused,
-                "waived", waived);
+                "waived", waived,
+                "boundary", boundaryAnswer(target.settings()));
+    }
+
+    /**
+     * The data boundary as answered (DATA-BOUNDARY.md, B1).
+     *
+     * @param settings the stage's settings
+     * @return whether one is set, and the regions and countries it allows
+     */
+    private static Map<String, Object> boundaryAnswer(
+            Map<String, String> settings)
+    {
+        DataBoundary boundary = DataBoundary.of(settings);
+        return Answers.object("set", boundary.set(),
+                "allowed", boundary.allowed());
     }
 
     /**
@@ -627,6 +643,10 @@ public final class SupportCommands
             out.println("Profile " + result.get("profile") + ": "
                     + (Boolean.TRUE.equals(result.get("passed")) ? "passed"
                             : "REFUSED"));
+            Map<?, ?> boundary = (Map<?, ?>) result.get("boundary");
+            out.println("Data boundary: "
+                    + (Boolean.TRUE.equals(boundary.get("set"))
+                            ? boundary.get("allowed") : "not set"));
             for (Object each : (List<?>) result.get("refused"))
             {
                 Map<?, ?> finding = (Map<?, ?>) each;

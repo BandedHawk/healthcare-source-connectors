@@ -1,0 +1,99 @@
+# The clouds' regions, by provider and country (ISO 3166-1 alpha-2): <provider> <country> <region>...
+# Used by CloudRegions (docs/security/DATA-BOUNDARY.md). A region missing here is refused until it is declared:
+# sdh.compliance.locations: <region>=<country>.
+# AWS: the SDK's own list (software.amazon.awssdk:regions 2.50.2); CloudRegionsTest fails when the SDK has a new one.
+aws AE me-central-1
+aws AU ap-southeast-2 ap-southeast-4
+aws BH me-south-1
+aws BR sa-east-1
+aws CA ca-central-1 ca-west-1
+aws CH eu-central-2
+aws CN cn-north-1 cn-northwest-1
+aws DE eu-central-1 eusc-de-east-1
+aws ES eu-south-2
+aws FR eu-west-3
+aws GB eu-west-2
+aws HK ap-east-1
+aws ID ap-southeast-3
+aws IE eu-west-1
+aws IL il-central-1
+aws IN ap-south-1 ap-south-2
+aws IT eu-south-1
+aws JP ap-northeast-1 ap-northeast-3
+aws KR ap-northeast-2
+aws MX mx-central-1
+aws MY ap-southeast-5
+aws NZ ap-southeast-6
+aws SE eu-north-1
+aws SG ap-southeast-1
+aws TH ap-southeast-7
+aws TW ap-east-2
+aws US us-east-1 us-east-2 us-west-1 us-west-2 us-gov-east-1 us-gov-west-1
+aws US us-iso-east-1 us-iso-west-1 us-isob-east-1 us-isob-west-1 us-isof-east-1 us-isof-south-1
+aws ZA af-south-1
+# Google Cloud: https://docs.cloud.google.com/compute/docs/regions-zones, read 2026-12-29.
+gcp AU australia-southeast1 australia-southeast2
+gcp BE europe-west1
+gcp BR southamerica-east1
+gcp CA northamerica-northeast1 northamerica-northeast2
+gcp CH europe-west6
+gcp CL southamerica-west1
+gcp DE europe-west3 europe-west10
+gcp ES europe-southwest1
+gcp FI europe-north1
+gcp FR europe-west9
+gcp GB europe-west2
+gcp HK asia-east2
+gcp ID asia-southeast2
+gcp IL me-west1
+gcp IN asia-south1 asia-south2
+gcp IT europe-west8 europe-west12
+gcp JP asia-northeast1 asia-northeast2
+gcp KR asia-northeast3
+gcp MX northamerica-south1
+gcp NL europe-west4
+gcp PL europe-central2
+gcp QA me-central1
+gcp SA me-central2
+gcp SE europe-north2
+gcp SG asia-southeast1
+gcp TH asia-southeast3
+gcp TW asia-east1
+gcp US us-central1 us-east1 us-east4 us-east5 us-south1 us-west1 us-west2 us-west3 us-west4
+gcp ZA africa-south1
+# Azure: https://learn.microsoft.com/en-us/azure/reliability/regions-list, read 2026-12-29. Its government and China
+# regions are listed elsewhere and aren't here: declare them.
+azure AE uaecentral uaenorth
+azure AT austriaeast
+azure AU australiacentral australiacentral2 australiaeast australiasoutheast
+azure BE belgiumcentral
+azure BR brazilsouth brazilsoutheast
+azure CA canadacentral canadaeast
+azure CH switzerlandnorth switzerlandwest
+azure CL chilecentral
+azure DE germanynorth germanywestcentral
+azure DK denmarkeast
+azure ES spaincentral
+azure FR francecentral francesouth
+azure GB uksouth ukwest
+azure HK eastasia
+azure ID indonesiacentral
+azure IE northeurope
+azure IL israelcentral
+azure IN centralindia indiasouthcentral southindia westindia
+azure IT italynorth
+azure JP japaneast japanwest
+azure KR koreacentral koreasouth
+azure MX mexicocentral
+azure MY malaysiawest southeastasia3
+azure NL westeurope
+azure NO norwayeast norwaywest
+azure NZ newzealandnorth
+azure PL polandcentral
+azure QA qatarcentral
+azure SA saudiarabiaeast
+azure SE swedencentral
+azure SG southeastasia
+azure TW taiwannorth
+azure US centralus eastus eastus2 northcentralus southcentralus westcentralus westus westus2 westus3
+azure ZA southafricanorth southafricawest

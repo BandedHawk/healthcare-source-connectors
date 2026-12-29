@@ -383,6 +383,33 @@ public enum Attr
     WAIVER_REASON("sdh.waiver_reason"),
 
     /**
+     * The regions and countries a pipeline's data may be in, as set
+     * (DATA-BOUNDARY.md, B1).
+     */
+    BOUNDARY("sdh.boundary"),
+
+    /**
+     * A destination of the pipeline's data allowed outside its boundary:
+     * a host, a bucket or a service, never a whole setting.
+     */
+    DESTINATION("sdh.destination"),
+
+    /** The cloud region or country a destination is in. */
+    LOCATION("sdh.location"),
+
+    /**
+     * What a crossing of the boundary carries: {@code phi},
+     * {@code pseudonymous} or {@code none}.
+     */
+    DATA_KIND("sdh.data_kind"),
+
+    /**
+     * What allows a crossing of the boundary, as configured: the reference
+     * of the buyer's assessment, contract or approval.
+     */
+    CROSSING_BASIS("sdh.crossing_basis"),
+
+    /**
      * What an intake or facility is declared to be (DS4P-TAGGING.md T7):
      * {@code part2}, {@code specialty} or {@code none}.
      */

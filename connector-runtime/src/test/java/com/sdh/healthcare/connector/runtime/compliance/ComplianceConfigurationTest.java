@@ -11,7 +11,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
@@ -124,5 +127,99 @@ class ComplianceConfigurationTest
         runner.withPropertyValues("sdh.compliance.profile=none",
                 "sdh.crypto.vault.address=http://vault:8200")
                 .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    /**
+     * A boundary set through environment variables is read, crossings
+     * included, and applies under profile none too.
+     */
+    @Test
+    void aBoundaryFromTheEnvironmentIsRead()
+    {
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().replace(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new SystemEnvironmentPropertySource(
+                        StandardEnvironment
+                                .SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                        Map.of(
+                        "SDH_COMPLIANCE_BOUNDARY", "CA",
+                        "SDH_COMPLIANCE_LOCATIONS",
+                        "cluster=ca-central-1,db.example=ca-west-1",
+                        "SDH_LEASE_JDBC_URL", "jdbc:postgresql://db.example/s",
+                        "SDH_TELEMETRY_OTLP_ENDPOINT", "https://o.example",
+                        "SDH_COMPLIANCE_CROSSINGS_0_DESTINATION", "o.example",
+                        "SDH_COMPLIANCE_CROSSINGS_0_LOCATION", "US",
+                        "SDH_COMPLIANCE_CROSSINGS_0_DATA", "pseudonymous",
+                        "SDH_COMPLIANCE_CROSSINGS_0_BASIS", "PIA-1")));
+
+        DataBoundary boundary = DataBoundary.of(
+                ComplianceConfiguration.settings(environment));
+
+        assertThat(boundary.allowed()).containsExactly("CA");
+        assertThat(boundary.findings()).isEmpty();
+        assertThat(boundary.crossed()).hasSize(1);
+    }
+
+    /** A node whose data would leave its boundary doesn't start. */
+    @Test
+    void aNodeOutsideItsBoundaryDoesNotStart()
+    {
+        runner.withPropertyValues("sdh.compliance.profile=none",
+                "sdh.compliance.boundary=CA",
+                "sdh.compliance.locations=cluster=CA",
+                "sdh.crypto.vault.address=https://v.us-east-2.amazonaws.com")
+                .run(context ->
+                {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasMessageContaining("data-boundary:"
+                                    + " sdh.crypto.vault.address")
+                            .hasMessageNotContaining("us-east-2");
+                });
+    }
+
+    /**
+     * A node that starts audits its boundary and each crossing it uses.
+     *
+     * @param output what the node logged
+     */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aStartAuditsItsBoundaryAndCrossings(CapturedOutput output)
+    {
+        String crossing = DataBoundary.CROSSINGS + "[0].";
+        runner.withPropertyValues("sdh.compliance.profile=none",
+                "sdh.compliance.boundary=CA",
+                "sdh.compliance.locations=cluster=ca-central-1",
+                "sdh.telemetry.otlp.endpoint=https://otlp.vendor.example",
+                crossing + "destination=otlp.vendor.example",
+                crossing + "location=US", crossing + "data=pseudonymous",
+                crossing + "basis=PIA-2027-014")
+                .run(context -> assertThat(context).hasNotFailed());
+
+        assertThat(output).containsPattern(
+                "compliance\\.boundary .*outcome=set")
+                .contains("boundary=CA")
+                .containsPattern("compliance\\.crossing .*"
+                        + "destination=otlp\\.vendor\\.example")
+                .contains("location=US").contains("PIA-2027-014");
+    }
+
+    /**
+     * A node with no boundary audits that it has none.
+     *
+     * @param output what the node logged
+     */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aStartAuditsThatNoBoundaryIsSet(CapturedOutput output)
+    {
+        runner.withPropertyValues("sdh.compliance.profile=none")
+                .run(context -> assertThat(context).hasNotFailed());
+
+        assertThat(output).containsPattern(
+                "compliance\\.boundary .*outcome=unset")
+                .doesNotContain("compliance.crossing");
     }
 }

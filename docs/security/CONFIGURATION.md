@@ -53,6 +53,8 @@ unless the security official has written down why, and what stands in for the ch
 | `labels-specialty` | a transform stage with an intake or facility `declared: specialty` lacking a `sensitivity` code or `confidentiality` of at least `R` | both |
 | `labels-reason` | a transform stage with an intake or facility given labels but no `reason` | who decided the labels, and why, in one line; audited, never put on a record |
 | `labels-lowering` | at the start of split, convert or transform, an intake's or facility's labels lowered or removed when it was declared `part2` at the last start: its records would be stored less restricted than before ([DS4P-TAGGING.md](../DS4P-TAGGING.md) T5). Found against the labels the stage last started with (`sdh_labels_seen`) | raise them again; a correction of a mistaken declaration is made by waiving it with the reason, then removing the waiver once the stage has started |
+| `data-boundary` | **under every profile where `sdh.compliance.boundary` is set, and never waived:** a destination in the settings that is outside it and that no crossing names (§1.1) | move it inside, or name the crossing with what allows it | .308(a)(1) |
+| `data-location` | **under every profile where `sdh.compliance.boundary` is set:** a destination whose location the settings don't tell and `sdh.compliance.locations` doesn't declare, or declares otherwise than the settings tell (§1.1) | declare it | .308(a)(1) |
 | `cli-four-eyes` | never refuses a start: under the profile the CLI refuses erasure, plaintext break-glass, re-keying and audit prune, which need two people, unless this is waived; and, waived or not, it runs anything but what views a stage's state only with `--break-glass <reason>` ([IDENTITY.md](IDENTITY.md) §3.2) | don't waive it: use the control API, which takes a second person's approval | .308(a)(3), (a)(4) |
 
 **The security label checks** (`labels-*`, DS4P-TAGGING.md §5.6): `labels-codes` and `labels-lowering` at every
@@ -116,6 +118,46 @@ never uses. Under `none`, as with every check, nothing is checked.
 `ReferenceConfigurationTest` (connector-runtime) runs each file in `deploy/reference/` through the profile with
 its image's JVM options and expects nothing refused or waived; `ConfigurationGuideTest` checks that this table
 names every check.
+
+### 1.1 The data boundary
+
+Where the pipeline's data may be held and handled ([DATA-BOUNDARY.md](DATA-BOUNDARY.md)). Unset, nothing is refused:
+the start audits `compliance.boundary` `unset`, and `GET /compliance` says none is set. Set, each stage checks at
+startup every destination its settings name. Give every stage of a pipeline the same three settings; nothing compares
+them yet.
+
+```yaml
+sdh:
+  compliance:
+    boundary: [CA]                       # cloud regions, or countries (ISO 3166-1, two letters)
+    locations:                           # what the settings can't tell: destination=location
+      - cluster=ca-central-1             # where the stage runs, and its cluster's *.svc services
+      - "*.db.example.ca=ca-central-1"   # every host under a suffix
+      - s3://bucket=ca-central-1         # a bucket with no region beside it
+    crossings:                           # what may be outside, each with what allows it
+      - { destination: otlp.vendor.example, location: US, data: pseudonymous, basis: PIA-2027-014 }
+```
+
+- **A boundary of a country** allows every cloud region in it. **One of a region** allows that region only: a
+  destination declared as the country alone is then refused, so declare its region.
+- **Where a destination is** comes from the settings where they tell it: the region beside a bucket or the KMS, the
+  region in an AWS, Google Cloud or Azure host name, an ARN or a Google Cloud key's name. That wins over a declaration,
+  and a declaration that differs is refused. Everything else is declared, `cluster` always. Hosts are written without
+  their port, in any case.
+- **A bucket's region is taken from the settings, not asked of the store** yet: a bucket reached across regions with the
+  wrong region set isn't noticed.
+- **A crossing** names one destination, or `*.<suffix>`, with its `location`, its `data` (`phi`, `pseudonymous` or
+  `none`) and its `basis`, one line: your assessment's or contract's reference. It covers the destination only in that
+  location. Each one used is audited at every start as `compliance.crossing`. Telemetry that carries item IDs is
+  `pseudonymous`.
+- **A region newer than the release** is added to `locations` as `<region>=<country>`.
+- **What it can't see:** a mounted directory intake's share, the database's backups, a store's and a key's replicas,
+  gold's readers, where operators connect from, and where a service forwards what it is sent (a collector's own
+  back end). An in-cluster name that leads outside (`ExternalName`) counts as in the cluster unless declared by its
+  own name. The identity provider is checked, the certificate authority's revocation lists aren't: neither is sent
+  anything about a patient.
+- **From the environment:** `SDH_COMPLIANCE_BOUNDARY` and `SDH_COMPLIANCE_LOCATIONS` take commas between values, and
+  a crossing is `SDH_COMPLIANCE_CROSSINGS_0_DESTINATION`, `_LOCATION`, `_DATA` and `_BASIS`.
 
 ## 2. Transport
 

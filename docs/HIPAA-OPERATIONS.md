@@ -1161,11 +1161,21 @@ check after it.
 | What | Where | How | Kept for |
 |---|---|---|---|
 | The catalog, registries, leases, control state, operators' sealing keys and the audit journal | The pipeline's Postgres database | Point-in-time recovery: WAL archiving, or the cloud database's own (RDS, Cloud SQL, Azure Flexible Server) | Your recovery window: 7 to 35 days |
-| Every table's data, manifests and metadata: bronze above all, since once an item has landed it is the only copy | The object store | **Versioning on** for every bucket, with noncurrent versions kept at least as long as the database's window; object lock against deletion; replication to another region for a region's loss | At least the database's window |
-| KEKs, signing and ID keys | The KMS, or Vault's storage | Never deleted while any backup needs them; multi-region keys for a region's loss; Vault: snapshots off the cluster (below, "Self-hosted stores") | As long as any backup encrypted under them |
+| Every table's data, manifests and metadata: bronze above all, since once an item has landed it is the only copy | The object store | **Versioning on** for every bucket, with noncurrent versions kept at least as long as the database's window; object lock against deletion; replication to another region **inside your data boundary** for a region's loss (below) | At least the database's window |
+| KEKs, signing and ID keys | The KMS, or Vault's storage | Never deleted while any backup needs them; multi-region keys for a region's loss, replicated only inside your data boundary; Vault: snapshots off the cluster (below, "Self-hosted stores") | As long as any backup encrypted under them |
 | The stage's settings and secrets, and the deployment's manifests | Your configuration management | Yours | |
-| The audit archive: every stage's journal, copied each minute | The archive's store (§3.4), outside the database | The stages write it; **it is itself the journal's backup**, locked. Replicate it to another region (S3 Cross-Region Replication with Object Lock on the replica, GCS dual-region, Azure GRS) for a region's loss | Counsel's period, six years by default, by the store's lock |
+| The audit archive: every stage's journal, copied each minute | The archive's store (§3.4), outside the database | The stages write it; **it is itself the journal's backup**, locked. Replicate it to another region inside your data boundary (S3 Cross-Region Replication with Object Lock on the replica, GCS dual-region, Azure GRS) for a region's loss | Counsel's period, six years by default, by the store's lock |
 | Exported audit events | Your audit store (§2.7) | Yours | Six years |
+
+**Choose the recovery region inside your data boundary.** A copy in another region is held there, and a multi-Region
+key can be used there, whether or not you ever fail over. If your law, contracts or policy keep the data in one
+country, every copy stays in it: the store's replicas, the database's backups and their copies, the audit archive's
+replica, and each KEK's replicas. On AWS, `ca-central-1` pairs with `ca-west-1` in Canada, and `us-east-2` with
+`us-west-2` in the United States; `ca-central-1` with `us-east-1` crosses the border. Some choices take the region for
+you: read where a dual-region or geo-redundant store keeps its second copy before turning it on. If the country has
+only one region, use a second account and more zones there, or record the crossing and what allows it. The settings'
+own check (`sdh.compliance.boundary`, [CONFIGURATION.md](security/CONFIGURATION.md) §1.1) sees neither replicas nor
+backups yet: write down where each is ([DATA-BOUNDARY.md](security/DATA-BOUNDARY.md)).
 
 Not backed up: Kafka's messages, which the stages rebuild from the tables. Iceberg snapshots are not a backup: they
 expire after `snapshot-retention` (an hour), in the same bucket.
@@ -1213,8 +1223,8 @@ To close or narrow them:
   At the least, deny overwrites of backup files: a bucket policy that refuses `s3:PutObject` without
   `If-None-Match`, or a versioned backup bucket.
 - **Backups out of reach of the production identities:** a backup vault or bucket in another account (AWS Backup
-  with Vault Lock, or replication to a bucket the production account can't change), and another region for a
-  region's loss.
+  with Vault Lock, or replication to a bucket the production account can't change), and another region
+  inside your data boundary for a region's loss.
 - **Least privilege:** the database's backup identity may write new backups and read them, never delete them; no
   stage, operator or deployer role in production has `DeleteObjectVersion`, `PutBucketVersioning` or
   `PutLifecycleConfiguration` on the pipeline's buckets. Keep those for a break-glass role, used with a ticket.
@@ -1384,7 +1394,7 @@ Record each step in the ticket with T.
 | Loss | What to do |
 |---|---|
 | Objects deleted from the store, the database whole | Steps 1 and 4 to 9 above, without restoring the database, the landing node stopped with the workers so the check can run (the AWS drill of 2026-12-14: six data files deleted by hand from three tables, each named by the check and brought back by the repair): the repair brings back each deleted file the catalog needs from its versions. An overwritten object is restored to its last good version with the store's tools. |
-| A region | The database from its cross-region copy, the store's replica and multi-region keys, then the steps above in the other region. The replica must be reached under the bucket names the catalog holds, since it names each file by its full path: on AWS, through a Multi-Region Access Point (§7.3, "A region on AWS"). Plan this before you need it; it is untried, and the `store-versioning` check doesn't yet follow the access point. Items landed within the replication's lag whose intake was in the lost region may be lost. |
+| A region | In a region inside your data boundary: the database from its cross-region copy, the store's replica and multi-region keys, then the steps above in the other region. The replica must be reached under the bucket names the catalog holds, since it names each file by its full path: on AWS, through a Multi-Region Access Point (§7.3, "A region on AWS"). Plan this before you need it; it is untried, and the `store-versioning` check doesn't yet follow the access point. Items landed within the replication's lag whose intake was in the lost region may be lost. |
 | The audit archive's store, for a while | Nothing is lost: each stage keeps journaling into the database and copies what it missed once the store answers again; `SdhAuditArchiveBehind` pages after 10 minutes. Don't prune (`audit-prune` refuses what isn't copied), and run `audit-verify --archive` once it has caught up. |
 | Kafka | Make the topics again and start the stages: the reconcilers rebuild what was in flight. |
 | A KEK destroyed | Nothing under it can be read again. Keys are never deleted while a backup needs them (§8). |
@@ -1607,6 +1617,9 @@ last, after everything is re-keyed:
 | **The object store** (another bucket, store or cloud) | **Not supported yet:** Iceberg's catalog and metadata name each file by its full path, bucket included, so tables copied to another bucket aren't found at the new name. A `relocate` command is planned (below) | Keep the same endpoint name and bucket names at the new store, where it allows that (a self-hosted store behind the same DNS name); otherwise ask the vendor |
 | **To another cloud account** | The three rows above, in order: database, store, then the keys re-keyed into the new account | Close the old account only after the checklist above passes for every key in it |
 
+**Check the place against your data boundary first** (§7, "Choose the recovery region inside your data boundary"):
+moving a pipeline, or a copy of it, to another region, account or cloud moves the data.
+
 A copy of a pipeline's data elsewhere (a store replica, a database copy, a backup taken off site) is still under
 the same KEKs. It is only as recoverable as those keys are where you would restore it: grant them, or replicate
 them (multi-Region keys, Vault snapshots), to every place you might restore to.
@@ -1614,9 +1627,9 @@ them (multi-Region keys, Vault snapshots), to every place you might restore to.
 **A region on AWS.** S3 bucket names are global, so a bucket in another region always has another name, and a plain
 copy leaves every path in the catalog pointing at the old bucket. The way round it is to leave the paths alone and
 change where they lead:
-1. Replicate each pipeline bucket to a bucket in the other region with S3 Cross-Region Replication, **both ways**,
-   with delete markers and replica modifications replicated, so that whichever region is live, the other gets its
-   writes, deletions and versions.
+1. Replicate each pipeline bucket to a bucket in the other region, itself inside your data boundary, with S3 Cross-
+   Region Replication, **both ways**, with delete markers and replica modifications replicated, so that whichever
+   region is live, the other gets its writes, deletions and versions.
 2. Put a Multi-Region Access Point in front of each pair, with failover controls (one region active, the other
    passive), and the multi-Region KEKs (above) in both.
 3. In each stage's catalog properties, map each bucket name to its access point:
@@ -1725,7 +1738,8 @@ Support never needs PHI. What a support case needs comes from four queries on ea
   collector, each in 10 seconds, with the failure's class when not.
 - `GET /settings`: the settings in force, each password, token, key, JAAS configuration and URI user information
   replaced by `<redacted>`.
-- `GET /compliance`: the profile's outcome, with each waiver and its reason.
+- `GET /compliance`: the profile's outcome, with each waiver and its reason, and the data boundary, or that none is
+  set.
 - `GET /support-bundle`: all of these as one JSON document, with the build, the control state, the stage's
   status and its last 50 operations (who and when, no parameters or reasons). It holds IDs, counts, codes and
   settings, and no document content.

@@ -538,6 +538,14 @@ From this release (DESIGN.md (lk)) every stage sends `sdh.duties.runs`. Load the
 (`deploy/reference/prometheus-rules.yaml`) once every stage runs it, for `SdhDutiesStopped`. If a stage's reconcile or
 maintenance interval is set above 30 minutes, lengthen the rule's two times first. Nothing else is to be run.
 
+### 3.24 Taking the release that checks the data boundary
+
+From this release (DESIGN.md (ll)) a stage can be told where its data may be (`sdh.compliance.boundary`,
+CONFIGURATION.md §1.1). Unset, nothing changes but one more audit event at each start, `compliance.boundary`. To turn
+it on, set the boundary and the locations on every stage; one that would send data outside, or whose destination has no
+known location, then doesn't start and names each setting. Try it on one stage's new pod first: the old pods go on.
+A release from before this one ignores the settings.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

@@ -196,7 +196,8 @@ public final class ComplianceRules
                 PROVENANCE_ENABLED, PUSH_AUTH, PUSH_CRL, PUSH_OCSP,
                 CONTROL_CRL_URLS, CONTROL_CRL_FETCH, CONTROL_SOFT_FAIL,
                 PUSH_CRL_URLS, PUSH_CRL_FETCH, PUSH_SOFT_FAIL,
-                JURISDICTIONS, ACCESS_SUBJECTS_KEK, ACCESS_LOG_RETENTION,
+                JURISDICTIONS, DataBoundary.BOUNDARY, DataBoundary.LOCATIONS,
+                ACCESS_SUBJECTS_KEK, ACCESS_LOG_RETENTION,
                 ACCOUNTABLE, SUBJECT_COLUMNS, SPLIT_FORMAT));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
@@ -306,9 +307,10 @@ public final class ComplianceRules
      *                  {@code HotSpotDiagnosticMXBean} gives it); empty if
      *                  the JVM doesn't say
      * @return what the profile found
-     * @throws IllegalArgumentException if the profile is unknown, or a
-     *                                  waiver names no check or gives no
-     *                                  reason
+     * @throws IllegalArgumentException if the profile is unknown, a waiver
+     *                                  names no check or gives no reason,
+     *                                  or a data boundary's setting is
+     *                                  malformed
      */
     public static Outcome evaluate(Map<String, String> settings,
             Function<String, Optional<String>> jvmOption)
@@ -327,9 +329,10 @@ public final class ComplianceRules
      *                  empty if it can't be read; null to not look at the
      *                  host
      * @return what the profile found
-     * @throws IllegalArgumentException if the profile is unknown, or a
-     *                                  waiver names no check or gives no
-     *                                  reason
+     * @throws IllegalArgumentException if the profile is unknown, a waiver
+     *                                  names no check or gives no reason,
+     *                                  or a data boundary's setting is
+     *                                  malformed
      */
     public static Outcome evaluate(Map<String, String> settings,
             Function<String, Optional<String>> jvmOption,
@@ -339,13 +342,15 @@ public final class ComplianceRules
                 settings.getOrDefault(PROFILE, ""));
         Map<ComplianceCheck, String> waivers = waivers(settings);
         List<Finding> refused = new ArrayList<>(labelsMalformed(settings));
-        if (profile == ComplianceProfile.NONE)
-        {
-            return new Outcome(profile, refused, Map.of());
-        }
         Map<Finding, String> waived = new LinkedHashMap<>();
-        List<Finding> found = new ArrayList<>(findings(settings, jvmOption));
-        if (hostFile != null)
+        // A boundary applies wherever it is set, whatever the profile.
+        List<Finding> found = new ArrayList<>(
+                DataBoundary.of(settings).findings());
+        if (profile != ComplianceProfile.NONE)
+        {
+            found.addAll(findings(settings, jvmOption));
+        }
+        if (profile != ComplianceProfile.NONE && hostFile != null)
         {
             found.addAll(swap(hostFile));
         }

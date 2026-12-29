@@ -317,6 +317,24 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-29 (ll), after the user's "Build step 1": **a pipeline can be told where its data may be** (DB1 of
+security/DATA-BOUNDARY.md §6.3).
+- **Settings:** `sdh.compliance.boundary` (cloud regions and countries), `.locations` (what the settings can't tell) and
+  `.crossings` (what may be outside, with its basis). `DataBoundary` finds every destination by its setting's value, as
+  the profile's endpoints are found, so a setting added later is checked too.
+- **Checks:** `data-boundary` (outside; never waived, only named as a crossing) and `data-location` (not known;
+  waivable). Both apply under every profile where a boundary is set. Unset, nothing is refused.
+- **Where a region is:** `cloud-regions.txt`, from the AWS SDK's own list and Google's and Azure's published ones.
+  `CloudRegionsTest` fails when an SDK update brings an AWS region that isn't in it; Google's and Azure's are kept by
+  hand. A newer region can be declared.
+- **Audit:** `compliance.boundary` and `compliance.crossing` at each start; `compliance` answers the boundary.
+- **The recovery guidance** (HIPAA-OPERATIONS.md §7, §7.3) now says to choose the recovery region inside the boundary.
+- **Not asked of the network:** a bucket's region is the one set beside it, until DB2.
+- **On the sandbox** (2026-12-29), the split stage running with a boundary: one of the US with the cluster in Canada, and
+  one with nothing declared, each kept its pod from starting, naming the 12 settings. With Canada declared and the
+  collector named as a crossing to the US it started, audited both events, answered `compliance` with the boundary, and
+  the 12 sample documents went through every stage. Not yet on AWS.
+
 Revision 2026-12-29 (lk), after the user's "Fix both": **a stage can no longer freeze on virtual threads**, and a signed
 accounting report is checked without reading the archive.
 - **The fault** (AWS-SESSION-PLAN.md §11.2): transform's duties pod did nothing for 23 minutes after a start, with no
@@ -3450,6 +3468,8 @@ A product its customers operate must refuse to start in a way that would break H
 | `audit-export` | No `sdh.telemetry.otlp.endpoint`: audit events would reach only the console | § 164.312(b) |
 | `storage-no-auth` | A `*.no-auth` setting that is `true`, such as `gcs.no-auth` | § 164.312(d) |
 | `store-versioning` | A table whose bucket doesn't keep versions, or whose store won't say: asked of the store as each table is opened (S3 `GetBucketVersioning`, GCS bucket metadata; Azure's account setting can't be read, so it is always found there). Each bucket is asked once a process; the refusal names the table, never its bucket. | § 164.308(a)(7)(ii)(A); §18.8 |
+| `data-boundary` | With `sdh.compliance.boundary` set, under any profile: a destination outside it that `sdh.compliance.crossings` doesn't name. Never waived. Revision (ll) | § 164.308(a)(1) |
+| `data-location` | With `sdh.compliance.boundary` set, under any profile: a destination whose location isn't known. Revision (ll) | § 164.308(a)(1) |
 | `jvm-dumps` | A JVM without the image's options (§14.1): `HeapDumpOnOutOfMemoryError` and `CreateCoredumpOnCrash` off, `ErrorFile=/dev/null`, `DisableAttachMechanism` on, as HotSpot reports them | §7.5 |
 | `control-tls` | A stage's control API (`sdh.control.mode`) with `sdh.control.tls.enabled` false | § 164.312(e) |
 | `control-token-lifetime` | A control API whose `sdh.control.auth.jwt.max-lifetime` is over 90 minutes, or can't be read | § 164.312(a)(2)(iii), (d) |

@@ -1,6 +1,6 @@
 # Data boundary: where a pipeline's data may be held and seen
 
-**Draft, 2026-12-20. Nothing in it is built.** This is not legal advice: the statutes below are listed so the
+**Draft, 2026-12-20. Step DB1 of §6.3 is built (2026-12-29); the rest isn't.** This is not legal advice: the statutes below are listed so the
 product can be designed for them. Each must be confirmed by counsel for the buyers it is sold to, as the
 agreements in [../agreements/](../agreements/README.md) are.
 
@@ -79,7 +79,7 @@ Part 1, Schedule 1 and the amendments not in force. Its regulations, and the ord
   (s. 11), lets a person withdraw consent in part (s. 17), and has a service provider tell the organisation of any
   breach (s. 61). Look again before a Canadian contract is signed.
 
-## 3. What the product must provide (B1–B8, not built)
+## 3. What the product must provide (B1–B8, part built: §6.3)
 
 | # | Requirement | Notes |
 |---|---|---|
@@ -114,3 +114,55 @@ product is sold there.
 | Germany | SGB V § 393 | Cloud processing of health data in Germany, the EU or an adequate country, with a C5 attestation. |
 | United Kingdom | UK GDPR; the NHS Data Security and Protection Toolkit | Transfers under the IDTA or an adequacy regulation; NHS contracts commonly require UK or EEA hosting. |
 | Australia | My Health Records Act 2012 s. 77 | Records for the My Health Record system held, and handled, in Australia only. |
+
+## 6. Reviewed against the code (2026-12-29)
+
+Asked for by the user, who agreed the choices and the order below the same day.
+
+### 6.1 Where §3 doesn't fit the product as it is
+
+| Part | What §3 says | What the code does |
+|---|---|---|
+| B1 | required under a jurisdiction that needs one | `sdh.compliance.jurisdictions` takes `ontario-phipa`, `eu-ehds`, `hipaa` and `eu-gdpr`. §2 finds no localisation rule in PHIPA or HIPAA, the GDPR asks for a basis rather than a place, and what the EHDS asks is open (§5). No value stands for Nova Scotia |
+| B1 | unset: the `hipaa` profile reports a warning | the profile has no warnings: a finding refuses the start or is waived |
+| B1 | the same for every stage, kept in the settings ledger | the ledger keeps each stage's own settings, as hashes, and compares them with that stage's last start only. Nothing compares stages |
+| B2 | a key's region from its ARN | the reference settings name keys by alias, which has no region. `kms:DescribeKey` gives the ARN, and a multi-Region key's replicas |
+| B2 | on each health check | the profile runs once, at start; a table's store is asked as the table is opened |
+| B2 | `locations`, host to location | an environment variable's name can't carry a host's dots, so a map keyed by host fails there; a list of `host=location` doesn't |
+| B4 | replica buckets checked | S3 tells a bucket's replicas only with `s3:GetReplicationConfiguration`, which B8 leaves out. The database's backups and their copies can't be seen: they must be declared |
+| B5 | each call audits its network origin | none is recorded. On Kubernetes, Spring Boot 4.1.2 turns on Tomcat's `RemoteIpValve` unless `server.forward-headers-strategy` is set, and we don't set it: the caller's address is then taken from `X-Forwarded-For` when the peer has a private address, which any pod has. An origin recorded or refused on that could be forged (read in the library, not tried). An operator's CLI call has no network origin |
+| B6 | a location report | `compliance` evaluates the settings again when asked, so it shows nothing found by asking a store. What a start finds must be kept |
+| all | every destination | gold's readers (`connector-queue-reader`) don't run the profile. Where they run is the buyer's to declare |
+
+### 6.2 Choices (agreed 2026-12-29)
+
+| # | Choice | Decided |
+|---|---|---|
+| R1 | What a location is | a cloud region or a country code. The product carries the list of regions and their countries, so `CA` allows `ca-central-1` and `ca-west-1`; a region not in the list must be declared |
+| R2 | A destination with no known location, once a boundary is set | refuses the start, as one outside it does, unless declared or waived with a reason |
+| R3 | No boundary set | never refuses; `compliance` says "not set", and the start audits it |
+| R4 | A location that changes while a stage runs (an access point's routes, a key's or bucket's new replica) | asked again daily; an audit event and an alert, never a stop |
+| R5 | A caller's origin | the connection's own address, with `X-Forwarded-For` read only from proxies the operator names |
+| R6 | A debug grant's or tier 0x export's location | must be stated once a boundary is set; recorded as stated, not proved |
+
+Kept from SOAK-TESTS.md §4, for counsel to confirm: one boundary a pipeline, and telemetry leaves it only as a
+named crossing.
+
+### 6.3 Build order
+
+| Step | What | Parts |
+|---|---|---|
+| DB1, **built 2026-12-29** (DESIGN.md (ll)) | the settings, the region list, declared locations and named crossings, and the check on what the settings alone tell; a caution in the recovery guidance, which now says "another region" and nothing of borders | B1, B3, half of B2, B4's text |
+| DB2 | asking the provider: buckets, access points, keys, replicas; the daily check and alert | rest of B2, B4 |
+| DB3 | the location report (CLI, control API, support bundle), and stages with different boundaries found | B6, rest of B1 |
+| DB4 | callers' origin, allowed networks, a grant's and an export's location | B5 |
+| DB5 | the buyer's guide, shared responsibilities, install and onboarding steps | B7 |
+
+**As built, DB1:** two checks. `data-location` refuses a destination with no known location, and can be waived (R2).
+`data-boundary` refuses one outside, and can't: a named crossing is the way, since a waiver would let every destination
+pass. Both apply under every profile, `none` included. `cluster` stands for where the stage itself runs, and must be
+declared. A bucket's region is the one set beside it until DB2 asks the store. How to set it: CONFIGURATION.md §1.1.
+
+Each step brings its unit tests and a sandbox check. On AWS, one run in the existing region is enough for the refusal:
+a boundary of `CA` must refuse the PoC's `us-east-2` buckets and keys, and `US` must accept them. A Multi-Region Access
+Point needs a second region, and is left out unless a buyer plans to use one.

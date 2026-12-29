@@ -322,6 +322,32 @@ public enum ComplianceCheck
             "a Part 2 intake's labels lowered"),
 
     /**
+     * A destination outside the data boundary
+     * ({@code sdh.compliance.boundary}) that no crossing
+     * ({@code sdh.compliance.crossings}) names: the pipeline's data, or the
+     * keys to it, would be held or handled where the operator says they
+     * may not be (DATA-BOUNDARY.md, B2). Checked under every profile where
+     * a boundary is set, and never waived: a crossing names one
+     * destination and what allows it, where a waiver would let every one
+     * pass.
+     */
+    DATA_BOUNDARY("data-boundary",
+            "a destination outside sdh.compliance.boundary that"
+                    + " sdh.compliance.crossings doesn't name"),
+
+    /**
+     * A destination whose location isn't known, with a data boundary set:
+     * the settings don't tell it and {@code sdh.compliance.locations}
+     * doesn't declare it, or declares another than the settings tell
+     * (DATA-BOUNDARY.md §6.2, R2). Checked under every profile where a
+     * boundary is set.
+     */
+    DATA_LOCATION("data-location",
+            "a destination whose location isn't known, or is declared"
+                    + " otherwise than the settings tell: declare it in"
+                    + " sdh.compliance.locations"),
+
+    /**
      * The CLI allowed to run the operations that need a second person's
      * approval (CONTROL-API-DESIGN.md §3, §6): erasure, plaintext
      * break-glass, re-keying and audit prune. The CLI can't prove two
@@ -373,12 +399,13 @@ public enum ComplianceCheck
     /**
      * Whether an operator may waive the check.
      *
-     * @return false for {@link #LABELS_CODES}, which is never right;
-     *         true for every other
+     * @return false for {@link #LABELS_CODES}, which is never right, and
+     *         {@link #DATA_BOUNDARY}, which a named crossing allows; true
+     *         for every other
      */
     public boolean waivable()
     {
-        return this != LABELS_CODES;
+        return this != LABELS_CODES && this != DATA_BOUNDARY;
     }
 
     /**

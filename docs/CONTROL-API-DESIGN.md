@@ -167,7 +167,7 @@ travel only in request bodies.
 | | `GET /version` | the stage's version, and any awaiting acceptance | query | `version` |
 | | `GET /health` | each dependency reached or not: database, broker, store, KMS, collector | query | new (P5) |
 | | `GET /settings` | effective settings, secrets removed | query | new (P5) |
-| | `GET /compliance` | the profile's outcome: passed, refused, waived | query | new (P5) |
+| | `GET /compliance` | the profile's outcome: passed, refused, waived; and the data boundary (`boundary`: `set`, `allowed`) | query | new (P5) |
 | | `GET /support-bundle` | all of the above, plus recent operations and the stage's status, as one JSON document (§15.9); no PHI | query | new (P5) |
 | | `GET /failures?state=&category=&code=&from=&to=` | failures: IDs, codes, the failing rule, states, a decline's category (STAGES.md §15.9), times; no content | query | `failures list` |
 | | `GET /failures/report?from=&to=&csv=&warnings=` | the producer's failure report for a span (at most 31 days, the first 1,000 documents): each document failed at the stage and still standing, its `<item>:<seq>`, item SHA-256, landing time, places, queue message, error, rule and every issue by rule ID and place (at transform, from the set in report mode), signed with the stage's key and sealed to the producer's key pinned in `sdh.results.recipient`; the answer gives the counts, the key's SHA-256 and the sealed report (STAGES.md §15.9, 4e) | query | `producer-report` |

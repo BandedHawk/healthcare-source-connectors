@@ -361,6 +361,9 @@ For the rest of the session the duties and one-off pods ran with
 `-Djdk.virtualThreadScheduler.parallelism=16` (`JDK_JAVA_OPTIONS`), and none stopped again. That makes it less likely; it
 isn't the fix, which came the same day (DESIGN.md (lk)).
 
+**Images with the fix**, for the next session: built 2026-12-29 from commits `7559ade` (connectors) and `dad1428`
+(transformer), uploaded as `0.1.0-SNAPSHOT-20261229T2016Z`, their digests read back from ECR. They haven't run on AWS.
+
 ### 11.3 Not done
 
 - **The report's signature.** `close-drill.sh close` downloads the signed report as the deployer, whose policy denies

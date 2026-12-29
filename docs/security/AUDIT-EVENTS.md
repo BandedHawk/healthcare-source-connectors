@@ -168,6 +168,11 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.sign_off` | the reference of the privacy official's sign-off of the tier 0x export form, as the buyer's records file it (DEBUG-ACCESS.md §5.2) | a record number |
 | `sdh.version` | the version that decides a stage's output beyond the record | build, mapping and a settings digest (STAGES.md §6) |
 | `sdh.version_count` | how many versions something names | a number |
+| `sdh.boundary` | the regions and countries a pipeline's data may be in, as set (CONFIGURATION.md §1.1) | such as `CA` |
+| `sdh.destination` | a destination allowed outside the data boundary | a host, a bucket or a service's name |
+| `sdh.location` | the cloud region or country a destination is in | such as `us-east-2`, `US` |
+| `sdh.data_kind` | what a crossing of the data boundary carries | `phi`, `pseudonymous`, `none` |
+| `sdh.crossing_basis` | what allows a crossing of the data boundary, as configured | a reference in the buyer's records |
 | `sdh.waiver_reason` | why a compliance check was waived, as configured | text about the deployment |
 
 `Attr` has keys that only metrics, traces and logs use, never audit events: `sdh.archive`,
@@ -191,6 +196,8 @@ HIPAA-OPERATIONS.md §3.1 asks the analyst to look at each day, or one that shou
 | `compliance.waived` | W | all | `profile`, `check`, `setting`, `waiver_reason` | a check was waived, at every start, for each waiver. **Review:** each must match the security official's record |
 | `compliance.off` | W | all | `profile` | the process started with no compliance profile (`none`). **Review:** never for real PHI |
 | `compliance.refused` | E | all | `profile`, `check`, `setting` | a check failed and the process refused to start; also when a table's bucket has no versioning (`StoreVersioningGuard`). **Review** |
+| `compliance.boundary` | I | all | `outcome` (`set`, `unset`), `boundary`, `count` | at each start: the data boundary, and how many destinations the settings name; or that none is set |
+| `compliance.crossing` | W | all | `destination`, `location`, `data_kind`, `crossing_basis` | at each start, for each destination allowed outside the data boundary. **Review:** each must match the buyer's assessment or contract it names |
 | `settings.checked` | I | landing, split, convert, transform | `settings_digest`, `count`, `outcome` (`first`, `same`, `changed`) | at each start: a digest of the process's settings, the values `GET /settings` hides left out, compared with the last start's ([UPGRADES.md](UPGRADES.md) §3.5) |
 | `labels.configured` | I | split, convert, transform | `labels_digest`, `count`, `outcome` (`first`, `same`, `changed`); then one more for each labelled intake and facility: `labels_digest`, `intake`, `facility` (a facility's only), `declared`, `label_codes` | at each start: the security labels in force ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.7), reasons left out. The same digest at two stages means they treat every intake alike |
 | `labels.changed` | I, W | split, convert, transform | `intake`, `outcome` (`added`, `raised`, `lowered`, `removed`), `labels_reason` (a lowering's) | an intake's labels differ from the last start's. A lowering or removal is a warning. **Review:** each lowering against the privacy officer's decision |
