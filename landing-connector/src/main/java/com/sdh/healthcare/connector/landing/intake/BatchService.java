@@ -696,9 +696,14 @@ public final class BatchService implements LandingIntake, BatchHandler
             Optional<LandedItem> last = storage.lander().lastLanded();
             unannounced = last.orElse(null);
             unannouncedSameAs = IntakeService.sameAs(storage, unannounced);
-            if (last.isPresent())
+            // From the checkpoint, which outlives an item purged since: the
+            // messages before it are still not to be landed twice.
+            Optional<Instant> landedAt = storage.lander().checkpoint()
+                    .filter(LandingCheckpoint::done)
+                    .map(LandingCheckpoint::landedAt);
+            if (landedAt.isPresent())
             {
-                loadRecent(last.get().landedAt());
+                loadRecent(landedAt.get());
             }
             recovered = true;
             LOG.info("intake.recovered recent_keys={}", recent.size());

@@ -9,8 +9,10 @@ package com.sdh.healthcare.connector.core.audit;
 import static com.sdh.healthcare.connector.contract.table.AccessSubjectsTable.*;
 
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
+import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
@@ -19,8 +21,11 @@ import com.sdh.healthcare.connector.core.telemetry.Attr;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -55,8 +60,9 @@ import org.apache.iceberg.data.Record;
  * with everyone its records name; an event about an item no register
  * holds, such as one failed before split cut records, is
  * {@value #UNRESOLVED}. The items and records named are gathered in a
- * first pass and looked up in the registers at once, so a span naming
- * more than {@value #MAX_NAMED} of them is refused, to be narrowed.
+ * first pass and looked up in the registers at once, from the day the
+ * oldest of them landed, so a span naming more than {@value #MAX_NAMED} of
+ * them is refused, to be narrowed.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -67,6 +73,9 @@ public final class AccessLogView
      * The prefix the journal stores an event's name under.
      */
     private static final String STORED = "sdh.audit.";
+
+    /** The event of a run of the log, which names the run as its item. */
+    private static final String PRODUCED = "access_log.produced";
 
     /** How far before the first landing the events are looked for. */
     static final Duration BEFORE = Duration.ofDays(1);
@@ -324,8 +333,7 @@ public final class AccessLogView
             Consumer<Map<String, Object>> rows,
             BiConsumer<String, AuditEntry> unnamed) throws Exception
     {
-        Set<String> items = new HashSet<>();
-        Set<String> records = new HashSet<>();
+        Named named = new Named();
         // Who wrote each chain, read between the passes: never inside an
         // export, which holds its connection, and a stage's admin pool may
         // have only one.
@@ -336,7 +344,7 @@ public final class AccessLogView
             journal.trail().export(from, to, event ->
             {
                 written.add(event.chainId());
-                gather(event.attributes(), items, records);
+                named.add(event.name(), event.at(), event.attributes());
             });
             Map<UUID, String> sources = new HashMap<>(
                     journal.trail().sources(written));
@@ -346,30 +354,14 @@ public final class AccessLogView
             {
                 journal.archive().scan(from, to, entry ->
                 {
-                    gather(entry.attributes(), items, records);
+                    named.add(entry.name(), entry.at(), entry.attributes());
                     return false;
                 }, (chain, entry) ->
                 {
                 });
             }
         }
-        List<UUID> itemIds = new ArrayList<>();
-        for (String item : items)
-        {
-            try
-            {
-                itemIds.add(UUID.fromString(item));
-            }
-            catch (IllegalArgumentException notAnItem)
-            {
-                // Named by no register: its events are unresolved.
-            }
-        }
-        List<Found> found = new ArrayList<>();
-        for (Register register : registers)
-        {
-            found.addAll(named(register, itemIds, records));
-        }
+        List<Found> found = named(named);
         Index index = new Index(found);
         Set<Person> shown = new LinkedHashSet<>();
         long given = 0;
@@ -451,33 +443,6 @@ public final class AccessLogView
     }
 
     /**
-     * Notes the item and record an event names.
-     *
-     * @param attributes its attributes
-     * @param items      the items named so far
-     * @param records    the records named so far
-     * @throws TooWide if they come to more than {@value #MAX_NAMED}
-     */
-    private static void gather(Map<String, String> attributes,
-            Set<String> items, Set<String> records)
-    {
-        String item = attributes.get(Attr.ITEM_ID.key());
-        String record = attributes.get(Attr.RECORD_ID.key());
-        if (item != null)
-        {
-            items.add(item);
-        }
-        if (record != null)
-        {
-            records.add(record);
-        }
-        if (items.size() + records.size() > MAX_NAMED)
-        {
-            throw new TooWide();
-        }
-    }
-
-    /**
      * Whether an event names an item or a record.
      *
      * @param attributes its attributes
@@ -490,28 +455,64 @@ public final class AccessLogView
     }
 
     /**
-     * The records of a register in some items, or with some IDs, with
-     * everyone each names.
+     * The records a span's events name, with everyone each names. The
+     * registers are read from the first day they can hold a row of the
+     * items named; the days before are read only for a record that no
+     * register holds under its item, which another item may.
      *
-     * @param register the register
-     * @param items    the items
-     * @param records  the record IDs
-     * @return its records, each once
+     * @param named what the events name
+     * @return the records, register by register, each once
      */
-    private static List<Found> named(Register register, List<UUID> items,
-            Set<String> records)
+    private List<Found> named(Named named)
     {
-        Map<String, Found> found = new LinkedHashMap<>();
-        AccessSubjects.named(register.table(), items, records, row ->
+        LocalDate first = named.first();
+        Map<String, Set<String>> missing = new HashMap<>();
+        named.records.forEach((record, items) -> missing.put(record,
+                new HashSet<>(items)));
+        List<Map<String, Record>> rows = new ArrayList<>();
+        for (Register register : registers)
         {
-            String place = row.getField(ITEM_ID) + ":" + row.getField(SEQ)
-                    + ":" + row.getField(GENERATION);
-            if (!found.containsKey(place))
+            Map<String, Record> held = new LinkedHashMap<>();
+            AccessSubjects.named(register.table(), first, null, named.items,
+                    named.records.keySet(), row ->
+                    {
+                        held.putIfAbsent(place(row), row);
+                        found(row, missing);
+                    });
+            rows.add(held);
+        }
+        List<Found> found = new ArrayList<>();
+        for (int index = 0; index < rows.size(); index++)
+        {
+            Register register = registers.get(index);
+            Map<String, Record> held = rows.get(index);
+            if (first != null)
             {
-                found.put(place, found(register, row, null));
+                AccessSubjects.named(register.table(), null, first,
+                        List.of(), missing.keySet(),
+                        row -> held.putIfAbsent(place(row), row));
             }
-        });
-        return new ArrayList<>(found.values());
+            found.addAll(found(register, held.values(), null));
+        }
+        return found;
+    }
+
+    /**
+     * Notes that a register holds a record under an item.
+     *
+     * @param row     the record's row
+     * @param missing the records not held yet, each with the items it is
+     *                named in
+     */
+    private static void found(Record row, Map<String, Set<String>> missing)
+    {
+        String record = (String) row.getField(RECORD_ID);
+        Set<String> items = missing.get(record);
+        if (items != null && items.remove(row.getField(ITEM_ID).toString())
+                && items.isEmpty())
+        {
+            missing.remove(record);
+        }
     }
 
     /**
@@ -546,34 +547,64 @@ public final class AccessLogView
         {
             wantedKeys.add(keys.key(identifier));
         }
-        Map<String, Found> found = new LinkedHashMap<>();
-        AccessSubjects.find(register.table(), wantedKeys, row ->
-        {
-            String place = row.getField(ITEM_ID) + ":" + row.getField(SEQ)
-                    + ":" + row.getField(GENERATION);
-            if (!found.containsKey(place))
-            {
-                found.put(place, found(register, row, wanted));
-            }
-        });
-        return new ArrayList<>(found.values());
+        Map<String, Record> rows = new LinkedHashMap<>();
+        AccessSubjects.find(register.table(), wantedKeys,
+                row -> rows.putIfAbsent(place(row), row));
+        return found(register, rows.values(), wanted);
     }
 
     /**
-     * A row found, opened.
+     * Which run of which record a row is for: a record has a row for each
+     * of its identifiers' keys, all with the same subject. A correction
+     * keeps its place and generation but not its record ID, and may be
+     * about someone else.
+     *
+     * @param row the row
+     * @return its item, number, generation and record ID
+     */
+    private static String place(Record row)
+    {
+        return row.getField(ITEM_ID) + ":" + row.getField(SEQ) + ":"
+                + row.getField(GENERATION) + ":" + row.getField(RECORD_ID);
+    }
+
+    /**
+     * Rows found, opened together.
+     *
+     * @param register their register
+     * @param rows     the rows
+     * @param wanted   the identifiers looked for; null to keep everyone
+     * @return the records they name, in their order
+     */
+    private static List<Found> found(Register register,
+            Collection<Record> rows, List<Identifier> wanted)
+    {
+        List<Record> all = List.copyOf(rows);
+        List<Subject> subjects = AccessSubjects.openAll(register.keys(), all);
+        List<Found> found = new ArrayList<>(all.size());
+        for (int index = 0; index < all.size(); index++)
+        {
+            found.add(found(register, all.get(index), subjects.get(index),
+                    wanted));
+        }
+        return found;
+    }
+
+    /**
+     * The record a row names.
      *
      * @param register its register
      * @param row      the row
+     * @param subject  whom it is about, opened
      * @param wanted   the identifiers looked for; null to keep everyone
-     * @return the record it names, with the people matched
+     * @return the record, with the people matched
      */
     @SuppressWarnings("unchecked")
     private static Found found(Register register, Record row,
-            List<Identifier> wanted)
+            Subject subject, List<Identifier> wanted)
     {
         List<Person> people = new ArrayList<>();
-        for (Person person : AccessSubjects.open(register.keys(), row)
-                .people())
+        for (Person person : subject.people())
         {
             if (wanted == null || person.identifiers().stream().anyMatch(
                     identifier -> wanted.stream().anyMatch(want ->
@@ -659,6 +690,118 @@ public final class AccessLogView
         return new Index(found).covered(attributes);
     }
 
+    /**
+     * The items and records a span's events name, and the first day a
+     * register can hold a row of them. An item's ID is a UUIDv7, made as it
+     * landed, so none of its rows was written before that time, though a
+     * reprocess may have written more at any time since. A run of the log
+     * ({@code access_log.produced}) has a random ID, and its rows are
+     * written just before its event. For any other ID that isn't a UUIDv7
+     * nothing is known, and the register is read whole.
+     */
+    private static final class Named
+    {
+
+        /** The items. */
+        private final Set<UUID> items = new HashSet<>();
+
+        /**
+         * The records, each with the items its events name it in: an empty
+         * one for an event naming no item, which no row's item matches.
+         */
+        private final Map<String, Set<String>> records = new HashMap<>();
+
+        /** The item IDs that aren't UUIDs, which no register holds. */
+        private final Set<String> others = new HashSet<>();
+
+        /** The earliest a row can have been written; null if none named. */
+        private Instant earliest;
+
+        /** Whether an item's rows may be from any time. */
+        private boolean anyTime;
+
+        /** Creates it, naming nothing. */
+        Named()
+        {
+        }
+
+        /**
+         * Notes the item and record an event names.
+         *
+         * @param event      its name, as stored
+         * @param at         when it was
+         * @param attributes its attributes
+         * @throws TooWide if they come to more than {@value #MAX_NAMED}
+         */
+        void add(String event, Instant at, Map<String, String> attributes)
+        {
+            String item = attributes.get(Attr.ITEM_ID.key());
+            String record = attributes.get(Attr.RECORD_ID.key());
+            if (item != null)
+            {
+                item(item, PRODUCED.equals(bare(event)) ? at : null);
+            }
+            if (record != null)
+            {
+                records.computeIfAbsent(record, key -> new HashSet<>())
+                        .add(item == null ? "" : item);
+                if (item == null)
+                {
+                    anyTime = true;
+                }
+            }
+            if (items.size() + others.size() + records.size() > MAX_NAMED)
+            {
+                throw new TooWide();
+            }
+        }
+
+        /**
+         * Notes an item.
+         *
+         * @param item its ID
+         * @param run  when it was produced, if it is a run of the log;
+         *             null if not
+         */
+        private void item(String item, Instant run)
+        {
+            UUID id;
+            try
+            {
+                id = UUID.fromString(item);
+            }
+            catch (IllegalArgumentException notAnItem)
+            {
+                // In no register: its events are unresolved.
+                others.add(item);
+                return;
+            }
+            items.add(id);
+            Instant from = run != null ? run : id.version() == 7
+                    ? AccountingPeriod.landedAt(id) : null;
+            if (from == null)
+            {
+                anyTime = true;
+            }
+            else if (earliest == null || from.isBefore(earliest))
+            {
+                earliest = from;
+            }
+        }
+
+        /**
+         * The first day a register can hold a row of what is named, a day
+         * allowed for clocks that differ.
+         *
+         * @return the day, UTC; null if it may be any
+         */
+        LocalDate first()
+        {
+            return anyTime || earliest == null ? null : LocalDate.ofInstant(
+                    earliest.minus(BEFORE), ZoneOffset.UTC);
+        }
+    }
+
     /** The records found, by record ID and by item. */
     static final class Index
     {
@@ -691,7 +834,9 @@ public final class AccessLogView
         /**
          * The records an event covers: the record it names, or, naming
          * only an item, the records in it (that number alone if it names
-         * one).
+         * one). A record's ID comes from its content, so another item sent
+         * with the same content has it too: the event covers the record of
+         * the item it names, and the others' only if no row holds that.
          *
          * @param attributes the event's attributes
          * @return those it covers
@@ -699,11 +844,14 @@ public final class AccessLogView
         List<Found> covered(Map<String, String> attributes)
         {
             String record = attributes.get(Attr.RECORD_ID.key());
+            String item = attributes.get(Attr.ITEM_ID.key());
             if (record != null)
             {
-                return byRecord.getOrDefault(record, List.of());
+                List<Found> all = byRecord.getOrDefault(record, List.of());
+                List<Found> own = all.stream().filter(each -> each.itemId()
+                        .toString().equals(item)).toList();
+                return own.isEmpty() ? all : own;
             }
-            String item = attributes.get(Attr.ITEM_ID.key());
             if (item == null)
             {
                 return List.of();
@@ -803,7 +951,8 @@ public final class AccessLogView
             types.addAll(each.types());
             categories.addAll(each.categories());
             if (seenRecords.add(each.stage() + ":" + each.itemId() + ":"
-                    + each.seq()))
+                    + each.seq() + ":" + each.generation() + ":"
+                    + each.recordId()))
             {
                 Map<String, Object> record = new LinkedHashMap<>();
                 record.put("stage", each.stage());

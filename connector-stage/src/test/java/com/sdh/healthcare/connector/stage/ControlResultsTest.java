@@ -13,8 +13,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
 import com.sdh.healthcare.connector.stage.control.ControlResults;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
@@ -95,6 +97,70 @@ class ControlResultsTest
         assertThat(out.toString(UTF_8)).isEqualTo(PART_ONE + PART_TWO);
         assertThat(rows()).isZero();
         assertThat(results.claim(id)).isEmpty();
+    }
+
+    /**
+     * A sweep while a result is being sent leaves it, however long the
+     * sending takes, past its time too; one whose sending stopped is
+     * swept once nothing has been sent of it for a while.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aSweepLeavesAResultBeingSent() throws Exception
+    {
+        UUID id = UUID.randomUUID();
+        ControlResults.Holding holding = results.hold(id);
+        holding.part(PART_ONE.getBytes(UTF_8));
+        holding.part(PART_TWO.getBytes(UTF_8));
+        holding.finish(Duration.ofHours(1));
+        ControlResults.Claimed claimed = results.claim(id).orElseThrow();
+        ByteArrayOutputStream out = new ByteArrayOutputStream()
+        {
+            @Override
+            public void write(byte[] bytes) throws IOException
+            {
+                assertThat(results.sweep()).isZero();
+                super.write(bytes);
+                sentBefore("11 minutes");
+            }
+        };
+
+        results.write(claimed, out);
+
+        assertThat(out.toString(UTF_8)).isEqualTo(PART_ONE + PART_TWO);
+        UUID stopped = UUID.randomUUID();
+        ControlResults.Holding other = results.hold(stopped);
+        other.part(PART_ONE.getBytes(UTF_8));
+        other.finish(Duration.ofHours(1));
+        results.claim(stopped).orElseThrow();
+        assertThat(results.sweep()).isZero();
+        sentBefore("11 minutes");
+        assertThat(results.sweep()).isEqualTo(1);
+        assertThat(rows()).isZero();
+    }
+
+    /**
+     * Makes every result's last sending, and its time to be fetched by,
+     * earlier.
+     *
+     * @param interval by how much before now
+     */
+    private void sentBefore(String interval)
+    {
+        try (Connection connection = StageTestSupport.database()
+                .getConnection();
+                Statement statement = connection.createStatement())
+        {
+            statement.executeUpdate("UPDATE " + schema
+                    + ".sdh_control_results SET fetched_at = now() -"
+                    + " interval '" + interval + "', expires_at = now() -"
+                    + " interval '" + interval + "'");
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException(failure);
+        }
     }
 
     /**

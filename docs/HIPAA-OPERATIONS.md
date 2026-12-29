@@ -14,7 +14,10 @@ own policies.
 "The operator" is the customer, or the agent running the product for it (HIPAA.md §1). Commands are the admin
 commands every stage ships (DESIGN.md §11.4), run as
 `java @/app/jvm.options @/app/container.options @/app/admin.args <command> --operator <name> ...` through
-`kubectl exec`, or from the distribution kit's `bin/` on a host.
+`kubectl exec`, or from the distribution kit's `bin/` on a host. A command shares the stage's container: where too
+little memory is left for it, it refuses and does nothing, as it could stop the stage. Use the control API then, or a
+pod of its own from the stage's Deployment, with the same image, service account and settings. A command that reads
+many records is best run there in any case.
 
 ## 1. Roles
 
@@ -840,7 +843,7 @@ landed is counted as late, and one open longer than `--stuck` minutes (360) as s
 | Verdict | Means | What to do |
 |---|---|---|
 | `BALANCED` | Every document is accounted for at every stage, and what each stage passed on is what the next took in, document by document. | Nothing. Keep the answer with the period's records. |
-| `OPEN` | A stage hasn't counted the period, or documents are still in progress, late or stuck, or a total is still to come. | Count the missing stages. For late or stuck documents, run `stuck` at that stage (§7.1 if the stage is paused). Count again later. |
+| `OPEN` | A stage hasn't counted the period, or documents are still in progress, late or stuck, or a total is still to come. An open failure doesn't hold a period open: it closes with exceptions. | Count the missing stages. For late or stuck documents, run `stuck` at that stage (§7.1 if the stage is paused). Count again later. |
 | `UNEXPLAINED` | A stage's own count doesn't add up, or what one stage passed on differs from what the next took in while nothing is open: a document lost, or one made without evidence, including a gold record made by a mapping-set version the transform stage hadn't been deployed with at the time. | Treat it as a possible security incident (§6): the answer names up to 100 items by item ID, and the buckets where two stages differ; `accounting-bucket` at both stages names what differs ([ACCOUNTING-RUNBOOK.md](ACCOUNTING-RUNBOOK.md) §4). Run `lineage` or `status --item` on them, and open a debug case if the cause isn't clear ([DATA-FAULT-RUNBOOK.md](DATA-FAULT-RUNBOOK.md)). |
 
 **Signed mapping sets.** With set signing on (`sdh.transform.wstl-signers` and `sdh.transform.wstl-signature`,
@@ -997,8 +1000,8 @@ every operator view applies them (LOCKBOX.md).
 - **In Canada,** every notice to the person, a recipient or a regulator (§6.2).
 
 **The pipeline's part:** the custodian's consent system sends each restriction as a signed FHIR Consent, or the
-consent desk adds it by hand (`consent.manage`). It holds back what it finds at once, and is `active` about an hour
-later, once tested. Every step is in [PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) §5. A restriction limits use and
+consent desk adds it by hand (`consent.manage`). It holds back what it finds at once, and is `active` within
+minutes, once tested, or at the latest about an hour later. Every step is in [PRIVACY-RUNBOOK.md](PRIVACY-RUNBOOK.md) §5. A restriction limits use and
 disclosure by others, not the person's own access: §4.1's lookup and the access log are let through.
 
 ## 5. Emergency access: break-glass restore (§ 164.312(a)(2)(ii))
@@ -1311,7 +1314,9 @@ the time T restored to; every step below is audited under it.
    own input, so its whole pool redoes it (since 2026-12-14, DESIGN.md (iy)). At size the redo is quick: on AWS
    (2026-12-20, 35,000 items, T 200 s into a 100-a-second load) every stage redid all but 2,657 items within about
    15 minutes of the resume. Those last items, whose ends the restore lost, are ended by the reconcilers one cycle
-   at a time, about 15 a minute with a stage at one pod: they took 75 minutes more (KNOWN-GAPS.md §5). The
+   at a time, about 15 a minute with a stage at one pod: they took 75 minutes more, and 68 on 2026-12-27. Since
+   2026-12-28 an item's end is asked for as soon as its records are redone, which should about halve that (16
+   minutes for 300 items on the sandbox); it hasn't been timed on AWS yet (KNOWN-GAPS.md §5). The
    pipeline's accounting shows them in progress until then; wait for the period to balance before step 9. A stage without its own input
    (`sdh.stage.reprocess` unset) redoes it one item at a time on its duties pod, which at size is slow: on AWS, about
    8 s an item at split, so a T with 20,000 items in flight would take about two days. Give every stage its own
@@ -1343,7 +1348,15 @@ Measured again on 2026-12-20 (DESIGN.md (jh)), with a split pod force-killed mid
 checks 1 min 26 s; the repairs landing 52 s, convert 48 s, transform 84 s, split 8 min 37 s (about 10,400 files);
 the resume 2 min 46 s, 20 minutes from the stop to the resume in all; the redo of all but 2,657 items about 15
 minutes, and those last items 75 minutes more; nothing lost, and the pipeline's accounting balanced at every hop
-after it. Take the RTO from your own drill: the redo's tail grows with what was in flight at T.
+after it. Measured again on 2026-12-27 with privacy on (PERFORMANCE.md §17): the restore 6 min 56 s, from a base backup
+3 h 13 min older than T; the checks 39 s; the repairs 3 min 49 s in all, split's 64 s; the resume 6 min 18 s, over 3
+minutes of it waiting for nodes; 17 min 43 s from the stop to the resume in all. Take the RTO from your own drill: it
+grows with the log since the last base backup, with the files in the tables, and with what was in flight at T. Tables
+made before DESIGN.md (kz) take longer to check, as every data file is opened: about 9 minutes for split's 28,500 files.
+
+**Before an upgrade, repair and finish first.** A new release of a stage that changes how it works doesn't start while
+the old one has unfinished items (`stage.version_blocked`). If a table is missing a file (`restore-check` says `NOT
+whole`), repair it and let the stuck items end on the old release, then upgrade.
 
 **The lockbox after a restore** (LOCKBOX.md §6.11, built 2026-12-22; PRIVACY-RUNBOOK.md §9): the restrictions register, its override
 grants and the consent feed's ledger are in the database, so they go back to T with it. Every change to them is also
@@ -1657,6 +1670,9 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
   3. The stage's maintenance rewrites each file holding the item's rows without them and deletes the old files,
      then deletes its corrections. `GET /purges` shows each purge's state; the operation's record ends `done`
      only once no table holds a row of the item, audited as `data.purged`.
+     An item purged before its accounting period closes shows in that period's report as `purged`, not as lost: it
+     isn't an exception. The period stays open while the purge is under way. If the purge ends `failed`, its records
+     show as unexplained until you ask for it again and it is done.
   4. Kept: the item's failures (codes and states, without operators' reasons), the landing ledger (sizes and keyed
      digests, without the item's SHA-256), the registry's IDs and the audit journal. Copies already delivered (a FHIR server, a reader's store) are the receiver's to purge.
 - **Audit journal:** §3.3; its archive, §3.4.

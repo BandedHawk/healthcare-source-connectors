@@ -34,8 +34,12 @@ import javax.sql.DataSource;
  * Once complete, it is passed on as {@code <item>:<passed>}, and every
  * expected record must have been handled; the rest of what it expected
  * failed, declined or superseded. Before then, its records are passed,
- * failed by their state, or in progress: the rest. An item whose total
- * isn't final, or that has records but no total yet, is a total to come.
+ * failed by their state, or in progress: the rest. An item that has records
+ * but no total yet is a total to come. One whose total isn't final, because
+ * the stage before holds it with open failures, is held: its records so far
+ * are counted the same way, but its total isn't awaited, since that stage's
+ * own count names the failures and the period closes with them as
+ * exceptions.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -185,7 +189,8 @@ public final class StageAccounting
      *
      * @param itemId       the item
      * @param expected     what its total says to expect; null if none yet
-     * @param upstreamOpen whether that total isn't final
+     * @param upstreamOpen whether that total isn't final: the stage before
+     *                     has open failures of the item
      * @param completed    whether its item-complete message was sent
      * @param passed       the records that message passed on; null if
      *                     none, or sent before they were noted
@@ -198,15 +203,19 @@ public final class StageAccounting
             boolean upstreamOpen, boolean completed, Long passed, long done,
             long failed, Fails fails)
     {
-        if (expected == null || upstreamOpen)
+        if (expected == null)
         {
             return new PointTally.Item(itemId, null, null, 0, 0,
                     completed && passed != null
                             ? itemId + ":" + passed : null,
                     0, 0, 0, 0);
         }
-        String in = itemId + ":" + expected;
-        if (completed && passed != null)
+        // Of a total that isn't final, what has come so far, which may be
+        // more than it says: then a newer total is on its way, and awaited.
+        boolean held = upstreamOpen && done <= expected;
+        long units = upstreamOpen ? Math.max(expected, done) : expected;
+        String in = upstreamOpen ? null : itemId + ":" + expected;
+        if (!upstreamOpen && completed && passed != null)
         {
             long rest = expected - passed;
             long declined = Math.min(fails.declined(), Math.max(0, rest));
@@ -218,7 +227,7 @@ public final class StageAccounting
         }
         long sent = done - failed;
         long superseded = fails.superseded();
-        long rest = expected - sent - fails.open() - fails.declined()
+        long rest = units - sent - fails.open() - fails.declined()
                 - superseded;
         if (rest < 0)
         {
@@ -229,8 +238,8 @@ public final class StageAccounting
         }
         // Still below zero, more ended than was expected: that doesn't add
         // up, so none is counted open and the item shows as unbalanced.
-        return new PointTally.Item(itemId, expected, in, sent, 0, null,
+        return new PointTally.Item(itemId, units, in, sent, 0, null,
                 fails.open(), fails.declined(), superseded,
-                Math.max(0, rest));
+                Math.max(0, rest), held);
     }
 }

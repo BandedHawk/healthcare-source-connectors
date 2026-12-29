@@ -16,6 +16,7 @@ import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
 import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
+import com.sdh.healthcare.connector.core.accounting.SetDigest;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import java.io.IOException;
@@ -239,6 +240,157 @@ class OutputAccountingTest
         assertThat(verdict.reasons())
                 .anySatisfy(reason -> assertThat(reason)
                         .isEqualTo("transform: 2 failed and open"));
+    }
+
+    /**
+     * An item held by an open failure at split or convert, none of its
+     * records failed at transform, isn't awaited at transform or at gold
+     * (found on AWS, 2026-12-27).
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void doesNotAwaitAnItemHeldByAFailureBeforeTransform() throws Exception
+    {
+        UUID held = item(1);
+        registered(held, 1, List.of(), "SENT");
+        goldRow(held, 1, null);
+        transformItem(held, 1, 1, 0);
+        try (Connection connection = database.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE " + schema + ".stage_item"
+                                + " SET upstream_open = true"))
+        {
+            statement.executeUpdate();
+        }
+
+        PointCount count = new OutputAccounting(gold, database, schema,
+                "transform", OutputAccounting.GOLD, CLOCK, GRACE, STUCK)
+                .count(DAY);
+        PointCount transform = new StageAccounting(database, schema,
+                "transform", CLOCK, GRACE, STUCK).count(DAY);
+
+        assertThat(transform.totalsPending()).isZero();
+        assertThat(transform.passed()).isEqualTo(1);
+        assertThat(count.totalsPending()).isZero();
+        assertThat(count.passed()).isEqualTo(1);
+        assertThat(AccountingBalance.of(DAY.name(),
+                List.of("transform", "gold"), List.of(transform, count))
+                .state()).isEqualTo(AccountingBalance.State.BALANCED);
+    }
+
+    /**
+     * An item whose every record was declined before transform ends there
+     * with none passed on, and gold agrees that it holds none.
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void balancesAnItemEndedWithNoRecord() throws Exception
+    {
+        UUID none = item(1);
+        ended(none, 0);
+
+        PointCount count = new OutputAccounting(gold, database, schema,
+                "transform", OutputAccounting.GOLD, CLOCK, GRACE, STUCK)
+                .count(DAY);
+
+        assertThat(count.inDigest().size()).isEqualTo(1);
+        assertThat(count.inDigest().differingBuckets(digestOf(none + ":0")))
+                .isEmpty();
+        assertThat(count.sumHolds()).isTrue();
+    }
+
+    /**
+     * A set digest of one element.
+     *
+     * @param element the element
+     * @return the digest
+     */
+    private static SetDigest digestOf(String element)
+    {
+        SetDigest digest = new SetDigest();
+        digest.add(element);
+        return digest;
+    }
+
+    /**
+     * An item purged by request isn't lost from gold (found on the sandbox,
+     * 2026-12-28): while the purge is under way its missing records are in
+     * progress, and once it is done they are passed on and counted as
+     * purged. A receipt its records had isn't one for a record gold never
+     * made. A record gold lacks with no purge is still lost.
+     *
+     * @throws Exception if a store can't be written or read
+     */
+    @Test
+    void countsAPurgedItemAsPurgedNotLost() throws Exception
+    {
+        UUID purged = item(1);
+        UUID kept = item(2);
+        UUID lost = item(3);
+        for (long seq : new long[] {1, 2})
+        {
+            registered(purged, seq, List.of(), "SENT");
+        }
+        ended(purged, 2);
+        registered(kept, 1, List.of(), "SENT");
+        goldRow(kept, 1, null);
+        ended(kept, 1);
+        AccountingReceipts receipts = new AccountingReceipts(database,
+                schema);
+        receipts.createIfMissing();
+        receipts.take(DAY.name(), List.of(
+                new AccountingReceipts.Receipt(recordId(kept, 1, null), true,
+                        201),
+                new AccountingReceipts.Receipt(recordId(purged, 1, null),
+                        true, 201)), CLOCK.instant());
+        OutputAccounting.Delivery delivery = new OutputAccounting.Delivery(
+                receipts, false, Duration.ofHours(1));
+        PurgeRequests requests = new PurgeRequests(database, schema,
+                "transform/test");
+        requests.request("op-1", "dana", purged, "OPS-9");
+        OutputAccounting counter = new OutputAccounting(gold, database,
+                schema, "transform", OutputAccounting.GOLD, CLOCK, GRACE,
+                STUCK);
+
+        PointCount running = counter.count(DAY);
+        assertThat(running.sumHolds()).isTrue();
+        assertThat(running.open()).isEqualTo(2);
+
+        requests.ended("op-1", PurgeRequests.State.DONE, null);
+        List<PointCount> done = counter.count(DAY, delivery);
+        PointCount transform = new StageAccounting(database, schema,
+                "transform", CLOCK, GRACE, STUCK).count(DAY);
+        AccountingBalance.Verdict verdict = AccountingBalance.of(DAY.name(),
+                List.of("transform", "gold"),
+                List.of(transform, done.get(0)));
+
+        assertThat(done.get(0).sumHolds()).isTrue();
+        assertThat(done.get(0).open()).isZero();
+        assertThat(done.get(0).purged()).isEqualTo(2);
+        assertThat(running.purged()).isZero();
+        assertThat(verdict.links()).singleElement()
+                .satisfies(link -> assertThat(link.equal()).isTrue());
+        assertThat(verdict.state())
+                .isEqualTo(AccountingBalance.State.BALANCED);
+        assertThat(done.get(1).mismatched()).isZero();
+        assertThat(done.get(1).passed()).isEqualTo(1);
+
+        registered(lost, 1, List.of(), "SENT");
+        // One stored after the purge was done wasn't taken out by it.
+        registered(purged, 1, List.of(1, 1, 2), "SENT");
+        try (Connection connection = database.getConnection();
+                PreparedStatement later = connection.prepareStatement(
+                        "UPDATE " + schema + ".stage_record SET stored_at ="
+                                + " clock_timestamp() + interval '1 hour'"
+                                + " WHERE item_id = ? AND line <> '{}'"))
+        {
+            later.setObject(1, purged);
+            assertThat(later.executeUpdate()).isOne();
+        }
+        assertThat(counter.count(DAY).unbalancedItems())
+                .containsExactlyInAnyOrder(lost, purged);
     }
 
     /**

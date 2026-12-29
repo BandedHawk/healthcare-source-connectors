@@ -30,16 +30,15 @@ import java.util.concurrent.TimeUnit;
 import javax.crypto.Mac;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
-import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
-import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.parquet.Parquet;
 
@@ -239,6 +238,8 @@ public final class PatientIndex
                     .withPartition(partition)
                     .withSortOrder(index.sortOrder())
                     .setAll(index.properties())
+                    .setAll(IngestTables.filterOverrides(index, rows.size()))
+                    .metricsConfig(MetricsConfig.forTable(index))
                     .createWriterFunc(GenericParquetWriter::create)
                     .overwrite()
                     .build();
@@ -263,7 +264,8 @@ public final class PatientIndex
 
     /**
      * Finds the records the index points to for some keys, each once, in
-     * a scan for each {@link #KEYS_A_SCAN} keys.
+     * a scan for each {@link #KEYS_A_SCAN} keys, many files at once
+     * ({@link IndexScan}).
      *
      * @param index the index
      * @param keys  the keys looked for
@@ -285,8 +287,9 @@ public final class PatientIndex
         List<String> all = new ArrayList<>(new LinkedHashSet<>(keys));
         for (int start = 0; start < all.size(); start += KEYS_A_SCAN)
         {
-            Expression filter = Expressions.in(PATIENT_KEY, all.subList(start,
-                    Math.min(all.size(), start + KEYS_A_SCAN)));
+            List<String> some = all.subList(start,
+                    Math.min(all.size(), start + KEYS_A_SCAN));
+            Expression filter = Expressions.in(PATIENT_KEY, some);
             if (from != null)
             {
                 filter = Expressions.and(filter, Expressions
@@ -297,26 +300,46 @@ public final class PatientIndex
                 filter = Expressions.and(filter,
                         Expressions.lessThan(INGESTED_AT, micros(to)));
             }
-            try (CloseableIterable<Record> rows = IcebergGenerics.read(index)
-                    .where(filter).build())
+            Set<String> wanted = Set.copyOf(some);
+            IndexScan.each(index, filter, row -> wanted.contains(
+                    (String) row.getField(PATIENT_KEY))
+                    && within(row, from, to), row ->
             {
-                for (Record row : rows)
-                {
-                    UUID itemId = (UUID) row.getField(ITEM_ID);
-                    long seq = (Long) row.getField(SEQ);
-                    String recordId = (String) row.getField(RECORD_ID);
-                    Instant at = ((OffsetDateTime) row.getField(INGESTED_AT))
-                            .toInstant();
-                    found.putIfAbsent(itemId + "/" + seq + "/" + recordId,
-                            new Found(itemId, seq, recordId, at));
-                }
-            }
-            catch (IOException error)
-            {
-                throw new UncheckedIOException(error);
-            }
+                UUID itemId = (UUID) row.getField(ITEM_ID);
+                long seq = (Long) row.getField(SEQ);
+                String recordId = (String) row.getField(RECORD_ID);
+                found.putIfAbsent(itemId + "/" + seq + "/" + recordId,
+                        new Found(itemId, seq, recordId, writtenAt(row)));
+            });
         }
         return List.copyOf(found.values());
+    }
+
+    /**
+     * Whether a row's record was written in a span, to the microsecond, as
+     * the index keeps times.
+     *
+     * @param row  the row
+     * @param from the span's start; null for any
+     * @param to   its end, exclusive; null for any
+     * @return true if it was
+     */
+    private static boolean within(Record row, Instant from, Instant to)
+    {
+        long at = micros(writtenAt(row));
+        return (from == null || at >= micros(from))
+                && (to == null || at < micros(to));
+    }
+
+    /**
+     * When a row's record was written.
+     *
+     * @param row the row
+     * @return the time
+     */
+    private static Instant writtenAt(Record row)
+    {
+        return ((OffsetDateTime) row.getField(INGESTED_AT)).toInstant();
     }
 
     /**

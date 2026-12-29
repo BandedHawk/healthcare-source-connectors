@@ -30,8 +30,19 @@ export GOLD_BUCKET="sdh-poc-gold-$ACCOUNT" SILVER_BUCKET="sdh-poc-silver-$ACCOUN
 export KEEP_PER_DOCUMENT="${1:-2}"
 # The lockbox step (SOAK-TESTS.md §5): SDH_GOLD_LOCKBOX=1 reads gold again with the register applied, once the
 # pipeline's transform stage keeps one (restrictions-kek).
-export GOLD_LOCKBOX=off
-[[ "${SDH_GOLD_LOCKBOX:-0}" != 1 ]] || GOLD_LOCKBOX=on
+# The same step holds every bundle to the DS4P labels of the Part 2 facility that labels-ccda.yml names, which
+# SDH_POC_PRIVACY=1 sets with the register: on that facility's documents, and on no other's.
+export GOLD_LOCKBOX=off LABEL_FACILITY=""
+if [[ "${SDH_GOLD_LOCKBOX:-0}" == 1 ]]; then
+  GOLD_LOCKBOX=on
+  LABEL_FACILITY="$(sed -nE 's/^ *- organization: \{ system: "([^"]+)", value: "([^"]+)" \}$/\1|\2/p' \
+    "$ROOT/deploy/sandbox/pipeline/labels-ccda.yml")"
+  [[ "$LABEL_FACILITY" =~ ^[^|]+\|[^|]+$ ]] || { echo "gold-check.sh: no one facility in labels-ccda.yml" >&2; exit 1; }
+fi
+# SDH_GOLD_SHARE=n: the read step takes one key in n, for a load too large to read whole in the Job's 90 minutes (runs
+# 54 to 56, 90,000 documents, weren't). The lockbox step always reads every bundle.
+export READ_SHARE="${SDH_GOLD_SHARE:-1}"
+[[ "$READ_SHARE" =~ ^[1-9][0-9]*$ ]] || { echo "SDH_GOLD_SHARE: a whole number from 1" >&2; exit 2; }
 export VALIDATOR_SHA256=57aa43fb40cec5de41def81c927725fd85908eeb71509b7f9313e04d9b8ec79b   # 7.0.3, as mapping pins
 VALIDATOR_OBJECT="s3://sdh-poc-tools-$ACCOUNT/validator_cli-7.0.3.jar"
 DOCUMENTS="$TRANSFORMER/transform-stage/target/test-documents"
@@ -65,7 +76,8 @@ say "Building the check (GoldCheck, offline)"
 (cd "$TRANSFORMER/transform-stage/target/test-classes" && jar --create --file "$work/gold-check.jar" \
   com/sdh/healthcare/transform/GoldCheck*.class com/sdh/healthcare/transform/GoldReaderExample*.class \
   com/sdh/healthcare/transform/CcdaCorrespondence.class 'com/sdh/healthcare/transform/CcdaCorrespondence$'*.class \
-  com/sdh/healthcare/transform/TestDocuments*.class com/sdh/healthcare/transform/LockboxCheck*.class)
+  com/sdh/healthcare/transform/TestDocuments*.class com/sdh/healthcare/transform/LockboxCheck*.class \
+  com/sdh/healthcare/transform/GoldBundles.class)
 python3 -I - "$DOCUMENTS/documents" "$work/xml-sha256.json" <<'EOF'
 import hashlib, json, os, sys
 # The root element only, as GoldCheck digests a split record: the split stage drops what's outside it.
@@ -114,10 +126,27 @@ ALTER ROLE $role PASSWORD '$(secret "db-gold-reader-$PIPELINE")';
 GRANT SELECT ON public.iceberg_tables, public.iceberg_namespace_properties TO $role;
 EOF
 if [[ "$GOLD_LOCKBOX" == on ]]; then
-  # The pipeline's lockbox reader role (postgres-layout.sql), which the transform stage grants the register's
-  # columns to: gold's reader reads the register as a buyer's is let.
-  kubectl -n sdh-infra exec -i postgres-0 -- psql -q -v ON_ERROR_STOP=1 -U postgres -d sdh >/dev/null \
-    -c "GRANT restrictions_reader_$ICEBERG_PREFIX TO $role"
+  # The pipeline's lockbox reader role, as postgres-layout.sql makes it (the PoC's database is laid out by poc.sh,
+  # without it): marked, with the use of the register's schema. The transform stage grants a marked role the
+  # register's columns when it starts, so it is restarted if the role has none yet. Gold's reader then reads the
+  # register as a buyer's is let.
+  readers="restrictions_reader_$ICEBERG_PREFIX"
+  kubectl -n sdh-infra exec -i postgres-0 -c postgres -- psql -q -v ON_ERROR_STOP=1 -U postgres -d sdh >/dev/null <<EOF
+SELECT 'CREATE ROLE $readers NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$readers')\\gexec
+COMMENT ON ROLE $readers IS 'sdh:restrictions-reader';
+GRANT USAGE ON SCHEMA transform_$ICEBERG_PREFIX TO $readers;
+GRANT $readers TO $role;
+EOF
+  may_read() {
+    [[ "$(kubectl -n sdh-infra exec postgres-0 -c postgres -- psql -At -U postgres -d sdh -c "SELECT
+      has_table_privilege('$readers', 'transform_$ICEBERG_PREFIX.sdh_restricted_record', 'SELECT')")" == t ]]
+  }
+  if ! may_read; then
+    say "Restarting the transform stage, for it to grant $readers the register's columns"
+    kubectl -n sdh-fhir rollout restart "deploy/transform-$PIPELINE" >/dev/null
+    kubectl -n sdh-fhir rollout status "deploy/transform-$PIPELINE" --timeout=600s >/dev/null
+    may_read || die "the transform stage didn't let $readers read the register"
+  fi
 fi
 kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
@@ -129,7 +158,7 @@ EOF
 say "Running the check (read, then the HL7 validator on $KEEP_PER_DOCUMENT bundle(s) of each document)"
 # shellcheck disable=SC2016
 envsubst '$TRANSFORM_IMAGE $KEEP_PER_DOCUMENT $AWS_REGION $ICEBERG_PREFIX $GOLD_BUCKET $SILVER_BUCKET $KAFKA_BROKERS
-  $PIPELINE $VALIDATOR_SHA256 $GOLD_LOCKBOX' < "$HERE/gold-check.yaml" | kubectl apply -f - >/dev/null
+  $PIPELINE $VALIDATOR_SHA256 $GOLD_LOCKBOX $LABEL_FACILITY $READ_SHARE' < "$HERE/gold-check.yaml" | kubectl apply -f - >/dev/null
 # Each container's summary, followed live: a pod the Job gives up on is deleted, and its logs with it. Only the
 # check's own lines are kept, and the names of any exceptions (never their messages).
 # A stream with no output for minutes can be closed by the API server (2026-11-16: the read, which prints only at

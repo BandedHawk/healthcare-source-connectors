@@ -46,6 +46,7 @@ import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
@@ -333,6 +334,7 @@ public final class RecordBatchWriter implements AutoCloseable
                     .withSortOrder(table.sortOrder())
                     .setAll(table.properties())
                     .setAll(IngestTables.WRITE_OVERRIDES)
+                    .metricsConfig(MetricsConfig.forTable(table))
                     .createWriterFunc(GenericParquetWriter::create)
                     .overwrite()
                     .build();

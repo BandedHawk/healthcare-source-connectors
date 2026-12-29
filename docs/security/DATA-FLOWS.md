@@ -59,7 +59,7 @@ a reader or operator does with it once decrypted**. Everywhere the product store
 | Dead-letter topics (`<p>.convert.dlq`, `.fhir.dlq`) | `record.conflict` messages | sealed as above; IDs and digests, no content | as above | the topic's retention |
 | The fail store and corrections (Postgres, each stage's schema) | an operator's corrected content for a failed record; reasons a failure was declined | encrypted with a data key wrapped by the stage's KEK (`content_enc`, `reason_enc`) | the KMS | the corrections' and failures' lifecycle (STAGES.md §15) |
 | Sealed results of the control API and CLI | a restored item, a lookup | JWE to the operator's registered public key (CONTROL-API-DESIGN.md) | the operator's private key | on the operator's machine: the operator's procedures |
-| A break-glass plaintext restore | a restored item | held encrypted under the stage's KEK, fetched once within an hour, then deleted (`ControlResults`) | four eyes, a ticket, the KMS | deleted at fetch or expiry |
+| A break-glass plaintext restore | a restored item | held encrypted under the stage's KEK, fetched once within an hour, then deleted, at most 10 minutes after a download that broke off with its pod (`ControlResults`) | four eyes, a ticket, the KMS | deleted at fetch or expiry |
 | Backups | everything above that the database and buckets hold, as stored | as stored: ciphertext stays ciphertext | the backup bucket's own key and policy (HIPAA-OPERATIONS.md §7) | the backups' retention; noncurrent bucket versions by the lifecycle rule (§3) |
 
 **What is never written anywhere:** no plaintext PHI is written to local disk or a temporary file; no heap dump,

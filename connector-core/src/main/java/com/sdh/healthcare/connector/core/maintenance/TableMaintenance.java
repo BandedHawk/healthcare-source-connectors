@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.core.maintenance;
 
 import com.sdh.healthcare.connector.core.checkpoint.TableCommitter;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.core.storage.StoreReads;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
@@ -31,10 +32,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.ToLongFunction;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.ExpireSnapshots;
@@ -44,10 +48,12 @@ import org.apache.iceberg.ManifestContent;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestReader;
+import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PartitionStatisticsFile;
 import org.apache.iceberg.ReachableFileUtil;
 import org.apache.iceberg.RewriteFiles;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotParser;
 import org.apache.iceberg.SortOrder;
@@ -66,6 +72,8 @@ import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.io.FileInfo;
 import org.apache.iceberg.io.SupportsPrefixOperations;
 import org.apache.iceberg.parquet.Parquet;
+import org.apache.iceberg.types.Type;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.PropertyUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -102,6 +110,14 @@ public final class TableMaintenance
      * audit.
      */
     public static final String PURGE_MARKER = "sdh.purge-marker";
+
+    /**
+     * The most memory a file's rows may take ({@link #weight}) for a sorted
+     * copy to read it ahead of its turn, with others: 2 MiB, so that a file
+     * of a few rows with a 1 MiB Bloom filter, as written before
+     * 2026-12-28, is.
+     */
+    private static final long READ_AHEAD_BYTES = 2L << 20;
 
     /** The item ID column, where a table has one. */
     static final String ITEM_ID = "item_id";
@@ -180,6 +196,9 @@ public final class TableMaintenance
     {
     }
 
+    /** Allowed for a Parquet file's footer and a row's small columns. */
+    private static final long FOOTER_BYTES = 256L << 10;
+
     /** Commits under the lease. */
     private final TableCommitter committer;
 
@@ -191,6 +210,12 @@ public final class TableMaintenance
 
     /** The files compaction replaced, held for the stage after. */
     private final ReplacedFiles replaced;
+
+    /**
+     * Files a compaction wrote that another would only write again: left
+     * alone while this maintenance runs, so none is rewritten at every run.
+     */
+    private final Set<String> settled = ConcurrentHashMap.newKeySet();
 
     /**
      * Creates the maintenance, holding no replaced file: expiry deletes
@@ -617,7 +642,9 @@ public final class TableMaintenance
     // ---- compaction ----
 
     /**
-     * Bin-packs small files per partition.
+     * Bin-packs small files per partition, by the memory their rows may
+     * take ({@link #weight}): a bin is sorted in memory, so files packed by
+     * their size on disk could be written as many again at every run.
      *
      * @param table the table
      * @return {inputFiles, outputFiles, inputBytes}
@@ -639,17 +666,18 @@ public final class TableMaintenance
             for (FileScanTask task : tasks)
             {
                 DataFile file = task.file();
-                if (!task.deletes().isEmpty())
+                if (!task.deletes().isEmpty()
+                        || settled.contains(file.location()))
                 {
                     continue;
                 }
-                if (hasOversizedRowGroup(file))
+                if (hasOversizedRowGroup(file, bloomFilterBytes(table)))
                 {
                     // Written before row groups were small (design §8.4):
                     // rewritten on its own, however few there are.
                     oversized.add(List.of(file));
                 }
-                else if (file.fileSizeInBytes() < small)
+                else if (weight(table.schema(), file) < small)
                 {
                     byPartition.computeIfAbsent(
                             table.spec().partitionToPath(file.partition()),
@@ -670,7 +698,8 @@ public final class TableMaintenance
             {
                 continue;
             }
-            for (List<DataFile> bin : binPack(files, target))
+            for (List<DataFile> bin : binPack(files, target,
+                    file -> weight(table.schema(), file)))
             {
                 if (bin.size() >= 2)
                 {
@@ -711,21 +740,24 @@ public final class TableMaintenance
      *
      * @param files  the files
      * @param target the target size of a bin, in bytes
+     * @param weight a file's size, in bytes
      * @return the bins
      */
-    static List<List<DataFile>> binPack(List<DataFile> files, long target)
+    static List<List<DataFile>> binPack(List<DataFile> files, long target,
+            ToLongFunction<DataFile> weight)
     {
         List<DataFile> sorted = new ArrayList<>(files);
-        sorted.sort((left, right) -> Long.compare(right.fileSizeInBytes(),
-                left.fileSizeInBytes()));
+        sorted.sort((left, right) -> Long.compare(weight.applyAsLong(right),
+                weight.applyAsLong(left)));
         List<List<DataFile>> bins = new ArrayList<>();
         List<Long> sizes = new ArrayList<>();
         for (DataFile file : sorted)
         {
+            long size = weight.applyAsLong(file);
             int fit = -1;
             for (int index = 0; index < bins.size(); index++)
             {
-                if (sizes.get(index) + file.fileSizeInBytes() <= target)
+                if (sizes.get(index) + size <= target)
                 {
                     fit = index;
                     break;
@@ -738,9 +770,29 @@ public final class TableMaintenance
                 fit = bins.size() - 1;
             }
             bins.get(fit).add(file);
-            sizes.set(fit, sizes.get(fit) + file.fileSizeInBytes());
+            sizes.set(fit, sizes.get(fit) + size);
         }
         return bins;
+    }
+
+    /**
+     * The most memory a file's rows are taken to need when sorted, as {@link
+     * #rowBytes} counts them: the file's own size, for its binary values,
+     * and for each row 64 bytes a text column (an ID or a digest) and 16
+     * bytes any other. A file of small rows compresses to far less.
+     *
+     * @param schema the table's schema
+     * @param file   the file
+     * @return the bytes
+     */
+    static long weight(Schema schema, DataFile file)
+    {
+        long row = 0;
+        for (Types.NestedField column : schema.columns())
+        {
+            row += column.type().typeId() == Type.TypeID.STRING ? 64 : 16;
+        }
+        return file.fileSizeInBytes() + file.recordCount() * row;
     }
 
     /**
@@ -765,30 +817,55 @@ public final class TableMaintenance
      * {@link IngestTables#ROW_GROUP_BYTES}, from its split offsets: written
      * before row groups were small, so a read of one record from it holds
      * the whole group (STAGES.md §17.10.9, 4e). The last group is measured
-     * to the end of the file, footer included. A file without split offsets
-     * is taken as it is.
+     * to the end of the file, so what follows it is allowed for: the footer
+     * and each group's Bloom filters. A file without split offsets is taken
+     * as it is.
      *
-     * @param file the data file
+     * @param file  the data file
+     * @param bloom the most bytes of Bloom filters a row group has
      * @return true if it should be rewritten
      */
-    static boolean hasOversizedRowGroup(DataFile file)
+    static boolean hasOversizedRowGroup(DataFile file, long bloom)
     {
         List<Long> offsets = file.splitOffsets();
         if (offsets == null || offsets.isEmpty())
         {
             return false;
         }
-        long limit = 2 * IngestTables.ROW_GROUP_BYTES;
+        // A group just under its size takes one more row, at most a chunk
+        // of that size and its other columns.
+        long limit = 2 * IngestTables.ROW_GROUP_BYTES + FOOTER_BYTES;
         for (int index = 0; index < offsets.size(); index++)
         {
             long end = index + 1 < offsets.size() ? offsets.get(index + 1)
-                    : file.fileSizeInBytes();
+                    : file.fileSizeInBytes() - bloom * offsets.size();
             if (end - offsets.get(index) > limit)
             {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * The most bytes of Bloom filters a row group of a table's files has.
+     *
+     * @param table the table
+     * @return the bytes; none if no column has one
+     */
+    static long bloomFilterBytes(Table table)
+    {
+        Map<String, String> properties = table.properties();
+        long columns = properties.entrySet().stream()
+                .filter(property -> property.getKey().startsWith(
+                        TableProperties
+                                .PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX)
+                        && Boolean.parseBoolean(property.getValue()))
+                .count();
+        return columns * Long.parseLong(properties.getOrDefault(
+                TableProperties.PARQUET_BLOOM_FILTER_MAX_BYTES,
+                Integer.toString(TableProperties
+                        .PARQUET_BLOOM_FILTER_MAX_BYTES_DEFAULT)));
     }
 
     /**
@@ -834,7 +911,33 @@ public final class TableMaintenance
             rewriteFiles.commit();
         });
         hold(table, bin, records);
+        settle(table, bin, sorted.files());
         return sorted.files().size();
+    }
+
+    /**
+     * Notes the files a compaction wrote that the next would only write
+     * again: as many as it merged, or one still with a row group too large.
+     * Neither is expected, so it is logged.
+     *
+     * @param table the table
+     * @param bin   the files replaced
+     * @param files the files written
+     */
+    private void settle(Table table, List<DataFile> bin,
+            List<DataFile> files)
+    {
+        long bloom = bloomFilterBytes(table);
+        boolean merged = bin.size() < 2 || files.size() < bin.size();
+        List<String> again = files.stream()
+                .filter(file -> !merged || hasOversizedRowGroup(file, bloom))
+                .map(DataFile::location).toList();
+        if (!again.isEmpty())
+        {
+            settled.addAll(again);
+            LOG.warn("maintenance.compaction_no_gain table={} files={}"
+                    + " into={}", table.name(), bin.size(), files.size());
+        }
     }
 
     /**
@@ -891,8 +994,9 @@ public final class TableMaintenance
      * {@link #rowBytes} counts them), with the writers' overrides
      * ({@link IngestTables#WRITE_OVERRIDES}). The rows of a file are held in
      * memory to sort them. A table without a sort order keeps the rows in
-     * the order read. Nothing is committed: the caller swaps the files in,
-     * or deletes them.
+     * the order read. Small files are read first, many at once
+     * ({@link StoreReads}). Nothing is committed: the caller swaps the
+     * files in, or deletes them.
      *
      * @param table    the table
      * @param files    the files, all in one partition
@@ -930,64 +1034,197 @@ public final class TableMaintenance
         SortOrder order = table.sortOrder();
         Comparator<StructLike> comparator = order.isUnsorted() ? null
                 : SortOrderComparators.forSchema(table.schema(), order);
-        List<DataFile> written = new ArrayList<>();
-        List<Record> run = new ArrayList<>();
-        long runSize = 0;
-        long read = 0;
+        Runs runs = new Runs(table, files.getFirst(), runBytes, comparator,
+                order, prefix);
+        long[] read = new long[1];
+        List<DataFile> small = new ArrayList<>();
+        List<DataFile> large = new ArrayList<>();
+        for (DataFile file : files)
+        {
+            (weight(table.schema(), file) <= READ_AHEAD_BYTES ? small : large)
+                    .add(file);
+        }
         try
         {
-            for (DataFile file : files)
+            // Small files wait on the store, not on the copying, so many
+            // are read at once, each held whole until its turn.
+            StoreReads.inOrder(small, file ->
             {
-                try (CloseableIterable<Record> rows = Parquet.read(
-                        table.io().newInputFile(file.location()))
-                        .project(table.schema())
-                        .createReaderFunc(fileSchema -> GenericParquetReaders
-                                .buildReader(table.schema(), fileSchema))
-                        .build())
+                List<Record> rows = new ArrayList<>();
+                readRows(table, file, rows::add);
+                return rows;
+            }, (file, rows) ->
+            {
+                note(file, rows, items, recordIds, records);
+                rows.forEach(runs::add);
+                read[0] += rows.size();
+            });
+            for (DataFile file : large)
+            {
+                note(file, List.of(), items, recordIds, records);
+                readRows(table, file, row ->
                 {
-                    Set<ReplacedFiles.RecordKey> inFile = items
-                            ? records.computeIfAbsent(file.location(),
-                                    location -> new HashSet<>())
-                            : null;
-                    for (Record row : rows)
-                    {
-                        read++;
-                        if (inFile != null)
-                        {
-                            inFile.add(new ReplacedFiles.RecordKey(
-                                    (UUID) row.getField(ITEM_ID),
-                                    recordIds ? (String) row.getField(
-                                            RECORD_ID) : null));
-                        }
-                        long size = rowBytes(row);
-                        if (!run.isEmpty() && runSize + size > runBytes)
-                        {
-                            written.add(writeRun(table, files.getFirst(), run,
-                                    comparator, order, prefix));
-                            run.clear();
-                            runSize = 0;
-                        }
-                        run.add(row);
-                        runSize += size;
-                    }
-                }
+                    note(file, List.of(row), items, recordIds, records);
+                    runs.add(row);
+                    read[0]++;
+                });
             }
-            if (!run.isEmpty())
-            {
-                written.add(writeRun(table, files.getFirst(), run, comparator,
-                        order, prefix));
-            }
+            runs.finish();
         }
-        catch (IOException | RuntimeException failure)
+        catch (RuntimeException failure)
         {
-            written.forEach(file -> deleteQuietly(table, file.location()));
-            if (failure instanceof IOException io)
-            {
-                throw new UncheckedIOException(io);
-            }
-            throw (RuntimeException) failure;
+            runs.written.forEach(
+                    file -> deleteQuietly(table, file.location()));
+            throw failure;
         }
-        return new Sorted(List.copyOf(written), read);
+        return new Sorted(List.copyOf(runs.written), read[0]);
+    }
+
+    /**
+     * Reads a data file's rows, in order.
+     *
+     * @param table the table
+     * @param file  the file
+     * @param take  takes each row
+     * @throws UncheckedIOException if it can't be read
+     */
+    private static void readRows(Table table, DataFile file,
+            Consumer<Record> take)
+    {
+        try (CloseableIterable<Record> rows = Parquet.read(
+                table.io().newInputFile(file.location(),
+                        file.fileSizeInBytes()))
+                .project(table.schema())
+                .createReaderFunc(fileSchema -> GenericParquetReaders
+                        .buildReader(table.schema(), fileSchema))
+                .build())
+        {
+            for (Record row : rows)
+            {
+                take.accept(row);
+            }
+        }
+        catch (IOException failure)
+        {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    /**
+     * Notes which records a file held, for readers still pointed to it.
+     *
+     * @param file      the file
+     * @param rows      rows of it
+     * @param items     whether to note them
+     * @param recordIds whether the table has record IDs
+     * @param records   takes the records in each file; null for none
+     */
+    private static void note(DataFile file, List<Record> rows, boolean items,
+            boolean recordIds,
+            Map<String, Set<ReplacedFiles.RecordKey>> records)
+    {
+        if (!items)
+        {
+            return;
+        }
+        Set<ReplacedFiles.RecordKey> inFile = records.computeIfAbsent(
+                file.location(), location -> new HashSet<>());
+        for (Record row : rows)
+        {
+            inFile.add(new ReplacedFiles.RecordKey(
+                    (UUID) row.getField(ITEM_ID), recordIds
+                            ? (String) row.getField(RECORD_ID) : null));
+        }
+    }
+
+    /** The files a sorted copy writes, a run of rows each. */
+    private static final class Runs
+    {
+
+        /** The table. */
+        private final Table table;
+
+        /** A file of the partition the rows are in. */
+        private final DataFile first;
+
+        /** The most rows' bytes a file holds. */
+        private final long most;
+
+        /** The table's sort order; null to keep the rows' order. */
+        private final Comparator<StructLike> comparator;
+
+        /** The table's sort order, recorded in the files. */
+        private final SortOrder order;
+
+        /** The start of the files' names. */
+        private final String prefix;
+
+        /** The files written so far. */
+        private final List<DataFile> written = new ArrayList<>();
+
+        /** The rows for the next file. */
+        private final List<Record> run = new ArrayList<>();
+
+        /** Their bytes. */
+        private long bytes;
+
+        /**
+         * Starts a copy.
+         *
+         * @param table      the table
+         * @param first      a file of the partition the rows are in
+         * @param most       the most rows' bytes a file holds
+         * @param comparator the table's sort order; null to keep the rows'
+         * @param order      the table's sort order, recorded in the files
+         * @param prefix     the start of the files' names
+         */
+        Runs(Table table, DataFile first, long most,
+                Comparator<StructLike> comparator, SortOrder order,
+                String prefix)
+        {
+            this.table = table;
+            this.first = first;
+            this.most = most;
+            this.comparator = comparator;
+            this.order = order;
+            this.prefix = prefix;
+        }
+
+        /**
+         * Adds a row, writing those before it if it would be too many.
+         *
+         * @param row the row
+         */
+        void add(Record row)
+        {
+            long size = rowBytes(row);
+            if (!run.isEmpty() && bytes + size > most)
+            {
+                finish();
+            }
+            run.add(row);
+            bytes += size;
+        }
+
+        /** Writes the rows held, if any. */
+        void finish()
+        {
+            if (run.isEmpty())
+            {
+                return;
+            }
+            try
+            {
+                written.add(writeRun(table, first, run, comparator, order,
+                        prefix));
+            }
+            catch (IOException failure)
+            {
+                throw new UncheckedIOException(failure);
+            }
+            run.clear();
+            bytes = 0;
+        }
     }
 
     /**
@@ -1042,6 +1279,8 @@ public final class TableMaintenance
                 .withSortOrder(order)
                 .setAll(table.properties())
                 .setAll(IngestTables.WRITE_OVERRIDES)
+                .setAll(IngestTables.filterOverrides(table, run.size()))
+                .metricsConfig(MetricsConfig.forTable(table))
                 .createWriterFunc(GenericParquetWriter::create)
                 .overwrite()
                 .build();
@@ -1142,6 +1381,9 @@ public final class TableMaintenance
                     .withSortOrder(SortOrder.unsorted())
                     .setAll(table.properties())
                     .setAll(IngestTables.WRITE_OVERRIDES)
+                    .setAll(IngestTables.filterOverrides(table, files.stream()
+                            .mapToLong(DataFile::recordCount).sum()))
+                    .metricsConfig(MetricsConfig.forTable(table))
                     .createWriterFunc(GenericParquetWriter::create)
                     .overwrite()
                     .build();

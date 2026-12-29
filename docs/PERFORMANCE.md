@@ -474,7 +474,7 @@ elected, and nothing new runs: the queue and its lock are rows in the database t
   snapshot. Not found: it commits them again. Iceberg's own commit-state-unknown case is settled the same
   way.
 - *A lease lost while queued:* the row is refused, and the pod is told, as `GroupAppender` tells it now. Its
-  manifest is deleted. Refused and committed rows are deleted after a day.
+  manifest is left for orphan cleanup (since DESIGN.md (ky): the queue deletes no file). Refused and committed rows are deleted after a day.
 - **One window stays the same as today.** A lease can run out between the check and the compare-and-swap,
   about 0.3 s. The margin covers it, as it covers today's.
 
@@ -2244,3 +2244,68 @@ s; reconciler fix (jd) in place. Feed started 16:50:29 UTC, restore point T 200 
 - The loads repeat the same samples, so gold holds about 20 distinct record IDs, each about 1,000 times: point F's
   receipts, per record ID, were tried for their logic (two rejected, then accepted late, the period's delivered
   count following), not at size.
+
+## 17. With privacy on, and a restore at size (AWS, 2026-12-27)
+
+The second AWS session of the day, DESIGN.md (ky) and (kz): privacy on (the `hipaa` profile, access log, lockbox),
+the stack reset before each run, the limits and Graviton3 burst nodes of §16. Session 1's runs are in
+AWS-SESSION-PLAN.md §8.
+
+### Run 3 again: 24,500 documents at 35 a second
+
+| | Run P2 (§16), privacy off | Run 3, privacy on |
+|---|---|---|
+| landed → gold p50 / p95 / p99 | 30 / 94 / 124 s | 59 / 119 / 150 s |
+| Exactly once | yes | yes |
+
+- 14,000 to gold and 10,500 failed open at transform, as expected. No commit failed or was unclear, no container
+  restarted, and the accounting balanced at every hop with nothing unexplained. The longest took 198 s (target 200).
+- The two runs differ in more than privacy (a week of changes, and Spot nodes), so the difference isn't privacy's cost
+  alone. November's run at this rate, privacy off, had a p99 of 152 s.
+- No table on any stage was missing a file afterwards: the fault of (ky) didn't come back.
+
+### `restore-check` on run 3's tables
+
+| Stage | One file at a time | 32 at once |
+|---|---|---|
+| transform | 1,055 s | 122 s |
+| split (about 28,500 files) | not ended after an hour | about 520 s |
+| landing | 89 s | not measured |
+| convert | 201 s | not measured |
+
+These tables were made before the KEK's whole name was kept in the files' statistics, so every data file was opened.
+
+### Restore drill at 100 a second, privacy on
+
+35,000 documents; T 200 s into the feed; restrictions added and withdrawn and an override granted after T; the
+restore begun 420 s in. Tables made with both changes of (kz).
+
+| Step | 2026-12-20 (§16) | 2026-12-27 |
+|---|---|---|
+| `db-restore` to T | 3 min 24 s | 6 min 56 s |
+| checks, all four stages | 1 min 26 s | 39 s, but split's and transform's ended with an error ((kz), fixed since) |
+| repairs: landing / convert / transform / split | 52 s / 48 s / 84 s / 8 min 37 s | 29 s / 27 s / 104 s / 64 s |
+| `db-resume` | 2 min 46 s | 6 min 18 s |
+| **from the stop to every stage running** | about 20 min | **17 min 43 s** |
+
+- **The restore depends on the log since the last base backup:** the backup was 3 h 13 min older than T, with 180 log
+  files to fetch and replay. The replay itself took 51 s.
+- **The restart waited for nodes:** the burst nodes had been released while the stages were stopped, and split's pod
+  waited 3 min 25 s for a new Spot node.
+- **The lockbox came back whole:** `restored` found the 3 of 14 restriction versions made after T missing; transform's
+  repair replayed them, and all 14 were then the same. The override granted after T was not granted again.
+- **Nothing lost:** all 35,000 documents landed once and ended once at every stage, 20,000 to gold and the expected
+  15,000 failed open at transform, by the stages' registries. The pipeline's own accounting wasn't read again after the
+  last items ended, so it isn't part of this result.
+- **The tail was 68 minutes** after every stage was running (75 on 2026-12-20). All but about 1,300 items were done 15
+  minutes in; the rest waited for the reconcilers, which run every 15 minutes and put off a pass while the queue holds
+  old records. The last 313 at convert were split in the 11 seconds before T, so the restore took back convert's record
+  of their ends. Convert's first pass (17:36, 28 minutes after the restart) made their records again but didn't ask for
+  their ends; its second was put off; its third, 35 minutes after the first, asked, and all had ended within 80 seconds of that.
+  Asking for the ends in the pass that makes the records again would have saved about half an hour (KNOWN-GAPS.md §5); it does since 2026-12-28 (DESIGN.md (le)), not yet timed.
+
+### The lockbox register to its second key and back
+
+14 restriction versions and 3 consent feed files, by redeploying with the other KEK. Every sealed row had moved before
+the redeploy's own checks ended (the duty runs as the stage starts), each way; the control log kept every version, and
+the duty's next run moved nothing.

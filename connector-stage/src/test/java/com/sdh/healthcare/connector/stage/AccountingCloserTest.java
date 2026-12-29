@@ -239,6 +239,75 @@ class AccountingCloserTest
     }
 
     /**
+     * A period with an item failed and open at split, another at convert
+     * and a third at transform, each held by the stages after, closes with
+     * exceptions, its signed report naming each stage's failure (found on
+     * AWS, 2026-12-27, where it never closed). While one split has since
+     * passed on hasn't reached convert, it waits.
+     *
+     * @throws Exception if a run fails
+     */
+    @Test
+    void closesWithFailuresOpenAtEveryStage() throws Exception
+    {
+        List<String> stages = List.of("landing", "split", "convert",
+                "transform", "gold");
+        // Split has just passed its item on; convert hasn't heard.
+        failuresAtEachStage(stages, true);
+        AccountingCloser closer = closer(AFTER);
+        closer.run();
+        assertThat(closer.run()).isZero();
+
+        failuresAtEachStage(stages, false);
+        closer.run();
+        assertThat(closer.run()).isEqualTo(1);
+
+        AccountingCloses.Row row = closes.of(DAY).orElseThrow();
+        assertThat(row.standing()).isEqualTo(
+                AccountingCloses.Standing.CLOSED_WITH_EXCEPTIONS);
+        assertThat(row.openFailures()).isEqualTo(3);
+        assertThat(row.unexplained()).isFalse();
+        JWSObject signed = JWSObject.parse(new String(archive.readObject(
+                "accounting/" + DAY.replace(':', '-') + ".jws")
+                .orElseThrow(), StandardCharsets.US_ASCII));
+        assertThat(signed.verify(new ECDSAVerifier(
+                (ECPublicKey) key.getPublic()))).isTrue();
+        assertThat(signed.getPayload().toString()).contains(
+                "split: 1 failed and open", "convert: 1 failed and open",
+                "transform: 1 failed and open");
+    }
+
+    /**
+     * Keeps every stage's count of three items, the first failed at split,
+     * the second at convert and the third at transform.
+     *
+     * @param stages the stages, in order
+     * @param passed whether split has passed the first on since
+     */
+    private void failuresAtEachStage(List<String> stages, boolean passed)
+    {
+        for (int at = 0; at < stages.size(); at++)
+        {
+            PointTally tally = new PointTally(DAY, stages.get(at), AFTER,
+                    Duration.ofHours(1), Duration.ofHours(6));
+            for (int failsAt = 1; failsAt <= 3; failsAt++)
+            {
+                UUID each = new UUID(item.getMostSignificantBits(),
+                        item.getLeastSignificantBits() + failsAt);
+                boolean fails = failsAt == at
+                        && !(failsAt == 1 && passed);
+                boolean held = at > failsAt;
+                boolean ends = at < failsAt || (at == failsAt && !fails);
+                tally.add(new PointTally.Item(each, 1L,
+                        held ? null : each.toString(), fails ? 0 : 1, 0,
+                        ends ? each.toString() : null, fails ? 1 : 0, 0, 0,
+                        0, held));
+            }
+            counts.put(tally.count());
+        }
+    }
+
+    /**
      * A period not settled by its deadline is noted late, once, and stays
      * among those counted; once settled it closes.
      *

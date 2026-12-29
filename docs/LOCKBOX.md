@@ -466,7 +466,8 @@ from an object store only (no push or SFTP yet; KNOWN-GAPS.md).
     are written before the patient index and the records. A register that can't be read fails the batch, which is
     tried again: nothing is stored unmatched.
   - **Stored records** (`RestrictionPasses`, a duty of the transform stage, every minute on one pod): a first pass as
-    soon as the restriction is seen, a second `sdh.maintenance.interval` (1 hour) after the first started, each
+    soon as the restriction is seen, a second once every batch running at the first has ended, by the stage's claims
+    (at the soonest a minute after the first started, at the latest `sdh.maintenance.interval`, 1 hour), each
     through the patient index (every day it holds), reading each record found. A record found twice is written once.
     Each pass is audited (`restriction.matched`, with how many records, never which).
   - **The test** (`RestrictionCheck`, connector-queue-reader): after the second pass, up to three covered records and

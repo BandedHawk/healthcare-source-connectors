@@ -126,7 +126,8 @@ order = ["landing", "split", "convert", "transform"]
 phases = ["pool_wait", "read_wait", "close", "ledger", "finish", "group", "lookup", "lookup_table", "lookup_row", "refs", "open", "split", "resume", "start",
           "first_record", "batch_open", "records", "records_read", "records_store", "write", "publish_wait",
           "prepare", "append",
-          "commit_queue", "commit_group", "save", "send_wait", "archive", "failed_rows", "fail_store",
+          "commit_queue", "commit_group", "subjects", "subjects_queue", "subjects_group", "save", "send_wait",
+          "archive", "failed_rows", "fail_store",
           "correction_rows", "announce", "checkpoint", "item",
           "claim", "read", "transform", "process", "commit", "seal", "register", "send", "complete", "batch"]
 if not count:
@@ -167,7 +168,8 @@ import json, sys
 order = ["lookup", "lookup_table", "lookup_row", "refs", "open", "split", "resume", "start",
          "first_record", "batch_open", "records", "records_read", "records_store", "write", "publish_wait",
          "prepare", "append",
-         "commit_queue", "commit_group", "save", "send_wait", "archive", "failed_rows", "fail_store",
+         "commit_queue", "commit_group", "subjects", "subjects_queue", "subjects_group", "save", "send_wait",
+         "archive", "failed_rows", "fail_store",
          "correction_rows", "announce", "checkpoint", "item"]
 qs = []
 for a in sys.argv[1:]:

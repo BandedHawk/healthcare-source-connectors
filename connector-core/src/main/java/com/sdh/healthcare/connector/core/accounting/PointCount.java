@@ -58,6 +58,9 @@ import java.util.UUID;
  *                        digest that differs, an item undeclared where
  *                        declaring is required; at split, an item whose
  *                        documents differ from those declared
+ * @param purged          at landing and gold, the units passed on that an
+ *                        operator's purge has since taken out, counted in
+ *                        {@link #passed} too; none elsewhere
  * @param unbalancedItems up to {@value #MAX_LISTED} of those items
  * @param inDigest        the digest of what came in
  * @param outDigest       the digest of what was passed on
@@ -67,7 +70,7 @@ public record PointCount(String period, String stage, Instant countedAt,
         long failedDeclined, long failedSuperseded, long inProgress,
         long late, long stuck, long totalsPending, long unbalanced,
         long unsignedSet, long undeclared, long mismatched,
-        List<UUID> unbalancedItems, SetDigest inDigest,
+        long purged, List<UUID> unbalancedItems, SetDigest inDigest,
         SetDigest outDigest)
 {
     /**

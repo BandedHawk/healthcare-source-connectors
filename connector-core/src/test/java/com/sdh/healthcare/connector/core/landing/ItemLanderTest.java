@@ -15,6 +15,7 @@ import com.sdh.healthcare.connector.core.checkpoint.CheckpointTamperedException;
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseToken;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import java.io.ByteArrayInputStream;
@@ -32,6 +33,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -760,6 +762,63 @@ class ItemLanderTest
         }
         assertThat(lander().lastLanded()).hasValueSatisfying(
                 last -> assertThat(last.itemId()).isEqualTo(two.itemId()));
+    }
+
+    /**
+     * Once the last item is purged, a restart finds nothing to announce,
+     * and the intake lands the next (DESIGN.md (ld)).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void recoversAfterTheLastItemIsPurged() throws Exception
+    {
+        byte[] bytes = data(BLOCK + 3);
+        NewItem purged = fileItem(bytes, "p/purged");
+        lander().land(purged, opener(bytes));
+        new ItemPurge(committer(), Set.of(purged.itemId()),
+                ItemPurge.BUDGET).purge(table, Instant.now());
+
+        assertThat(lander().lastLandedAll()).isEmpty();
+        assertThat(lander().lastLanded()).isEmpty();
+        NewItem next = fileItem(bytes, "p/next");
+        lander().land(next, opener(bytes));
+        assertThat(readBack(next.itemId())).isEqualTo(bytes);
+    }
+
+    /**
+     * Once an item of the last group is purged, and the group's file is
+     * replaced and deleted, a restart finds the others where they are now;
+     * the group tried again doesn't land the purged one anew.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void recoversAGroupWhoseFileWasReplaced() throws Exception
+    {
+        byte[] bytes = data(20);
+        NewItem kept = fileItem(bytes, "g/kept");
+        NewItem purged = fileItem(bytes, "g/purged");
+        List<ItemLander.Grouped> group = List.of(
+                new ItemLander.Grouped(kept, opener(bytes)),
+                new ItemLander.Grouped(purged, opener(bytes)));
+        List<LandedItem> landed = lander().landAll(group, BLOCK).landed();
+        new ItemPurge(committer(), Set.of(purged.itemId()),
+                ItemPurge.BUDGET).purge(table, Instant.now());
+
+        assertThat(lander().lastLandedAll()).extracting(LandedItem::itemId)
+                .containsExactly(kept.itemId());
+        table.io().deleteFile(landed.getFirst().file());
+        assertThat(lander().lastLandedAll()).singleElement()
+                .satisfies(item ->
+                {
+                    assertThat(item.itemId()).isEqualTo(kept.itemId());
+                    assertThat(item.digest())
+                            .isEqualTo(landed.getFirst().digest());
+                });
+        assertThatThrownBy(() -> lander().landAll(group, BLOCK))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(chunkRows(purged.itemId())).isZero();
     }
 
     /**

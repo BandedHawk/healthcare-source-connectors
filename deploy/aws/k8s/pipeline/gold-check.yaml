@@ -6,6 +6,7 @@
 #             mapping's baselines; keeps a few per document in the work directory. 16 threads.
 #   lockbox   with SDH_GOLD_LOCKBOX=1: every bundle read again with the lockbox's register applied (GoldCheck
 #             lockbox), as a buyer's reader would; a record the register holds that comes back whole fails the check.
+#             Also: the Part 2 facility's labels on its documents and no other's, and an unrestricted reader refused.
 #   validate  the HL7 FHIR validator (fetched from the tools bucket by a pre-signed URL, checked against its SHA-256)
 #             on the bundles kept, compared with mapping's expected errors. The validator needs the internet
 #             (packages.fhir.org, tx.fhir.org), which the namespace's egress policy allows on 443.
@@ -62,6 +63,7 @@ spec:
             # Messages read at once (GoldCheck.read): run 52 read one at a time, 13,087 in 27 minutes, too slow for
             # a 90,000-document run's 180,000 inside the deadline.
             - { name: READ_THREADS, value: "16" }
+            - { name: READ_SHARE, value: "${READ_SHARE}" }
             - { name: AWS_REGION, value: "${AWS_REGION}" }
             - { name: NAMESPACE, value: "${ICEBERG_PREFIX}" }
             - { name: GOLD_CATALOG, value: sdh-gold }
@@ -90,6 +92,7 @@ spec:
             # bundle read again with the register applied; its failures kept for validate.
             - { name: LOCKBOX, value: "${GOLD_LOCKBOX}" }
             - { name: LOCKBOX_KEEP, value: "1" }
+            - { name: LABEL_FACILITY, value: "${LABEL_FACILITY}" }
             - { name: REGISTER_SCHEMA, value: "transform_${ICEBERG_PREFIX}" }
           envFrom: [{ secretRef: { name: gold-check-env } }]
           securityContext: &container

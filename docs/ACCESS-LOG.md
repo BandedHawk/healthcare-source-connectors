@@ -2,7 +2,8 @@
 
 Status: **Proposed 2026-12-16; §3 items 1 to 3 decided by the user the same day ("Confirm all three")**
 (DESIGN.md (jf)). **AL1 to AL6 built 2026-12-21** (DESIGN.md (jp), (jq), (jr), (js), (jt), (ju)); the sandbox run
-passed 2026-12-21 (§10); the AWS run is owed. Written after the user's "Design the view". It follows
+passed 2026-12-21 (§10); on AWS the lookup was too slow at size (2026-12-27), and a faster one is
+built in part, not yet run there ([ACCESS-LOG-SPEED.md](ACCESS-LOG-SPEED.md)). Written after the user's "Design the view". It follows
 from the comparison of the Smile CDR pipeline with this one (outside the repository,
 `~/Projects/smile-cdr-pipeline-comparison.md`, §5a and §5b).
 
@@ -138,7 +139,8 @@ It is written with the batch it describes, committed before the batch's records,
 committed record therefore always has its row. A batch that fails after leaves rows for records that don't exist;
 the view keeps them, because the record was handled even though it wasn't stored.
 
-The rows are partitioned by day, sorted by `subject_key`, with a bloom filter on it.
+The rows are partitioned by day, sorted by `subject_key`, with a bloom filter on it
+in files of 10,000 rows or more.
 
 ### 5.2 Who reads the subject
 
@@ -212,8 +214,8 @@ where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
    - For a patient: the identifiers' keys are matched in both registers, giving the patient's items and records.
    - For a span: every event in the span that names an item or record. Then that item's or record's register rows.
      As built (AL4): a first pass over the journals (and archives) gathers the items and records named, refused
-     past 100,000 (give a shorter span); each register is then read whole, since it is sorted by key, not item, and
-     the rows matched; a second pass gives each event its row, with everyone its records name, `unresolved` (no
+     past 100,000 (give a shorter span); each register is then read from the day the oldest item named landed
+     (DESIGN.md (li)), every day since, as it is sorted by key, not item, and the rows matched; a second pass gives each event its row, with everyone its records name, `unresolved` (no
      records, no origin) where no register holds them. The archive's chains still in the journal are skipped.
 2. **Events:** `AuditTrail.find` for those items and records in each stage's journal (the existing `audit-find`),
    and with `--archive`, the archive's copies of events the journal no longer holds, 31 days a pass, as today.
@@ -230,7 +232,9 @@ where `audit-find` today is run stage by stage (HIPAA-OPERATIONS.md §4.1).
     "chain":"…","eventSeq":42,"hash":"…"}
    ```
 
-   As built (AL3): an event naming a record (`sdh.record_id`) covers that record; one naming an item covers the
+   As built (AL3): an event naming a record (`sdh.record_id`) covers that record, of the item it names (another
+   item sent with the same content has the same record ID, and stands in only if no register holds the item's own;
+   DESIGN.md (li)); one naming an item covers the
    patient's records in it, or the one numbered `sdh.seq` if it gives one. `records` lists them, each stage's row
    apart (split's and transform's IDs differ). `subject` names only the people looked for, never another person a
    shared item's records name. `event` is the name as the journal stores it, `sdh.audit.` before the catalogue's

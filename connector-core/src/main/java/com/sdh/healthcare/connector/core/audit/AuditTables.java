@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.core.audit;
 
 import com.sdh.healthcare.connector.core.storage.SchemaChanges;
+import com.sdh.healthcare.connector.core.telemetry.Attr;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -39,6 +40,12 @@ public record AuditTables(String schema)
 
     /** The comment marking a role as the audit journals' reader. */
     public static final String AUDIT_READER = "sdh:audit-reader";
+
+    /** The attribute naming an entry's item. */
+    static final String ITEM_ID = Attr.ITEM_ID.key();
+
+    /** The attribute naming an entry's record. */
+    static final String RECORD_ID = Attr.RECORD_ID.key();
 
     /** A plain SQL identifier. */
     private static final Pattern IDENTIFIER =
@@ -123,7 +130,72 @@ public record AuditTables(String schema)
     }
 
     /**
-     * Creates the tables if they aren't there.
+     * An index on the entries by an attribute, for {@link AuditTrail#find}
+     * (DESIGN.md (lh)). It covers every entry, also those without the
+     * attribute: the database keeps no usable statistics of a partial
+     * index's expression, and without them it takes a few hundred IDs to
+     * match most of the journal, and reads it all instead.
+     *
+     * @param tables    the tables
+     * @param name      its name
+     * @param attribute the attribute it is by
+     */
+    record Index(AuditTables tables, String name, String attribute)
+    {
+
+        /**
+         * The statement that makes it.
+         *
+         * @param concurrently whether to let entries be written meanwhile,
+         *                     which takes longer and can't be done in a
+         *                     transaction
+         * @return the statement; it does nothing if the index is there
+         */
+        String create(boolean concurrently)
+        {
+            return "CREATE INDEX " + (concurrently ? "CONCURRENTLY " : "")
+                    + "IF NOT EXISTS " + name + " ON " + tables.events()
+                    + " ((" + value(attribute) + "))";
+        }
+
+        /**
+         * Its name, with the schema.
+         *
+         * @return the name
+         */
+        String qualified()
+        {
+            return tables.qualified(name);
+        }
+    }
+
+    /**
+     * An entry's attribute, as SQL: the queries use the same text as the
+     * indexes, or the database wouldn't use the indexes.
+     *
+     * @param attribute the attribute's name
+     * @return the expression; null in SQL where the entry has none
+     */
+    static String value(String attribute)
+    {
+        return "attributes::jsonb ->> '" + attribute + "'";
+    }
+
+    /**
+     * The indexes that find the entries about an item or a record.
+     *
+     * @return them
+     */
+    List<Index> lookups()
+    {
+        return List.of(new Index(this, "sdh_audit_event_item", ITEM_ID),
+                new Index(this, "sdh_audit_event_record", RECORD_ID));
+    }
+
+    /**
+     * Creates the tables if they aren't there, and the indexes by item and
+     * record while the journal is empty; {@link AuditIndexes} adds those to
+     * one that isn't.
      *
      * @param dataSource connections to the database
      * @param timeout    how long a statement may run, in seconds
@@ -182,6 +254,13 @@ public record AuditTables(String schema)
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                     + " sdh_audit_chain_updated ON " + chains()
                     + " (updated_at)");
+            if (empty(statement))
+            {
+                for (Index index : lookups())
+                {
+                    SchemaChanges.apply(statement, index.create(false));
+                }
+            }
             if (schema != null)
             {
                 grantReaders(connection, statement, timeout);
@@ -191,6 +270,24 @@ public record AuditTables(String schema)
         {
             throw new IllegalStateException(
                     "Could not create the audit tables", failure);
+        }
+    }
+
+    /**
+     * Whether the journal has no entry yet, so that indexing it is done at
+     * once and holds up no writer.
+     *
+     * @param statement a statement on the connection
+     * @return whether it is empty
+     * @throws SQLException if it can't be read
+     */
+    private boolean empty(Statement statement) throws SQLException
+    {
+        try (ResultSet rows = statement.executeQuery(
+                "SELECT NOT EXISTS (SELECT 1 FROM " + events() + ")"))
+        {
+            rows.next();
+            return rows.getBoolean(1);
         }
     }
 

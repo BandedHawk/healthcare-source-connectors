@@ -47,7 +47,7 @@ public final class AccountingCounts
             + " in_units, passed, refused, failed_open, failed_declined,"
             + " failed_superseded, in_progress, late, stuck,"
             + " totals_pending, unbalanced, unsigned_set, undeclared,"
-            + " mismatched, unbalanced_items, in_digest, out_digest";
+            + " mismatched, purged, unbalanced_items, in_digest, out_digest";
 
     /** The database holding the shared schema. */
     private final DataSource dataSource;
@@ -115,6 +115,7 @@ public final class AccountingCounts
                   unsigned_set      bigint      NOT NULL,
                   undeclared        bigint      NOT NULL DEFAULT 0,
                   mismatched        bigint      NOT NULL DEFAULT 0,
+                  purged            bigint      NOT NULL DEFAULT 0,
                   unbalanced_items  uuid[]      NOT NULL,
                   in_digest         bytea       NOT NULL,
                   out_digest        bytea       NOT NULL,
@@ -123,8 +124,9 @@ public final class AccountingCounts
     }
 
     /**
-     * The statements that bring a table from before AC5 up to date
-     * (PIPELINE-ACCOUNTING.md §14).
+     * The statements that bring an older table up to date: from before AC5
+     * (PIPELINE-ACCOUNTING.md §14), and from before purged units were
+     * counted (§10.2).
      *
      * @param schema the shared control schema
      * @return them
@@ -135,7 +137,9 @@ public final class AccountingCounts
         return List.of("ALTER TABLE " + counts + " ADD COLUMN IF NOT EXISTS"
                 + " undeclared bigint NOT NULL DEFAULT 0",
                 "ALTER TABLE " + counts + " ADD COLUMN IF NOT EXISTS"
-                + " mismatched bigint NOT NULL DEFAULT 0");
+                + " mismatched bigint NOT NULL DEFAULT 0",
+                "ALTER TABLE " + counts + " ADD COLUMN IF NOT EXISTS"
+                + " purged bigint NOT NULL DEFAULT 0");
     }
 
     /**
@@ -179,7 +183,7 @@ public final class AccountingCounts
     {
         String sql = "INSERT INTO " + table + " (" + COLUMNS + ")"
                 + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                + " ?, ?, ?, ?, ?)"
+                + " ?, ?, ?, ?, ?, ?)"
                 + " ON CONFLICT (period, stage) DO UPDATE SET"
                 + " counted_at = EXCLUDED.counted_at,"
                 + " items = EXCLUDED.items,"
@@ -196,6 +200,7 @@ public final class AccountingCounts
                 + " unsigned_set = EXCLUDED.unsigned_set,"
                 + " undeclared = EXCLUDED.undeclared,"
                 + " mismatched = EXCLUDED.mismatched,"
+                + " purged = EXCLUDED.purged,"
                 + " unbalanced_items = EXCLUDED.unbalanced_items,"
                 + " in_digest = EXCLUDED.in_digest,"
                 + " out_digest = EXCLUDED.out_digest";
@@ -216,7 +221,7 @@ public final class AccountingCounts
                 count.inProgress(), count.late(), count.stuck(),
                 count.totalsPending(), count.unbalanced(),
                 count.unsignedSet(), count.undeclared(),
-                count.mismatched()})
+                count.mismatched(), count.purged()})
             {
                 statement.setLong(column++, value);
             }
@@ -307,15 +312,16 @@ public final class AccountingCounts
      */
     private static PointCount read(ResultSet rows) throws SQLException
     {
-        UUID[] listed = (UUID[]) rows.getArray(19).getArray();
+        UUID[] listed = (UUID[]) rows.getArray(20).getArray();
         return new PointCount(rows.getString(1), rows.getString(2),
                 rows.getTimestamp(3).toInstant(), rows.getLong(4),
                 rows.getLong(5), rows.getLong(6), rows.getLong(7),
                 rows.getLong(8), rows.getLong(9), rows.getLong(10),
                 rows.getLong(11), rows.getLong(12), rows.getLong(13),
                 rows.getLong(14), rows.getLong(15), rows.getLong(16),
-                rows.getLong(17), rows.getLong(18), Arrays.asList(listed),
-                SetDigest.fromBytes(rows.getBytes(20)),
-                SetDigest.fromBytes(rows.getBytes(21)));
+                rows.getLong(17), rows.getLong(18), rows.getLong(19),
+                Arrays.asList(listed),
+                SetDigest.fromBytes(rows.getBytes(21)),
+                SetDigest.fromBytes(rows.getBytes(22)));
     }
 }

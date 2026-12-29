@@ -466,7 +466,9 @@ public final class AccountingCloser
 
     /**
      * Whether a period's documents have all settled: every stage counted
-     * it after it ended, and none is in progress or has totals to come.
+     * it after it ended, none is in progress or has totals to come, and none
+     * may be on its way between two stages. One held by an open failure, at
+     * any stage, has settled: the period closes with it as an exception.
      *
      * @param verdict its balance
      * @param span    the period
@@ -475,7 +477,8 @@ public final class AccountingCloser
     static boolean settled(AccountingBalance.Verdict verdict,
             AccountingPeriod.Span span)
     {
-        if (!verdict.missing().isEmpty())
+        if (!verdict.missing().isEmpty()
+                || verdict.state() == AccountingBalance.State.OPEN)
         {
             return false;
         }
@@ -596,7 +599,8 @@ public final class AccountingCloser
                     count.inProgress(), count.late(), count.stuck(),
                     count.totalsPending(), count.unbalanced(),
                     count.unsignedSet(), count.unbalancedItems().size(),
-                    count.undeclared(), count.mismatched(), 0L})
+                    count.undeclared(), count.mismatched(),
+                    count.purged()})
             {
                 numbers.putLong(number);
             }

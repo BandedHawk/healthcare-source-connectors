@@ -27,6 +27,7 @@ import java.util.UUID;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.IcebergGenerics;
@@ -525,6 +526,7 @@ public final class LandingLedger
                     .withSortOrder(table.sortOrder())
                     .setAll(table.properties())
                     .setAll(IngestTables.WRITE_OVERRIDES)
+                    .metricsConfig(MetricsConfig.forTable(table))
                     .createWriterFunc(GenericParquetWriter::create)
                     .overwrite()
                     .build();

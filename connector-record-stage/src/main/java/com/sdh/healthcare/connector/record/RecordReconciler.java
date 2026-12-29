@@ -59,8 +59,9 @@ import org.slf4j.LoggerFactory;
  * before to send its end again ({@link
  * com.sdh.healthcare.connector.stage.ItemEndResender}), and audited, {@code
  * stage.item_total_missing}, once per item while this pod holds the duties
- * (again after a restart) (STAGES.md §13.2). Runs on the pod that holds the
- * duties lease.
+ * (again after a restart) (STAGES.md §13.2). An item short of records has
+ * its end asked for too, as soon as they are taken, not by the next run
+ * (DESIGN.md (le)). Runs on the pod that holds the duties lease.
  * <p>
  * The registry keeps how far it has checked ({@link StageRegistry#checkedTo}),
  * so that after an outage longer than the lookback, the days in between are
@@ -74,7 +75,8 @@ import org.slf4j.LoggerFactory;
  * outage, or whenever the queue falls further behind than the grace. So
  * while records older than the grace are still coming off the queue
  * ({@link BacklogWatch}), a run waits rather than rebuild them, up to a
- * limit ({@link Deferral}).
+ * limit ({@link Deferral}). A run that waited goes ahead within a minute or
+ * so of the wait's end ({@link #reconcileIfWaited}), not an interval later.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -147,6 +149,15 @@ public final class RecordReconciler
      * startup.
      */
     private boolean warmedUp;
+
+    /** Whether the last run waited, and none has gone ahead since. */
+    private boolean waiting;
+
+    /**
+     * When a run last went ahead between the scheduled ones; null if none
+     * has.
+     */
+    private Instant wentEarly;
 
     /**
      * The items audited as missing their total, so each is audited once.
@@ -292,7 +303,14 @@ public final class RecordReconciler
         Table table = source.table();
         table.refresh();
         Snapshot snapshot = table.currentSnapshot();
-        if (snapshot == null || deferred(now))
+        if (snapshot == null)
+        {
+            return 0;
+        }
+        // What a run between the scheduled ones sent a moment ago is most
+        // likely still queued: this one waits too.
+        waiting = tooSoon(now) || deferred(now);
+        if (waiting)
         {
             return 0;
         }
@@ -336,6 +354,66 @@ public final class RecordReconciler
                 looked.size(),
                 tally.recovered, tally.completed, tally.totalsMissing, days);
         return tally.recovered;
+    }
+
+    /**
+     * Runs once more if the last run waited and nothing keeps it waiting
+     * now: for the duties to call every minute or so between the scheduled
+     * runs, so that a wait's end isn't followed by up to an interval more.
+     * A run still waiting isn't audited again here, only when it is next
+     * scheduled.
+     *
+     * @return as {@link #reconcile}; 0 if no run was waiting, or it waits
+     *         still
+     * @throws InterruptedException  if interrupted
+     * @throws IllegalStateException as {@link #reconcile}
+     */
+    public int reconcileIfWaited() throws InterruptedException
+    {
+        Instant now = clock.instant();
+        if (!waiting || tooSoon(now) || !waitOver())
+        {
+            return 0;
+        }
+        int recovered = reconcile();
+        if (!waiting)
+        {
+            wentEarly = now;
+        }
+        return recovered;
+    }
+
+    /**
+     * Whether a run went ahead between the scheduled ones less than one
+     * quiet time ago.
+     *
+     * @param now the time
+     * @return true if so
+     */
+    private boolean tooSoon(Instant now)
+    {
+        return wentEarly != null
+                && now.isBefore(wentEarly.plus(deferral.quiet()));
+    }
+
+    /**
+     * Whether a run that waited would go ahead now, as {@link #deferred}
+     * decides it, without auditing it or ending the wait.
+     *
+     * @return true if so
+     * @throws IllegalStateException if the registry can't be reached
+     */
+    private boolean waitOver()
+    {
+        boolean backlog = registry.sinceBacklog()
+                .filter(since -> since.compareTo(deferral.quiet()) < 0)
+                .isPresent();
+        if (!backlog && warmedUp)
+        {
+            return true;
+        }
+        return registry.deferring().compareTo(
+                backlog ? deferral.most() : deferral.quiet()) >= 0;
     }
 
     /**
@@ -553,6 +631,9 @@ public final class RecordReconciler
                     name -> !known.contains(name), snapshotId));
         }
         tally.recovered += recovery.finish();
+        // What lost their records may have lost their ends too: asked for
+        // now, not by the next run (DESIGN.md (le)).
+        registry.wantTotals(shortOf.keySet());
     }
 
     /**

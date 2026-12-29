@@ -10,15 +10,17 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
-import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordStored;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.RecordTransformed;
 import com.sdh.healthcare.connector.contract.message.ConnectorMessage.StorageRef;
+import com.sdh.healthcare.connector.contract.message.ConnectorMessage;
+import com.sdh.healthcare.connector.contract.message.MessageType;
 import com.sdh.healthcare.connector.contract.message.StageMessages;
 import com.sdh.healthcare.connector.core.TestPostgres;
 import com.sdh.healthcare.connector.core.convert.DocumentIdentity;
 import com.sdh.healthcare.connector.core.convert.Representation;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import com.sdh.healthcare.connector.core.restrictions.RecordCoverage;
 import com.sdh.healthcare.connector.core.restrictions.Restriction;
 import com.sdh.healthcare.connector.core.restrictions.RestrictionBasis;
@@ -27,10 +29,11 @@ import com.sdh.healthcare.connector.core.split.ResumePoint;
 import com.sdh.healthcare.connector.core.split.SplitRecord;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
 import com.sdh.healthcare.connector.core.storage.PatientIndex;
-import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.core.storage.RecordBatchWriter.WrittenRecord;
+import com.sdh.healthcare.connector.core.storage.RecordBatchWriter;
 import com.sdh.healthcare.connector.reader.QueueReader;
 import com.sdh.healthcare.connector.stage.StageOutput;
+import com.sdh.healthcare.connector.stage.StageRegistry;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -438,5 +441,65 @@ class RestrictionPassesTest
         assertThat(register.latest("urn:x|lock-3").orElseThrow().status())
                 .isEqualTo(RestrictionRegister.ACTIVE);
         assertThat(passes(NOW).firstPass("urn:x|unknown")).isEmpty();
+    }
+
+    /**
+     * The second pass runs as soon as every batch running at the first has
+     * ended, by the stage's own claims, and not before: a record such a
+     * batch stores is found by it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void runsTheSecondPassOnceTheBatchesRunningAtTheFirstEnd()
+            throws Exception
+    {
+        StageRegistry claims = new StageRegistry(database, schema,
+                "transform", "pod-a", Duration.ofSeconds(10));
+        claims.createTablesIfMissing();
+        UUID early = UUID.randomUUID();
+        claims.claim("early", early, Duration.ofMinutes(5));
+        Instant first = Instant.now().plusSeconds(1);
+        register.receive(aliceRestricted("urn:x|lock-4", List.of(),
+                List.of()), "operator", "test");
+        passes(first).run();
+
+        Instant soon = first.plus(Duration.ofMinutes(2));
+        passes(soon).settledBy(claims::claimedBy).run();
+        assertThat(register.resolving("urn:x|lock-4").orElseThrow()
+                .passes()).isEqualTo(1);
+
+        String during = store(transform(null), ALICE.formatted(2)).get(0);
+        claims.store(List.of(new StageRegistry.Entry("early", early,
+                "d-early", "v1", false, new OutboundMessage("m-early",
+                        MessageType.RECORD_TRANSFORMED, early, "early",
+                        new byte[] {1}))));
+        passes(soon).settledBy(claims::claimedBy).run();
+
+        assertThat(covered()).containsOnlyKeys(during);
+        assertThat(register.latest("urn:x|lock-4").orElseThrow().status())
+                .isEqualTo(RestrictionRegister.ACTIVE);
+    }
+
+    /**
+     * The second pass isn't run within a minute of the first, whose clock
+     * may differ from the claims', nor put off past the gap by a claim
+     * that never ends.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void boundsTheWaitForTheSecondPass() throws Exception
+    {
+        register.receive(aliceRestricted("urn:x|lock-5", List.of(),
+                List.of()), "operator", "test");
+        passes(NOW).run();
+
+        passes(NOW.plusSeconds(59)).settledBy(by -> false).run();
+        assertThat(register.resolving("urn:x|lock-5").orElseThrow()
+                .passes()).isEqualTo(1);
+        passes(NOW.plus(GAP)).settledBy(by -> true).run();
+        assertThat(register.latest("urn:x|lock-5").orElseThrow().status())
+                .isEqualTo(RestrictionRegister.ACTIVE);
     }
 }

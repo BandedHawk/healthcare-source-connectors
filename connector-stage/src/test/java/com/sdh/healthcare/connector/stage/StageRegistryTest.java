@@ -19,6 +19,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -1334,5 +1335,43 @@ class StageRegistryTest
                 .containsOnly(FailureStore.State.SUPERSEDED);
         assertThat(audit.names()).contains("record.superseded_on_arrival",
                 "failure.corrected");
+    }
+
+    /**
+     * A record claimed by a time holds back whoever waits for the batches
+     * running then until it is stored or another worker takes it over; its
+     * own worker's claim again doesn't make it newer, and a claim from the
+     * release before, which says no time, counts as an old one (LOCKBOX.md
+     * §6.3).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void tellsWhetherARecordClaimedByATimeStillIs() throws Exception
+    {
+        Instant before = Instant.now().minusSeconds(60);
+        first.claim("r1", item, BRIEF);
+        Thread.sleep(20);
+        Instant after = Instant.now();
+        Thread.sleep(20);
+
+        assertThat(first.claimedBy(before)).isFalse();
+        assertThat(first.claimedBy(after)).isTrue();
+        first.claim("r1", item, BRIEF);
+        assertThat(first.claimedBy(after)).isTrue();
+        Thread.sleep(20);
+        second.claim("r1", item, LONG);
+        assertThat(first.claimedBy(after)).isFalse();
+
+        try (Connection connection = StageTestSupport.database()
+                .getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.execute("UPDATE " + schema + ".stage_record"
+                    + " SET claimed_at = NULL");
+        }
+        assertThat(first.claimedBy(before)).isTrue();
+        second.store(List.of(entry("r1", false)));
+        assertThat(first.claimedBy(after)).isFalse();
     }
 }

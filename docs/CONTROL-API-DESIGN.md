@@ -740,7 +740,8 @@ depends on neither of the others.
     it is fetched once, streams it as `application/octet-stream`, and deletes it whether or not it was sent whole.
     Otherwise it is `410 result-gone`. Audited as `sdh.audit.control.operation_result`, with `sdh.parts` and
     `sdh.bytes`.
-  - The runner deletes results fetched, past their time, or left by a run that never finished (after a day).
+  - The runner deletes results never fetched in their time, those whose sending stopped 10 minutes ago (DESIGN.md (li);
+    one being sent is left alone), and those left by a run that never finished (after a day).
   - A stage without key settings can't hold one, and the run fails.
 - **The CLI** refuses an operation that needs four eyes under the `hipaa` profile (exit 1, audited with
   `sdh.decision=needs-approval`), unless `sdh.compliance.waive.cli-four-eyes` gives a reason.

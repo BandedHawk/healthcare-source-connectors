@@ -24,6 +24,14 @@
 #   lockbox.sh override <name> [minutes]          an operator's override of a restriction, for 15 minutes; needs
 #                                                 control-up
 #   lockbox.sh overrides                          the overrides by state
+#   lockbox.sh audit [stage]...                   each stage's audit journal since yesterday held to its locked copy in
+#                                                 the audit archive (audit-verify --archive), in a pod of its own, timed
+#   lockbox.sh receipts <period>                  a receipt for every record gold holds of the period (its start, as
+#                                                 2026-12-27T00:00:00Z), by scripts/fhir-loader.py; needs control-up
+#   lockbox.sh access-log <id file> <from> <to> <span from> <span to>     a patient's access log, without and with the
+#                                                 archive, and a span's (four eyes), timed; needs control-up
+#   lockbox.sh admin <stage> <command> <argument>...   any operator command of a stage, in a pod of its own: in the
+#                                                 stage's it could pass the container's memory, and stop the stage
 #   lockbox.sh drill refused | unreadable | stuck      what each lockbox alert is for, caused: a feed file signed by a
 #                                                 stranger; the stage's role without its rights on the register (its
 #                                                 batches fail and are tried again); the passes over stored records
@@ -202,7 +210,8 @@ lbx_cmd_feed() {
   rm -rf "$work"
   ((rc == 0)) || lbx_die "the feed's file wasn't written" || return
   lbx_say "fed $# Consent(s) as $file; waiting for the transform stage's next maintenance run"
-  lbx_read() { state="$(lbx_db "SELECT state FROM $s.sdh_consent_feed WHERE name LIKE '%$file'")"; [[ -n "$state" ]]; }
+  lbx_read() { state="$(lbx_db "SELECT state FROM $s.sdh_consent_feed WHERE name LIKE '%$file'")"
+    [[ "$state" == taken || "$state" == refused ]]; }   # not while its Consents are still being taken
   lbx_until "${SDH_LOCKBOX_WAIT_MIN:-75}" lbx_read || lbx_die "the file wasn't read" || return
   lbx_db "SELECT '  ' || state || ': ' || consents || ' Consents, ' || changed || ' changed, ' || refused || ' refused'
     FROM $s.sdh_consent_feed WHERE name LIKE '%$file'"
@@ -301,11 +310,11 @@ lbx_cmd_rekeyed() {
 lbx_cmd_control-up() {
   local d="$LBX_STATE/lockbox-control" name="sdh-control-transform-$LBX_P" who
   mkdir -p "$d/db"; chmod 700 "$d"
-  if ! openssl x509 -in "$d/ca.crt" -noout -checkend 864000 >/dev/null 2>&1; then
+  if ! openssl x509 -in "$d/ca.crt" -noout -checkend 864000 >/dev/null 2>&1 || [[ ! -s "$d/loader.crt" ]]; then
     (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
       -subj "/O=SDH PoC/CN=PoC control clients CA" -addext "keyUsage=critical,keyCertSign,cRLSign" \
       -keyout "$d/ca.key" -out "$d/ca.crt" 2>/dev/null)
-    for who in "server serverAuth" "asker clientAuth" "reviewer clientAuth"; do
+    for who in "server serverAuth" "asker clientAuth" "reviewer clientAuth" "loader clientAuth"; do
       (umask 077; openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/O=SDH PoC/CN=poc-${who% *}" \
         -keyout "$d/${who% *}.key" -out "$d/request.csr" 2>/dev/null)
       openssl x509 -req -in "$d/request.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -days 30 \
@@ -328,12 +337,16 @@ sdh:
         trusted-ca: /run/control-clients/ca.crt
         crl: /run/control-clients/ca.crl
         roles:
-          "[CN=poc-asker,O=SDH PoC]": [pipeline.view, restriction.override]
-          "[CN=poc-reviewer,O=SDH PoC]": [pipeline.view, restriction.review]
+          "[CN=poc-asker,O=SDH PoC]": [pipeline.view, restriction.override, phi.export]
+          "[CN=poc-reviewer,O=SDH PoC]": [pipeline.view, restriction.review, phi.export, keys.admin]
+          "[CN=poc-loader,O=SDH PoC]": [accounting.deliver]
     permissions:
       "[pipeline.view]": [pipeline.view]
       "[restriction.override]": [restriction.override]
       "[restriction.review]": [restriction.review]
+      "[phi.export]": [phi.export]
+      "[keys.admin]": [keys.admin]
+      "[accounting.deliver]": [accounting.deliver]
 YAML
   lbx_apply() { lbx_kc -n sdh-fhir create "$@" --dry-run=client -o yaml | lbx_kc apply -f - >/dev/null; }
   lbx_apply configmap "$name" --from-file=application.yml="$d/application.yml"
@@ -371,6 +384,32 @@ lbx_call() {  # <asker | reviewer> <method> <path> [<body>]: the control API's a
   return "$rc"
 }
 
+lbx_through() {  # <command>...: with the control API forwarded to LBX_PORT meanwhile
+  local forward rc=0 tries=0
+  lbx_kc -n sdh-fhir port-forward "deploy/sdh-control-transform-$LBX_P" "$LBX_PORT:8443" >/dev/null 2>&1 &
+  forward=$!
+  until (exec 3<>"/dev/tcp/127.0.0.1/$LBX_PORT") 2>/dev/null; do
+    ((++tries < 60)) || { kill "$forward"; lbx_die "the forward to the control API didn't open"; return 1; }
+    sleep 0.5
+  done
+  "$@" || rc=1
+  pkill -P "$forward" 2>/dev/null || true; kill "$forward" 2>/dev/null || true
+  wait "$forward" 2>/dev/null || true
+  return "$rc"
+}
+
+lbx_cmd_receipts() {
+  local d="$LBX_STATE/lockbox-control" t0=$SECONDS
+  lbx_through python3 -I "$LBX_ROOT/scripts/fhir-loader.py" --url "https://localhost:$LBX_PORT" \
+    --server-ca "$d/ca.crt" --cert "$d/loader.crt" --key "$d/loader.key" --period "${1:?receipts <period>}" || return
+  lbx_say "receipts took $((SECONDS - t0)) s"
+}
+
+lbx_cmd_access-log() {
+  (($# == 5)) || lbx_die "access-log <id file> <from> <to> <span from> <span to>" || return
+  lbx_through python3 -I "$LBX_HERE/access-log-time.py" "https://localhost:$LBX_PORT" "$LBX_STATE/lockbox-control" "$@"
+}
+
 lbx_cmd_override() {
   local answer
   lbx_named "${1:?override <name> [minutes]}" || return
@@ -384,6 +423,28 @@ o = json.loads(sys.stdin.read().rsplit("\n", 2)[0]); print(o["id"][:8], o["state
 lbx_cmd_overrides() {
   lbx_db "SELECT '  overrides ' || state || ': ' || count(*) FROM $(lbx_schema).sdh_restriction_override
     GROUP BY state ORDER BY state"
+}
+
+lbx_cmd_admin() {
+  (($# >= 2)) || lbx_die "admin <stage> <command> <argument>..." || return
+  lbx_oneoff "$@"
+}
+
+lbx_cmd_audit() {
+  local stage out t0 failed=0 stages=("$@")
+  ((${#stages[@]})) || stages=(landing split convert transform)
+  out="$(mktemp)"
+  for stage in "${stages[@]}"; do
+    t0=$SECONDS
+    if lbx_oneoff "$stage" audit-verify --from "$(date -u -d yesterday +%F)" --archive > "$out" 2>&1; then
+      lbx_say "$stage: the journal and its archive agree ($((SECONDS - t0)) s)"
+    else
+      lbx_say "$stage: audit-verify FAILED ($((SECONDS - t0)) s)"; failed=1
+    fi
+    grep -vE '^\{|^[0-9-]+T|^ +at ' "$out" | tail -8 | sed 's/^/  /'
+  done
+  rm -f "$out"
+  return "$failed"
 }
 
 lbx_owner() {  # the register table's owner, which is the stage's role

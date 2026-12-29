@@ -417,6 +417,43 @@ class StageReprocessTest
         assertThat(sentRecords()).singleElement().satisfies(sent ->
                 assertThat(sent.recordId())
                         .startsWith(upstream(1).recordId()));
+        // An expired claim's: its item's end may well be on its way.
+        assertThat(endsAskedFor()).isEmpty();
+    }
+
+    /**
+     * An item sent as recovered, short of its records, has its end asked
+     * for once they are taken, if it hasn't come; one whose end came isn't.
+     *
+     * @throws Exception if the worker fails
+     */
+    @Test
+    void asksForTheEndOfAnItemRecoveredWithoutIt() throws Exception
+    {
+        stored.put(item, List.of(upstream(0), upstream(1)));
+        worker.sendRecovered(Map.of(item, List.of()));
+        worker.handle(fromSelf());
+        assertThat(endsAskedFor()).containsExactly(item);
+
+        worker.handle(List.of(StageTestSupport.total(item, 2)));
+        assertThat(endsAskedFor()).isEmpty();
+        self.sent.clear();
+        worker.sendRecovered(Map.of(item, List.of()));
+        worker.handle(fromSelf());
+        assertThat(endsAskedFor()).isEmpty();
+    }
+
+    /**
+     * The items whose ends the stage has asked the one before for, and
+     * which haven't come.
+     *
+     * @return the items
+     */
+    private List<UUID> endsAskedFor()
+    {
+        return new ItemEndResender(StageTestSupport.database(), schema,
+                "convert", "split", itemId -> true, Duration.ofSeconds(10))
+                .wanted();
     }
 
     /**

@@ -57,6 +57,10 @@
 #   scripts/sandbox.sh lockbox-keys-check
 #                                  the lockbox's register at an item's purge, moved to a second KEK, and rebuilt
 #                                  from the control log with the first KEK gone; lockbox-check runs it at its end
+#   scripts/sandbox.sh close-drill-check
+#                                  the AWS session's purge and close drill (deploy/aws/k8s/pipeline/close-drill.sh) on
+#                                  the first pipeline: a period of 5 minutes closed with a failure and a purge in it,
+#                                  and landing started after its last item was purged (about 15 minutes)
 #   scripts/sandbox.sh lockbox-session-check
 #                                  the AWS session's lockbox and restore tool (deploy/aws/k8s/pipeline/lockbox.sh),
 #                                  tried whole on the first pipeline
@@ -2330,7 +2334,7 @@ lockbox_check() {
   if [[ "$matched" -ge 1 ]]; then lb_ok "B's records matched at transform ($matched)"
   else lb_fail "B's records weren't matched to B's restriction"
   fi
-  say "Waiting for B's and C's restrictions' second pass (one maintenance interval, 10 minutes)"
+  say "Waiting for B's and C's restrictions' second pass (once the batches at the first have ended)"
   wait_for 1800 lb_is B active && lb_ok "B's restriction active" || lb_fail "B's restriction is $(lb_status B)"
   wait_for 600 lb_is C active && lb_ok "C's restriction active" || lb_fail "C's restriction is $(lb_status C)"
 
@@ -2594,6 +2598,89 @@ lockbox_keys_check() {
   return "$status"
 }
 
+# close_drill_check: the AWS session's purge and close drill, deploy/aws/k8s/pipeline/close-drill.sh, whole, on the
+# first pipeline: its accounting periods made 5 minutes long (off the hour, so that a day's own periods aren't
+# mixed with them) and maintenance run every 20 seconds meanwhile, by the stages' env Secrets; put back after.
+close_drill_check() {
+  local p="$GATEWAY_PIPELINE" n x work status=0 s keys
+  n="$(ns "$p")"; x="$(prefix "$p")"
+  ! kc -n sdh-fhir get "deploy/sdh-control-transform-$p" >/dev/null 2>&1 \
+    || { echo "The gateway is up, holding $p's transform stage: run scripts/sandbox.sh gateway-down first" >&2
+         exit 1; }
+  work="$(mktemp -d)"
+  lockbox_helpers
+  export SDH_PIPELINE="$p" SDH_POC_STATE="$STATE" SDH_ONEOFF_MEMORY=512Mi
+  # shellcheck source=deploy/aws/k8s/pipeline/close-drill.sh
+  source "$ROOT/deploy/aws/k8s/pipeline/close-drill.sh"
+  lbx_kc() { kc "$@"; }
+  cld_send() { push "$p" "$1"; }
+  cld_get() {
+    curl -sS --fail --aws-sigv4 "aws:amz:us-east-1:s3" --user "sandbox-admin:$(secret s3-sandbox-admin)" \
+      "http://127.0.0.1:18333/${1#s3://}" -o "$2"
+  }
+  cld_key() { cat "$STATE/keys/$p-accounting-public.pem"; }
+  cd_env() {  # <JSON>: into every stage's env Secret; then the stages started again
+    for s in landing splitter convert; do kc -n "$n" patch secret "$s-env" --type merge -p "$1" >/dev/null; done
+    kc -n sdh-fhir patch secret "transform-$p-env" --type merge -p "$1" >/dev/null
+    kc -n "$n" rollout restart deploy/landing deploy/splitter deploy/convert >/dev/null
+    kc -n sdh-fhir rollout restart "deploy/transform-$p" >/dev/null
+    for s in landing splitter convert; do
+      kc -n "$n" rollout status "deploy/$s" --timeout=300s >/dev/null || { lb_fail "$s didn't start again"; return 1; }
+    done
+    kc -n sdh-fhir rollout status "deploy/transform-$p" --timeout=300s >/dev/null \
+      || { lb_fail "transform didn't start again"; return 1; }
+  }
+  cd_into() { echo $((($(date +%s) + 120) % 300)); }  # seconds into the period, which starts 2 minutes off
+  cd_passed() { [[ "$(lb_db "SELECT count(*) FROM transform_$x.stage_item WHERE item_id = '$1' AND passed > 0")" == 1 ]]; }
+  cd_steps() {
+    local period good bad
+    say "The session's purge and close drill on pipeline $p"
+    cd_env '{"stringData":{"SDH_ACCOUNTING_ZONE":"+00:02","SDH_ACCOUNTING_LENGTH":"5m","SDH_ACCOUNTING_INTERVAL":"20s","SDH_ACCOUNTING_DEADLINE":"30m","SDH_ACCOUNTING_GRACE":"10m","SDH_ACCOUNTING_STUCK":"20m","SDH_MAINTENANCE_INTERVAL":"20s"}}' \
+      || return 1
+    # Two documents that pass, each its own bytes, and one that is no document at all.
+    python3 -I - "$ROOT" "$work" <<'PY' || { lb_fail "no inputs"; return 1; }
+import importlib.util, sys, time
+root, out = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("inputs", root + "/deploy/aws/k8s/pipeline/load-inputs.py")
+inputs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inputs)
+sample = root + "/connector-core/src/test/resources/ccda/alice-newman-uscdi-v3.xml"
+for name in ("good", "last", "after"):
+    open(f"{out}/{name}.xml", "w").write(inputs.tagged(inputs.document(sample), f"{name} {time.time()}"))
+open(f"{out}/bad.xml", "w").write(f"<!-- close drill {time.time()} --><ClinicalDocument>")
+PY
+    (($(cd_into) < 45)) || { sleep $((302 - $(cd_into))); }
+    period="$(date -u -d "@$(($(date +%s) - $(cd_into)))" +%FT%TZ)"
+    say "1. Two documents in the period $period, one of them broken, and the good one purged"
+    good="$(cld_arrive "$work/good.xml")" && bad="$(cld_arrive "$work/bad.xml")" || { lb_fail "not landed"; return 1; }
+    wait_for 120 cd_passed "$good" || { lb_fail "$good didn't pass transform"; return 1; }
+    cld_cmd_purge "$good" && lb_ok "$good purged; $bad fails at split" || { lb_fail "the purge"; return 1; }
+    (($(cd_into) < 290)) && [[ "$(date -u -d "@$(($(date +%s) - $(cd_into)))" +%FT%TZ)" == "$period" ]] \
+      && lb_ok "within the period" || lb_fail "the period ended before the purge did"
+    say "2. The period closed, its report checked, and acknowledged"
+    lb_store_up || return 1
+    if cld_cmd_close "$period" "$work/close" | tee "$work/close.txt"; then
+      grep -q "it says: 1 purged by request" "$work/close.txt" && lb_ok "the report says it was purged" \
+        || lb_fail "the report doesn't say it was purged"
+      grep -q "acknowledged; " "$work/close.txt" && lb_ok "closed with a failure, and acknowledged" \
+        || lb_fail "nothing was acknowledged"
+    else
+      lb_fail "the close"
+    fi
+    say "3. Landing started after its last item is purged"
+    cld_cmd_last "$work/last.xml" "$work/after.xml" && lb_ok "landing goes on" || lb_fail "landing"
+  }
+  (cd_steps; exit "$status") || status=1
+  unforward 18333
+  say "Putting the settings back"
+  keys="$(printf '"%s":null,' SDH_ACCOUNTING_ZONE SDH_ACCOUNTING_LENGTH SDH_ACCOUNTING_INTERVAL SDH_ACCOUNTING_DEADLINE \
+    SDH_ACCOUNTING_GRACE SDH_ACCOUNTING_STUCK SDH_MAINTENANCE_INTERVAL)"
+  cd_env "{\"data\":{${keys%,}}}" || status=1
+  rm -rf "$work"
+  if ((status)); then say "close-drill-check FAILED"; else say "close-drill-check PASSED"; fi
+  return "$status"
+}
+
 # lockbox_session_check: the AWS session's own tool, deploy/aws/k8s/pipeline/lockbox.sh, tried whole on the first
 # pipeline before a paid session uses it (docs/AWS-SESSION-PLAN.md, P3); only where the feed's file is put and how a
 # key is named differ. The stage's maintenance runs each minute meanwhile. In order:
@@ -2611,7 +2698,8 @@ lockbox_session_check() {
          exit 1; }
   work="$(mktemp -d)"
   lockbox_helpers
-  export SDH_PIPELINE="$p" SDH_POC_STATE="$STATE" SDH_ONEOFF_MEMORY=1Gi SDH_LOCKBOX_WAIT_MIN=10 \
+  export SDH_PIPELINE="$p" SDH_POC_STATE="$STATE" SDH_ONEOFF_MEMORY=1Gi SDH_CONTROL_MEMORY=1Gi \
+    SDH_LOCKBOX_WAIT_MIN=10 \
     SDH_LOCKBOX_NEXT_RUN_S=75
   # shellcheck source=deploy/aws/k8s/pipeline/lockbox.sh
   source "$ROOT/deploy/aws/k8s/pipeline/lockbox.sh"
@@ -2696,6 +2784,7 @@ lockbox_session_check() {
 
     say "4. The register at the restore's point; each stage checked and repaired"
     ls_stop
+    ls_do audit
     lb_db "TRUNCATE transform_$x.sdh_restriction, transform_$x.sdh_restricted_record,
       transform_$x.sdh_restriction_override, transform_$x.sdh_consent_feed, transform_$x.sdh_consent_feed_chunk" \
       >/dev/null
@@ -2859,7 +2948,7 @@ gold_check_lockbox() {
   (cd "$TRANSFORMER" && ./mvnw -o -q -pl transform-stage test-compile) >&2 || { rm -rf "$work"; return 1; }
   (cd "$TRANSFORMER/transform-stage/target/test-classes" && jar --create --file "$work/gold-check.jar" \
     com/sdh/healthcare/transform/GoldCheck*.class com/sdh/healthcare/transform/GoldReaderExample*.class \
-    com/sdh/healthcare/transform/LockboxCheck*.class)
+    com/sdh/healthcare/transform/LockboxCheck*.class com/sdh/healthcare/transform/GoldBundles.class)
   vault_public_key "$p-transform-signing" > "$work/transform-signer.pem"
   kc -n sdh-fhir create configmap "$job" --from-file=gold-check.jar="$work/gold-check.jar" \
     --dry-run=client -o yaml | kc apply -f - >/dev/null
@@ -2873,7 +2962,9 @@ gold_check_lockbox() {
   wait_for 300 transform_held "$p" >&2 || true
   kc -n sdh-fhir delete job "$job" --ignore-not-found --wait=true >/dev/null
   TRANSFORM_IMAGE="$transform_stage" PIPELINE="$p" ICEBERG_PREFIX="$x" KAFKA_BROKERS="$KAFKA_BROKERS" \
-    PURGED_ITEMS="$purged" envsubst '$TRANSFORM_IMAGE $PIPELINE $ICEBERG_PREFIX $KAFKA_BROKERS $PURGED_ITEMS' < "$DEPLOY/fhir/gold-check.yaml" \
+    PURGED_ITEMS="$purged" LABEL_FACILITY="${SDH_LABEL_FACILITY:-}" LABEL_SINCE="${SDH_LABEL_SINCE:-}" \
+    envsubst '$TRANSFORM_IMAGE $PIPELINE $ICEBERG_PREFIX $KAFKA_BROKERS $PURGED_ITEMS $LABEL_FACILITY $LABEL_SINCE' \
+      < "$DEPLOY/fhir/gold-check.yaml" \
     | kc apply -f - >/dev/null
   # Ended either way: a reader refused everything fails the Job, which a wait for Complete alone outwaits.
   gc_ended() {
@@ -3963,6 +4054,7 @@ case "${1:-}" in
   lockbox-gold-check) gold_check_lockbox "$GATEWAY_PIPELINE" ;;
   lockbox-keys-check) start_cluster; lockbox_keys_check ;;
   lockbox-session-check) start_cluster; lockbox_session_check ;;
+  close-drill-check) start_cluster; close_drill_check ;;
   session-alerts-check) start_cluster; session_alerts_check ;;
   node-loss-check) start_cluster; node_loss_check "${2:-}" ;;
   recent-check) start_cluster; recent_check ;;

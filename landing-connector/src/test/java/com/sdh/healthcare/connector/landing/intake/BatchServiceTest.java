@@ -25,6 +25,7 @@ import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.landing.NewItem;
 import com.sdh.healthcare.connector.core.landing.MessageIndex;
 import com.sdh.healthcare.connector.core.landing.SourceRef;
+import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
 import com.sdh.healthcare.connector.landing.TelemetryCapture;
@@ -46,6 +47,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -391,6 +393,27 @@ class BatchServiceTest
         assertThat(service.land(messages("-x", "-x")).landed())
                 .isEqualTo(2);
         assertThat(sent).hasSize(3);
+    }
+
+    /**
+     * Once the last batch is purged, a restart still starts, and still
+     * knows the messages of the batches before it (DESIGN.md (ld)).
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void restartsAfterTheLastBatchIsPurged() throws Exception
+    {
+        BatchService service = service();
+        service.land(messages("a"));
+        service.land(messages("b"));
+        new ItemPurge(committer(), Set.of(last().itemId()),
+                ItemPurge.BUDGET).purge(items, Instant.now());
+
+        assertThat(service().land(messages("a", "c")))
+                .isEqualTo(new BatchService.Result(
+                        BatchService.Status.LANDED, 1, 1));
+        assertThat(fatal).isEmpty();
     }
 
     /**

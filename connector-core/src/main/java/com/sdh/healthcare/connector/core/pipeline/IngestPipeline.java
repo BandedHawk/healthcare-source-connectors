@@ -237,6 +237,15 @@ public final class IngestPipeline implements AutoCloseable
     private volatile AccessSubjects subjects;
 
     /**
+     * Appends the register's files of the items split at once on this pod
+     * together, as the records' are: sent one by one, each item would hold
+     * a connection of the committer's small pool while it waited for the
+     * register's turn, and the records' commits would wait for one (AWS,
+     * 2026-12-27). Null without a register or a shared committer.
+     */
+    private volatile GroupAppender subjectAppender;
+
+    /**
      * The intake's security labels, which every row and record message of
      * an item gets at least, with its landing-prefix facility's
      * (DS4P-TAGGING.md §5.2, §5.4); none until given.
@@ -339,7 +348,15 @@ public final class IngestPipeline implements AutoCloseable
      */
     public void setAccessSubjects(AccessSubjects register)
     {
+        GroupAppender before = subjectAppender;
+        subjectAppender = register == null || committer == null ? null
+                : GroupAppender.beside(register.table(), committer,
+                        "subjects");
         this.subjects = register;
+        if (before != null)
+        {
+            before.close();
+        }
     }
 
     /**
@@ -1601,8 +1618,7 @@ public final class IngestPipeline implements AutoCloseable
                         subjectsTable.newAppend().appendFile(rows).commit();
                         return null;
                     }
-                    return committer.commit(subjectsTable, List.of(rows),
-                            List.of(lease));
+                    return subjectAppender.append(rows, lease);
                 });
         timed("subjects", started);
     }
@@ -2418,6 +2434,12 @@ public final class IngestPipeline implements AutoCloseable
     @Override
     public void close()
     {
+        GroupAppender register = subjectAppender;
+        if (register != null)
+        {
+            // Before the records' appender, which closes the committer.
+            register.close();
+        }
         appender.close();
         publishing.shutdownNow();
         sealers.shutdownNow();

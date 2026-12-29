@@ -1,13 +1,14 @@
-# The next AWS session: run plan and cost
+# AWS sessions: run plans, costs and results
 
-Status: **proposed 2026-12-23, awaiting the user's approval of the cost (§6).** Nothing in it has been run. It covers
-items 1 to 8 of KNOWN-GAPS.md §6, "The next AWS session". The 72-hour soak (SOAK-TESTS.md) is a separate, later run.
+Status: **§1 to §9 were run on 2026-12-27** (planned 2026-12-23 and 2026-12-26; results in §8 and §9). **§10 is the plan
+of the next session, proposed 2026-12-28 and not approved:** nothing starts on AWS until the user says so. The 72-hour
+soak (SOAK-TESTS.md) is a separate, later run.
 
 ## 1. In short
 
-- **Two sessions on two days,** 4 h 45 min for load, then 5 h 50 min for recovery and security. Each stays inside
+- **Two sessions on two days,** 5 h 15 min for load, then 5 h 50 min for recovery and security. Each stays inside
   the PoC's 8-hour day, so neither needs `--long-test`.
-- **Cost: about $17 before tax, likely between $12 and $23.** Approval is asked for up to **$25 before tax**; the
+- **Cost: about $18 before tax, likely between $13 and $24.** Approval is asked for up to **$25 before tax**; the
   work stops if it would pass that (§5).
 - **Preparation is done** (§3): P1 to P6 built and tried on the sandbox, P7's images and loads on AWS, all by
   2026-12-23. Nothing of it has run in the cluster on AWS yet.
@@ -30,6 +31,21 @@ items 1 to 8 of KNOWN-GAPS.md §6, "The next AWS session". The 72-hour soak (SOA
 Items 7 and 8 are measured together, as all the privacy features on against all off. If the difference is large
 (over 15% of documents a second, or p99 over 200 s at 35 a second), one more run with the lockbox off and the rest on
 says which it is. That run is in the upper cost figure.
+
+### 2.1 Added 2026-12-26
+
+| Check | Why | Passed when | Session |
+|---|---|---|---|
+| The stages start with the privacy features on | they have not been started so under the `hipaa` profile, which the PoC runs and the sandbox doesn't; first tried at step 4, a refusal would cost runs 2 and 3 | every stage ready, the smoke test passed, `labels.configured` audited at split, convert and transform. Run 1's reset clears it, the label ledger included | 1 |
+| The DS4P facility labels are right, not only paid for | nothing on AWS looked at them. One of the 35 documents, `ds4p-privacy-segmented`, is the Part 2 facility's (custodian `ORG-D`), so about 1,000 of the 35,000; it doesn't carry `42CFRPart2` itself, so the code can only be the facility rule's. `date-forms`, of `ORG-DF`, must not be labelled | the gold check's lockbox step: every bundle given whole from the facility has `42CFRPart2`, `NORDSCLCD` and R at least on each resource, and no other has either code | 1 |
+| An unrestricted reader is refused (DESIGN.md (kv)) | tested in the modules only | the same step tries one: refused by the table's mark | 1 |
+| The audit journal against its locked archive | owed at size (KNOWN-GAPS.md §5) | `lockbox.sh audit` after run 2: `audit-verify --archive` whole at every stage, timed | 1 |
+
+**The gold check itself had to be fixed first:** since 2026-12-06 the transform stage adds its own Provenance,
+Organization and Device to each bundle, which the check's comparison with mapping's baseline didn't know, so it would
+have failed every bundle. No load on AWS had run it since. It also can't read a large load whole in its Job's 90
+minutes (90,000 documents weren't; 7,200 were), so its `read` step now takes a share (`SDH_GOLD_SHARE`), while the
+lockbox step reads every bundle. Its classes are built when it is run, so P7's images stand.
 
 ## 3. Preparation, before any session (no AWS cost until the last row)
 
@@ -82,17 +98,17 @@ edits (split 6, convert 12, transform 18 pods, 34 nodes); burst nodes Graviton3 
 Spot); a graceful landing failover at 30%. Unlike §16, documents and patients are distinct (P1), so run 1 is the
 baseline for this plan, and §16 only a guide. Times are estimates from the 2026-12-20 session.
 
-### Session 1: load (about 4 h 45 min up)
+### Session 1: load (about 5 h 15 min up)
 
 | Step | What | Items | Minutes |
 |---|---|---|---|
-| 1 | `poc.sh up`, `check.sh` | | 30 |
+| 1 | `SDH_POC_PRIVACY=1 poc.sh up`, `check.sh`: every stage starts with the privacy features (§2.1); then the reset, without them | §2.1 | 40 |
 | 2 | **Run 1:** 35,000 documents at 100 a second, privacy off, gold's check off | 3 | 45 |
 | 3 | Receipts for every gold record of run 1; the counts' times read | 3, 4 | 20 |
 | 4 | Reset. Privacy on (`SDH_POC_PRIVACY=1`); restrictions taken from the signed feed before the load, some for patients with many documents | 8 | 20 |
 | 5 | **Run 2:** the same 35,000, from the same staging; more restrictions added and withdrawn while it runs | 3, 7, 8 | 45 |
-| 6 | The gold check, lockbox mode, over run 2 | 8 | 30 |
-| 7 | The access log for a patient, with and without the archive, and for a span; the registers' sizes; the passes' times | 7, 8 | 25 |
+| 6 | The gold check over run 2, `SDH_GOLD_LOCKBOX=1 SDH_GOLD_SHARE=10`: one bundle in ten against its source, every bundle for the lockbox and the labels | 8, §2.1 | 40 |
+| 7 | The access log for a patient, with and without the archive, and for a span; the registers' sizes; the passes' times; `lockbox.sh audit` | 7, 8, §2.1 | 35 |
 | 8 | Reset. **Run 3:** 24,500 at 35 a second, privacy on, for latency | 7, 8 | 50 |
 | 9 | Reports and pod logs saved; `poc.sh down` | | 20 |
 
@@ -131,12 +147,12 @@ sessions of 2026-12-14, 19 hours with fewer loads an hour, came to about $1.16 a
 
 | | Hours up | At $1.57 an hour |
 |---|---|---|
-| Session 1 | 4.75 | $7.50 |
+| Session 1 | 5.25 | $8.20 |
 | Session 2 | 5.8 | $9.10 |
 | Image and load uploads | none | under $0.50 |
-| **Expected** | **10.6** | **about $17** |
-| Low: at the 2026-12-14 rate | 10.6 | about $12 |
-| High: one repeated run, the extra run of §2, and both sessions an hour over | 14.6 | about $23 |
+| **Expected** | **11.1** | **about $18** |
+| Low: at the 2026-12-14 rate | 11.1 | about $13 |
+| High: one repeated run, the extra run of §2, and both sessions an hour over | 15.1 | about $24 |
 
 Not in these figures: the $23 a month the PoC costs while down, which is paid either way. More KMS calls for the
 access log's and lockbox's registers are expected to add cents; run 2 measures it. The monthly budget alarm of $80
@@ -150,3 +166,158 @@ only sends emails.
    at size), and DESIGN.md.
 3. KNOWN-GAPS.md §6: each item closed, or what is left of it, items 5 and 6 included.
 4. The cost read from Cost Explorer once both days are complete, before tax, against §6.
+
+## 8. Session 1's results (2026-12-27)
+
+Up from 00:26 EST. Privacy on is the `hipaa` profile with the access log and the lockbox. Each load began from a reset,
+with the temporary limits of §3 and Graviton3 burst nodes only.
+
+| | Run 1 | Run 2 | Run 2b | Run 3 |
+|---|---|---|---|---|
+| Load | 35,000 at 100/s | 35,000 at 100/s | 35,000 at 100/s | 24,500 at 35/s |
+| Privacy | off | on | on, split fixed (DESIGN.md (kx)) | on, split fixed |
+| Documents a second | 56.1 | 14.5 | 58.4 | not valid |
+| Landed to gold, p50 / p95 / p99, s | 105 / 305 / 389 | 584 / 1,640 / 1,892 | 131 / 270 / 389 | 65 / 117 / 145, of those that arrived |
+| Compute, $ a million documents, before tax | 9 | 30 | 8 | not valid |
+| Exactly once | yes | yes | yes | **no: 22,190 of 24,500 ended** |
+
+**Run 3 failed.** All 24,500 documents landed. Split ended 22,190; 16 stayed part way and 2,294 were never taken in,
+because they waited behind the 16. Split had deleted three manifests that `split_records` still lists, after commits
+that had succeeded (KNOWN-GAPS.md §5). The latency above leaves out the documents that never arrived, so it doesn't
+answer the plan's question. Nothing was lost for good: the documents are in bronze, and the deleted manifests are
+earlier versions in the silver bucket. Evidence: `~/.local/state/sdh-poc/load/session-20261227/hang/`.
+
+**Passed, on run 2b unless said:**
+
+- All stages started with privacy on under the `hipaa` profile, and the 12-document smoke test passed.
+- Gold check: 20,000 bundles, 1,000 restricted ones all refused, 19,000 given whole; the Part 2 facility's labels on its
+  900 and on none of the other 18,100; an unrestricted reader refused; 1,999 bundles compared with their sources, none
+  different; 40 through the HL7 validator, none with errors the baseline lacks.
+- Audit archive: all four stages' journals match their locked copies (465,134 entries).
+- Receipts (run 1): 20,000 accepted in 169 s, none left undeclared.
+
+**Not passed, or not answered:** the access log at size, the landing pod's memory and the wait for a restriction's second
+pass (all in KNOWN-GAPS.md §5), a span's access log at size, and latency at 35/s with privacy on. The commit
+fault is fixed (DESIGN.md (ky), 2026-12-27), and run 3 passed in session 2 (§9).
+
+## 9. Session 2's results (2026-12-27)
+
+Up from 13:19 EST, with run 3 again first. Times and rates are in PERFORMANCE.md §17.
+
+| Step | Result |
+|---|---|
+| Run 3 again: 24,500 documents at 35/s, privacy on | **Passed:** each exactly once, p99 150 s, no failed commit, no file missing |
+| Row security, all four stage logins | **Passed** |
+| Client certificate revocation, list and responder, and its two alerts | **Passed** |
+| Control API, 15 scenarios | **Passed** |
+| Restore during a load of 35,000 with lockbox changes after T | **Passed:** nothing lost, all 14 restriction versions back, the later override not granted again; stopped 17 min 43 s, the last item 68 min after that |
+| The register to its second key and back | **Passed** |
+| Alert: a feed file from a stranger | **Fired** after 89 s |
+| Alert: a restriction stuck resolving | **Fired** after 23 min |
+| Alert: the register unreadable | **Not run on AWS:** no time left |
+| A period closed with failures in it | **Failed:** it went `LATE` and stayed open; fixed since, DESIGN.md (la), and passed on the sandbox 2026-12-28; not yet run again on AWS (KNOWN-GAPS.md §5). Its signed report and acknowledgement weren't tried |
+
+The accounting period was 15 minutes with a 15-minute deadline, not an hour, for time. Four empty periods closed.
+
+**Found and fixed the same day:** `restore-check` too slow at size, and ending with an error when a register's metadata
+file is missing (DESIGN.md (kz); the second isn't yet run on AWS); `apply.sh` failing on a stage whose start-up line had
+been rotated out of its log.
+
+**Found and open** (KNOWN-GAPS.md §5): the close above; the restore's tail of about an hour
+(both fixed since, DESIGN.md (la) and (le); not yet run on AWS).
+
+**Cost of both sessions,** read from Cost Explorer on 2026-12-28 and still marked estimated by AWS: $19.83 on 2026-12-27
+and $1.47 on 2026-12-28 (UTC days), before tax. Less about $0.80 a day the PoC costs when idle, that is **about $19.70 for
+13.7 hours up, or $1.44 an hour**, against $18 expected and $25 approved. S3 requests were $6.50 of it.
+
+## 10. The next session: the fixes since 2026-12-27
+
+### 10.1 In short
+
+- **One session of about 5 hours,** inside the PoC's 8-hour day, so without `--long-test`.
+- **Cost: about $7 before tax, likely between $6 and $10.** Approval is asked for up to **$12 before tax** (§10.6).
+- **Why:** everything built since the sessions of 2026-12-27, DESIGN.md (la) to (li), has run on the sandbox at most. The
+  slow access log, the stuck close and the restore's tail were found on AWS, at a size the sandbox can't reach.
+- **First, on the laptop:** the preparation of §10.3, with no AWS cost but the images' upload.
+
+### 10.2 What is asked, and what will count as passed
+
+| # | Question | Passed when | Step |
+|---|---|---|---|
+| 1 | Does a release go onto a pipeline with data ((lb), (lh))? | the stack comes up on the database 2026-12-27 left: every stage ready, the `purged` column there, both journal indexes built at each stage with no `audit.journal_index_failed`, their build times noted | 1 |
+| 2 | Is the access log quick at size ((lg), (lh); AS6)? | the patient with 400 documents among 35,000 answered **within 60 s straight after the load and 15 s once merged**, without `--archive`. It had no answer after 42 minutes | 3, 4 |
+| 3 | Is a span's log quick, and does it arrive whole ((li))? | a span of about 100,000 events (some 250 MB) asked for, approved, fetched whole and opened, twice; timed | 4 |
+| 4 | What do the journal's indexes cost? | documents a second and Postgres's CPU an event against run 2b (58.4 a second), which had none. A difference under 10% isn't told from Spot's spread | 3 |
+| 5 | Does compaction stop rewriting the same files ((lc))? | no table compacted into as many files as it had, two runs in a row; S3 requests a document against 2026-12-27 | 3 to 5 |
+| 6 | How long is a restore's tail ((le))? | drill A3 loses nothing, and the last item ends **within about 35 minutes** of the restart, from 68. `restore-check` ends with a report at every stage ((kz)) | 5 |
+| 7 | Does a period with failures close ((la)), with a purge in it ((lb))? | a period with failures at split, convert and transform and one purged item closes with exceptions and nothing unexplained; its signature checks; it is acknowledged | 6 |
+| 8 | Does landing start again after its last item is purged ((ld))? | it starts, audits `landing.last_item_removed`, and lands a new document | 6 |
+| 9 | Are the two faults fixed that only show at size ((lj))? | a restriction added during load 1 is `active` within 10 minutes; the accounting is read after it, landing not restarted | 3, 4 |
+| 10 | Does the unreadable register raise its alert? | `SdhRestrictionsUnavailable` fires, and clears after `drill-end` | 7 |
+
+**Left out:** the harness, row security and revocation, which passed on 2026-12-27 and haven't changed, except the control
+API's held results, which row 3 covers; latency at 35 a second, which passed; and the 72-hour soak.
+
+### 10.3 Preparation, on the laptop
+
+| # | What | Why |
+|---|---|---|
+| N1 | **Done 2026-12-29 (DESIGN.md (lj)).** The two faults still open from 2026-12-27: `accounting` run in the landing pod got it killed for memory; a restriction's second pass ran an hour after its first | both show only at size, and this session has the loads that show them |
+| N2 | **Written 2026-12-29:** `deploy/aws/k8s/pipeline/close-drill.sh` (`purge`, `close`, `last`). `purge` is an operator command run in a pod of its own, so no control API is needed | rows 7 and 8; no script on AWS purged anything |
+| N3 | **Nothing to run.** On the PoC each stage adds the shared tables' new columns at its start (`AccountingCounts.createIfMissing`), and its own `claimed_at`; the layout script is for installations laid out by `deploy/reference/` | row 1 |
+| N4 | **Done 2026-12-29:** the 16 integration test classes that touch these changes pass, `HarnessIT` among them. The transports' own (SFTP, SMB, SQS, Event Hubs and the like), whose code hasn't changed, weren't run | cheaper to fail here |
+| N5 | **Done 2026-12-29:** `scripts/sandbox.sh close-drill-check` passed: a period with a failure and a purge closed, its signature and digest checked, acknowledged; landing restarted after its last item was purged, and took another | a script's fault costs $1.44 an hour on AWS |
+| N6 | The user's commit, then `build-images.sh`: four images, uploaded | the images in ECR are of 2026-12-27 and hold none of this; built from a commit, they can be traced |
+
+The staged loads are still in the intake bucket (seen 2026-12-28): `load-20261223T184911Z` (35,000), which steps 3 and
+5 share, and `load-20261223T184855Z` (400). Their object counts are checked before the start.
+
+### 10.4 The session
+
+Conditions as §4: run 49's maxima as temporary edits, Graviton3 Spot nodes only, a reset before each load, privacy on
+throughout. Times come from 2026-12-27.
+
+| Step | What | Rows | Minutes |
+|---|---|---|---|
+| 1 | `poc.sh up` on the kept database with the new images; the upgrade checked | 1 | 35 |
+| 2 | Reset; `check.sh` | | 15 |
+| 3 | **Load 1:** 35,000 at 100 a second. Two restrictions added during it. The patient's log at once, before the files are merged | 2, 4, 5, 9 | 40 |
+| 4 | The log again once merged; the span's log, twice; the counts | 2, 3, 5, 9 | 30 |
+| 5 | Reset. **Drill A3:** 35,000 at 100 a second, T mid-load, the database restored, checks, repairs, resume; timed to the last item | 5, 6 | 85 |
+| 6 | Reset. **The close:** a 15-minute period, 400 documents with 10 of each error, one purged (`close-drill.sh purge`, `close`); report, signature, acknowledgement. Then landing's last item purged, and landing restarted (`close-drill.sh last`) | 7, 8 | 60 |
+| 7 | The unreadable register's alert | 10 | 15 |
+| 8 | Reports and pod logs saved; `poc.sh down`; temporary edits put back | | 20 |
+| | **Total** | | **300** |
+
+**If time runs short,** step 7 goes first, then step 1's checks. The access log, the drill and the close are what the
+session is for.
+
+**A span is kept to about 100,000 events:** a whole load's would be some 465,000, over 1 GB, held in the PoC's 10 GB
+database until it is fetched.
+
+### 10.5 When to stop
+
+As §5, with these limits: at 6 h 30 min up the running step finishes and the session ends; at $12 by the hours up, it
+ends whatever is left; a load is repeated once at most. `poc.sh up` sets AWS's own shutdown at 7 hours, whatever
+happens to the laptop.
+
+### 10.6 Cost, before tax
+
+| | Hours up | Rate | Cost |
+|---|---|---|---|
+| **Expected** | 5.0 | $1.44, as on 2026-12-27 | **about $7** |
+| Low | 5.0 | $1.16, as on 2026-12-14 | about $6 |
+| High: a load repeated, and an hour over | 6.5 | $1.57, as on 2026-12-20 | about $10 |
+
+The images' upload is under $0.50. Not in these figures: the $23 to $25 a month the PoC costs while down, paid either
+way. The hourly rate may fall, as S3 requests were a third of 2026-12-27's cost and the smaller index files and the
+compaction fix should cut them; the estimate doesn't count on it.
+
+**One question for the user during the session:** the last drill left a 1.1 GB copy of the database on the PoC's Postgres
+disk (`PGDATA.before-20261227T215015Z`), and this one will leave another. The disk held both sessions, but the old copy
+should go before step 5; it is deleted only on the user's word.
+
+### 10.7 Afterwards
+
+As §7. Results go in §11 here, PERFORMANCE.md, ACCESS-LOG-SPEED.md (AS6) and KNOWN-GAPS.md §5, where each row passed
+closes its gap.

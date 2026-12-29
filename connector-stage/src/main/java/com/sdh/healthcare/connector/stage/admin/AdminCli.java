@@ -346,6 +346,13 @@ public final class AdminCli<P, C extends AutoCloseable>
             return 2;
         }
 
+        Optional<String> tooBig = MemoryRoom.refusal();
+        if (tooBig.isPresent())
+        {
+            err.println("error: " + tooBig.get());
+            return 1;
+        }
+
         AuditRecord audit = new AuditRecord(operator);
         String event = "admin." + command.name().replace('-', '_');
         try (ConfigurableApplicationContext spring =

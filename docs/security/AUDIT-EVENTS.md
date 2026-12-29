@@ -355,6 +355,7 @@ the reasons and corrected content are encrypted in the fail store, never in the 
 | `intake.unreachable` | E | `intake`, `error_code`, `reason` | an intake's source can't be reached. **Review** if it lasts: items aren't being taken |
 | `intake.not_writable` | E | `intake`, `error_code` | a `read-write` intake can't change its source (delete, move or rename after landing), so it doesn't start |
 | `connector.directory_claimed` | E | `error_code`, `reason` | the intake's inbound directory is claimed by another deployment, which `reason` names; this node releases its lease and stops (`INBOUND_DIR_CLAIMED`). **Review:** two deployments configured on one directory |
+| `landing.last_item_removed` | W | `intake`, `item_id` | at a start, an item of the last commit isn't in the landed items any more, so it isn't announced again. **Review:** it must be on record as purged, or past retention |
 | `ledger.repaired` | I | `intake` | the landing ledger was repaired from the landed items after a restart |
 | `ledger.memory_low` | W | `intake`, `count`, `bytes` | the ledger's index is near the memory set aside for it |
 | `ledger.too_large` | E | `intake`, `count`, `bytes`, `error_code` | the ledger's index doesn't fit the memory set aside; the node doesn't start |
@@ -519,6 +520,9 @@ can't journal its own failure. HIPAA-OPERATIONS.md §3.1 asks the analyst to wat
 | `audit.journal_waiting` | WARN | events are waiting to be written: the database is slow or down. While the journal can't be written, operator commands other than those that only read, and read no PHI, are refused |
 | `audit.journal_write_failed` | WARN | a write failed and will be tried again |
 | `audit.archive_failed` | WARN | copying the journal to its archive failed, each minute while it does: the store is unreachable or refusing writes, and new entries rest on the journal alone until it is fixed (HIPAA-OPERATIONS.md §3.4) |
+| `audit.journal_index_building`, `audit.journal_index_built` | INFO | after an upgrade, an index by item or record is being added to a journal that has entries (`index`, `seconds`); writes go on meanwhile |
+| `audit.journal_index_dropped` | INFO | an index a stopped build left unfinished was dropped, to be built again |
+| `audit.journal_index_failed` | WARN | an index couldn't be built, and will be tried again in 10 minutes. Lookups are slow until then, nothing is lost |
 | `audit.archive_gap` | WARN | the archiver found a gap in a chain it was copying: `audit-verify` reports it as a change |
 | `audit.journal_seal_failed` | WARN | a seal couldn't be made; the chain's tail is unsealed until the next |
 | `audit.journal_closed` | INFO or WARN | a chain was closed at stop (`entries`); WARN when an event arrived after closing |

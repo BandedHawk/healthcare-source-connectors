@@ -65,6 +65,7 @@ import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -73,6 +74,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.KeyGenerator;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
@@ -846,6 +848,47 @@ class ConvertStageTest
         assertThat(registry.knownRecords(item)).containsExactlyInAnyOrder(
                 messages.get(0).recordId(), messages.get(1).recordId());
         assertThat(sentOf("record.stored")).isEqualTo(2);
+        // Its end, lost too, is asked for as its records are taken, not
+        // by another run.
+        assertThat(endsAskedFor()).containsExactly(item);
+    }
+
+    /**
+     * An item short of its records and its end, as a restore leaves one,
+     * has its end asked for by the run that makes its records again: a
+     * second run came 15 minutes later or more (the AWS drill of
+     * 2026-12-27).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void asksForTheEndInTheRunThatMakesTheRecordsAgain() throws Exception
+    {
+        split("1,2", "3,4");
+
+        assertThat(reconcilerAt(SPLIT_AT.plusSeconds(3600)).reconcile())
+                .isEqualTo(2);
+        assertThat(endsAskedFor()).containsExactly(item);
+        assertThat(worker.handle(List.of(received(new ItemSplit(item,
+                "claims", 2, 0, 20, "digest", null, null, null, SPLIT_AT,
+                SPLIT_AT))))).isEqualTo(BatchHandler.Outcome.DONE);
+        assertThat(sentOf("item.converted")).isEqualTo(1);
+        assertThat(endsAskedFor()).isEmpty();
+    }
+
+    /**
+     * The items whose ends this stage has asked the split stage for, and
+     * which haven't come.
+     *
+     * @return the items
+     * @throws InterruptedException if interrupted
+     */
+    private List<UUID> endsAskedFor() throws InterruptedException
+    {
+        List<UUID> asked = new ArrayList<>();
+        ItemEndResender.of(postgres.getPostgresDatabase(), schema, "split",
+                asked::add, Duration.ofSeconds(10)).resend();
+        return asked;
     }
 
     /**
@@ -1170,6 +1213,68 @@ class ConvertStageTest
             assertThat(reconciler.reconcile()).as("waits again").isZero();
             assertThat(deferrals(events)).containsExactly("BACKLOG",
                     "capped", "BACKLOG");
+        }
+        finally
+        {
+            Telemetry.install(OpenTelemetry.noop());
+        }
+        assertThat(sentOf("record.stored")).isEqualTo(2);
+    }
+
+    /**
+     * A run that waited goes ahead soon after the wait ends, when the
+     * duties ask between the scheduled runs, not at the next of them; it is
+     * audited as waiting once. The scheduled run just after it waits, since
+     * what was sent may still be queued, and is made up for the same way.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void goesAheadBetweenRunsOnceTheWaitIsOver() throws Exception
+    {
+        split("1,2", "3,4");
+        registry.noteBacklog();
+        InMemoryLogRecordExporter events = InMemoryLogRecordExporter.create();
+        AtomicReference<Instant> now =
+                new AtomicReference<>(SPLIT_AT.plus(Duration.ofHours(1)));
+        InstantSource source = now::get;
+        Clock clock = source.withZone(ZoneOffset.UTC);
+        Duration quiet = Duration.ofSeconds(1);
+        try (OpenTelemetrySdk sdk = OpenTelemetrySdk.builder()
+                .setLoggerProvider(SdkLoggerProvider.builder()
+                        .addLogRecordProcessor(
+                                SimpleLogRecordProcessor.create(events))
+                        .build())
+                .build())
+        {
+            Telemetry.install(sdk);
+            RecordReconciler reconciler = new RecordReconciler(
+                    ConvertStages.source(NS, splitRecords),
+                    StageMessages.CONVERT, registry, worker, processor,
+                    Duration.ofMinutes(10), Duration.ofDays(2), clock,
+                    new RecordReconciler.Deferral(quiet,
+                            Duration.ofHours(6)));
+            assertThat(reconciler.reconcileIfWaited())
+                    .as("no run has waited").isZero();
+            assertThat(reconciler.reconcile()).isZero();
+            assertThat(reconciler.reconcileIfWaited())
+                    .as("the backlog isn't over").isZero();
+            assertThat(registry.knownRecords(item)).isEmpty();
+
+            Thread.sleep(quiet.plusMillis(200).toMillis());
+            assertThat(reconciler.reconcileIfWaited()).isEqualTo(2);
+            assertThat(deferrals(events)).containsExactly("BACKLOG");
+            Instant checked = registry.checkedTo().orElseThrow();
+
+            now.updateAndGet(at -> at.plusMillis(500));
+            assertThat(reconciler.reconcile()).isZero();
+            assertThat(reconciler.reconcileIfWaited()).isZero();
+            assertThat(registry.checkedTo()).as("too soon after")
+                    .contains(checked);
+            now.updateAndGet(at -> at.plus(quiet));
+            assertThat(reconciler.reconcileIfWaited()).isZero();
+            assertThat(registry.checkedTo().orElseThrow())
+                    .as("a run went ahead").isAfter(checked);
         }
         finally
         {

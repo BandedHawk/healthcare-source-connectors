@@ -442,13 +442,7 @@ public final class AuditTrail
             Set<String> records, Consumer<Exported> action)
             throws SQLException
     {
-        String query = """
-                SELECT chain_id, seq, at, name, severity, attributes, hash
-                  FROM %s
-                 WHERE at >= ? AND at < ?
-                   AND ((attributes::jsonb ->> 'sdh.item_id') = ANY (?)
-                     OR (attributes::jsonb ->> 'sdh.record_id') = ANY (?))
-                 ORDER BY at, chain_id, seq""".formatted(tables.events());
+        String query = lookup(tables);
         long count = 0;
         try (Connection connection = dataSource.getConnection())
         {
@@ -486,6 +480,25 @@ public final class AuditTrail
             }
         }
         return count;
+    }
+
+    /**
+     * The query of {@link #find}: a span's start and end, then the items
+     * and the records. It names the attributes as the indexes do.
+     *
+     * @param tables the journal's tables
+     * @return the query
+     */
+    static String lookup(AuditTables tables)
+    {
+        return """
+                SELECT chain_id, seq, at, name, severity, attributes, hash
+                  FROM %s
+                 WHERE at >= ? AND at < ?
+                   AND ((%s) = ANY (?) OR (%s) = ANY (?))
+                 ORDER BY at, chain_id, seq""".formatted(tables.events(),
+                AuditTables.value(AuditTables.ITEM_ID),
+                AuditTables.value(AuditTables.RECORD_ID));
     }
 
     /**

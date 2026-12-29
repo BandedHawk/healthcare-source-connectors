@@ -58,6 +58,8 @@ import java.util.function.Supplier;
 import javax.crypto.Mac;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
@@ -66,6 +68,8 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.types.Types;
@@ -401,14 +405,30 @@ public final class ItemLander
      * The items the last commit landed, once the checkpoint is done: every
      * item of a group commit, or the one item landed alone. For recovery,
      * to make sure each has its ledger row and {@code item.landed}
-     * message. Needs no source.
+     * message. Needs no source. An item whose rows were removed since, by a
+     * purge or retention, is left out: the checkpoint outlives them, and
+     * there is nothing left to announce (DESIGN.md (ld)).
      *
      * @return the items, in the order they were landed; empty if there are
-     *         none, or the last item isn't finished
+     *         none left, or the last item isn't finished
      * @throws CheckpointTamperedException if a MAC doesn't verify
      * @throws IOException                 if a summary row can't be read
      */
     public List<LandedItem> lastLandedAll() throws IOException
+    {
+        return lastLandedAll(false);
+    }
+
+    /**
+     * The items the last commit landed, once the checkpoint is done.
+     *
+     * @param all whether every one must still be there: a group tried
+     *            again must not land an item purged since anew
+     * @return the items, in the order they were landed
+     * @throws IllegalStateException if one is gone and all are needed
+     * @throws IOException           if a summary row can't be read
+     */
+    private List<LandedItem> lastLandedAll(boolean all) throws IOException
     {
         Optional<LandingCheckpoint> stored = checkpoint();
         if (stored.isEmpty() || !stored.get().done())
@@ -418,6 +438,12 @@ public final class ItemLander
         String encoded = table.properties().get(batchKey);
         if (encoded == null)
         {
+            UUID itemId = stored.get().itemId();
+            if (!all && LandedItems.summary(table, itemId).isEmpty())
+            {
+                removed(itemId);
+                return List.of();
+            }
             return List.of(finished(stored.get()));
         }
         LandingBatch batch;
@@ -434,7 +460,81 @@ public final class ItemLander
             throw new IllegalStateException(
                     "The last group commit isn't the checkpoint's");
         }
-        return batchItems(batch);
+        return batchItems(batch, all);
+    }
+
+    /**
+     * Notes that an item of the last commit isn't in the table any more.
+     *
+     * @param itemId the item
+     */
+    private void removed(UUID itemId)
+    {
+        Telemetry.get().auditWarn("landing.last_item_removed",
+                Fields.of(Attr.ITEM_ID, itemId)
+                        .with(Attr.INTAKE, settings.intake()));
+    }
+
+    /**
+     * Whether the table's current snapshot still has a group commit's data
+     * file. A file replaced is deleted later, and until then may hold an
+     * item purged since.
+     *
+     * @param batch the group commit's items
+     * @return true if it has
+     * @throws IOException if the table's manifests can't be read
+     */
+    private boolean isLive(LandingBatch batch) throws IOException
+    {
+        try (CloseableIterable<FileScanTask> files = table.newScan()
+                .filter(Expressions.in(ITEM_ID, batch.itemIds().toArray()))
+                .planFiles())
+        {
+            for (FileScanTask task : files)
+            {
+                if (task.file().location().equals(batch.file()))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The items of a group commit whose data file was replaced, from
+     * wherever their summary rows are now.
+     *
+     * @param batch the group commit's items
+     * @param all   whether every item must still be there
+     * @return the items still there, in its order, without their place
+     * @throws IOException if the table can't be read
+     */
+    private List<LandedItem> movedItems(LandingBatch batch, boolean all)
+            throws IOException
+    {
+        Map<UUID, Record> summaries = LandedItems.summaries(table,
+                batch.itemIds());
+        long snapshotId = snapshotId(table.currentSnapshot());
+        List<LandedItem> items = new ArrayList<>();
+        for (UUID itemId : batch.itemIds())
+        {
+            Record summary = summaries.get(itemId);
+            if (summary != null)
+            {
+                items.add(LandedItems.landedItem(summary, snapshotId));
+            }
+            else if (all)
+            {
+                throw new IllegalStateException(
+                        "A grouped item has no summary");
+            }
+            else
+            {
+                removed(itemId);
+            }
+        }
+        return items;
     }
 
     /**
@@ -486,15 +586,22 @@ public final class ItemLander
 
     /**
      * The items of a group commit, from their summary rows, read from its
-     * data file by position without the chunks' ciphertext.
+     * data file by position without the chunks' ciphertext. Once compaction,
+     * a purge or retention has replaced that file, they are looked up in the
+     * table instead.
      *
      * @param batch the group commit's items
+     * @param all   whether every item must still be there
      * @return the items, in its order
      * @throws IOException if the data file can't be read
      */
-    private List<LandedItem> batchItems(LandingBatch batch)
+    private List<LandedItem> batchItems(LandingBatch batch, boolean all)
             throws IOException
     {
+        if (!isLive(batch))
+        {
+            return movedItems(batch, all);
+        }
         List<String> columns = table.schema().columns().stream()
                 .map(Types.NestedField::name)
                 .filter(name -> !name.equals(CIPHERTEXT)).toList();
@@ -756,7 +863,7 @@ public final class ItemLander
     {
         Set<UUID> wanted = new HashSet<>();
         items.forEach(grouped -> wanted.add(grouped.item().itemId()));
-        List<LandedItem> landed = new ArrayList<>(lastLandedAll().stream()
+        List<LandedItem> landed = new ArrayList<>(lastLandedAll(true).stream()
                 .filter(item -> wanted.contains(item.itemId())).toList());
         Set<UUID> landedIds = new HashSet<>();
         landed.forEach(item -> landedIds.add(item.itemId()));
@@ -1406,6 +1513,7 @@ public final class ItemLander
                         .withSortOrder(table.sortOrder())
                         .setAll(table.properties())
                         .setAll(IngestTables.WRITE_OVERRIDES)
+                        .metricsConfig(MetricsConfig.forTable(table))
                         .createWriterFunc(GenericParquetWriter::create)
                         .overwrite()
                         .build();

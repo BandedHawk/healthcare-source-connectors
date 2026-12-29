@@ -300,6 +300,296 @@ mode for a day (not applied yet). Tests: `AuditArchiveTest` (copies all and veri
 copying, a chain deleted whole, copies deleted from the archive, uncopied entries, a prune waiting for the copies),
 `ArchiveLockGuardTest`, `ComplianceRulesTest.theAuditJournalMustBeArchived`. Not yet run on the sandbox or AWS.
 
+Revision 2026-12-26 (kw), built: **the gold check knows what the stage adds, checks the labels and tries an unrestricted
+reader,** from a review of the AWS session's plan (AWS-SESSION-PLAN.md §2.1). `GoldCheck` compared each bundle's
+resources with mapping's baseline, which has none of the Provenance, Organization and Device the transform stage has
+added since 2026-12-06, so it would have failed every bundle; no load had run it since. They are set aside first
+(`GoldBundles.ofTheSet`, told by the Provenance's output-place extension), and left out of the bundles given to the HL7
+validator, which knows none of their extensions and loads a later US Core for PDex's; their own test,
+`ProvenanceConformanceTest`, validates them. Its `lockbox` step also holds each bundle given whole to the Part 2
+facility's labels (`LABEL_FACILITY`: on its documents, on no other's, and a failure if none is seen) and tries one
+`unrestricted()` reader, which must be refused ((kv)). The `read` step can take a share of the keys (`SDH_GOLD_SHARE`),
+as it can't read a large load in its Job's 90 minutes, and both say how far they are. `lockbox.sh audit` holds each
+stage's audit journal to its archive, and `lockbox.sh feed` waits for a file to be `taken` or `refused`: seen while
+`taking`, it was reported as failed (found on the sandbox, 2026-12-27). Tests: `GoldBundlesTest` (6), on what the
+stage's own code makes of mapping's documents. On the sandbox the labels step first failed 16 of 18 documents, all
+landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: gold keeps the labels it was made with,
+and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
+doesn't set it, as its loads start from a reset.
+
+Revision 2026-12-29 (lj), after the user's "Fix them first": two faults left from the AWS sessions of 2026-12-27, and one
+the tests found.
+- **A restriction's second pass no longer waits an hour** (LOCKBOX.md §6.3). It waited one `sdh.maintenance.interval`
+  after the first, as a time longer than any batch; not, as first thought, for transform's maintenance to end (the
+  AWS logs: 3 min 1 s apart at an interval of 3 minutes). It now runs once every record claimed by a minute after the
+  first pass started is stored or taken over by another worker (`stage_record.claimed_at`, new;
+  `StageRegistry.claimedBy`), so with nothing slow, a minute or two after the first. The interval stays as the
+  longest wait. A claim without the time, from the release before, counts as an old one.
+- **An operator command that could stop its stage is refused** (`MemoryRoom`). `accounting` only reads the counts, but
+  it is a second JVM in the stage's container: 190 MiB at its peak, measured, beside a landing node that has been
+  seen at 828 MiB of its 1 GiB, and Kubernetes ends the whole container when its limit is passed. With less than 192
+  MiB free once its JVM is up, a command now says so, does nothing, and names the control API or a pod of its own.
+  That is a floor: a command that scans records can need more. The PoC's load test and drills run theirs in a pod of
+  their own (`lockbox.sh admin`).
+- **An access log could leave out a corrected record, and a person.** Records found were told apart by item, number
+  and generation; a correction keeps all three. So where one was about another patient, a log gave only one of the
+  two, whichever file was read first, and after a reprocess an event listed one generation's record. They are now
+  told apart by record ID too. Found by a test that failed one run in many, as its check couldn't tell the two apart.
+- **On the sandbox:** with an interval of 10 minutes, two restrictions from the feed were `active` within 61 s of its
+  file being taken. `accounting` was refused in a pod of 230 MiB, and answered in one of 512 MiB and beside an idle
+  landing node. `close-drill-check`, `lockbox-check` and `access-log-check` (26 of 26) passed. Not yet on AWS, nor a
+  restriction added while a load runs.
+
+Revision 2026-12-28 (li), after the user's "Build it": **a span's log reads the registers only from the day its oldest
+item landed** (AS4 of ACCESS-LOG-SPEED.md), not whole.
+
+- **Not as proposed.** Reading newest first and stopping once each item is found would have left rows out: an item
+  reprocessed later has rows on both days, and an item no register holds would still have had every day read. An item's
+  ID is a UUIDv7, made as it landed, so none of its rows is older. `AccessLogView.Named` takes the oldest ID named, less a
+  day for clocks that differ, and `AccessSubjects.named` reads every day from there on, in one scan.
+- **IDs that aren't UUIDv7.** A run of the log (`access_log.produced`) has a random ID, and its rows are written just
+  before its event, so the event's time stands for it. Any other such ID has the registers read whole, as before.
+- **An event naming a record and its item covers that item's record.** Record IDs come from content, so an item sent
+  again has the same ones, and the event was shown with the other items' records too: the same person, but records it
+  wasn't about. They stand in now only if no register holds the item's own, and only then are the earlier days read,
+  for those records. This holds for a patient's log too.
+
+Tests: `AccessLogViewTest` (3 new, failing before): older files deleted and the log still whole, with a reprocess's rows;
+a record sent twice, and one held only by an older item; a run of the log.
+
+**A held result could be cut off as it was sent,** found by `access-log-check` on a span's log of 221 MB: `ControlResults.sweep`
+deleted every result already claimed, and each control pod sweeps every 10 seconds, so the parts still to be sent went
+missing. As a result is fetched once, it took a new request and approval. The same had been put down to memory in (lh).
+Each part sent now renews `fetched_at`, and a claimed result is swept 10 minutes after the last (its pod stopped), so a
+broken-off one stays, encrypted, up to 10 minutes. It held for any large held result, a break-glass restore's too. Test:
+`ControlResultsTest.aSweepLeavesAResultBeingSent` (failing before).
+
+Revision 2026-12-28 (lh), after the user's "Build the index": **the audit journal is indexed by item and by record**
+(AS3 of ACCESS-LOG-SPEED.md), so that the access log and `audit-find` read only the events they are about.
+
+- **`sdh_audit_event_item` and `sdh_audit_event_record`** (`AuditTables.lookups`), on the attributes' `sdh.item_id` and
+  `sdh.record_id`. `AuditTrail.lookup` writes its query with the same expression (`AuditTables.value`), without which
+  the database wouldn't use them.
+- **They cover every event, not only those with the attribute.** Built first as partial indexes, they went unused for a
+  real patient: Postgres keeps no usable statistics of a partial index's expression, so it took a few hundred IDs to match
+  most of the journal and read it all. The first test asked for one ID and passed; it now asks for 400 of each.
+- **An empty journal** gets them with its tables. **One with events** gets them after the pod has started (`AuditIndexes`,
+  thread `sdh-audit-indexes`, a connection of its own let go at the end), `CONCURRENTLY`, so writes go on; then the
+  table is analysed. One process builds at a time; the rest look again each minute. What a stopped build left invalid
+  is dropped, under the lock a build holds, and built again. A failure is logged and tried again in 10 minutes.
+
+**Measured 2026-12-28.** Locally, among a million events: 400 items and 400 records, 5,200 events, found in 19 ms, 1.7 s
+without; built in 2.6 s; about 64 MB a million events. An event takes 28 us to write, 19 without. **On the sandbox** the
+upgrade built them on journals with up to 190,000 events, in under a second each. Four loads of 300
+documents, with, without, without, with: 2.91 documents a second with, 2.85 without (six of 400 with the partial
+indexes: 3.75 and 3.71). Postgres's CPU an event came out a quarter higher in the four and 8% in the six, the loads
+of one kind differing by as much. The 9 us an event measured locally would be under 1% of the 1.5 ms it took there. `access-log-check` passed (26 checks). A patient with 680 documents took 3.3 s and 1.1 s. The planner
+still reads the time index where the span's events are few, as transform's were. Not run on AWS.
+
+Tests: `AuditIndexesTest` (5): the lookup's plan with many IDs, an upgraded journal, an invalid index replaced, a build
+under way left alone while events are written, and the background run.
+
+Revision 2026-12-28 (lg), after the user's "Build and time it": **the access log's lookup reads its files at once, and small
+files have no Bloom filter** (AS1 and AS2 of ACCESS-LOG-SPEED.md).
+
+- **Filters only from 10,000 rows** (`IngestTables.filterOverrides`, `BLOOM_FILTER_MIN_ROWS`): in the writers of the
+  access subject register and the patient index, and wherever maintenance, a purge or a re-key writes a table's files.
+- **`IndexScan`** reads an index's files 32 at once (`StoreReads`, now in `core.storage`), at most 16 of them of 2 MiB or
+  more, so that the row groups held come to 128 MiB. `AccessSubjects.find` and `named`, and `PatientIndex.find` (the
+  `patients` command, the lockbox's passes) use it. Files' rows keep their order; a file that can't be read fails the
+  lookup. A table with delete files, which the pipeline never writes, goes through Iceberg's own reader.
+- **`AccessSubjects.openAll`** unwraps each data key once, 32 at once. `AccessLogView` opens what it found with it.
+- **A sorted copy reads small files at once too** (`TableMaintenance.copySorted`, for every table): those whose rows take
+  at most 2 MiB, so that files written before with a 1 MiB filter are among them. The rows held come to no more than the
+  bin's, as before.
+- Files are opened with their size from the table's metadata, which saves a request for it.
+
+**On the sandbox, 2026-12-28,** one patient with 167 documents, after 2,000 were loaded: 23.3 s and 19.3 s as it was, among
+about 2,400 files of 1 MB; 6.6 s and 4.4 s with this among the same files, the same 1,503 events; and 0.5 s twice once
+split's maintenance had merged 2,425 files into 39, in 12 s. A new file is about 7.9 KB. `access-log-check` passed (26
+checks). The sandbox's store answers in far less than S3's time, so AWS's gain isn't known until it is timed there.
+
+Tests: `AccessSubjectsTest.onlyALargeFileHasABloomFilter`, `.findsAPatientAmongManyFiles`,
+`TableMaintenanceTest.mergesAccessSubjectFilesWithAndWithoutFilters`.
+
+Revision 2026-12-28 (lf), proposed, nothing built then, after the user's "Write the proposal": **a faster access log lookup**
+([ACCESS-LOG-SPEED.md](ACCESS-LOG-SPEED.md)), for the lookup that gave no answer in 42 minutes on AWS. Measured locally: a
+register file of one document is 1,055,545 bytes, 1 MiB of it a bloom filter, and 6,943 without. Proposed: filters only on
+large files, files read 32 at once in the lookup and in compaction, keys unwrapped at once, an index on the journal's item
+and record IDs, and a span's register read by day.
+
+Revision 2026-12-28 (le), after the user's "Fix the slow finish": **after a restore, a lost item end is asked for as soon
+as the item's records are made again.** On the AWS drill of 2026-12-27 the last items took 68 minutes. Convert's first
+reconcile pass, 28 minutes after the restart, made their records again; the next was put off, since the records just made
+again counted as a backlog; the third, 35 minutes after the first, asked for their ends, and all ended within 80 seconds.
+Two changes, on every record stage:
+
+- **The end is asked for with the records.** The pod that takes a `record.recovered` naming an item without records (one a
+  pass found short) marks the item once they are taken, if its end hasn't come (`StageRegistry.wantTotals`), and the stage
+  before sends it within a minute or so ((jk)). A stage without its own input does so at the end of the pass. An expired
+  claim's record, named, asks for nothing: its item's end is most likely on its way. An end that was only queued is sent
+  twice, and the repeat changes nothing.
+- **A pass put off goes ahead when the wait ends,** not at the next interval: the duties look every minute, beside the
+  claim sweep (`RecordReconciler.reconcileIfWaited`), without auditing another wait. After one that went ahead so, the
+  scheduled pass waits one `backlog-quiet`, so what was just sent isn't sent again while still queued.
+
+The first pass still waits for the queue to be quiet for `sdh.reconcile.backlog-quiet` (15 minutes), so the tail should be
+about half an hour, not over an hour: an estimate from that drill's times, not measured. Tests:
+`StageReprocessTest.asksForTheEndOfAnItemRecoveredWithoutIt`,
+`ConvertStageTest.asksForTheEndInTheRunThatMakesTheRecordsAgain` and `.goesAheadBetweenRunsOnceTheWaitIsOver`.
+
+**Timed on the sandbox, 2026-12-28:** 300 documents, a third each through convert, through split and not yet landed when the
+registries of split, convert and transform were dumped; then all ended, the stages stopped, and those registries put back.
+The tables were left at their latest, as a restore's repair leaves them (so the restore of the database itself, and the
+repair, weren't part of this). With the default settings every item had ended everywhere 16 min 8 s after the stages were
+running: about 14 and a half minutes waiting, then under two for all three groups, each stage by its first pass. The ends of
+200 items were asked for and sent again. Every item had the counts it had before, each record once in the registries. There
+was no backlog at the restart, as there is on AWS, which adds to the wait. The drill on AWS is still owed.
+
+Revision 2026-12-28 (ld), found running (lc) on the sandbox: **landing starts again after its last item is purged.** The
+landing checkpoint names the last item landed, and outlives its rows. Once that item was purged, every start failed
+(`Checkpoint is done but the item has no summary`) and the intake took nothing until its database was changed by hand;
+retention removing the last item of a quiet intake would have done the same. An item whose rows were removed is now left
+out of recovery, with `landing.last_item_removed` (AUDIT-EVENTS.md). For a group commit, recovery read the summaries from
+the data file its record names, which a purge replaces, compaction too, and which is deleted later; if the table no
+longer has that file, they are looked up in the table. A file the table still has but storage doesn't still stops the
+start. A group tried again after its commit is refused if one of its items is gone, rather than landing a purged item
+anew. A message intake still loads the keys of the messages before the last batch. Tests:
+`ItemLanderTest.recoversAfterTheLastItemIsPurged` and `.recoversAGroupWhoseFileWasReplaced`,
+`BatchServiceTest.restartsAfterTheLastBatchIsPurged`. On the sandbox,
+2026-12-28, landing started with its last item purged. Not yet run on AWS.
+
+Revision 2026-12-28 (lc), after the user's "Fix the rewriting": **compaction no longer rewrites the same files at every
+run.** On the sandbox every run of landing's maintenance compacted `landed_items` from 8 files into 8. Two causes, each
+with a test that fails without its fix:
+
+- **Row groups over 16 MiB from the current writers.** `IngestTables.WRITE_OVERRIDES` had the row group's size checked
+  after the first row, but Iceberg then puts off the next check by half as many rows of the average size so far as would
+  fill the group, up to 10,000. After one small row, such as an item's summary, which sorts before its chunks, thousands
+  more rows went unchecked, 8 MiB chunks among them. The file compaction wrote had a row group too large again, and was
+  rewritten, one for one, at every run; reading it held the whole group. The size is now checked after every row, by
+  every writer (about 2% more time writing 200,000 small rows, measured). The last row group's size no longer counts the
+  Bloom filters after it. A small record in a file of small and large ones may take one more read, its file no longer
+  being one row group; reading a 22 KB document takes the same requests as before.
+- **Packed by size on disk, split by size in memory.** Files whose rows compress well were merged by their size on disk
+  up to 64 MiB and written as files of 64 MiB of rows in memory, so as many again, at every run (in the test, 8 files
+  into 2, then 2 into 2 for ever). They are now packed by the most memory their rows may take
+  (`TableMaintenance.weight`), so a bin becomes one file. Not seen on a live table; the index and access log tables have
+  such rows.
+- **Should either still happen,** the files written are left alone until the pod restarts, and
+  `maintenance.compaction_no_gain` is logged.
+
+Files already so written are rewritten once more. Tests: `TableMaintenanceTest`
+`.aSmallRowBeforeLargeOnesLeavesNoOversizedRowGroup` and `.smallRowsAreNotMergedIntoAsManyFilesAtEveryRun`.
+On the sandbox, 2026-12-28: landing's 8 files were rewritten once more and then left alone in the next four runs, with no
+`compaction_no_gain`. Not yet run on AWS.
+
+Revision 2026-12-28 (lb), after the user's "Fix the purge count": **an item purged by request before its period
+closes is counted as purged, not lost.** Two faults. Gold's count (`OutputAccounting`) never looked at the purge
+requests, so a purged record was one the registry held as stored and gold lacked: lost, and the period unexplained.
+Landing's count did look, but for the state `DONE`, where `PurgeRequests` stores `done`, so it never found one either;
+its test wrote the state in the wrong case and passed.
+
+- **`Purges`** (`connector-core`) reads the requests for both counts, after the tables, so the two can't differ again.
+- **Done:** what the purge took out is passed on, stays in the digests, so the links hold, and is counted apart in a new
+  field, `purged`, in the count, the report and its reasons ("N purged by request"). It isn't an exception.
+- **Under way:** in progress, so the period waits for the purge to end. **Given up** (`failed`): still unexplained, until
+  the purge is asked for again and done.
+- **A record stored after the purge was done** (`stage_record.stored_at`), as by a reprocess, and missing is lost.
+- **Point F:** a receipt for a record purged since can't be matched, as gold's record ID went with it, so as many
+  receipts with no match as there are records purged aren't `mismatched`. One mistyped receipt could hide behind each.
+- **Split, convert and transform's own points** need nothing: they count from the registry and fail store, whose rows a
+  purge keeps.
+- **`sdh_accounting_count` gains `purged`** (UPGRADES.md §3.20). postgres-layout.sql now also adds it, `undeclared` and
+  `mismatched` to a table made before them, which UPGRADES.md §3.10 step 7 said it did and it didn't.
+
+A period already closed keeps its signed report. Tests: `OutputAccountingTest.countsAPurgedItemAsPurgedNotLost`, with
+the requests written by `PurgeRequests` itself, and `LandingAccountingTest`, both failing without the fix;
+`AccountingLayoutTest` (the layout makes and upgrades the table as the code does);
+`StageRolesIT.relayoutAddsTheAccountingColumnsOfLaterReleases` (each stage as its own role). **On the sandbox (2026-12-28),**
+with rebuilt images: two documents, one purged at landing and at transform before its five-minute period closed. The
+period closed `CLOSED` and balanced 1 min 48 s after its end, nothing unexplained, with one document at landing and one
+record at gold purged by request; the report's signature and digest were verified. A purge under way at a count, one
+given up, and a purged record's receipt are covered by tests only. Not yet run on AWS.
+
+Revision 2026-12-27 (la), after the user's "Fix the close": **a period with an open failure at split or convert
+couldn't close** (found on AWS the same day). (ji) had fixed it for failures at transform only. The stages after kept
+the item's total as still to come, though `stage_item.upstream_open` already told them the stage before had a failure
+of it open. `StageAccounting` now counts such an item as held (`PointTally.Item.held`): its records so far are counted,
+so a failure of its own among them is no longer left out of the report, and its total isn't awaited.
+`OutputAccounting` does the same at gold for an item transform holds only for a failure before it. An item with more
+records than its total so far says is still awaited. **What stays open:** once the failure is settled, the item's end
+takes a moment to reach the next stage, and closing then would sign a loss that isn't one; so where a stage holds items
+and has taken in fewer than were passed on, `AccountingBalance` keeps the period `OPEN`, and `AccountingCloser.settled`
+now refuses any period so judged. The cost is that a real loss there holds the period open, `LATE` and alerted, until
+the held items are settled. **Found on the way:** an item every record of which was declined before transform ended with
+none passed on, which gold didn't count, so it showed as unexplained; gold now counts it as none. No table changed.
+Tests: `StageAccountingTest.doesNotAwaitAnItemHeldByAFailureAtSplit` and
+`OutputAccountingTest.doesNotAwaitAnItemHeldByAFailureBeforeTransform`, both failing without the fix;
+`StageAccountingTest.awaitsAHeldItemsEndOnceSplitPassesItOn`, `OutputAccountingTest.balancesAnItemEndedWithNoRecord`
+and `AccountingCloserTest.closesWithFailuresOpenAtEveryStage` (its signed report verified). **On the sandbox (2026-12-28),** with rebuilt images and five-minute periods: nine
+documents, two failed and open at split (a third declined before the close, so ended with no record), one at convert and
+four at transform. The period closed 1 min 43 s after its end, `CLOSED WITH EXCEPTIONS`, balanced at every hop, seven
+failures open, never late; its report's and its acknowledgement's signatures and digests were verified against the
+accounting key. Declining convert's failure made a signed amendment (open 7 to 6), and declining the rest took the period
+to `CLOSED`. Back on daily periods, 27 December, with 1,146 open failures, closed too. **Found** (KNOWN-GAPS.md §5): an
+item purged from gold before its period closes shows there as lost. Not yet run on AWS.
+
+Revision 2026-12-27 (kz), built: **a restore's check no longer reads a table's files one at a time.** After run 3 on AWS
+(24,500 documents) `restore-check` took 17 min 35 s on transform and hadn't ended after an hour on split, which has a file
+a document in each of two tables: every manifest list, manifest and data file was a round trip of about 75 ms to S3, one
+after another. The data files were opened only to learn which KEK wraps their rows.
+
+- **`StoreReads`** reads 32 files at once and hands over what was read in order: `TableRestore.walk`'s manifest lists and
+  manifests, and `Rekey`'s counts by KEK. What is missing is still looked for, and brought back, one at a time.
+- **The KEK's whole name is kept in each data file's statistics** (`write.metadata.metrics.column.kek_ref=full`, set for
+  new tables with that column), and every writer now follows the table's statistics settings, which none did. A file
+  whose least and greatest KEK are the same isn't opened. Iceberg keeps 16 characters of a string by default, too few to
+  tell one KEK from another. Tables made before have their files opened, 32 at once.
+- **A check no longer fails on a register whose metadata file is gone.** With the access log on, the restore drill's
+  `restore-check` on split and transform ended with `NotFoundException`: the KEKs were read a second time outside the
+  guard. It now says the KEKs can't be read and names the table; the repair wasn't affected. Found and fixed after the
+  drill's images were built, so not yet run on AWS.
+
+Measured on AWS: PERFORMANCE.md §17. Tests: `StoreReadsTest`, `TableRestoreTest.aTableOfManyCommitsIsWalkedWhole`,
+`RekeyTest.countsByKekWithoutOpeningAFile`, `RestoreCommandsTest.reportsARegisterWhoseMetadataIsGone`.
+
+Revision 2026-12-27 (ky), built: **a commit that went in is never taken for a failed one, and the commit queue deletes
+no file.** On AWS (run 3, AWS-SESSION-PLAN.md §8) split deleted three manifests `split_records` lists, and no scan of the
+table worked after. A pod's threads share one `Table`, and Iceberg 1.12's `BaseMetastoreTableOperations` keeps what it
+last read without a lock: a refresh that read version 1's location before another thread committed version 2 could end
+after it and put version 1 back. The committer then didn't find its snapshot, refused the group, and its sender deleted
+the manifest. A check of what is stored could read the older version in the same way, and miss rows.
+
+- **`SharedTables`** wraps the operations of every table `IngestTables` opens, and split's view of `landed_items`: a
+  refresh and a commit wait for each other, and reading the version already loaded waits for nothing. A thread
+  refreshing during a commit of its pod now waits for that commit; what that costs under load isn't measured.
+- **`QueuedCommits`**: once Iceberg's commit returns, the group is in. If its snapshot can't be found or read, the group
+  stays waiting for the next turn to find it named. An error that doesn't say whether the commit went in (a lost
+  catalog connection, a pod stopping) is settled by reading the table. No manifest is deleted, not even a refused
+  group's: orphan cleanup removes those nothing lists.
+- **A table already damaged:** `restore-check` names the missing manifest and `restore-repair` brings it back from the
+  store's versions (§18.3), with the stage's pods stopped. The repair marks the table to keep its orphans until
+  `restore-release`.
+
+Tests: `QueuedCommitsTest.aSlowRefreshDoesNotUndoACommit` forces the overlap, and failed before the fix with AWS's own log
+line (`append.failed groups=1 error=IllegalStateException`), with the table shared as the stages do and loaded straight
+from the catalog; also `aCommitThatWentInDespiteAnErrorIsFound`, `aRefusedGroupsManifestIsKept`, `SharedTablesTest` and
+`TableRestoreTest.aRepairBringsBackADeletedManifest`. On the sandbox (2026-12-27), with the images rebuilt: split's pods
+killed part way through an item of 1,000 documents, then a worker node destroyed part way through 300; every item ended
+once, all 401 groups queued were committed and none refused, and `restore-check` found no file missing on any stage. The
+sandbox never showed the fault, so this shows no harm done, not the cure at AWS's rate. Run 3 again on AWS (2026-12-27):
+all 24,500 documents exactly once, no commit failed or unclear, no file missing from any table (PERFORMANCE.md §17).
+
+Revision 2026-12-27 (kx), built: **split commits its access subject register in groups.** With privacy on, each item sent
+its own register file to the shared commit queue, holding one of the pod's few commit connections while it waited, so
+the records' commits waited for one: 14.5 documents a second on AWS against 56.1 with privacy off.
+`GroupAppender.beside` gives the register an appender of its own that shares the records' committer, and the commit pool
+has room for both. On AWS: 58.4 a second (AWS-SESSION-PLAN.md §8). Test:
+`IngestPipelineTest.commitsTheRegisterOfItemsSplitAtOnceTogether`. `gold-check.sh` also makes the restrictions reader's
+role, as `postgres-layout.sql` does. The next load found a fault in `QueuedCommits` that could delete a manifest in use:
+fixed in (ky). The code it was in predates this revision; whether committing in groups makes it likelier isn't known.
+
 Revision 2026-12-23 (kv), built: **a reader can't say no register applies where one is kept,** from a second review
 of the product briefs. `unrestricted()` was the application's word alone: one wrong line skipped every person's
 restriction. The transform stage now marks its sink as it starts with a register (the table property
@@ -3274,9 +3564,9 @@ Spark is not used. `TableMaintenance` (`connector-core` `maintenance/`) maintain
 1. **Retention** (per table, off by default, at least 1 day; 7 for `landed_items`). It deletes whole UTC days older than `now − retention`, using `deleteFromRowFilter` on the partition source column (`ingested_at` for `records`, `landed_at` for `landed_items`). A table can move the cutoff back to keep rows that belong together (`landed_items`, §5.3.13). That is metadata-only, because whole partitions match. Nothing to delete means no commit, so there are no empty snapshots. The PHI is then purged in the same run: Iceberg deletes a removed file only once the snapshot that removed it has expired, and the current snapshot never expires. So a marker commit follows the delete: an empty append of its own (summary `sdh.purge-marker`), since a stage's committer adds no snapshot for an empty change (fixed in step 4d; until then a stage's table kept the files until the delete expired), and every snapshot before the marker is expired, which deletes the files. Trade-off: no time travel to before a retention delete.
 2. **Compaction (bin-pack, sorted):**
    - **The target:** the table's target file size, but at most 64 MiB, since a bin is sorted in memory.
-   - **What counts as small:** data files below `small-file-fraction` (0.75) of the target, grouped by partition; a partition needs at least `min-input-files` (5) of them.
-   - **Oversized files:** a file with a row group over 16 MiB (twice the row-group size, from its split offsets) is rewritten on its own, however few there are: written before 2026-11-11, it makes a read of one record hold the whole group. Reading it to rewrite it holds its largest group once.
-   - **Packing:** first-fit decreasing into bins of at most the target size.
+   - **What counts as small:** data files whose rows may take less memory than `small-file-fraction` (0.75) of the target, grouped by partition; a partition needs at least `min-input-files` (5) of them.
+   - **Oversized files:** a file with a row group over 16 MiB (twice the row-group size, from its split offsets) is rewritten on its own, however few there are: written before 2026-11-11, or before revision (lc) with a small row ahead of large ones, it makes a read of one record hold the whole group. Reading it to rewrite it holds its largest group once.
+   - **Packing:** first-fit decreasing into bins of at most the target size, by the memory the rows may take (revision (lc)).
    - **Rewriting:** each bin's rows are copied unchanged (ciphertext included) and written sorted by the table's sort order, in files of at most the target's worth of rows (one, for a bin of small files), with 8 MiB row groups. Sorted, a file's and its row groups' min/max statistics let a reader skip the ones an item isn't in. (Until 2026-11-11 the new file was unsorted, so nothing could be skipped.) Row counts are checked, and the swap commits through `RewriteFiles` with `validateFromSnapshot`.
    - **Budget:** it stops after `max-bytes-per-run` (8 GB).
 3. **Manifest rewrite:** a stage's every commit adds a small manifest, and a scan plans every manifest its filter can't rule out. Once a table has at least 48 data manifests under half `commit.manifest.target-size-bytes` (8 MiB), they are rewritten through Iceberg's `RewriteManifests`, clustered by partition, so a lookup by day opens a few manifests rather than one per commit. Larger manifests are left alone, so the same ones aren't rewritten again and again. It reads and writes only manifests, never data, so besides each run it runs every `manifests` (5 minutes) on its own (revision (dc)).
@@ -3758,7 +4048,7 @@ Boot's Micrometer support registers the JVM's meters in every application (memor
 
 [HIPAA.md](HIPAA.md) §8.1 item 1. The OTLP export (§12.1) is best effort; the journal is the record.
 
-- **Where:** three tables in the stage's registry schema (split, convert, transform), or beside the lease table (landing), made if missing (`AuditTables`): `sdh_audit_chain` (one row a process: chain ID, source such as `convert/<id>`, pod, started, last seq and hash, updated, closed), `sdh_audit_event` (chain, seq, time, name, severity, attributes as JSON, hash), `sdh_audit_seal` (chain, seq, time, the JWS). Indexes on the events' time and the chains' last write. The journal holds what the events hold, so no PHI, and is read without any PHI key.
+- **Where:** three tables in the stage's registry schema (split, convert, transform), or beside the lease table (landing), made if missing (`AuditTables`): `sdh_audit_chain` (one row a process: chain ID, source such as `convert/<id>`, pod, started, last seq and hash, updated, closed), `sdh_audit_event` (chain, seq, time, name, severity, attributes as JSON, hash), `sdh_audit_seal` (chain, seq, time, the JWS). Indexes on the events' time, item and record ((lh)) and the chains' last write. The journal holds what the events hold, so no PHI, and is read without any PHI key.
 - **The chain:** each entry's hash is SHA-256 over the previous hash (32 zero bytes for the first), the chain ID, seq, time (to the microsecond), name, severity and the sorted attributes, each field length-prefixed (`AuditEntry`). A batch of entries and the chain's head are written in one transaction.
 - **Seals:** every `seal-interval` (1 minute) and at close, the writer signs `{chain, seq, hash, iat}` with the stage's signing key: in the pods through `PodSigner`, with the pod's statement in the header. The admin has no signing key, so its chains are unsealed.
 - **Never dropped:** appends go to a queue of `capacity` events (50,000), written in batches of `batch-size` (500) by the daemon thread `sdh-audit-journal`. A failed write is retried with backoff from 1 s to 30 s (`audit.journal_write_failed`); a full queue makes the emitter wait (`audit.journal_waiting` every 30 s). At close the writer has 10 s to finish (1 s if its last write had failed already), and makes no retry once closing has begun: a write that fails then, or a writer still busy at 10 s, logs `audit.journal_not_closed` with the count unwritten, and the chain stays open (with the database out of reach, waiting only holds up the stop). Events emitted before a journal is installed (up to 1,000) are written first.

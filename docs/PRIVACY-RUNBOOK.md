@@ -197,7 +197,8 @@ exceptions) is in LOCKBOX.md §6.2.
 
 1. `GET /restrictions`: the restriction is `resolving` at once. It already holds back every record its first pass
    found, from every reader.
-2. About one `sdh.maintenance.interval` later the second pass and the test run: the audit events
+2. Within minutes, once the batches running at the first pass have ended (at the latest one
+   `sdh.maintenance.interval` later), the second pass and the test run: the audit events
    `restriction.matched` (twice, with how many records) and `restriction.tested`.
 3. Passed, it is `active`: it now holds back only what it covers, from the readers it names. Put the test's result in
    the confirmation to the person if the custodian's process asks for one.

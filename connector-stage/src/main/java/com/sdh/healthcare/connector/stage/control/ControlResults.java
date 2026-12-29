@@ -54,6 +54,12 @@ public final class ControlResults
     /** How long a result whose run never finished is kept. */
     static final Duration ABANDONED = Duration.ofDays(1);
 
+    /**
+     * How long after a result was claimed, or a part of it last sent, its
+     * sending is taken to have stopped.
+     */
+    static final Duration STOPPED = Duration.ofMinutes(10);
+
     /** A schema name that can be put in SQL. */
     private static final Pattern IDENTIFIER =
             Pattern.compile("[a-z_][a-z0-9_]*");
@@ -327,7 +333,9 @@ public final class ControlResults
 
     /**
      * Writes a claimed result, decrypted a part at a time, then deletes
-     * it, whether or not it was written whole.
+     * it, whether or not it was written whole. Each part notes that it is
+     * still being sent, so that no pod's {@link #sweep} deletes the parts
+     * left.
      *
      * @param claimed the result
      * @param out     where it goes
@@ -347,6 +355,7 @@ public final class ControlResults
         {
             for (int part = 0; part < claimed.parts(); part++)
             {
+                sending(claimed.id());
                 byte[] plaintext = open(key, claimed.id(), part,
                         body(claimed.id(), part));
                 try
@@ -398,17 +407,35 @@ public final class ControlResults
     }
 
     /**
-     * Deletes the results fetched, past their time, or whose run never
-     * finished.
+     * Notes that a claimed result is still being sent.
+     *
+     * @param id the operation
+     */
+    private void sending(UUID id)
+    {
+        update("UPDATE " + results + " SET fetched_at = now() WHERE"
+                + " operation_id = ?",
+                statement -> statement.setObject(1, id));
+    }
+
+    /**
+     * Deletes the results never fetched in their time, those whose sending
+     * stopped, as its pod did, and those whose run never finished. One
+     * being sent is left: it is deleted once sent.
      *
      * @return how many were deleted
      */
     public int sweep()
     {
-        return update("DELETE FROM " + results + " WHERE fetched_at IS NOT"
-                + " NULL OR expires_at < now() OR expires_at IS NULL AND"
-                + " created_at < now() - ? * interval '1 millisecond'",
-                statement -> statement.setLong(1, ABANDONED.toMillis()));
+        return update("DELETE FROM " + results + " WHERE CASE WHEN"
+                + " fetched_at IS NOT NULL THEN fetched_at < now() - ? *"
+                + " interval '1 millisecond' WHEN expires_at IS NOT NULL"
+                + " THEN expires_at < now() ELSE created_at < now() - ? *"
+                + " interval '1 millisecond' END", statement ->
+                {
+                    statement.setLong(1, STOPPED.toMillis());
+                    statement.setLong(2, ABANDONED.toMillis());
+                });
     }
 
     /**

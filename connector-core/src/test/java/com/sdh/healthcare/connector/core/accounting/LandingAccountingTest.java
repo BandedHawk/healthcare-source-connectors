@@ -90,7 +90,8 @@ class LandingAccountingTest
                 LandingTables.DEFAULT_NAMESPACE);
         new AuditTables(schema).createIfMissing(database, 10);
         run("CREATE TABLE " + schema + ".sdh_control_purges (item_id uuid"
-                + " NOT NULL, state text NOT NULL)");
+                + " NOT NULL, state text NOT NULL, updated_at timestamptz"
+                + " NOT NULL DEFAULT now())");
     }
 
     /**
@@ -117,8 +118,8 @@ class LandingAccountingTest
         {
             ledgerRow(each);
         }
-        run("INSERT INTO " + schema + ".sdh_control_purges VALUES (?, ?)",
-                purged, "DONE");
+        run("INSERT INTO " + schema + ".sdh_control_purges (item_id,"
+                + " state) VALUES (?, ?)", purged, "done");
         audit("item.abandoned", Instant.parse("2026-12-14T05:01:00Z"),
                 "{\"sdh.item_id\":\"" + abandoned + "\"}");
         audit("push.too_large", Instant.parse("2026-12-14T09:00:00Z"), "{}");
@@ -131,11 +132,23 @@ class LandingAccountingTest
         assertThat(count.items()).isEqualTo(5);
         assertThat(count.in()).isEqualTo(6);
         assertThat(count.passed()).isEqualTo(2);
+        assertThat(count.purged()).isOne();
         assertThat(count.refused()).isEqualTo(2);
         assertThat(count.late()).isEqualTo(1);
         assertThat(count.unbalancedItems()).containsExactly(lost);
         assertThat(count.outDigest().size()).isEqualTo(3);
         assertThat(count.inDigest().size()).isEqualTo(5);
+
+        // Its bytes taken out by a purge not yet done: in progress.
+        run("INSERT INTO " + schema + ".sdh_control_purges (item_id,"
+                + " state) VALUES (?, ?)", lost, "running");
+        PointCount purging = new LandingAccounting(ledger, landedItems,
+                database, schema, CLOCK, Duration.ofHours(1),
+                Duration.ofHours(30)).count(DAY);
+        assertThat(purging.unbalancedItems()).isEmpty();
+        assertThat(purging.sumHolds()).isTrue();
+        assertThat(purging.open()).isEqualTo(2);
+        assertThat(purging.purged()).isOne();
     }
 
     /**
@@ -156,8 +169,8 @@ class LandingAccountingTest
         bytes(landed);
         ledgerRow(landed);
         ledgerRow(purged);
-        run("INSERT INTO " + schema + ".sdh_control_purges VALUES (?, ?)",
-                purged, "DONE");
+        run("INSERT INTO " + schema + ".sdh_control_purges (item_id,"
+                + " state) VALUES (?, ?)", purged, "done");
         audit("item.abandoned", Instant.parse("2026-12-14T05:01:00Z"),
                 "{\"sdh.item_id\":\"" + abandoned + "\"}");
         audit("push.too_large", Instant.parse("2026-12-14T09:00:00Z"), "{}");

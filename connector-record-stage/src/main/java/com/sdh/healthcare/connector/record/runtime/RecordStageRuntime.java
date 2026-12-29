@@ -470,6 +470,10 @@ public final class RecordStageRuntime implements AutoCloseable
                     maintenance.interval(), clock, opened,
                     accessLog.jurisdictions(),
                     ControlLog.of(sink.table(), control.scope()));
+            if (passes != null)
+            {
+                passes.settledBy(registry::claimedBy);
+            }
             StageWorker.Reprocessing reprocessing = reprocessing(camel,
                     stage, keys, new ReprocessStore(dataSource,
                             stage.registrySchema(), stageName, DATABASE_WAIT),
@@ -525,11 +529,16 @@ public final class RecordStageRuntime implements AutoCloseable
                     // again within minutes (STAGES.md §10, 2026-11-18); and
                     // the ends the stage after has marked missing, sent
                     // again as often, not only after the reconciler
-                    // (DESIGN.md (jk)).
+                    // (DESIGN.md (jk)); and a reconciler's run that waited
+                    // for a backlog, once the wait is over ((le)).
                     StageDuties.Reconciler.both(StageDuties.Reconciler.both(
-                            reconciler == null
-                                    || !reconcile.claimSweep().isPositive()
-                                    ? null : reconciler::sweepExpiredClaims,
+                            StageDuties.Reconciler.both(
+                                    reconciler == null
+                                            || !reconcile.claimSweep()
+                                                    .isPositive() ? null
+                                            : reconciler::sweepExpiredClaims,
+                                    reconciler == null ? null
+                                            : reconciler::reconcileIfWaited),
                             resender == null ? null : resender::resend),
                             // The lockbox's passes over stored records
                             // (LOCKBOX.md §6.3), within minutes.

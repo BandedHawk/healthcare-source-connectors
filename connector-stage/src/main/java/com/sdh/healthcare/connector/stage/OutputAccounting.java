@@ -12,11 +12,13 @@ import com.sdh.healthcare.connector.core.accounting.AccountingPeriod;
 import com.sdh.healthcare.connector.core.accounting.AccountingReceipts;
 import com.sdh.healthcare.connector.core.accounting.PointCount;
 import com.sdh.healthcare.connector.core.accounting.PointTally;
+import com.sdh.healthcare.connector.core.accounting.Purges;
 import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -97,6 +99,16 @@ public final class OutputAccounting
 
     /** How long a query may run, in seconds. */
     private static final int TIMEOUT_SECONDS = 600;
+
+    /** The state counted for a record an operator's purge took out. */
+    private static final String PURGED = "PURGED";
+
+    /** The state counted for a record in a purge that isn't done yet. */
+    private static final String PURGING = "PURGING";
+
+    /** The states of a record the registry holds as in the output. */
+    private static final Set<String> IN_OUTPUT = Set.of("STORED", "SENT",
+            PURGED, PURGING);
 
     /** The output table. */
     private final Table output;
@@ -233,6 +245,7 @@ public final class OutputAccounting
         boolean reporting = delivery != null && (delivery.required()
                 || delivery.receipts().any(span.name()));
         long[] outcomes = new long[3];
+        long purgedRecords = 0;
         // The receipts' records found in gold, as 64-bit fingerprints, so
         // that a record ID gold holds in more than one slice is matched once
         // when receipts for records gold lacks are counted.
@@ -259,17 +272,27 @@ public final class OutputAccounting
             {
                 outcomes[2] += latest(recordIds).size();
             }
-            Map<UUID, Map<Place, String>> registered = registered(ids);
+            Map<UUID, Map<Place, String>> registered = registered(ids,
+                    purges(ids));
             Set<UUID> ended = ended(ids);
+            Set<UUID> heldBefore = heldBefore(ids);
             Set<UUID> items = new TreeSet<>(inOutput.keySet());
             items.addAll(registered.keySet());
+            // One ended with no record, all declined before the stage, is
+            // in neither, and was passed on as none.
+            items.addAll(ended);
             for (UUID itemId : items)
             {
                 Map<Place, Made> made = inOutput.getOrDefault(itemId,
                         Map.of());
-                tally.add(item(itemId, made,
-                        registered.getOrDefault(itemId, Map.of()),
-                        ended.contains(itemId)));
+                Map<Place, String> states = registered.getOrDefault(itemId,
+                        Map.of());
+                tally.add(item(itemId, made, states,
+                        ended.contains(itemId),
+                        heldBefore.contains(itemId)));
+                long purged = gone(made, states, PURGED);
+                tally.addPurged(purged);
+                purgedRecords += purged + gone(made, states, PURGING);
                 tally.addUnsignedSet(made.values().stream()
                         .filter(how -> how.deployed() && !how.signed())
                         .count());
@@ -280,7 +303,7 @@ public final class OutputAccounting
             return List.of(tally.count());
         }
         return List.of(tally.count(), delivery(span, delivery, reporting,
-                outcomes, distinct(matched), now));
+                outcomes, distinct(matched) + purgedRecords, now));
     }
 
     /**
@@ -391,7 +414,8 @@ public final class OutputAccounting
      * @param reporting whether receipts are waited for
      * @param outcomes  the records accepted, rejected, and not reported
      * @param matched   the record IDs with receipts that gold holds, each
-     *                  once
+     *                  once, and the records purged from it, whose receipts
+     *                  can't be told by their IDs, which went with them
      * @param now       the time
      * @return the count
      */
@@ -520,15 +544,20 @@ public final class OutputAccounting
      * @param itemId     the item
      * @param made       the places the output holds, with how each was
      *                   made
-     * @param registered the places the registry holds, with their states
+     * @param registered the places the registry holds, with their states;
+     *                   one missing from the output is lost, unless an
+     *                   operator's purge took it out, when it is passed on,
+     *                   or is doing so, when it is in progress
      * @param ended      whether the stage has sent the item's end
+     * @param heldBefore whether a stage before holds it with open failures
      * @return its units; one the stage hasn't ended because a record of it
-     *         failed, held until that failure is settled, is marked held,
-     *         so the period isn't kept open for it (the stage's own count
-     *         names the failure)
+     *         failed, there or at a stage before, held until that failure is
+     *         settled, is marked held, so the period isn't kept open for it
+     *         (the count of the stage it failed at names the failure)
      */
     static PointTally.Item item(UUID itemId, Map<Place, Made> made,
-            Map<Place, String> registered, boolean ended)
+            Map<Place, String> registered, boolean ended,
+            boolean heldBefore)
     {
         Set<Place> inOutput = made.keySet();
         long evidenced = 0;
@@ -541,7 +570,7 @@ public final class OutputAccounting
                 // Made by a version never let in then: without evidence.
                 continue;
             }
-            if ("STORED".equals(state) || "SENT".equals(state))
+            if (state != null && IN_OUTPUT.contains(state))
             {
                 evidenced++;
             }
@@ -555,18 +584,92 @@ public final class OutputAccounting
                 .filter(entry -> "STORED".equals(entry.getValue())
                         || "SENT".equals(entry.getValue()))
                 .count();
-        int latest = inOutput.stream().mapToInt(Place::generation).max()
+        long purged = gone(made, registered, PURGED);
+        long purging = gone(made, registered, PURGING);
+        // What the stage passed on includes what was purged since.
+        Set<Place> passedOn = new HashSet<>(inOutput);
+        registered.forEach((place, state) ->
+        {
+            if (PURGED.equals(state) || PURGING.equals(state))
+            {
+                passedOn.add(place);
+            }
+        });
+        int latest = passedOn.stream().mapToInt(Place::generation).max()
                 .orElse(1);
-        long records = inOutput.stream()
+        long records = passedOn.stream()
                 .filter(place -> place.generation() == latest)
                 .map(Place::seq).distinct().count();
         String element = ended ? itemId + ":" + records : null;
-        // Everything in the output, and everything lost from it; what is
-        // neither evidenced nor being stored doesn't add up.
-        long in = inOutput.size() + lost;
-        boolean held = !ended && registered.containsValue("FAILED");
+        // Everything in the output, and everything purged or lost from it;
+        // what is neither evidenced, purged nor being stored doesn't add up.
+        long in = inOutput.size() + purged + purging + lost;
+        boolean held = !ended
+                && (heldBefore || registered.containsValue("FAILED"));
         return new PointTally.Item(itemId, in, element,
-                evidenced, 0, element, 0, 0, 0, storing, held);
+                evidenced + purged, 0, element, 0, 0, 0, storing + purging,
+                held);
+    }
+
+    /**
+     * How many of an item's records the registry holds in a state are no
+     * longer in the output.
+     *
+     * @param made       the places the output holds
+     * @param registered the places the registry holds, with their states
+     * @param state      the state
+     * @return how many
+     */
+    private static long gone(Map<Place, Made> made,
+            Map<Place, String> registered, String state)
+    {
+        return registered.entrySet().stream()
+                .filter(entry -> state.equals(entry.getValue())
+                        && !made.containsKey(entry.getKey()))
+                .count();
+    }
+
+    /**
+     * The purges asked for of the items of a slice. Read after the output,
+     * so records a purge took out before it was read have it here.
+     *
+     * @param ids the slice's lowest and highest item IDs
+     * @return the purges, by item
+     * @throws IllegalStateException if they can't be read
+     */
+    private Map<UUID, Purges.Purge> purges(UUID[] ids)
+    {
+        try
+        {
+            return Purges.of(dataSource, schema, ids, TIMEOUT_SECONDS);
+        }
+        catch (SQLException failure)
+        {
+            throw unreadable(failure);
+        }
+    }
+
+    /**
+     * A record's state, with its item's purges taken into account.
+     *
+     * @param state    its state in the registry
+     * @param storedAt when it was stored; null if it isn't known
+     * @param purge    its item's purges; null for none
+     * @return {@value #PURGED} if it was stored and a purge done since took
+     *         it out, {@value #PURGING} if one is under way, else its state
+     */
+    private static String state(String state, Timestamp storedAt,
+            Purges.Purge purge)
+    {
+        if (purge == null || !IN_OUTPUT.contains(state))
+        {
+            return state;
+        }
+        if (purge.took(storedAt == null ? null : storedAt.toInstant()))
+        {
+            return PURGED;
+        }
+        return purge.active() ? PURGING : state;
     }
 
     /**
@@ -653,14 +756,16 @@ public final class OutputAccounting
     /**
      * The places of a slice's records in the registry, with their states.
      *
-     * @param ids the slice's lowest and highest item IDs
+     * @param ids    the slice's lowest and highest item IDs
+     * @param purges the purges asked for of its items
      * @return the places and states, by item
      * @throws IllegalStateException if the registry can't be read
      */
-    private Map<UUID, Map<Place, String>> registered(UUID[] ids)
+    private Map<UUID, Map<Place, String>> registered(UUID[] ids,
+            Map<UUID, Purges.Purge> purges)
     {
-        String sql = "SELECT item_id, seq, generation, line, state FROM "
-                + schema + ".stage_record WHERE stage = ?"
+        String sql = "SELECT item_id, seq, generation, line, state,"
+                + " stored_at FROM " + schema + ".stage_record WHERE stage = ?"
                 + " AND item_id BETWEEN ? AND ? AND seq IS NOT NULL";
         Map<UUID, Map<Place, String>> places = new HashMap<>();
         try (Connection connection = dataSource.getConnection();
@@ -675,11 +780,13 @@ public final class OutputAccounting
                 while (rows.next())
                 {
                     Array line = rows.getArray(4);
-                    places.computeIfAbsent(rows.getObject(1, UUID.class),
-                            key -> new HashMap<>())
+                    UUID itemId = rows.getObject(1, UUID.class);
+                    places.computeIfAbsent(itemId, key -> new HashMap<>())
                             .put(place(rows.getLong(2), rows.getInt(3),
                                     List.of((Integer[]) line.getArray())),
-                                    rows.getString(5));
+                                    state(rows.getString(5),
+                                            rows.getTimestamp(6),
+                                            purges.get(itemId)));
                 }
             }
         }
@@ -700,9 +807,33 @@ public final class OutputAccounting
      */
     private Set<UUID> ended(UUID[] ids)
     {
+        return items(ids, "completed_at IS NOT NULL AND passed IS NOT NULL");
+    }
+
+    /**
+     * The items of a slice that a stage before this one holds with open
+     * failures, so this one can't end them yet.
+     *
+     * @param ids the slice's lowest and highest item IDs
+     * @return them
+     */
+    private Set<UUID> heldBefore(UUID[] ids)
+    {
+        return items(ids, "upstream_open");
+    }
+
+    /**
+     * The items of a slice whose row in the stage's registry is so.
+     *
+     * @param ids       the slice's lowest and highest item IDs
+     * @param condition the condition on the row, in SQL
+     * @return them
+     */
+    private Set<UUID> items(UUID[] ids, String condition)
+    {
         String sql = "SELECT item_id FROM " + schema + ".stage_item"
-                + " WHERE stage = ? AND item_id BETWEEN ? AND ?"
-                + " AND completed_at IS NOT NULL AND passed IS NOT NULL";
+                + " WHERE stage = ? AND item_id BETWEEN ? AND ? AND "
+                + condition;
         Set<UUID> found = new HashSet<>();
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement statement = connection.prepareStatement(sql))

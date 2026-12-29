@@ -49,7 +49,9 @@ import org.apache.iceberg.io.CloseableIterable;
  *     bytes are committed; the out digest holds its item ID, and whether
  *     the split stage heard of it is the link between the two. Its bytes
  *     must still be in {@code landed_items}, or have been purged by an
- *     operator's request; a ledger row with neither is unbalanced;</li>
+ *     operator's request, when it is counted as purged too; one whose
+ *     purge is under way is in progress, and a ledger row with neither is
+ *     unbalanced;</li>
  * <li><b>in progress</b> while its bytes are committed but its ledger row
  *     not yet written: recovery writes it, so one that stays shows as late,
  *     then stuck;</li>
@@ -195,9 +197,7 @@ public final class LandingAccounting
         Instant now = clock.instant();
         PointTally tally = new PointTally(span.name(), STAGE, now, grace,
                 stuckAfter);
-        UUID[] range = AccountingPeriod.idRange(span);
         Set<UUID> abandoned = auditedItems(span, now);
-        Set<UUID> purged = purged(range);
         ledger.refresh();
         landedItems.refresh();
         for (Instant start = span.start(); start.isBefore(span.end());
@@ -210,15 +210,23 @@ public final class LandingAccounting
             UUID[] ids = AccountingPeriod.idRange(slice);
             Map<UUID, String> written = itemIds(ledger, ids, null);
             Map<UUID, String> committed = itemIds(landedItems, ids, slice);
+            // After the tables, so rows a purge took out before they were
+            // read have it here.
+            Map<UUID, Purges.Purge> purges = purges(ids);
             Set<UUID> all = new TreeSet<>(written.keySet());
             all.addAll(committed.keySet());
             abandoned.stream().filter(slice::containsItem).forEach(all::add);
             for (UUID itemId : all)
             {
-                tally.add(item(itemId, written.containsKey(itemId),
-                        committed.containsKey(itemId)
-                                || purged.contains(itemId),
+                Purges.Purge purge = committed.containsKey(itemId) ? null
+                        : purges.get(itemId);
+                boolean purged = purge != null && purge.doneAt() != null;
+                boolean inLedger = written.containsKey(itemId);
+                tally.add(item(itemId, inLedger,
+                        committed.containsKey(itemId) || purged,
+                        purge != null && purge.active(),
                         abandoned.contains(itemId)));
+                tally.addPurged(inLedger && purged ? 1 : 0);
                 intakes.put(itemId, written.getOrDefault(itemId,
                         committed.get(itemId)));
             }
@@ -234,18 +242,20 @@ public final class LandingAccounting
      * @param inLedger  whether its ledger row is written
      * @param hasBytes  whether its bytes are in {@code landed_items}, or
      *                  were purged by request
+     * @param purging   whether a purge of it is under way
      * @param abandoned whether landing gave it up part way
      * @return its units
      */
     static PointTally.Item item(UUID itemId, boolean inLedger,
-            boolean hasBytes, boolean abandoned)
+            boolean hasBytes, boolean purging, boolean abandoned)
     {
         String id = itemId.toString();
         if (inLedger)
         {
             // A ledger row whose bytes are gone with no purge: unbalanced.
+            // Gone in a purge not yet done: in progress until it is.
             return new PointTally.Item(itemId, 1L, id, hasBytes ? 1 : 0, 0,
-                    id, 0, 0, 0, 0);
+                    id, 0, 0, 0, !hasBytes && purging ? 1 : 0);
         }
         if (abandoned)
         {
@@ -432,54 +442,22 @@ public final class LandingAccounting
     }
 
     /**
-     * The items of a period whose bytes an operator's request purged; none
-     * if no purge was ever asked for here.
+     * The purges asked for of the items of a slice.
      *
-     * @param range the period's lowest and highest item IDs
-     * @return their IDs
+     * @param range the slice's lowest and highest item IDs
+     * @return the purges, by item
      * @throws IllegalStateException if the purges can't be read
      */
-    private Set<UUID> purged(UUID[] range)
+    private Map<UUID, Purges.Purge> purges(UUID[] range)
     {
-        String table = schema == null ? "sdh_control_purges"
-                : schema + ".sdh_control_purges";
-        Set<UUID> found = new HashSet<>();
-        try (Connection connection = dataSource.getConnection())
+        try
         {
-            try (PreparedStatement exists = connection.prepareStatement(
-                    "SELECT to_regclass(?) IS NOT NULL"))
-            {
-                exists.setString(1, table);
-                try (ResultSet rows = exists.executeQuery())
-                {
-                    rows.next();
-                    if (!rows.getBoolean(1))
-                    {
-                        return found;
-                    }
-                }
-            }
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "SELECT item_id FROM " + table + " WHERE state = 'DONE'"
-                            + " AND item_id BETWEEN ? AND ?"))
-            {
-                statement.setQueryTimeout(TIMEOUT_SECONDS);
-                statement.setObject(1, range[0]);
-                statement.setObject(2, range[1]);
-                try (ResultSet rows = statement.executeQuery())
-                {
-                    while (rows.next())
-                    {
-                        found.add(rows.getObject(1, UUID.class));
-                    }
-                }
-            }
+            return Purges.of(dataSource, schema, range, TIMEOUT_SECONDS);
         }
         catch (SQLException failure)
         {
             throw unreadable("purges", failure);
         }
-        return found;
     }
 
     /**

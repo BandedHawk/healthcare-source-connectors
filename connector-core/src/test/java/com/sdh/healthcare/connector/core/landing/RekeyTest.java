@@ -81,6 +81,47 @@ class RekeyTest
     }
 
     /**
+     * Which KEK wraps the rows is known from the files' statistics: with
+     * every data file gone, the counts are the same. A file that has only
+     * the start of the KEK's name there, as one written before, is opened,
+     * and it alone.
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void countsByKekWithoutOpeningAFile() throws Exception
+    {
+        land(ItemLanderTest.data(2 * ItemLanderTest.BLOCK + 5), "one",
+                fixtures.lander());
+        land(ItemLanderTest.data(ItemLanderTest.BLOCK), "two",
+                fixtures.lander().activeKek(() -> NEW_KEK));
+        table.refresh();
+        String full = "write.metadata.metrics.column.kek_ref";
+        assertThat(table.properties()).containsEntry(full, "full");
+        Map<String, Long> counts = Rekey.byKek(table);
+        assertThat(counts).containsOnlyKeys(OLD_KEK, NEW_KEK);
+
+        List<String> whole = files();
+        whole.forEach(table.io()::deleteFile);
+        assertThat(Rekey.byKek(table)).isEqualTo(counts);
+        assertThat(Rekey.left(table, OLD_KEK))
+                .isEqualTo(counts.get(OLD_KEK));
+
+        table.updateProperties().set(full, "truncate(4)").commit();
+        land(ItemLanderTest.data(ItemLanderTest.BLOCK), "three",
+                fixtures.lander().activeKek(() -> NEW_KEK));
+        table.refresh();
+        Map<String, Long> more = Rekey.byKek(table);
+        assertThat(more.get(OLD_KEK)).isEqualTo(counts.get(OLD_KEK));
+        assertThat(more.get(NEW_KEK)).isGreaterThan(counts.get(NEW_KEK));
+
+        files().stream().filter(each -> !whole.contains(each))
+                .forEach(table.io()::deleteFile);
+        assertThatThrownBy(() -> Rekey.byKek(table))
+                .isInstanceOf(NotFoundException.class);
+    }
+
+    /**
      * Lands an item.
      *
      * @param bytes  the item

@@ -24,7 +24,11 @@ import java.util.Optional;
  * While anything is in progress, or a total is still to come, a difference
  * between two stages may be an item on its way, so the period is
  * {@link State#OPEN}. Once nothing is open, a difference can't be one: it
- * is {@link State#UNEXPLAINED}, with the buckets to list.
+ * is {@link State#UNEXPLAINED}, with the buckets to list. The exception is
+ * where the next stage holds items for a failure at a stage before
+ * ({@link PointTally.Item#held}) and has taken in fewer items than were
+ * passed on: a failure just settled may have passed one of them on, its end
+ * still on its way, so the period stays open until that reaches it.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -219,6 +223,12 @@ public final class AccountingBalance
                 reasons.add(count.stage() + ": " + count.unsignedSet()
                         + " made by a set deployed unsigned");
             }
+            if (count.purged() > 0)
+            {
+                // Passed on, then purged by request; they balance.
+                reasons.add(count.stage() + ": " + count.purged()
+                        + " purged by request");
+            }
             if (!count.sumHolds())
             {
                 unexplained = true;
@@ -244,6 +254,20 @@ public final class AccountingBalance
                         + " buckets differ");
             }
         }
+        for (int position = 0; position + 1 < stages.size(); position++)
+        {
+            PointCount from = byStage.get(stages.get(position));
+            PointCount to = byStage.get(stages.get(position + 1));
+            long held = to == null ? 0 : held(to);
+            if (from != null && held > 0
+                    && from.outDigest().size() > to.inDigest().size())
+            {
+                open = true;
+                reasons.add(to.stage() + ": " + held + " items held by a"
+                        + " failure before it, and one passed on since may"
+                        + " be on its way");
+            }
+        }
         boolean linksDiffer = links.stream().anyMatch(link -> !link.equal());
         State state;
         if (unexplained || (!open && linksDiffer))
@@ -259,6 +283,19 @@ public final class AccountingBalance
             state = State.BALANCED;
         }
         return new Verdict(period, state, byStage, missing, links, reasons);
+    }
+
+    /**
+     * How many of a stage's items are held by an open failure before it:
+     * those neither taken in with a final total nor awaiting one.
+     *
+     * @param count the stage's count
+     * @return how many
+     */
+    private static long held(PointCount count)
+    {
+        return Math.max(0, count.items() - count.inDigest().size()
+                - count.totalsPending());
     }
 
     /**

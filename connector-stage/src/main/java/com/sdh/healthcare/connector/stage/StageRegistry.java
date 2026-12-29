@@ -664,6 +664,12 @@ public final class StageRegistry
                     "CREATE INDEX IF NOT EXISTS stage_record_claimed"
                     + " ON " + records + " (stage, claim_expires)"
                     + " WHERE state = 'CLAIMED'");
+            // Added 2026-12-29 (LOCKBOX.md §6.3): when the claim was taken,
+            // so a restriction's second pass can wait for the batches that
+            // were running at its first. No default, which would rewrite
+            // the table: a claim without it counts as an old one.
+            SchemaChanges.apply(statement, "ALTER TABLE " + records
+                    + " ADD COLUMN IF NOT EXISTS claimed_at timestamptz");
             // Added 2026-11-09 (§15.8.5): the correction a row was made
             // from, for one claimed under its place's key.
             SchemaChanges.apply(statement, "ALTER TABLE " + records
@@ -854,15 +860,19 @@ public final class StageRegistry
         String sql = """
                 INSERT INTO %1$s AS r
                        (stage, item_id, record_id, state, owner, attempts,
-                        claim_expires)
+                        claim_expires, claimed_at)
                 VALUES (?, ?, ?, 'CLAIMED', ?, 1,
-                        clock_timestamp() + ? * interval '1 millisecond')
+                        clock_timestamp() + ? * interval '1 millisecond',
+                        clock_timestamp())
                 ON CONFLICT (stage, item_id, record_id) DO UPDATE
                    SET owner = EXCLUDED.owner,
                        attempts = r.attempts
                            + CASE WHEN r.owner = EXCLUDED.owner
                                   THEN 0 ELSE 1 END,
-                       claim_expires = EXCLUDED.claim_expires
+                       claim_expires = EXCLUDED.claim_expires,
+                       claimed_at = CASE WHEN r.owner = EXCLUDED.owner
+                                         THEN r.claimed_at
+                                         ELSE EXCLUDED.claimed_at END
                  WHERE r.state = 'CLAIMED'
                    AND (r.owner = EXCLUDED.owner
                         OR r.claim_expires <= clock_timestamp())
@@ -2763,18 +2773,36 @@ public final class StageRegistry
      */
     public void wantTotal(UUID itemId)
     {
+        wantTotals(List.of(itemId));
+    }
+
+    /**
+     * Notes of several items at once what {@link #wantTotal} notes of one.
+     * An item with no row here yet isn't marked.
+     *
+     * @param itemIds the items' ids
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public void wantTotals(Collection<UUID> itemIds)
+    {
+        if (itemIds.isEmpty())
+        {
+            return;
+        }
         String sql = """
                 UPDATE %s
                    SET total_wanted_at = COALESCE(total_wanted_at,
                                                   clock_timestamp())
-                 WHERE stage = ? AND item_id = ? AND expected IS NULL"""
+                 WHERE stage = ? AND item_id = ANY (?)
+                   AND expected IS NULL"""
                 .formatted(items);
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement update = connection.prepareStatement(sql))
         {
             update.setQueryTimeout(queryTimeoutSeconds);
             update.setString(1, stage);
-            update.setObject(2, itemId);
+            update.setArray(2, connection.createArrayOf("uuid",
+                    itemIds.toArray()));
             update.executeUpdate();
         }
         catch (SQLException failure)
@@ -3153,6 +3181,41 @@ public final class StageRegistry
                 }
             }
             return found;
+        }
+        catch (SQLException failure)
+        {
+            throw new IllegalStateException("Stage registry unavailable",
+                    failure);
+        }
+    }
+
+    /**
+     * Whether a record claimed by a time is still claimed: a batch running
+     * then may not have stored what it holds. An expired claim counts, as
+     * its holder may only be slow, until another worker takes it over; so
+     * does one that doesn't say when it was taken, from the release before.
+     *
+     * @param by the time
+     * @return true if one is
+     * @throws IllegalStateException if the database can't be reached
+     */
+    public boolean claimedBy(Instant by)
+    {
+        String sql = """
+                SELECT 1 FROM %s
+                 WHERE stage = ? AND state = 'CLAIMED'
+                   AND (claimed_at IS NULL OR claimed_at <= ?)
+                 LIMIT 1""".formatted(records);
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement select = connection.prepareStatement(sql))
+        {
+            select.setQueryTimeout(queryTimeoutSeconds);
+            select.setString(1, stage);
+            select.setTimestamp(2, Timestamp.from(by));
+            try (ResultSet rows = select.executeQuery())
+            {
+                return rows.next();
+            }
         }
         catch (SQLException failure)
         {

@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
+import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.table.AccessSubjectsTable;
 import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
@@ -19,7 +20,11 @@ import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.PatientIdentifiers.Identifier;
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -27,7 +32,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.KeyGenerator;
+import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Table;
@@ -37,6 +44,8 @@ import org.apache.iceberg.data.parquet.GenericParquetReaders;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.parquet.Parquet;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.io.LocalInputFile;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -242,6 +251,168 @@ class AccessSubjectsTest
                 TableProperties.PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX
                         + AccessSubjectsTable.SUBJECT_KEY, "true");
         assertThat(register.write(List.of(), NOW)).isEmpty();
+    }
+
+    /**
+     * A file of few rows has no Bloom filter, which would be a hundred
+     * times the size of the rows; one of many rows has.
+     *
+     * @throws IOException if a file can't be read
+     */
+    @Test
+    void onlyALargeFileHasABloomFilter() throws IOException
+    {
+        DataFile small = register.write(List.of(entry(0, "M1")), NOW)
+                .orElseThrow();
+        List<AccessSubjects.Entry> many = new ArrayList<>();
+        for (int seq = 0; seq < IngestTables.BLOOM_FILTER_MIN_ROWS / 2;
+                seq++)
+        {
+            many.add(entry(seq, "M" + seq));
+        }
+        DataFile large = register.write(many, NOW).orElseThrow();
+
+        assertThat(small.recordCount()).isEqualTo(2);
+        assertThat(small.fileSizeInBytes()).isLessThan(20_000);
+        assertThat(hasFilter(small)).isFalse();
+        assertThat(large.recordCount())
+                .isEqualTo(IngestTables.BLOOM_FILTER_MIN_ROWS);
+        assertThat(hasFilter(large)).isTrue();
+    }
+
+    /**
+     * A lookup among more files than are read at once finds every record
+     * of the patient and no one else's, in the files' order, by key or by
+     * item, and opens them all, asking for each file's data key once; a
+     * file that can't be read fails it.
+     */
+    @Test
+    void findsAPatientAmongManyFiles()
+    {
+        int files = 3 * StoreReads.AT_ONCE;
+        List<UUID> items = new ArrayList<>();
+        AppendFiles append = table.newFastAppend();
+        List<DataFile> written = new ArrayList<>();
+        for (int index = 0; index < files; index++)
+        {
+            AccessSubjects.Entry wanted = entry(0,
+                    index % 3 == 0 ? "ME" : "M" + index);
+            AccessSubjects.Entry second = new AccessSubjects.Entry(
+                    wanted.itemId(), 1, "r1", 1, "fhir", wanted.subject(),
+                    LANDED);
+            if (index % 3 == 0)
+            {
+                items.add(wanted.itemId());
+            }
+            written.add(register.write(List.of(wanted, second), NOW)
+                    .orElseThrow());
+            append.appendFile(written.getLast());
+        }
+        append.commit();
+        String key = reader.key(new Identifier("urn:mrn", "ME"));
+
+        List<Record> found = new ArrayList<>();
+        AccessSubjects.find(table, List.of(key), found::add);
+        List<Record> named = new ArrayList<>();
+        AccessSubjects.named(table, null, null, items, List.of(), named::add);
+        AtomicInteger unwrapped = new AtomicInteger();
+        List<Subject> opened = AccessSubjects.openAll(counting(unwrapped),
+                named);
+
+        assertThat(found).hasSize(2 * items.size()).allSatisfy(row ->
+                assertThat(row.getField(AccessSubjectsTable.SUBJECT_KEY))
+                        .isEqualTo(key));
+        assertThat(found).extracting(row -> row.getField(
+                AccessSubjectsTable.ITEM_ID)).containsOnlyElementsOf(items);
+        assertThat(named).hasSize(4 * items.size());
+        assertThat(unwrapped.get()).isEqualTo(items.size());
+        assertThat(opened).hasSameSizeAs(named);
+        for (int index = 0; index < named.size(); index++)
+        {
+            assertThat(opened.get(index)).isEqualTo(
+                    AccessSubjects.open(keys, named.get(index)));
+        }
+        table.io().deleteFile(written.getLast().location());
+        assertThatThrownBy(() -> AccessSubjects.named(table, null, null, items,
+                List.of(), row ->
+                {
+                })).isInstanceOf(RuntimeException.class);
+    }
+
+    /**
+     * A record of someone with one identifier.
+     *
+     * @param seq   its number, in an item of its own
+     * @param value the identifier's value
+     * @return the record
+     */
+    private static AccessSubjects.Entry entry(long seq, String value)
+    {
+        return new AccessSubjects.Entry(UUID.randomUUID(), seq, "r" + seq, 1,
+                "fhir", new Subject(List.of(new Person(List.of(
+                        new Identifier("urn:mrn", value)), null, null)),
+                        List.of("fhir:Patient")), LANDED);
+    }
+
+    /**
+     * The tests' keys, counting how often one is unwrapped.
+     *
+     * @param unwrapped counts them
+     * @return the keys
+     */
+    private KeyProvider counting(AtomicInteger unwrapped)
+    {
+        return (KeyProvider) Proxy.newProxyInstance(
+                KeyProvider.class.getClassLoader(),
+                new Class<?>[] {KeyProvider.class}, (proxy, method, given) ->
+                {
+                    if (method.getName().equals("unwrap"))
+                    {
+                        unwrapped.incrementAndGet();
+                    }
+                    return method.invoke(keys, given);
+                });
+    }
+
+    /**
+     * Whether a file has a Bloom filter on the key.
+     *
+     * @param file the file
+     * @return true if it has
+     * @throws IOException if it can't be read
+     */
+    private boolean hasFilter(DataFile file) throws IOException
+    {
+        Path copy = Files.createTempFile("register", ".parquet");
+        try (ParquetFileReader reader = ParquetFileReader.open(
+                new LocalInputFile(copy(file, copy))))
+        {
+            return reader.getFooter().getBlocks().getFirst().getColumns()
+                    .stream().anyMatch(column ->
+                            column.getBloomFilterOffset() > 0);
+        }
+        finally
+        {
+            Files.delete(copy);
+        }
+    }
+
+    /**
+     * Copies a file of the register to a local one.
+     *
+     * @param file the file
+     * @param to   the local file
+     * @return the local file
+     * @throws IOException if it can't be copied
+     */
+    private Path copy(DataFile file, Path to) throws IOException
+    {
+        try (InputStream in = table.io().newInputFile(file.location())
+                .newStream())
+        {
+            Files.write(to, in.readAllBytes());
+        }
+        return to;
     }
 
     /**

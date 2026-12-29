@@ -1098,6 +1098,8 @@ public final class AccountingCommands
                 + (count.mismatched() == 0 ? ""
                         : ", " + count.mismatched()
                                 + " not as declared")
+                + (count.purged() == 0 ? ""
+                        : ", " + count.purged() + " purged by request")
                 + (count.unbalancedItems().isEmpty() ? ""
                         : " " + count.unbalancedItems());
     }
@@ -1120,7 +1122,7 @@ public final class AccountingCommands
                 count.totalsPending(), "unbalanced", count.unbalanced(),
                 "unsignedSet", count.unsignedSet(),
                 "undeclared", count.undeclared(), "mismatched",
-                count.mismatched(),
+                count.mismatched(), "purged", count.purged(),
                 "unbalancedItems", count.unbalancedItems().stream()
                         .map(Object::toString).toList(), "sumHolds",
                 count.sumHolds());

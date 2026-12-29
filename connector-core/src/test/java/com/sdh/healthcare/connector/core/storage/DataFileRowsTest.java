@@ -192,8 +192,11 @@ class DataFileRowsTest
 
     /**
      * Through a store that reads ranges, as S3's does, a small record is
-     * read in two requests: the file's tail (footer and indexes), and the
-     * pages holding its row, near each other.
+     * read in three requests: the file's tail (footer and indexes), and the
+     * pages holding its row, those of the columns before the ciphertext and
+     * those from it on. In a file's last row group the last are in the tail:
+     * here in two requests until 2026-12-28, when the whole file was one row
+     * group of 16 MiB (DESIGN.md (lc)).
      *
      * @throws IOException if the file can't be read
      */
@@ -232,7 +235,8 @@ class DataFileRowsTest
                 1, COLUMNS);
         assertThat(read).hasSize(1);
         assertThat(read.get(0).getField(RecordsTable.SEQ)).isEqualTo(5L);
-        assertThat(requests).hasSize(2);
+        assertThat(file.splitOffsets()).hasSizeGreaterThan(1);
+        assertThat(requests).hasSize(3);
     }
 
     /**

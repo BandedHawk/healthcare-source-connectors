@@ -461,11 +461,13 @@ public final class ConnectorRuntime implements AutoCloseable
             QueuedCommits queued = null;
             if (properties.split().commit().shared())
             {
-                // A connection for each group waiting at once, and two
+                // A connection for each group waiting at once, of the
+                // records and of the access subject register, and two
                 // more: one to queue a group, one to settle an item.
                 int groups = properties.split().commit().groupsAtOnce();
                 commitPool = LeaseDatabase.dataSource(
-                        properties.lease().jdbc(), "sdh-append", groups + 2);
+                        properties.lease().jdbc(), "sdh-append",
+                        2 * groups + 2);
                 queued = new QueuedCommits(ItemProcessor.STAGE, commitPool,
                         stage.registrySchema(),
                         properties.lease().jdbc().table(),

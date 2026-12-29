@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.runtime.telemetry;
 
 import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.audit.AuditArchiver;
+import com.sdh.healthcare.connector.core.audit.AuditIndexes;
 import com.sdh.healthcare.connector.core.audit.AuditSeal;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.JdbcAuditJournal;
@@ -158,6 +159,9 @@ public final class AuditJournals
                     : () ->
                     {
                     };
+            Closeable indexing = archiving ? indexes(lease, tables) : () ->
+            {
+            };
             return new Opened()
             {
                 @Override
@@ -171,6 +175,7 @@ public final class AuditJournals
                 {
                     journal.close();
                     Telemetry.journal(AuditJournal.NONE);
+                    indexing.close();
                     copying.close();
                     pool.close();
                 }
@@ -189,6 +194,22 @@ public final class AuditJournals
 
         @Override
         void close();
+    }
+
+    /**
+     * Adds the journal's indexes if it was made without them, over a pool
+     * of its own of one connection, closed once they are there.
+     *
+     * @param lease  the lease database's settings
+     * @param tables the journal's tables
+     * @return what stops it
+     */
+    private static Closeable indexes(CommonSettings.Lease lease,
+            AuditTables tables)
+    {
+        HikariDataSource pool = LeaseDatabase.dataSource(lease.jdbc(),
+                "sdh-audit-indexes", 1);
+        return new AuditIndexes(pool, tables, pool::close).start()::close;
     }
 
     /**

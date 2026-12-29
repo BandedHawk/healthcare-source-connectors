@@ -11,6 +11,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sdh.healthcare.connector.core.accounting.AccountingCounts;
+import com.sdh.healthcare.connector.core.accounting.PointTally;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
 import com.sdh.healthcare.connector.core.maintenance.JdbcReplacedFiles;
@@ -461,6 +463,48 @@ class StageRolesIT
         {
             assertThat(new DebugCases(transform, shared, Duration.ofHours(24),
                     Duration.ofDays(30)).find(caseId)).isPresent();
+        }
+    }
+
+    /**
+     * postgres-relayout.sql brings an accounting table made by an earlier
+     * release up to date, and each stage then keeps its count of a period
+     * there as its own role, which may not add a column (UPGRADES.md
+     * §3.20).
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void relayoutAddsTheAccountingColumnsOfLaterReleases() throws Exception
+    {
+        String shared = "control_" + PIPELINE;
+        String table = shared + ".sdh_accounting_count";
+        try (Connection owner = DriverManager.getConnection(
+                postgres.getJdbcUrl().replace("/" + postgres
+                        .getDatabaseName(), "/sdh_" + PIPELINE),
+                postgres.getUsername(), postgres.getPassword());
+                Statement statement = owner.createStatement())
+        {
+            statement.execute("ALTER TABLE " + table + " DROP COLUMN"
+                    + " undeclared, DROP COLUMN mismatched, DROP COLUMN"
+                    + " purged");
+        }
+        psql("postgres-relayout.sql", PIPELINE);
+        PointTally tally = new PointTally("2026-12-28T00:00:00Z", "gold",
+                Instant.now(), Duration.ofHours(1), Duration.ofHours(30));
+        tally.addPurged(3);
+        for (String stage : List.of("landing", "split", "convert",
+                "transform"))
+        {
+            try (HikariDataSource pool = pool(stage, PIPELINE))
+            {
+                AccountingCounts counts = new AccountingCounts(pool, shared);
+                counts.createIfMissing();
+                counts.put(tally.count());
+                assertThat(counts.of("2026-12-28T00:00:00Z"))
+                        .singleElement().satisfies(count ->
+                                assertThat(count.purged()).isEqualTo(3));
+            }
         }
     }
 

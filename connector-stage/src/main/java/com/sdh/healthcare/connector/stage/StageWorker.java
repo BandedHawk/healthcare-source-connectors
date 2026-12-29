@@ -777,7 +777,11 @@ public final class StageWorker<O> implements BatchHandler,
      * §9). An item given without names has every record its rows hold that
      * the registry doesn't know by now; one given with names, those of
      * them its rows hold. A record processed meanwhile by another pod is
-     * known, or claimed, and is processed once. A read that fails is
+     * known, or claimed, and is processed once. An item given without
+     * names, one the reconciler found short, then has its end asked for if
+     * it hasn't come ({@link StageRegistry#wantTotals}): what lost its
+     * records may have lost that too, and the reconciler's next run is
+     * 15 minutes away or more (DESIGN.md (le)). A read that fails is
      * audited as a failed batch, and the message tried again.
      *
      * @param found the message
@@ -832,6 +836,19 @@ public final class StageWorker<O> implements BatchHandler,
             {
                 return outcome;
             }
+        }
+        try
+        {
+            registry.wantTotals(found.records().entrySet().stream()
+                    .filter(item -> item.getValue().isEmpty())
+                    .map(Map.Entry::getKey).toList());
+        }
+        catch (RuntimeException failure)
+        {
+            Telemetry.get().auditWarn("stage.batch_failed",
+                    stageFields(ErrorCode.STAGE_BATCH_FAILED)
+                            .failure(failure));
+            return Outcome.RETRY;
         }
         return Outcome.DONE;
     }

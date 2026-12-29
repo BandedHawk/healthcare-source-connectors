@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.core.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
 import com.sdh.healthcare.connector.core.TestPostgres;
@@ -14,6 +15,7 @@ import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Person;
 import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
 import com.sdh.healthcare.connector.core.crypto.RecordIds;
+import com.sdh.healthcare.connector.core.pipeline.UuidV7;
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.storage.AccessCategories;
 import com.sdh.healthcare.connector.core.storage.AccessSubjects;
@@ -41,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.KeyGenerator;
 import javax.sql.DataSource;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.junit.jupiter.api.BeforeEach;
@@ -318,6 +321,185 @@ class AccessLogViewTest
         assertThat(both).extracting(event -> BalpFormTest.patients(event)
                 .toString().contains("998991"))
                 .containsExactlyInAnyOrder(true, false);
+    }
+
+    /**
+     * A span's log reads the registers only from the day its oldest item
+     * landed, and still gives every record of it, one written by a later
+     * reprocess too; here the older days' files are gone, so reading them
+     * would fail. A span naming an item from then does read them.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aSpanReadsNoDayBeforeItsOldestItem() throws Exception
+    {
+        UUID old = itemFrom(40);
+        UUID item = itemFrom(10);
+        AccessSubjects writer = writer(catalog, "silver",
+                new RecordIds(key((byte) 1)), AccessSubjects.SPLIT);
+        DataFile gone = put(writer, 40, entry(old, 0, "s8", BOB, "x12:837"));
+        put(writer, 10, entry(item, 0, "s9", ALICE, "x12:837"));
+        put(writer, 3, new AccessSubjects.Entry(item, 0, "s9b", 2, "x12",
+                new Subject(List.of(new Person(List.of(ALICE), null, null)),
+                        List.of("x12:837")), landed));
+        AuditTables journal = tables();
+        journal(journal, "split/two", List.of(event("item.split", Map.of(
+                "sdh.item_id", item.toString()))));
+        writer.table().io().deleteFile(gone.location());
+
+        List<Map<String, Object>> rows = span(journal);
+
+        assertThat(rows).singleElement().satisfies(row ->
+        {
+            assertThat(row.get("records").toString()).contains(
+                    "record=s9,", "record=s9b,");
+            assertThat(row.get("subject").toString()).contains("998991");
+        });
+        journal(journal, "split/three", List.of(event("item.split", Map.of(
+                "sdh.item_id", old.toString()))));
+        assertThatThrownBy(() -> span(journal))
+                .isInstanceOf(RuntimeException.class);
+    }
+
+    /**
+     * A record corrected in place, for another patient, is a record of its
+     * own: a log names both, and everyone in either, whichever file is
+     * read first.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aCorrectionForAnotherPatientHidesNeither() throws Exception
+    {
+        UUID item = itemFrom(10);
+        AccessSubjects writer = writer(catalog, "silver",
+                new RecordIds(key((byte) 1)), AccessSubjects.SPLIT);
+        put(writer, 10, entry(item, 0, "wrong", BOB, "x12:837"));
+        put(writer, 9, entry(item, 0, "right", ALICE, "x12:837"));
+        AuditTables journal = tables();
+        journal(journal, "split/two", List.of(event("item.split", Map.of(
+                "sdh.item_id", item.toString()))));
+
+        assertThat(span(journal)).singleElement().satisfies(row ->
+        {
+            assertThat(row.get("records").toString()).contains(
+                    "record=wrong,", "record=right,");
+            assertThat(row.get("subject").toString()).contains("12345",
+                    "998991");
+        });
+    }
+
+    /**
+     * A record two items were sent with is the one of the item its event
+     * names; if no register holds that, it is found under the other,
+     * however long before.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aRecordReadIsItsOwnItemsOrElseAnOldersWithItsContent()
+            throws Exception
+    {
+        UUID old = itemFrom(40);
+        UUID item = itemFrom(10);
+        UUID unheld = itemFrom(5);
+        AccessSubjects writer = writer(catalog, "gold", goldIds,
+                AccessSubjects.TRANSFORM);
+        put(writer, 40, entry(old, 0, "g5", BOB, "fhir:Observation"),
+                entry(old, 1, "g6", BOB, "fhir:Observation"));
+        put(writer, 10, entry(item, 0, "g5", BOB, "fhir:Observation"));
+        AuditTables journal = tables();
+        journal(journal, "transform/two", List.of(
+                event("reader.record_read", Map.of("sdh.record_id", "g5",
+                        "sdh.item_id", item.toString())),
+                event("reader.record_read", Map.of("sdh.record_id", "g6",
+                        "sdh.item_id", unheld.toString()))));
+
+        List<Map<String, Object>> rows = span(journal);
+
+        assertThat(rows).hasSize(2);
+        assertThat(rows.getFirst().get("records").toString())
+                .contains(item.toString()).doesNotContain(old.toString());
+        assertThat(rows.getLast().get("records").toString())
+                .contains(old.toString());
+        assertThat(rows.getLast().get("subject").toString())
+                .contains("12345");
+    }
+
+    /**
+     * A run of the log is in a span's log with whom it showed, without the
+     * days long before it being read.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aSpanNamingARunReadsFromJustBeforeIt() throws Exception
+    {
+        UUID run = UUID.randomUUID();
+        AccessSubjects writer = writer(catalog, "gold", goldIds,
+                AccessSubjects.TRANSFORM);
+        DataFile gone = put(writer, 40, entry(itemFrom(40), 0, "g8", BOB,
+                "fhir:Observation"));
+        writer.recordShown(run, List.of(new Person(List.of(ALICE), null,
+                null)), Instant.now());
+        AuditTables journal = tables();
+        journal(journal, "transform/two", List.of(event(
+                "access_log.produced", Map.of("sdh.item_id",
+                        run.toString()))));
+        writer.table().io().deleteFile(gone.location());
+
+        assertThat(span(journal)).singleElement().satisfies(row ->
+                assertThat(row.get("subject").toString())
+                        .contains("998991"));
+    }
+
+    /**
+     * An item's ID, as one landed some days ago has.
+     *
+     * @param days how many
+     * @return the ID
+     */
+    private static UUID itemFrom(int days)
+    {
+        return UuidV7.next(Instant.now().minus(Duration.ofDays(days))
+                .toEpochMilli());
+    }
+
+    /**
+     * Writes a file of a register's rows as if some days ago.
+     *
+     * @param writer  the register's writer
+     * @param days    how many
+     * @param entries the rows' records
+     * @return the file
+     */
+    private static DataFile put(AccessSubjects writer, int days,
+            AccessSubjects.Entry... entries)
+    {
+        DataFile file = writer.write(List.of(entries), Instant.now().minus(
+                Duration.ofDays(days))).orElseThrow();
+        writer.table().newAppend().appendFile(file).commit();
+        return file;
+    }
+
+    /**
+     * The log of the last hour of one journal, over both registers.
+     *
+     * @param journal the journal
+     * @return its rows
+     * @throws Exception if it can't be read
+     */
+    private List<Map<String, Object>> span(AuditTables journal)
+            throws Exception
+    {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        new AccessLogView(registers, List.of(new AccessLogView.Journal(
+                "one", new AuditTrail(dataSource, journal,
+                        Duration.ofSeconds(10)), null)), ACCOUNTABLE,
+                Clock.systemUTC()).span(landed, Instant.now().plus(
+                        Duration.ofMinutes(5)), rows::add);
+        return rows;
     }
 
     /**

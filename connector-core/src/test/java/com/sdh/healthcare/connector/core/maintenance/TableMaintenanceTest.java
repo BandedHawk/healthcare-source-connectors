@@ -15,6 +15,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.contract.crypto.AesKeyWrapProvider;
+import com.sdh.healthcare.connector.core.storage.AccessSubjects;
+import com.sdh.healthcare.connector.core.storage.AccessCategories;
+import com.sdh.healthcare.connector.core.split.SplitConfig;
+import com.sdh.healthcare.connector.core.convert.SubjectReader.Subject;
+import com.sdh.healthcare.connector.core.convert.SubjectReader;
 import com.sdh.healthcare.connector.core.LocalFileIO;
 import com.sdh.healthcare.connector.core.TestPostgres;
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
@@ -470,7 +475,7 @@ class TableMaintenanceTest
         committer.commit(table, transaction -> transaction.newRewrite()
                 .deleteFile(small).addFile(big).commit());
         assertThat(rowGroups(big)).hasSize(1);
-        assertThat(TableMaintenance.hasOversizedRowGroup(big)).isTrue();
+        assertThat(TableMaintenance.hasOversizedRowGroup(big, 0)).isTrue();
         Set<String> before = rows(table);
 
         TableMaintenance.Report report = maintenance(settings(
@@ -484,7 +489,8 @@ class TableMaintenanceTest
                 .forSchema(table.schema(), table.sortOrder());
         for (DataFile file : rewritten)
         {
-            assertThat(TableMaintenance.hasOversizedRowGroup(file)).isFalse();
+            assertThat(TableMaintenance.hasOversizedRowGroup(file, 0))
+                    .isFalse();
             assertThat(rowGroups(file)).hasSizeGreaterThan(1);
             assertThat(fileRows(table, file)).isSortedAccordingTo(order);
         }
@@ -495,6 +501,86 @@ class TableMaintenanceTest
                 Duration.ofDays(7), 10, 5, 8L << 30, Duration.ofDays(3)))
                 .run(table, INGESTED_AT, Optional.empty(), false);
         assertThat(again.compactedFiles()).isZero();
+    }
+
+    /**
+     * A small row sorted before large ones, as a landed item's summary is
+     * before its chunks, doesn't put off the check of the row group's size:
+     * the file compaction writes has none too large, so the next run leaves
+     * it alone. Landing rewrote 8 files into 8 at every run on the sandbox
+     * (2026-12-28).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aSmallRowBeforeLargeOnesLeavesNoOversizedRowGroup() throws Exception
+    {
+        Table table = records();
+        UUID itemId = UUID.randomUUID();
+        Random random = new Random(11);
+        for (int index = 0; index < 3; index++)
+        {
+            RecordBatchWriter writer = new RecordBatchWriter(table, keys, "k",
+                    new RecordIds(new byte[32]), RECENT_DAY);
+            for (int row = 0; row < 3; row++)
+            {
+                byte[] payload = new byte[index + row == 0 ? 10 : 5 << 20];
+                random.nextBytes(payload);
+                writer.add(new RecordBatchWriter.RecordInput(itemId,
+                        index * 3 + row, 0, "csv", payload));
+            }
+            DataFile file = writer.finish();
+            committer.commit(table, transaction -> transaction
+                    .newFastAppend().appendFile(file).commit());
+        }
+        Set<String> before = rows(table);
+        MaintenanceSettings settings = settings(Duration.ofDays(7), 10, 3,
+                8L << 30, Duration.ofDays(3));
+
+        maintenance(settings).run(table, INGESTED_AT, Optional.empty(),
+                false);
+
+        assertThat(files(table)).hasSize(1).noneMatch(file ->
+                TableMaintenance.hasOversizedRowGroup(file, 0));
+        assertThat(rows(table)).isEqualTo(before);
+        assertThat(maintenance(settings).run(table, INGESTED_AT,
+                Optional.empty(), false).compactedFiles()).isZero();
+    }
+
+    /**
+     * Files whose rows take much more room in memory, where they are
+     * sorted, than on disk aren't merged into as many again at every run.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void smallRowsAreNotMergedIntoAsManyFilesAtEveryRun() throws Exception
+    {
+        Table table = records();
+        table.updateProperties().set(
+                TableProperties.WRITE_TARGET_FILE_SIZE_BYTES,
+                Long.toString(256L << 10)).commit();
+        for (int index = 0; index < 8; index++)
+        {
+            batch(table, OLD_DAY, 70);
+        }
+        Set<String> before = rows(table);
+        MaintenanceSettings settings = settings(Duration.ofDays(7), 10, 2,
+                8L << 30, Duration.ofDays(3));
+        TableMaintenance maintenance = maintenance(settings);
+        TableMaintenance.Report first = maintenance.run(table, INGESTED_AT,
+                Optional.empty(), false);
+        TableMaintenance.Report second = maintenance.run(table, INGESTED_AT,
+                Optional.empty(), false);
+        TableMaintenance.Report third = maintenance.run(table, INGESTED_AT,
+                Optional.empty(), false);
+
+        assertThat(rows(table)).isEqualTo(before);
+        assertThat(first.compactedFiles()).isEqualTo(8);
+        assertThat(first.compactedInto()).isBetween(2, 4);
+        assertThat(second.compactedInto()).isLessThanOrEqualTo(
+                second.compactedFiles() / 2);
+        assertThat(third.compactedFiles()).isZero();
     }
 
     /**
@@ -528,6 +614,85 @@ class TableMaintenanceTest
         {
             assertThat(file.recordCount()).isLessThanOrEqualTo(7);
             assertThat(fileRows(table, file)).isSortedAccordingTo(order);
+        }
+    }
+
+    /**
+     * One-document register files merge into one sorted file, with every
+     * row, those written before with a 1 MiB filter each too; and the
+     * merged file, of few rows, has none.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void mergesAccessSubjectFilesWithAndWithoutFilters() throws Exception
+    {
+        Table table = IngestTables.accessSubjects(catalog, namespace,
+                "split_access_subjects");
+        committer.establish(table);
+        AccessSubjects register = new AccessSubjects(table, keys, () -> "k",
+                new SubjectReader(new RecordIds(new byte[32]),
+                        SplitConfig.defaults("fhir"), List.of(), null),
+                AccessCategories.of(List.of()), "split", null);
+        for (int index = 0; index < 80; index++)
+        {
+            DataFile file = register.write(List.of(new AccessSubjects.Entry(
+                    UUID.randomUUID(), 0, "r" + index, 1, "fhir",
+                    Subject.UNRESOLVED, null)), OLD_DAY).orElseThrow();
+            if (index == 0)
+            {
+                // The table's own properties alone, as before.
+                file = withFilter(table, file);
+            }
+            DataFile added = file;
+            committer.commit(table, transaction -> transaction
+                    .newFastAppend().appendFile(added).commit());
+        }
+
+        TableMaintenance.Sorted merged = TableMaintenance.copySorted(table,
+                files(table), 64L << 20, "test");
+
+        assertThat(merged.read()).isEqualTo(80);
+        assertThat(merged.files()).singleElement().satisfies(file ->
+        {
+            assertThat(file.recordCount()).isEqualTo(80);
+            assertThat(file.fileSizeInBytes()).isLessThan(100_000);
+        });
+        assertThat(fileRows(table, merged.files().getFirst()))
+                .extracting(row -> row.getField("record_id"))
+                .doesNotHaveDuplicates().hasSize(80);
+    }
+
+    /**
+     * A file's rows written again with the table's own properties, so with
+     * its Bloom filter.
+     *
+     * @param table the table
+     * @param file  the file
+     * @return the new file
+     */
+    private DataFile withFilter(Table table, DataFile file)
+    {
+        try
+        {
+            DataWriter<Record> writer = Parquet.writeData(table.io()
+                    .newOutputFile(file.location() + ".filtered.parquet"))
+                    .schema(table.schema()).withSpec(table.spec())
+                    .withPartition(file.partition())
+                    .setAll(table.properties())
+                    .createWriterFunc(GenericParquetWriter::create)
+                    .build();
+            try (writer)
+            {
+                fileRows(table, file).forEach(writer::write);
+            }
+            DataFile filtered = writer.toDataFile();
+            assertThat(filtered.fileSizeInBytes()).isGreaterThan(1L << 20);
+            return filtered;
+        }
+        catch (Exception failure)
+        {
+            throw new IllegalStateException(failure);
         }
     }
 

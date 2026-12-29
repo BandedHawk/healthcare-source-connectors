@@ -76,6 +76,11 @@ import org.slf4j.LoggerFactory;
  * refuses any group waiting under an older epoch of its lease, or marks it
  * if a snapshot names it. The new holder then checks the table, and
  * nothing of the old holder's is committed after.</li>
+ * <li>A commit whose outcome isn't clear is looked for in the table, never
+ * taken for a failed one. And no manifest is ever deleted here, not even a
+ * refused group's: the table may list it all the same, and would then be
+ * unreadable (AWS, 2026-12-27: DESIGN.md (ky)). Those it doesn't list are
+ * left to maintenance's orphan cleanup.</li>
  * </ul>
  * One window stays, as it does for a pod committing alone: a lease can
  * run out between the check and the catalog's compare-and-swap, and the
@@ -378,7 +383,8 @@ public final class QueuedCommits implements GroupAppender.Committer
      * @throws IllegalArgumentException if a lease has no name, or the files
      *                                  have more than one partition spec
      * @throws CommitFailedException    if the commit that took the group
-     *                                  failed; nothing of it is committed
+     *                                  failed, and the table was found
+     *                                  not to hold it, or couldn't be read
      */
     @Override
     public Snapshot commit(Table table, List<DataFile> files,
@@ -404,7 +410,8 @@ public final class QueuedCommits implements GroupAppender.Committer
         }
         catch (SQLException failure)
         {
-            delete(table, manifest);
+            // The row may be there all the same, for any pod to commit, so
+            // the manifest stays.
             throw new IllegalStateException("Could not queue a commit",
                     failure);
         }
@@ -413,7 +420,6 @@ public final class QueuedCommits implements GroupAppender.Committer
         Found found = awaitTurns(table, id);
         if (found.state() == State.REFUSED)
         {
-            delete(table, manifest);
             if ("lease".equals(found.reason()))
             {
                 throw new LeaseLostException(
@@ -740,18 +746,22 @@ public final class QueuedCommits implements GroupAppender.Committer
 
     /**
      * Appends groups' manifests in one fast append, naming them in the
-     * snapshot's summary, and finds the snapshot that does.
+     * snapshot's summary, and finds the snapshot that does. If the commit
+     * ends in an error that doesn't say whether it went in, such as the
+     * catalog's connection lost as it answered, the table is read to see.
      *
      * @param table     the table
      * @param ids       the groups
      * @param manifests each group's manifest, encoded
      * @return the snapshot
      * @throws CommitFailedException       if every attempt conflicts
-     * @throws CommitStateUnknownException if the outcome is unknown
+     * @throws CommitStateUnknownException if the outcome is unknown, or it
+     *                                     went in but can't be read back
      */
     private Snapshot append(Table table, List<Long> ids,
             Map<Long, byte[]> manifests)
     {
+        long first = ids.get(0);
         String names = ids.stream().map(id -> Long.toString(id, 36))
                 .collect(Collectors.joining(","));
         for (int attempt = 1; ; attempt++)
@@ -776,19 +786,89 @@ public final class QueuedCommits implements GroupAppender.Committer
                     throw conflict;
                 }
             }
+            catch (CommitStateUnknownException unknown)
+            {
+                throw unknown;
+            }
+            catch (RuntimeException unclear)
+            {
+                Snapshot landed = landed(table, first, unclear);
+                if (landed == null)
+                {
+                    throw unclear;
+                }
+                LOG.warn("append.landed_despite_error groups={} error={}",
+                        ids.size(), unclear.getClass().getSimpleName());
+                return landed;
+            }
         }
-        long first = ids.get(0);
+        // It is in the table from here on, whatever goes wrong: the groups
+        // are left waiting, for the next turn to find them named.
+        Snapshot snapshot;
+        try
+        {
+            snapshot = naming(table, first);
+            if (snapshot == null)
+            {
+                table.refresh();
+                snapshot = naming(table, first);
+            }
+        }
+        catch (RuntimeException unread)
+        {
+            throw new CommitStateUnknownException(unread);
+        }
+        if (snapshot == null)
+        {
+            throw new CommitStateUnknownException(new IllegalStateException(
+                    "The commit's snapshot isn't in the table"));
+        }
+        return snapshot;
+    }
+
+    /**
+     * The snapshot of a commit that ended in an unclear error, if it went
+     * in all the same.
+     *
+     * @param table   the table
+     * @param id      a group it took
+     * @param unclear the error; what goes wrong here is added to it
+     * @return the snapshot; null if the table hasn't it, or can't be read
+     */
+    private static Snapshot landed(Table table, long id,
+            RuntimeException unclear)
+    {
+        try
+        {
+            table.refresh();
+            return naming(table, id);
+        }
+        catch (RuntimeException unread)
+        {
+            unclear.addSuppressed(unread);
+            return null;
+        }
+    }
+
+    /**
+     * The snapshot that names a group, looking back from the current one.
+     *
+     * @param table the table, as loaded
+     * @param id    the group
+     * @return the snapshot; null if none does
+     */
+    private static Snapshot naming(Table table, long id)
+    {
         for (Snapshot snapshot = table.currentSnapshot(); snapshot != null;
                 snapshot = snapshot.parentId() == null ? null
                         : table.snapshot(snapshot.parentId()))
         {
-            if (names(snapshot).contains(first))
+            if (names(snapshot).contains(id))
             {
                 return snapshot;
             }
         }
-        throw new IllegalStateException(
-                "The commit's snapshot isn't in the table");
+        return null;
     }
 
     /**
@@ -938,25 +1018,6 @@ public final class QueuedCommits implements GroupAppender.Committer
         {
             throw new UncheckedIOException("A queued manifest is unreadable",
                     failure);
-        }
-    }
-
-    /**
-     * Deletes a refused group's manifest, if it can.
-     *
-     * @param table    the table
-     * @param manifest the manifest
-     */
-    private static void delete(Table table, ManifestFile manifest)
-    {
-        try
-        {
-            table.io().deleteFile(manifest.path());
-        }
-        catch (RuntimeException failure)
-        {
-            LOG.debug("append.manifest_not_deleted error={}",
-                    failure.getClass().getSimpleName());
         }
     }
 

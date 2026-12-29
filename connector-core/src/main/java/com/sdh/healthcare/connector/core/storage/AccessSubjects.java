@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.text.ParseException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -44,15 +45,15 @@ import javax.crypto.SecretKey;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
-import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
-import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.parquet.Parquet;
 
@@ -317,6 +318,8 @@ public final class AccessSubjects
                     .withPartition(partition)
                     .withSortOrder(table.sortOrder())
                     .setAll(table.properties())
+                    .setAll(IngestTables.filterOverrides(table, rows.size()))
+                    .metricsConfig(MetricsConfig.forTable(table))
                     .createWriterFunc(GenericParquetWriter::create)
                     .overwrite()
                     .build();
@@ -341,7 +344,8 @@ public final class AccessSubjects
 
     /**
      * Reads the rows of the register with any of some keys: the records
-     * naming a patient, by the keys of the identifiers looked for.
+     * naming a patient, by the keys of the identifiers looked for, many
+     * files at once ({@link IndexScan}).
      *
      * @param table the register
      * @param keys  the keys
@@ -356,23 +360,11 @@ public final class AccessSubjects
             return;
         }
         table.refresh();
-        if (table.currentSnapshot() == null)
-        {
-            return;
-        }
-        try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
-                .where(Expressions.in(SUBJECT_KEY, keys.toArray()))
-                .build())
-        {
-            for (Record row : rows)
-            {
-                found.accept(row.copy());
-            }
-        }
-        catch (IOException error)
-        {
-            throw new UncheckedIOException(error);
-        }
+        Set<String> wanted = Set.copyOf(keys);
+        IndexScan.each(table, Expressions.in(SUBJECT_KEY, wanted.toArray()),
+                row -> row.getField(SUBJECT_KEY) != null
+                        && wanted.contains((String) row.getField(
+                                SUBJECT_KEY)), found);
     }
 
     /**
@@ -413,18 +405,22 @@ public final class AccessSubjects
     /**
      * Reads the rows of the register for some items or record IDs: whom
      * the records a span's events name are about. The register is sorted
-     * by key, not by item, so no file can be skipped by its item IDs: it
-     * is read whole, and the rows matched as they are read (a filter on
-     * the {@code uuid} column could also wrongly skip files, as Iceberg
-     * compares UUID bounds).
+     * by key, not by item, so no file can be skipped by its item IDs: the
+     * days asked for are read whole, and the rows matched as they are read
+     * (a filter on the {@code uuid} column could also wrongly skip files,
+     * as Iceberg compares UUID bounds).
      *
      * @param table   the register
+     * @param first   the first UTC day of writing read; null for all up to
+     *                the last
+     * @param before  the day after the last; null for all from the first
      * @param items   the items
      * @param records the record IDs
      * @param found   takes each row
      * @throws UncheckedIOException if the register can't be read
      */
-    public static void named(Table table, Collection<UUID> items,
+    public static void named(Table table, LocalDate first,
+            LocalDate before, Collection<UUID> items,
             Collection<String> records, Consumer<Record> found)
     {
         if (items.isEmpty() && records.isEmpty())
@@ -432,29 +428,39 @@ public final class AccessSubjects
             return;
         }
         table.refresh();
-        if (table.currentSnapshot() == null)
-        {
-            return;
-        }
         Set<UUID> itemSet = new HashSet<>(items);
         Set<String> recordSet = new HashSet<>(records);
-        try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
-                .build())
+        Expression days = Expressions.alwaysTrue();
+        if (first != null)
         {
-            for (Record row : rows)
-            {
-                if (itemSet.contains((UUID) row.getField(ITEM_ID))
-                        || recordSet.contains(
-                                (String) row.getField(RECORD_ID)))
-                {
-                    found.accept(row.copy());
-                }
-            }
+            days = Expressions.and(days, Expressions.greaterThanOrEqual(
+                    WRITTEN_AT, startOf(first).toString()));
         }
-        catch (IOException error)
+        if (before != null)
         {
-            throw new UncheckedIOException(error);
+            days = Expressions.and(days, Expressions.lessThan(WRITTEN_AT,
+                    startOf(before).toString()));
         }
+        IndexScan.each(table, days, row ->
+        {
+            OffsetDateTime at = (OffsetDateTime) row.getField(WRITTEN_AT);
+            return (first == null || !at.isBefore(startOf(first)))
+                    && (before == null || at.isBefore(startOf(before)))
+                    && (itemSet.contains((UUID) row.getField(ITEM_ID))
+                            || recordSet.contains(
+                                    (String) row.getField(RECORD_ID)));
+        }, found);
+    }
+
+    /**
+     * When a day starts, as the register's days do.
+     *
+     * @param day the day
+     * @return its start, UTC
+     */
+    private static OffsetDateTime startOf(LocalDate day)
+    {
+        return day.atStartOfDay().atOffset(ZoneOffset.UTC);
     }
 
     /**
@@ -469,33 +475,111 @@ public final class AccessSubjects
     @SuppressWarnings("unchecked")
     public static Subject open(KeyProvider keys, Record row)
     {
-        List<String> types = (List<String>) row.getField(TYPES);
-        ByteBuffer sealed = (ByteBuffer) row.getField(SUBJECT);
-        if (sealed == null)
+        if (row.getField(SUBJECT) == null)
         {
-            return new Subject(List.of(), types);
+            return new Subject(List.of(),
+                    (List<String>) row.getField(TYPES));
         }
-        UUID itemId = (UUID) row.getField(ITEM_ID);
-        long seq = (Long) row.getField(SEQ);
         byte[] dataKey = keys.unwrap(new WrappedKey(
                 (String) row.getField(KEK_REF),
                 bytes((ByteBuffer) row.getField(BDK_WRAPPED))));
         try
         {
+            return open(dataKey, row);
+        }
+        finally
+        {
+            Arrays.fill(dataKey, (byte) 0);
+        }
+    }
+
+    /**
+     * Opens rows' sealed subjects, unwrapping each data key once however
+     * many of the rows it sealed, and many of them at once: one after
+     * another, the key service's answers take most of a lookup's time.
+     *
+     * @param keys unwraps the rows' data keys
+     * @param rows the rows
+     * @return whom each is about, in the rows' order, as {@link #open}
+     *         gives it
+     * @throws RuntimeException if a key can't be unwrapped, or a subject
+     *                          can't be opened or read
+     */
+    @SuppressWarnings("unchecked")
+    public static List<Subject> openAll(KeyProvider keys, List<Record> rows)
+    {
+        Subject[] opened = new Subject[rows.size()];
+        Map<List<Object>, List<Integer>> sealedBy = new LinkedHashMap<>();
+        for (int index = 0; index < opened.length; index++)
+        {
+            Record row = rows.get(index);
+            if (row.getField(SUBJECT) == null)
+            {
+                opened[index] = new Subject(List.of(),
+                        (List<String>) row.getField(TYPES));
+            }
+            else
+            {
+                sealedBy.computeIfAbsent(List.of(row.getField(KEK_REF),
+                        row.getField(BDK_WRAPPED)),
+                        key -> new ArrayList<>()).add(index);
+            }
+        }
+        StoreReads.inOrder(sealedBy.values(), indexes ->
+        {
+            Record first = rows.get(indexes.getFirst());
+            byte[] dataKey = keys.unwrap(new WrappedKey(
+                    (String) first.getField(KEK_REF),
+                    bytes((ByteBuffer) first.getField(BDK_WRAPPED))));
+            try
+            {
+                List<Subject> subjects = new ArrayList<>(indexes.size());
+                for (int index : indexes)
+                {
+                    subjects.add(open(dataKey, rows.get(index)));
+                }
+                return subjects;
+            }
+            finally
+            {
+                Arrays.fill(dataKey, (byte) 0);
+            }
+        }, (indexes, subjects) ->
+        {
+            for (int each = 0; each < indexes.size(); each++)
+            {
+                opened[indexes.get(each)] = subjects.get(each);
+            }
+        });
+        return List.of(opened);
+    }
+
+    /**
+     * Opens a row's sealed subject with its data key.
+     *
+     * @param dataKey the data key
+     * @param row     the row, with a sealed subject
+     * @return whom the record is about
+     * @throws IllegalStateException if the subject can't be opened or read
+     */
+    @SuppressWarnings("unchecked")
+    private static Subject open(byte[] dataKey, Record row)
+    {
+        List<String> types = (List<String>) row.getField(TYPES);
+        UUID itemId = (UUID) row.getField(ITEM_ID);
+        long seq = (Long) row.getField(SEQ);
+        try
+        {
             byte[] json = RecordCrypto.decryptChunk(
                     RecordCrypto.recordKey(dataKey, itemId, seq), itemId,
                     seq, 0, 1, (Integer) row.getField(SUBJECT_LENGTH),
-                    bytes(sealed));
+                    bytes((ByteBuffer) row.getField(SUBJECT)));
             return new Subject(people(new String(json,
                     StandardCharsets.UTF_8)), types);
         }
         catch (ParseException malformed)
         {
             throw new IllegalStateException("A sealed subject isn't JSON");
-        }
-        finally
-        {
-            Arrays.fill(dataKey, (byte) 0);
         }
     }
 

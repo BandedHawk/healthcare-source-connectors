@@ -86,6 +86,12 @@ public final class GroupAppender implements AutoCloseable
     /** What commits a group. */
     private final Committer committer;
 
+    /** Whether the committer is this appender's own, to close with it. */
+    private final boolean owned;
+
+    /** What the names of its timed phases begin with. */
+    private final String phase;
+
     /** The threads that commit. */
     private final List<Thread> threads;
 
@@ -172,6 +178,39 @@ public final class GroupAppender implements AutoCloseable
      */
     public GroupAppender(Table table, Committer committer)
     {
+        this(table, committer, true, "commit");
+    }
+
+    /**
+     * Creates an appender beside another that shares its committer, and
+     * starts its threads. It leaves the committer open when it is closed,
+     * so close it before the one that owns the committer.
+     *
+     * @param table     the table the files are appended to
+     * @param committer what commits a group, closed by another
+     * @param phase     what the names of its timed phases begin with, such
+     *                  as {@code subjects} for {@code subjects_queue}
+     * @return the appender
+     * @throws IllegalArgumentException if the committer takes fewer than
+     *                                  one group at once
+     */
+    static GroupAppender beside(Table table, Committer committer,
+            String phase)
+    {
+        return new GroupAppender(table, committer, false, phase);
+    }
+
+    /**
+     * Creates an appender and starts its threads.
+     *
+     * @param table     the table the files are appended to
+     * @param committer what commits a group
+     * @param owned     whether to close the committer with the appender
+     * @param phase     what the names of its timed phases begin with
+     */
+    private GroupAppender(Table table, Committer committer, boolean owned,
+            String phase)
+    {
         int count = committer.groupsAtOnce();
         if (count < 1)
         {
@@ -180,6 +219,8 @@ public final class GroupAppender implements AutoCloseable
         }
         this.table = table;
         this.committer = committer;
+        this.owned = owned;
+        this.phase = phase;
         List<Thread> started = new ArrayList<>(count);
         for (int i = 0; i < count; i++)
         {
@@ -283,7 +324,7 @@ public final class GroupAppender implements AutoCloseable
         long started = System.nanoTime();
         for (Request request : group)
         {
-            telemetry.phaseDuration(ItemProcessor.STAGE, "commit_queue",
+            telemetry.phaseDuration(ItemProcessor.STAGE, phase + "_queue",
                     started - request.queuedAt());
         }
         try
@@ -292,7 +333,7 @@ public final class GroupAppender implements AutoCloseable
         }
         finally
         {
-            telemetry.phaseDuration(ItemProcessor.STAGE, "commit_group",
+            telemetry.phaseDuration(ItemProcessor.STAGE, phase + "_group",
                     System.nanoTime() - started);
         }
     }
@@ -427,6 +468,9 @@ public final class GroupAppender implements AutoCloseable
             left.done().completeExceptionally(
                     new IllegalStateException("The appender is closed"));
         }
-        committer.close();
+        if (owned)
+        {
+            committer.close();
+        }
     }
 }

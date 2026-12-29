@@ -72,13 +72,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntPredicate;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import java.util.stream.StreamSupport;
 import javax.crypto.KeyGenerator;
+import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.DataFile;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.IcebergGenerics;
@@ -387,6 +394,108 @@ class IngestPipelineTest
                 AccessSubjectsTable.SUBJECT_KEY))
                 .containsExactlyInAnyOrderElementsOf(reader.keys(
                         AccessSubjects.open(keys, rows.getFirst())));
+    }
+
+    /**
+     * With a shared committer, the register's rows of the items split at
+     * once on a pod are committed together, a commit at a time, so waiting
+     * for the register takes one of the committer's connections however
+     * many items are split; every item's rows are there, and the committer
+     * is closed once, with the pipeline.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void commitsTheRegisterOfItemsSplitAtOnceTogether() throws Exception
+    {
+        int items = 4;
+        Table table = catalog.loadTable(tableId);
+        RecordIds ids = new RecordIds(
+                IdKeys.loadOrCreateShared(table, keys, KEK));
+        SubjectReader reader = new SubjectReader(ids,
+                SplitConfig.defaults("csv"), List.of("0=urn:row"), "lab");
+        Table subjects = IngestTables.accessSubjects(catalog, "sdh_split",
+                AccessSubjects.name(AccessSubjects.SPLIT));
+        AtomicInteger running = new AtomicInteger();
+        AtomicInteger most = new AtomicInteger();
+        AtomicInteger closed = new AtomicInteger();
+        GroupAppender.Committer committer = new GroupAppender.Committer()
+        {
+            /** Appends the files, noting the register's commits. */
+            @Override
+            public Snapshot commit(Table into, List<DataFile> files,
+                    List<LeaseToken> held)
+            {
+                boolean register = into == subjects;
+                if (register)
+                {
+                    most.accumulateAndGet(running.incrementAndGet(),
+                            Math::max);
+                }
+                try
+                {
+                    Thread.sleep(50);
+                    AppendFiles append = into.newFastAppend();
+                    files.forEach(append::appendFile);
+                    append.commit();
+                    return into.currentSnapshot();
+                }
+                catch (InterruptedException interrupted)
+                {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+                finally
+                {
+                    if (register)
+                    {
+                        running.decrementAndGet();
+                    }
+                }
+            }
+
+            /** Notes that it was closed. */
+            @Override
+            public void close()
+            {
+                closed.incrementAndGet();
+            }
+        };
+        IngestPipeline pipeline = new IngestPipeline(settings(), table,
+                SplitTestSupport.checkpoints(schema, ids), keys, ids,
+                SplitterRegistry.load(), sealer, new RecordingPublisher(),
+                Clock.systemUTC(), committer);
+        pipeline.setAccessSubjects(new AccessSubjects(subjects, keys,
+                () -> KEK, reader, AccessCategories.of(List.of()),
+                AccessSubjects.SPLIT, "sdh_split"));
+        try (pipeline;
+                ExecutorService splits =
+                        Executors.newVirtualThreadPerTaskExecutor())
+        {
+            List<Future<?>> sent = new ArrayList<>();
+            for (int i = 0; i < items; i++)
+            {
+                sent.add(splits.submit(() -> pipeline.split(
+                        csv(csvRows()), UUID.randomUUID(),
+                        new SplitTestSupport.TestLease(1))));
+            }
+            for (Future<?> split : sent)
+            {
+                split.get(60, TimeUnit.SECONDS);
+            }
+        }
+
+        assertThat(most).hasValue(1);
+        assertThat(closed).hasValue(1);
+        subjects.refresh();
+        try (CloseableIterable<Record> rows =
+                IcebergGenerics.read(subjects).build())
+        {
+            assertThat(StreamSupport.stream(rows.spliterator(), false)
+                    .map(row -> row.getField(AccessSubjectsTable.ITEM_ID)
+                            + "/" + row.getField(AccessSubjectsTable.SEQ))
+                    .distinct()).hasSize(items * CSV_ROWS);
+        }
     }
 
     /**

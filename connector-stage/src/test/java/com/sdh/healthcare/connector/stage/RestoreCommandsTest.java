@@ -266,6 +266,42 @@ class RestoreCommandsTest
     }
 
     /**
+     * The stage keeps a register in a table, whose KEKs are read from it:
+     * with that table's metadata file gone, the check names the table and
+     * says its KEKs can't be read, rather than failing (AWS, 2026-12-27).
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void reportsARegisterWhoseMetadataIsGone() throws Exception
+    {
+        Table table = catalog.createTable(id, SCHEMA,
+                PartitionSpec.unpartitioned());
+        append(table, "a");
+        String metadata = current(table);
+        table.io().deleteFile(metadata);
+        Context context = new Context(false, keys)
+        {
+            @Override
+            public List<String> otherKeks()
+            {
+                catalog.loadTable(id);
+                return List.of(KEK);
+            }
+        };
+
+        assertThat(run(context, "restore-check"))
+                .contains(SCOPE + ": checked; NOT whole")
+                .contains(id + ": unloadable")
+                .contains("The KEKs the tables record can't be read");
+
+        assertThat(((VersionedFileIO) table.io()).recoverFile(metadata))
+                .isTrue();
+        assertThat(run(context, "restore-check")).contains(SCOPE
+                + ": checked; whole, may start");
+    }
+
+    /**
      * A catalog restored to a point whose metadata file the table has
      * deleted since, as it deletes older ones at each commit (the AWS
      * restore drill, 2026-12-01: every table so, minutes after T): with

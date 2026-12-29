@@ -411,6 +411,8 @@ intake has results on.
   from when this pod took the duties. It doesn't wait at startup when it takes over from a holder whose last run
   went ahead within the grace and two `backlog-quiet`s (revision (dv), 2026-11-18): the other pods kept noting
   any backlog up to the hand-over, so the backlog check alone decides (`stage.reconcile_handed_over`, logged).
+  A run that waited goes ahead within a minute or so of the wait's end, not at the next interval (DESIGN.md (le),
+  2026-12-28).
   `sdh.reconcile.backlog-quiet: 0s` turns waiting off. (The first build of
   this never ended the wait at startup on a stage that had never seen a backlog; fixed 2026-11-07, revision (bu).) A drained-queue signal
   from the brokers was rejected: there is none common to the seven.
@@ -795,7 +797,9 @@ so recovery is by hand (decided 2026-11-06).
   the time the registry noted (moments after the first was made). The next stage drops a repeat. An item still
   open at the stage before (`item.progress`) has its last `item.progress` sent again; one not yet ended there is
   left, as its end follows when it ends. The mark is cleared by the total arriving. The resend waits on the next
-  stage's reconciler, so it waits out that stage's backlog the same way (§9), and a run sends at most 1,000.
+  stage's reconciler, so it waits out that stage's backlog the same way (§9), and a run sends at most 1,000. An
+  item the reconciler finds short of records has its end asked for as soon as they are taken, not by a later run
+  (DESIGN.md (le), 2026-12-28).
 - Nothing else. Anything a stage sent on after an item's end, such as `item.result` to a producer, stays lost: a
   stage re-sends only what it stored and hasn't yet sent, and completes an item once. Corrected 2026-11-07: this
   said a lost `item.landed` stayed lost too, but the split stage's reconciler has always recovered it.
@@ -3294,7 +3298,7 @@ Each part builds and passes its tests before the next:
   for every table: (DESIGN §8.2, §8.4)
   - **Row groups of 8 MiB,** set at write time (`IngestTables.WRITE_OVERRIDES`, so tables made before get it
     too) and for new tables. A row is at most an 8 MiB ciphertext chunk, and the size is checked after every
-    row, so a row group is at most about 16 MiB. Reading a record then holds one row group's columns.
+    row (since 2026-12-28, DESIGN.md (lc); until then only the first), so a row group is at most about 16 MiB. Reading a record then holds one row group's columns.
   - **Compaction targets 64 MiB files** (`TableMaintenance`: the table's target, but at most 64 MiB), and
     **writes each sorted** by the table's sort order (`item_id, seq, chunk_index` for record tables), with the
     8 MiB row groups. With the files and row groups sorted, their min/max statistics let a read skip the files and

@@ -26,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import javax.sql.DataSource;
 import org.apache.iceberg.Table;
 import org.slf4j.Logger;
@@ -38,10 +39,12 @@ import org.slf4j.LoggerFactory;
  * <p>
  * The first pass, as soon as the restriction is seen, finds its patient's
  * records through the patient index, reads each, and writes what the
- * restriction covers of it. The second, one maintenance interval after
- * the first started, does the same again, so a record a batch stored while
- * the restriction was made, which neither that batch's matching nor the
- * first pass saw, is found; a record found twice is written once. Then the
+ * restriction covers of it. The second does the same again, once every
+ * batch that was running at the first has ended ({@link #settledBy}), or
+ * one maintenance interval after it at the latest, so a record a batch
+ * stored while the restriction was made, which neither that batch's
+ * matching nor the first pass saw, is found; a record found twice is
+ * written once. Then the
  * restriction is tested ({@link RestrictionCheck}) and made active. Until
  * then it is resolving, and every reader is refused the records it has
  * been found to cover. A test that fails leaves it resolving, alerts, and
@@ -61,6 +64,12 @@ public final class RestrictionPasses
 
     /** The covered records a test decides. */
     static final int SAMPLE = 3;
+
+    /**
+     * How long after the first pass started a batch counts as running at
+     * it, for clocks that differ, and so the soonest the second runs.
+     */
+    static final Duration SETTLE = Duration.ofMinutes(1);
 
     /** Logs a run that fails, by class only. */
     private static final Logger LOG =
@@ -87,11 +96,17 @@ public final class RestrictionPasses
     /** The transform stage's schema. */
     private final String schema;
 
-    /** How long after the first pass the second runs. */
+    /** How long after the first pass the second runs, at the latest. */
     private final Duration gap;
 
     /** The time. */
     private final Clock clock;
+
+    /**
+     * Whether a batch that had started by a time may still be running;
+     * null if it can't be told, and the second pass waits the gap.
+     */
+    private Predicate<Instant> running;
 
     /** The override grants to end at their time; null for none. */
     private RestrictionOverrides overrides;
@@ -124,8 +139,9 @@ public final class RestrictionPasses
      * @param reader     reads the sink's records, within the stage
      * @param dataSource connections the test reads the register with
      * @param schema     the transform stage's schema
-     * @param gap        how long after the first pass the second runs:
-     *                   the maintenance interval, longer than any batch
+     * @param gap        how long after the first pass the second runs, at
+     *                   the latest: the maintenance interval, longer than
+     *                   any batch
      * @param clock      the time
      */
     public RestrictionPasses(RestrictionRegister register,
@@ -142,6 +158,20 @@ public final class RestrictionPasses
         this.schema = schema;
         this.gap = gap;
         this.clock = clock;
+    }
+
+    /**
+     * Runs the second pass as soon as every batch running at the first has
+     * ended, rather than a whole gap after it.
+     *
+     * @param claimed whether a batch that had started by a time may still
+     *                be running, as {@code StageRegistry::claimedBy} tells
+     * @return this
+     */
+    public RestrictionPasses settledBy(Predicate<Instant> claimed)
+    {
+        this.running = claimed;
+        return this;
     }
 
     /**
@@ -209,7 +239,7 @@ public final class RestrictionPasses
         {
             Instant now = clock.instant();
             if (resolving.passes() == 0 || resolving.passes() == 1
-                    && !now.isBefore(resolving.matchedAt().plus(gap)))
+                    && secondDue(resolving.matchedAt(), now))
             {
                 if (!match(resolving, now) || resolving.passes() == 0)
                 {
@@ -222,6 +252,25 @@ public final class RestrictionPasses
             }
             test(resolving);
         }
+    }
+
+    /**
+     * Whether a restriction's second pass is due.
+     *
+     * @param first when its first pass started
+     * @param now   the time
+     * @return true once no batch running then may still be, or once the
+     *         gap has passed
+     */
+    private boolean secondDue(Instant first, Instant now)
+    {
+        if (!now.isBefore(first.plus(gap)))
+        {
+            return true;
+        }
+        Instant settled = first.plus(SETTLE);
+        return running != null && !now.isBefore(settled)
+                && !running.test(settled);
     }
 
     /**

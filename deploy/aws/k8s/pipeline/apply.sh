@@ -180,6 +180,26 @@ logged() {  # <namespace> <pod or deploy/x> <pattern>
   grep -qE "$3" <<<"$logs"
 }
 
+# begun <namespace> <deploy/x> <pattern>: the stage has logged that it started; or, as a busy pod's log is rotated and
+# loses that line (AWS, 2026-12-27: a re-key's apply failed on a stage up for 78 minutes), all the Deployment's pods
+# have been ready for five minutes or more without a restart.
+begun() {
+  local labels
+  if logged "$1" "$2" "$3"; then return 0; fi
+  labels="$(kc -n "$1" get "$2" -o json 2>/dev/null | python3 -Ic 'import json, sys
+print(",".join(f"{k}={v}" for k, v in json.load(sys.stdin)["spec"]["selector"]["matchLabels"].items()))')" || return 1
+  [[ -n "$labels" ]] || return 1
+  kc -n "$1" get pods -l "$labels" -o json 2>/dev/null | python3 -Ic 'import datetime, json, sys
+now, pods = datetime.datetime.now(datetime.timezone.utc), json.load(sys.stdin)["items"]
+def settled(pod):
+    if pod["metadata"].get("deletionTimestamp"):
+        return False
+    ready = [c for c in pod["status"].get("conditions", []) if c["type"] == "Ready" and c["status"] == "True"]
+    return bool(ready) and not any(c["restartCount"] for c in pod["status"]["containerStatuses"]) and (
+        now - datetime.datetime.fromisoformat(ready[0]["lastTransitionTime"].replace("Z", "+00:00"))).total_seconds() >= 300
+sys.exit(0 if pods and all(map(settled, pods)) else 1)'
+}
+
 # landing_active <namespace>: both landing pods run, and exactly one has taken the lease (the other is the
 # standby). A bucket intake has no port to be ready on, so the lease's audit event is what tells them apart.
 landing_active() {
@@ -390,22 +410,22 @@ deploy_pipeline() {
   kc apply -k "$work/splitter" >/dev/null
   unpause "$n" splitter
   { rolled "$n" deploy/splitter \
-      && wait_for 300 logged "$n" deploy/splitter "Started FileConnectorApplication"; } || failed "$n" deploy/splitter
+      && wait_for 300 begun "$n" deploy/splitter "Started FileConnectorApplication"; } || failed "$n" deploy/splitter
   kc apply -k "$work/convert" >/dev/null
   unpause "$n" convert
   { rolled "$n" deploy/convert \
-      && wait_for 300 logged "$n" deploy/convert "Started ConvertStageApplication"; } || failed "$n" deploy/convert
+      && wait_for 300 begun "$n" deploy/convert "Started ConvertStageApplication"; } || failed "$n" deploy/convert
   kc apply -k "$work/transform" >/dev/null
   unpause sdh-fhir "$t"
   { rolled sdh-fhir "deploy/$t" \
-      && wait_for 300 logged sdh-fhir "deploy/$t" "Started TransformStageApplication"; } || failed sdh-fhir "deploy/$t"
+      && wait_for 300 begun sdh-fhir "deploy/$t" "Started TransformStageApplication"; } || failed sdh-fhir "deploy/$t"
   # The set's ConfigMap from before sets had their own (named $t-wstl, edited in place): nothing refers to it now.
   kc -n sdh-fhir delete configmap "$t-wstl" --ignore-not-found >/dev/null
 
   local duties
   for duties in "$n splitter-duties" "$n convert-duties" "sdh-fhir $t-duties"; do
     kc -n "${duties% *}" rollout status "deploy/${duties#* }" --timeout=420s >/dev/null \
-      && wait_for 300 logged "${duties% *}" "deploy/${duties#* }" 'duties_only=true' \
+      && wait_for 300 begun "${duties% *}" "deploy/${duties#* }" 'duties_only=true' \
       || failed "${duties% *}" "deploy/${duties#* }"
   done
   say "  duties pods running on the duties node, one a stage"

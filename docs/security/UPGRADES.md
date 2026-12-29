@@ -504,6 +504,34 @@ each. A new operation, `restriction-rematch`, comes under `consent.manage`, and 
 `restriction.rematched`. Going back: the columns and objects are left; the release before neither reads nor minds
 them, but a restore taken while it runs puts back nothing of the lockbox.
 
+### 3.20 Taking the release that counts purged documents
+
+From this release (DESIGN.md (lb)): run `deploy/reference/postgres-relayout.sql` with `-v pipeline=<p>`, as for §3.8,
+**before the upgrade**; it may run with the stages up. It adds the column `purged` to
+`control_<p>.sdh_accounting_count`, which every stage reads and writes from this release on. A period's report then
+gives the documents and records purged by request apart. Periods already closed keep their signed reports. Going back:
+the column is left, and the release before neither reads nor minds it.
+
+### 3.21 Taking the release that indexes the audit journal
+
+From this release (DESIGN.md revision (lh)) each stage's audit journal has two indexes, by item and by record, so that
+the access log and `audit-find` needn't read every event of a span. Nothing is to be run for them: the first pod of the
+new release adds them after it starts, while the stages go on writing.
+
+1. **Allow the disk space:** measured at about 64 MB for a million events, in the stages' database.
+2. **Upgrade as §3,** at a quiet hour if the journal is large: a build reads the whole journal once. Until it is done a
+   lookup works as before, slowly.
+3. **Check:** one pod's log of each stage has `audit.journal_index_built` twice, and none has
+   `audit.journal_index_failed`.
+
+Going back to the release before leaves the indexes in place; it writes them without using them.
+
+### 3.22 Taking the release that times a restriction's second pass by the batches
+
+From this release (DESIGN.md (lj)) each record stage adds a column, `claimed_at`, to its `stage_record` at its next
+start: no row is rewritten. Nothing is to be run. While pods of the release before still run, a restriction's second
+pass may wait as long as it did. Going back: the column is left, and the release before neither reads nor writes it.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

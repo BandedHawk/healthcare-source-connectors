@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.core.maintenance;
 
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
+import com.sdh.healthcare.connector.core.storage.StoreReads;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.sql.Connection;
@@ -23,6 +24,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.iceberg.CatalogProperties;
@@ -198,7 +201,10 @@ public final class TableRestore
         current.previousFiles().forEach(entry ->
                 finder.referenced.add(entry.file()));
 
-        Set<String> manifests = new HashSet<>();
+        // The lists, then the manifests, are read many at once: each is a
+        // round trip to the store, and a table has thousands. What is
+        // missing is looked for, and brought back, one at a time.
+        List<Snapshot> lists = new ArrayList<>();
         for (Snapshot snapshot : table.snapshots())
         {
             String list = snapshot.manifestListLocation();
@@ -207,41 +213,48 @@ public final class TableRestore
                 complete = false;
                 continue;
             }
-            List<ManifestFile> each;
-            try
+            lists.add(snapshot);
+        }
+        // Each list's manifests that no other list has given yet, so only
+        // the lists being read are held whole.
+        Set<String> seen = ConcurrentHashMap.newKeySet();
+        List<ManifestFile> manifests = new ArrayList<>();
+        AtomicBoolean unread = new AtomicBoolean();
+        StoreReads.inOrder(lists, snapshot -> unseen(snapshot, io, seen),
+                (snapshot, each) ->
+                {
+                    if (each == null)
+                    {
+                        finder.unreadable(snapshot.manifestListLocation());
+                        unread.set(true);
+                        return;
+                    }
+                    manifests.addAll(each);
+                });
+        List<ManifestFile> there = new ArrayList<>();
+        for (ManifestFile manifest : manifests)
+        {
+            if (finder.need(manifest.path()))
             {
-                each = TableMaintenance.detached(snapshot).allManifests(io);
+                there.add(manifest);
             }
-            catch (RuntimeException unreadable)
+            else
             {
-                // Listed, but not there to read: a store's listing may
-                // show what a delete marker hides.
-                finder.unreadable(list);
                 complete = false;
-                continue;
-            }
-            for (ManifestFile manifest : each)
-            {
-                if (!manifests.add(manifest.path()))
-                {
-                    continue;
-                }
-                if (!finder.need(manifest.path()))
-                {
-                    complete = false;
-                    continue;
-                }
-                try
-                {
-                    complete &= files(table, manifest, finder);
-                }
-                catch (RuntimeException unreadable)
-                {
-                    finder.unreadable(manifest.path());
-                    complete = false;
-                }
             }
         }
+        StoreReads.inOrder(there, manifest -> files(table, manifest),
+                (manifest, files) ->
+                {
+                    if (files == null)
+                    {
+                        finder.unreadable(manifest.path());
+                        unread.set(true);
+                        return;
+                    }
+                    files.forEach(finder::need);
+                });
+        complete &= !unread.get();
 
         Orphans orphans = listed == null ? new Orphans(0, 0, false)
                 : orphans(listed, finder.referenced);
@@ -250,17 +263,47 @@ public final class TableRestore
     }
 
     /**
-     * Looks for the data or delete files a manifest names.
+     * The manifests a snapshot's list names that weren't seen before.
+     *
+     * @param snapshot the snapshot, its list there
+     * @param io       the store
+     * @param seen     the manifests seen, added to
+     * @return them; null if the list can't be read: a store's listing may
+     *         show what a delete marker hides
+     */
+    private static List<ManifestFile> unseen(Snapshot snapshot, FileIO io,
+            Set<String> seen)
+    {
+        try
+        {
+            List<ManifestFile> fresh = new ArrayList<>();
+            for (ManifestFile manifest
+                    : TableMaintenance.detached(snapshot).allManifests(io))
+            {
+                if (seen.add(manifest.path()))
+                {
+                    fresh.add(manifest);
+                }
+            }
+            return fresh;
+        }
+        catch (RuntimeException unreadable)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * The data or delete files a manifest names.
      *
      * @param table    the table
      * @param manifest the manifest, there
-     * @param finder   what looks
-     * @return true; the files' own absence is the finder's
-     * @throws UncheckedIOException if the manifest can't be read
+     * @return their locations; null if the manifest can't be read
+     * @throws UncheckedIOException if the manifest can't be closed
      */
-    private static boolean files(Table table, ManifestFile manifest,
-            Finder finder)
+    private static List<String> files(Table table, ManifestFile manifest)
     {
+        List<String> named = new ArrayList<>();
         try
         {
             if (manifest.content() == ManifestContent.DATA)
@@ -268,7 +311,7 @@ public final class TableRestore
                 try (CloseableIterable<String> paths = ManifestFiles
                         .readPaths(manifest, table.io(), table.specs()))
                 {
-                    paths.forEach(finder::need);
+                    paths.forEach(named::add);
                 }
             }
             else
@@ -277,7 +320,7 @@ public final class TableRestore
                         .readDeleteManifest(manifest, table.io(),
                                 table.specs()))
                 {
-                    deletes.forEach(delete -> finder.need(delete.location()));
+                    deletes.forEach(delete -> named.add(delete.location()));
                 }
             }
         }
@@ -285,7 +328,11 @@ public final class TableRestore
         {
             throw new UncheckedIOException(failure);
         }
-        return true;
+        catch (RuntimeException unreadable)
+        {
+            return null;
+        }
+        return named;
     }
 
     /**

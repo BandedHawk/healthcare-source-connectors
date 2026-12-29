@@ -1010,20 +1010,10 @@ say "  resends noted as copies by the split stage: $copies (expected $ERROR_COPI
 # keep on their schedule (sdh.accounting.interval, 15 minutes), once every stage, gold included, has counted it
 # after the run ended. A count by hand (accounting-count) is an action, which the hipaa profile lets the CLI run only
 # with --break-glass, so the load test waits for the scheduled ones instead, up to SDH_LOAD_ACCOUNTING_WAIT_MIN (20)
-# minutes; the balance, a query, is read through the landing node's admin CLI in its pod (admin.args caps its heap at
-# 512 MiB). Counts, item IDs and digests only. A period with items still in progress is OPEN; UNEXPLAINED, or a stage
+# minutes; the balance, a query, is read through the landing node's admin CLI in a pod of its own (lockbox.sh admin):
+# in the node's it passed the container's 1 GiB after a large load, and stopped it (2026-12-27, DESIGN.md (lj)). Counts, item IDs and digests only. A period with items still in progress is OPEN; UNEXPLAINED, or a stage
 # against the next that differs, is a loss or an item made without evidence. landing's `in` over the run's days
 # should equal the items landed above, unless a period holds items from before the run (none after a reset).
-stage_pod() {  # <namespace> <pod name prefix>: a running pod of the stage
-  kubectl -n "$1" get pods --field-selector=status.phase=Running -o name 2>/dev/null | sed 's#^pod/##' \
-    | grep -E "^$2-" | grep -v -- '-duties-' | head -1
-}
-admin_in() {  # <namespace> <pod name prefix> <command> <argument>...
-  local ns="$1" pod; pod="$(stage_pod "$1" "$2")"; shift 2
-  [[ -n "$pod" ]] || { echo "no running pod"; return 1; }
-  kubectl -n "$ns" exec "$pod" -- java @/app/jvm.options @/app/container.options @/app/admin.args "$@" \
-    --operator load-test 2>&1
-}
 period_minutes() {  # the accounting periods' length, from landing's deployed application.yml on stdin: its last one counts
   local l n; l="$(sed -nE 's/^ {4}length: *([0-9]+[smhd]).*/\1/p' | tail -1)"; l="${l:-1d}"; n="${l%?}"
   case "$l" in *s) echo $((n / 60)) ;; *m) echo "$n" ;; *h) echo $((n * 60)) ;; *d) echo $((n * 1440)) ;; esac
@@ -1050,7 +1040,7 @@ if [[ "${SDH_LOAD_ACCOUNTING:-1}" == 1 ]]; then
       fi
       sleep 30; waited=$((waited + 30))
     done
-    admin_in "$N" landing accounting --schema "control_$PREFIX" --period "$period" --length "$acct_minutes" \
+    SDH_PIPELINE="$P" SDH_ONEOFF_MEMORY=768Mi "$HERE/lockbox.sh" admin landing accounting --schema "control_$PREFIX" --period "$period" --length "$acct_minutes" \
       > "$out/accounting-$period" 2>&1 || true
     sed 's/^/  /' "$out/accounting-$period" | tee -a "$report"
     grep -q "^period .*: \(BALANCED\|OPEN\)$" "$out/accounting-$period" || acct_ok=NO

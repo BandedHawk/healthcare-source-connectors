@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.core.maintenance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sdh.healthcare.connector.core.storage.StoreReads;
 import com.sdh.healthcare.connector.core.TestPostgres;
 import com.sdh.healthcare.connector.core.checkpoint.FencedCommitter;
 import java.io.IOException;
@@ -17,6 +18,8 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.iceberg.CatalogProperties;
@@ -26,6 +29,7 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
@@ -103,6 +107,76 @@ class TableRestoreTest
         assertThat(after.referenced()).isEqualTo(repaired.referenced());
         assertThat(restored.io().newInputFile(second.location()).exists())
                 .isTrue();
+    }
+
+    /**
+     * With more commits than are read at once, each file missing is named
+     * and no other: a data file, a manifest, and a manifest list; a repair
+     * brings all three back.
+     */
+    @Test
+    void aTableOfManyCommitsIsWalkedWhole()
+    {
+        JdbcCatalog catalog = catalog(VersionedFileIO.class);
+        Table table = catalog.createTable(ID, SCHEMA,
+                PartitionSpec.unpartitioned());
+        List<DataFile> files = new ArrayList<>();
+        for (int i = 0; i < 3 * StoreReads.AT_ONCE; i++)
+        {
+            files.add(append(table, "f" + i));
+        }
+        long whole = TableRestore.walk(table, false).referenced();
+        List<Snapshot> snapshots = new ArrayList<>();
+        table.snapshots().forEach(snapshots::add);
+        String data = files.get(40).location();
+        String manifest = snapshots.get(70).allManifests(table.io()).stream()
+                .filter(each -> each.snapshotId() == snapshots.get(70)
+                        .snapshotId()).findFirst().orElseThrow().path();
+        String list = snapshots.get(10).manifestListLocation();
+        List.of(data, manifest, list).forEach(table.io()::deleteFile);
+
+        Table damaged = catalog.loadTable(ID);
+        TableRestore.Walk checked = TableRestore.walk(damaged, false);
+        assertThat(checked.missing()).containsExactlyInAnyOrder(data,
+                manifest, list);
+        assertThat(checked.whole()).isFalse();
+
+        TableRestore.Walk repaired = TableRestore.walk(damaged, true);
+        assertThat(repaired.recovered()).containsExactlyInAnyOrder(data,
+                manifest, list);
+        assertThat(repaired.whole()).isTrue();
+        assertThat(repaired.referenced()).isEqualTo(whole);
+    }
+
+    /**
+     * A manifest the table lists that was deleted by mistake, as a commit
+     * taken for a failed one had its own deleted (AWS, 2026-12-27), is
+     * named by a check, though every other file is there; a repair brings
+     * it back, and the table can be read again.
+     */
+    @Test
+    void aRepairBringsBackADeletedManifest()
+    {
+        JdbcCatalog catalog = catalog(VersionedFileIO.class);
+        Table table = catalog.createTable(ID, SCHEMA,
+                PartitionSpec.unpartitioned());
+        append(table, "a");
+        String manifest = table.currentSnapshot().allManifests(table.io())
+                .get(0).path();
+        append(table, "b");
+        table.io().deleteFile(manifest);
+
+        Table damaged = catalog.loadTable(ID);
+        TableRestore.Walk checked = TableRestore.walk(damaged, false);
+        assertThat(checked.missing()).containsExactly(manifest);
+        assertThat(checked.whole()).isFalse();
+        assertThatThrownBy(() -> TableMaintenance.reachable(damaged))
+                .isInstanceOf(RuntimeException.class);
+
+        TableRestore.Walk repaired = TableRestore.walk(damaged, true);
+        assertThat(repaired.recovered()).containsExactly(manifest);
+        assertThat(repaired.whole()).isTrue();
+        assertThat(TableMaintenance.reachable(damaged)).contains(manifest);
     }
 
     /**

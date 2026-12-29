@@ -224,8 +224,11 @@ SDH_PIPELINES=csv-files scripts/sandbox.sh deploy        # the CSV pipeline alon
 SDH_PIPELINES=csv-files scripts/sandbox.sh labels-check  # the same on CSV files from the intake bucket
 scripts/sandbox.sh lockbox-check       # the lockbox end to end, with failures and a restore (SOAK-TESTS.md §5)
 scripts/sandbox.sh lockbox-gold-check  # lockbox-check's gold check alone
+#   with SDH_LABEL_FACILITY='urn:oid:2.16.840.1.113883.19.5|ORG-D' it also checks the Part 2 facility's labels, on
+#   documents landed since SDH_LABEL_SINCE=2026-12-24T00:00:00Z (older ones have NORDSCLCDS, set then)
 scripts/sandbox.sh lockbox-keys-check  # its register at a purge, moved to a second key and rebuilt without the first
 scripts/sandbox.sh lockbox-session-check  # the AWS session's lockbox and restore tool, tried whole
+scripts/sandbox.sh close-drill-check   # the session's purge, close and landing-restart drill, tried whole (15 min)
 scripts/sandbox.sh session-alerts-check  # the session's alert rules, and the lockbox's alerts seen firing (25 min)
 scripts/sandbox.sh revocation-check    # after harness-up: fetched revocation lists and an OCSP responder
 scripts/sandbox.sh row-security-check  # each stage's login against the Iceberg catalog's row security
@@ -280,6 +283,9 @@ when their claim is deleted (`Retain`).
   first written; `-volume.max=80` leaves room for the harness's three beside the demo's four and the empty
   collection (42). At 50 the harness's audit bucket got none, and every write to it failed with 500 InternalError
   (SeaweedFS's log: "create 7 volume, created 0", 2026-12-20). Volumes are sparse: the limit costs no disk.
+- **The first node's disk fills with old images.** Each `images` leaves the set before it in the node's Docker: on
+  2026-12-28 about 390 images took 89 GB of 105, SeaweedFS stopped taking writes ("No writable volumes") and landing
+  answered every push 503. Removing old sets (`docker rmi`, never one named in `state/*.env`) brought it back at once.
 - **Vault:** the Transit engine holds every KEK and signing key (`vault-transit`, design §7.4); none leaves it.
   Each stage has a token whose policy allows only its own keys.
 - **OpenTelemetry collector and Grafana LGTM:** the stages export to the collector, which passes it to Grafana's
@@ -398,6 +404,12 @@ the second key it says so and leaves the stage both keys. It brings the gateway 
 changes and an override after a restore's point, the register's tables put back to that point with every stage
 stopped, each stage checked and repaired in a one-off pod under the `hipaa` profile's CLI rules, and the register
 moved to the second key and back. It needs no gateway, and puts the settings and the policy back at its end.
+
+**The AWS session's close drill** (`close-drill-check`; DESIGN.md (lj)) tries every command of
+`deploy/aws/k8s/pipeline/close-drill.sh`: a five-minute period with a failure and a purge in it closed, its signed
+report checked and the failure acknowledged; then landing's last item purged, landing restarted, and another document
+landed. Each operator command runs in a pod of its own. It needs no gateway, sets five-minute periods and a 20-second
+maintenance interval while it runs, and takes them away again at its end.
 
 **The AWS session's alerts** (`session-alerts-check`; DESIGN.md (kr)) runs the PoC's own Prometheus settings and the
 reference rules in a second Prometheus in the `lgtm` pod, which reads the stages' series from the first. It causes

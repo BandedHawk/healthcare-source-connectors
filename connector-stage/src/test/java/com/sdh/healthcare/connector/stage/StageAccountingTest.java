@@ -103,12 +103,13 @@ class StageAccountingTest
         PointCount count = convert().count(DAY);
 
         assertThat(count.items()).isEqualTo(5);
-        assertThat(count.in()).isEqualTo(7);
+        // The one record so far of the item whose total isn't final too.
+        assertThat(count.in()).isEqualTo(8);
         assertThat(count.passed()).isEqualTo(5);
         assertThat(count.failedDeclined()).isEqualTo(1);
-        // Landed at 02:00, counted at 06:00 next day: past its grace.
-        assertThat(count.late()).isEqualTo(1);
-        assertThat(count.totalsPending()).isEqualTo(2);
+        // Landed by 03:00, counted at 06:00 next day: past their grace.
+        assertThat(count.late()).isEqualTo(2);
+        assertThat(count.totalsPending()).isEqualTo(1);
         assertThat(count.sumHolds()).isTrue();
         assertThat(count.inDigest().size()).isEqualTo(3);
         assertThat(count.outDigest().size()).isEqualTo(2);
@@ -171,6 +172,91 @@ class StageAccountingTest
                 .isEqualTo(AccountingBalance.State.UNEXPLAINED);
         assertThat(verdict.links().get(0).differing())
                 .containsExactly(SetDigest.bucket(second + ":4"));
+    }
+
+    /**
+     * An item the split stage holds with an open failure isn't awaited at
+     * convert (found on AWS, 2026-12-27): its records so far are counted,
+     * a failure among them too, and the period balances with both failures
+     * named. One still being handled keeps the period open, and so does one
+     * with more records than its total so far says, whose newer total is on
+     * its way.
+     *
+     * @throws SQLException if the rows can't be written
+     */
+    @Test
+    void doesNotAwaitAnItemHeldByAFailureAtSplit() throws SQLException
+    {
+        UUID passed = item(1);
+        UUID held = item(2);
+        splitItem(passed, 1);
+        stageItem(passed, 1L, false, 1, 0, 1L);
+        splitState(held, "FAILED");
+        failure(held, FailureStore.State.FAILED, "split");
+        stageItem(held, 3L, true, 3, 1, null);
+        failure(held, FailureStore.State.FAILED, "convert");
+
+        PointCount count = convert().count(DAY);
+        AccountingBalance.Verdict verdict = splitToConvert();
+
+        assertThat(count.totalsPending()).isZero();
+        assertThat(count.in()).isEqualTo(4);
+        assertThat(count.passed()).isEqualTo(3);
+        assertThat(count.failedOpen()).isEqualTo(1);
+        assertThat(count.open()).isZero();
+        assertThat(count.sumHolds()).isTrue();
+        assertThat(count.inDigest().size()).isEqualTo(1);
+        assertThat(verdict.state())
+                .isEqualTo(AccountingBalance.State.BALANCED);
+        assertThat(verdict.reasons()).contains("split: 1 failed and open",
+                "convert: 1 failed and open");
+
+        delete(held);
+        stageItem(held, 3L, true, 2, 1, null);
+        assertThat(convert().count(DAY).open()).isEqualTo(1);
+        assertThat(splitToConvert().state())
+                .isEqualTo(AccountingBalance.State.OPEN);
+
+        delete(held);
+        stageItem(held, 3L, true, 4, 1, null);
+        assertThat(convert().count(DAY).sumHolds()).isTrue();
+        assertThat(convert().count(DAY).totalsPending()).isEqualTo(1);
+    }
+
+    /**
+     * Once the failure at split is settled, split passes the item on, and
+     * until its end reaches convert the period stays open: what is on its
+     * way isn't taken for a loss, which closing would sign.
+     *
+     * @throws SQLException if the rows can't be written
+     */
+    @Test
+    void awaitsAHeldItemsEndOnceSplitPassesItOn() throws SQLException
+    {
+        UUID held = item(2);
+        splitItem(held, 4);
+        stageItem(held, 3L, true, 3, 0, null);
+
+        AccountingBalance.Verdict verdict = splitToConvert();
+
+        assertThat(verdict.state()).isEqualTo(AccountingBalance.State.OPEN);
+        assertThat(AccountingCloser.settled(verdict, DAY)).isFalse();
+
+        delete(held);
+        stageItem(held, 4L, false, 4, 0, 4L);
+        assertThat(splitToConvert().state())
+                .isEqualTo(AccountingBalance.State.BALANCED);
+    }
+
+    /**
+     * The split and convert stages' counts, balanced.
+     *
+     * @return the verdict
+     */
+    private AccountingBalance.Verdict splitToConvert()
+    {
+        return AccountingBalance.of(DAY.name(), List.of("split", "convert"),
+                List.of(split().count(DAY), convert().count(DAY)));
     }
 
     /**

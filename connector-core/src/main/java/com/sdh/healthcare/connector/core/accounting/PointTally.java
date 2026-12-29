@@ -73,6 +73,9 @@ public final class PointTally
     /** The units that don't match what their producer declared. */
     private long mismatched;
 
+    /** The units passed on and since purged by request. */
+    private long purged;
+
     /** The units failed and open. */
     private long failedOpen;
 
@@ -287,6 +290,17 @@ public final class PointTally
     }
 
     /**
+     * Adds units passed on and since purged by an operator's request: they
+     * balance, and are counted apart (PIPELINE-ACCOUNTING.md §10.2).
+     *
+     * @param units how many
+     */
+    public void addPurged(long units)
+    {
+        purged += units;
+    }
+
+    /**
      * Adds declared units at the producer's point, A
      * (PIPELINE-ACCOUNTING.md §14): those arrived as declared, those that
      * don't match, and those still to come, aged from when they were
@@ -357,7 +371,7 @@ public final class PointTally
         return new PointCount(period, stage, now, items, in, passed,
                 refused, failedOpen, failedDeclined, failedSuperseded,
                 inProgress, late, stuck, totalsPending, unbalanced,
-                unsignedSet, undeclared, mismatched, unbalancedItems,
-                inDigest, outDigest);
+                unsignedSet, undeclared, mismatched, purged,
+                unbalancedItems, inDigest, outDigest);
     }
 }

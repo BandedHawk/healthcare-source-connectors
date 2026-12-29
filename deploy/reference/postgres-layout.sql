@@ -264,11 +264,17 @@ CREATE TABLE IF NOT EXISTS :"control_schema".sdh_accounting_count (
   unsigned_set      bigint      NOT NULL,
   undeclared        bigint      NOT NULL DEFAULT 0,
   mismatched        bigint      NOT NULL DEFAULT 0,
+  purged            bigint      NOT NULL DEFAULT 0,
   unbalanced_items  uuid[]      NOT NULL,
   in_digest         bytea       NOT NULL,
   out_digest        bytea       NOT NULL,
   PRIMARY KEY (period, stage)
 );
+-- The columns of later releases (§14, §10.2), where the table was made before them.
+ALTER TABLE :"control_schema".sdh_accounting_count
+  ADD COLUMN IF NOT EXISTS undeclared bigint NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS mismatched bigint NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS purged bigint NOT NULL DEFAULT 0;
 ALTER TABLE :"control_schema".sdh_accounting_count OWNER TO :"catalog";
 GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_accounting_count
   TO :"landing", :"splitter", :"convert", :"fhir";

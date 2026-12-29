@@ -58,6 +58,12 @@ public final class IngestTables
     public static final long ROW_GROUP_BYTES = 8L << 20;
 
     /**
+     * The fewest rows a data file has a Bloom filter for: with fewer, the
+     * filter costs more to store and read than the rows it would skip.
+     */
+    public static final long BLOOM_FILTER_MIN_ROWS = 10_000;
+
+    /**
      * The largest data file written, in bytes (design §8.2): 64 MiB, which
      * is also the most compaction writes (design §8.4). It was 512 MiB until
      * 2026-11-11.
@@ -121,8 +127,11 @@ public final class IngestTables
      * Iceberg's default of 100. A row here can be an 8 MiB ciphertext chunk,
      * so 100 rows is about 800 MiB held in memory before the 128 MiB
      * row-group limit is even checked; the archive ran out of heap at
-     * 768 MiB. After the first check, Iceberg estimates when the next one is
-     * due from the average row size, so small rows are still checked rarely.
+     * 768 MiB. The most rows between checks too: after each check Iceberg
+     * estimates when the next is due from the average row so far, so after
+     * one small row, such as a landed item's summary, it wrote thousands
+     * more unchecked, 8 MiB chunks among them, into one row group
+     * (DESIGN.md (lc)).
      * <p>
      * The row-group size too ({@link #ROW_GROUP_BYTES}), since tables made
      * before 2026-11-11 have 128 MiB in their properties, and the page size
@@ -132,10 +141,23 @@ public final class IngestTables
      */
     public static final Map<String, String> WRITE_OVERRIDES = Map.of(
             TableProperties.PARQUET_ROW_GROUP_CHECK_MIN_RECORD_COUNT, "1",
+            TableProperties.PARQUET_ROW_GROUP_CHECK_MAX_RECORD_COUNT, "1",
             TableProperties.PARQUET_ROW_GROUP_SIZE_BYTES,
             Long.toString(ROW_GROUP_BYTES),
             TableProperties.PARQUET_PAGE_SIZE_BYTES,
             Long.toString(PAGE_BYTES));
+
+    /**
+     * Keeps the KEK's whole name in each data file's statistics, where
+     * Iceberg keeps 16 characters of a string by default, so which KEK
+     * wraps a file's rows is known without opening it: a restore's check
+     * and a re-key look at every file (docs/PERFORMANCE.md §17,
+     * 2026-12-27). Set for new tables with the column only; an older
+     * table's files are opened.
+     */
+    static final String FULL_KEK_METRICS =
+            TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX
+                    + RecordsTable.KEK_REF;
 
     /** The split stage's table of records as cut (STAGES.md §3). */
     public static final String SPLIT_RECORDS = "split_records";
@@ -217,6 +239,35 @@ public final class IngestTables
                 SHARED_COMMIT_RETRIES);
         return create(catalog, namespace, name, RecordsTable.SCHEMA,
                 RecordsTable.SPEC, RecordsTable.SORT_ORDER, properties);
+    }
+
+    /**
+     * What a data file of so many rows is written with, over its table's
+     * properties: no Bloom filter if it has fewer than
+     * {@link #BLOOM_FILTER_MIN_ROWS} rows. Parquet writes a filter at its
+     * full size however few the rows, about 1 MiB, where a document's rows
+     * take a few KB (ACCESS-LOG-SPEED.md §2).
+     *
+     * @param table the table
+     * @param rows  how many rows the file will have
+     * @return the properties; empty if the table's own stand
+     */
+    public static Map<String, String> filterOverrides(Table table, long rows)
+    {
+        if (rows >= BLOOM_FILTER_MIN_ROWS)
+        {
+            return Map.of();
+        }
+        Map<String, String> overrides = new HashMap<>();
+        for (String property : table.properties().keySet())
+        {
+            if (property.startsWith(TableProperties
+                    .PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX))
+            {
+                overrides.put(property, "false");
+            }
+        }
+        return overrides;
     }
 
     /**
@@ -349,7 +400,8 @@ public final class IngestTables
 
     /**
      * Creates or loads a table with the given properties for a new one.
-     * Of workers creating it at once, the losers load the winner's.
+     * Of workers creating it at once, the losers load the winner's. The
+     * pod's threads may share it ({@link SharedTables}).
      *
      * @param catalog    the Iceberg catalog
      * @param namespace  the namespace the table is in
@@ -364,8 +416,13 @@ public final class IngestTables
             Schema schema, PartitionSpec spec, SortOrder order,
             Map<String, String> properties)
     {
-        Table table = open(catalog, namespace, name, schema, spec, order,
-                properties);
+        Map<String, String> wanted = new HashMap<>(properties);
+        if (schema.findField(RecordsTable.KEK_REF) != null)
+        {
+            wanted.put(FULL_KEK_METRICS, "full");
+        }
+        Table table = SharedTables.of(open(catalog, namespace, name, schema,
+                spec, order, wanted));
         opened.accept(table);
         return table;
     }
@@ -375,7 +432,8 @@ public final class IngestTables
      * a record stage's source: never created or changed here, since its
      * owner may be the only one allowed to write where it is kept (on AWS
      * the transform stage may only read silver). Told to the listener, as
-     * an opened table is.
+     * an opened table is. The pod's threads may share it ({@link
+     * SharedTables}).
      *
      * @param catalog   the Iceberg catalog
      * @param namespace the namespace the table is in
@@ -388,8 +446,8 @@ public final class IngestTables
         Table table;
         try
         {
-            table = catalog.loadTable(
-                    TableIdentifier.of(Namespace.of(namespace), name));
+            table = SharedTables.of(catalog.loadTable(
+                    TableIdentifier.of(Namespace.of(namespace), name)));
         }
         catch (NoSuchTableException | NoSuchNamespaceException missing)
         {

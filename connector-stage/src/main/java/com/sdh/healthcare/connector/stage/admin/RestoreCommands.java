@@ -894,7 +894,19 @@ public final class RestoreCommands
         found = new TreeSet<>(found);
         // The KEKs of the stage's registers kept in the database, such as
         // the lockbox's: a restored register needs them as much.
-        found.addAll(context.otherKeks());
+        // A register kept in a table may be missing its files too.
+        try
+        {
+            found.addAll(context.otherKeks());
+        }
+        catch (RuntimeException unreadable)
+        {
+            if (keks.isEmpty())
+            {
+                keks.add(new Kek(TABLES_KEKS, false,
+                        unreadable.getClass().getSimpleName()));
+            }
+        }
         for (String kek : found)
         {
             byte[] key = new byte[32];

@@ -312,8 +312,9 @@ per (period, point) to `<control schema>.sdh_accounting_count`.
 | C | split | items from `item.landed` (`split_landed`) | items ended, each with its record count | the fail store's split failures, by state | items not ended, by age |
 | D | convert, transform | records the item's end says to expect (`stage_item.expected`) | records `SENT`, and `same_as` ones apart | the fail store, by state | `CLAIMED`, `STORED`, and records expected but not arrived, by age |
 
-At landing, a ledger row whose bytes are no longer in `landed_items` must have a done purge request
-(`sdh_control_purges`), or the item is unbalanced: its data went without a reason. Whether split heard of each landed
+At landing, a ledger row whose bytes are no longer in `landed_items` must have a purge request that is done
+(`sdh_control_purges`), or under way, when it is in progress; else the item is unbalanced: its data went without a
+reason. Whether split heard of each landed
 item is the link from landing to split: landing's out digest against split's in digest. Landing reads the two
 Iceberg tables an hour of the period at a time, their item ID column only, so a 15-million-document day holds about
 625,000 IDs at once.
@@ -329,7 +330,23 @@ latest generation in gold, so the link from transform to gold compares what tran
 gold holds. Until then the item's total at gold is still to come, which keeps the period open, unless the transform stage
 holds the item only because a record of it failed (the registry holds it as `FAILED`) and that failure is open: the
 transform stage's own count names the failure, so gold doesn't wait for it, and the period closes with the failure
-as an exception (fixed 2026-12-20, DESIGN.md (ji); before, such a period stayed open until every failure was settled). A reprocess's second line at a place is evidenced by its own registry row, and counts once in n. Gold is
+as an exception (fixed 2026-12-20, DESIGN.md (ji); before, such a period stayed open until every failure was settled).
+
+The same holds for an open failure at split or convert (2026-12-27, DESIGN.md (la)). Their `item.progress` tells the
+next stage that the item's total isn't final, and each stage after counts such an item as held: its records so far are
+passed, failed or in progress like any other's, but its total isn't awaited, at gold either. It is awaited again if more
+of its records have come than its total so far says, or if the stage before has passed on more items than this one has
+taken in while it holds any, since the end of one just settled may be on its way. A real loss between those two stages
+therefore keeps a period open for as long as the later one holds an item, and shows as `LATE`.
+
+**Purged by request** (2026-12-28, DESIGN.md (lb)). A record the registry holds as stored and gold lacks isn't lost if a
+purge of its item, asked for at the transform stage or taken up from landing's, took it out: once the purge is done it
+is passed on, stays in n, and is counted in `purged` too, at landing likewise; while the purge is under way it is in
+progress. `purged` balances and is no exception. A purge given up explains nothing until it is asked for again and done,
+and neither does one done before the record was stored. At point F the receipts of purged records can't be matched by
+ID, so that many unmatched ones aren't `mismatched`.
+
+A reprocess's second line at a place is evidenced by its own registry row, and counts once in n. Gold is
 read by its plain columns only (item, number, generation, line, chunk, error code), an hour at a time.
 
 ### 10.3 Comparing sets, not just counts
@@ -436,7 +453,7 @@ them.
   needs no rights beyond the table's; its role alone signs with the pipeline's accounting key.
 - **Settled:** every point named in `sdh.accounting.stages` has counted the period at least a minute after it ended
   (a grouped item's wait for its commit), and no point has anything in progress, late, stuck or with its total to
-  come. Open failures don't hold a period open (§4.1).
+  come. Open failures don't hold a period open (§4.1), at whichever stage they are (§10.2).
 - **Unchanged across two runs:** the counts' fingerprint (every number and both digests of every point, not when
   they were made) must be the same at two runs an interval apart. A document one stage has passed on and the next
   hasn't yet taken in shows as a difference between them; two equal runs mean nothing was in flight.

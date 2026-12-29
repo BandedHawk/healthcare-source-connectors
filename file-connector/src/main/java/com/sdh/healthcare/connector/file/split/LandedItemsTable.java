@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.file.split;
 
 import com.sdh.healthcare.connector.core.landing.LandingTables;
+import com.sdh.healthcare.connector.core.storage.SharedTables;
 import java.io.IOException;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
@@ -61,7 +62,7 @@ public final class LandedItemsTable
         {
             try
             {
-                table = catalog.loadTable(identifier);
+                table = SharedTables.of(catalog.loadTable(identifier));
             }
             catch (NoSuchTableException missing)
             {

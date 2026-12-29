@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.core.pipeline;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sdh.healthcare.connector.core.GatedFileIO;
 import com.sdh.healthcare.connector.core.TestCatalogs;
 import com.sdh.healthcare.connector.core.TestPostgres;
 import com.sdh.healthcare.connector.core.checkpoint.JdbcLeaseStore;
@@ -17,6 +18,7 @@ import com.sdh.healthcare.connector.core.checkpoint.LeaseLostException;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseToken;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -26,8 +28,10 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.apache.iceberg.AppendFiles;
+import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
@@ -46,10 +51,17 @@ import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.events.CreateSnapshotEvent;
+import org.apache.iceberg.events.Listeners;
+import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.jdbc.JdbcCatalog;
+import org.apache.iceberg.jdbc.UncheckedSQLException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Tests for {@link QueuedCommits}: two pods' appenders on one table, on
@@ -600,6 +612,206 @@ class QueuedCommitsTest
                     .isEqualTo(dead);
             assertThat(files()).hasSize(1);
         }
+    }
+
+    /**
+     * A table whose commits go in and then end in an error, as when the
+     * catalog's connection is lost as it answers.
+     *
+     * @param table the table
+     * @param error the error
+     * @return it, so failing
+     */
+    static Table failingAfterCommit(Table table, RuntimeException error)
+    {
+        ClassLoader loader = QueuedCommitsTest.class.getClassLoader();
+        return (Table) Proxy.newProxyInstance(loader,
+                new Class<?>[] {Table.class, HasTableOperations.class},
+                (proxy, method, arguments) ->
+                {
+                    if (!method.getName().equals("newFastAppend"))
+                    {
+                        return invoke(table, method, arguments);
+                    }
+                    AppendFiles append = table.newFastAppend();
+                    return Proxy.newProxyInstance(loader,
+                            new Class<?>[] {AppendFiles.class},
+                            (inner, call, given) ->
+                            {
+                                Object made = invoke(append, call, given);
+                                if (call.getName().equals("commit"))
+                                {
+                                    throw error;
+                                }
+                                return made == append ? inner : made;
+                            });
+                });
+    }
+
+    /**
+     * Calls a method, throwing what it throws.
+     *
+     * @param target    what to call it on
+     * @param method    the method
+     * @param arguments its arguments
+     * @return what it returns
+     * @throws Throwable what it throws
+     */
+    static Object invoke(Object target, Method method, Object[] arguments)
+            throws Throwable
+    {
+        try
+        {
+            return method.invoke(target, arguments);
+        }
+        catch (InvocationTargetException thrown)
+        {
+            throw thrown.getCause();
+        }
+    }
+
+    /**
+     * A commit that went in and then ended in an error, the pod's own as
+     * it stops or the catalog's, is found in the table and its sender
+     * told so, rather than refused.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aCommitThatWentInDespiteAnErrorIsFound() throws Exception
+    {
+        try (QueuedCommits commits = committer())
+        {
+            int sent = 0;
+            for (RuntimeException error : List.of(
+                    new UncheckedSQLException("Connection lost"),
+                    new RejectedExecutionException("stopping")))
+            {
+                Snapshot snapshot = commits.commit(
+                        failingAfterCommit(table, error),
+                        List.of(file("sent-" + sent)), List.of());
+                sent++;
+                assertThat(QueuedCommits.names(snapshot)).hasSize(1);
+                assertThat(files()).hasSize(sent);
+            }
+        }
+    }
+
+    /**
+     * A refused group's manifest is left in the store: the commit that
+     * failed may yet be found to have gone in, and orphan cleanup removes
+     * it if not.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void aRefusedGroupsManifestIsKept() throws Exception
+    {
+        try (QueuedCommits commits = committer())
+        {
+            assertThatThrownBy(() -> commits.commit(stopping(table),
+                    List.of(file("refused")), List.of()))
+                    .isInstanceOf(CommitFailedException.class);
+        }
+        try (Connection connection = database.getConnection();
+                Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery(
+                        "SELECT state, manifest FROM " + schema
+                                + ".append_queue"))
+        {
+            assertThat(rows.next()).isTrue();
+            assertThat(rows.getString(1)).isEqualTo("REFUSED");
+            assertThat(table.io().newInputFile(QueuedCommits.decode(
+                    rows.getBytes(2)).path()).exists()).isTrue();
+        }
+    }
+
+    /**
+     * A table in a catalog whose metadata reads a test can hold.
+     *
+     * @param name the catalog's name
+     * @return the catalog
+     */
+    static Catalog gatedCatalog(String name)
+    {
+        JdbcCatalog gated = new JdbcCatalog();
+        gated.initialize(name, Map.of(
+                CatalogProperties.URI, TestPostgres.jdbcUrl(),
+                CatalogProperties.WAREHOUSE_LOCATION, "memory://" + name,
+                CatalogProperties.FILE_IO_IMPL, GatedFileIO.class.getName(),
+                "jdbc.schema-version", "V1"));
+        return gated;
+    }
+
+    /**
+     * A commit while another thread of the pod reads the table again, that
+     * read having begun before the commit and ending just after it: the
+     * commit isn't taken for a failed one, and no file the table lists is
+     * deleted (AWS, 2026-12-27, run 3: three manifests of split_records
+     * were, and every scan of it failed from then on).
+     *
+     * @param shared whether the pod loaded the table as the stages do, or
+     *               straight from the catalog
+     * @throws Exception if the test fails to run
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSlowRefreshDoesNotUndoACommit(boolean shared) throws Exception
+    {
+        String name = "gated_" + UUID.randomUUID().toString()
+                .replace("-", "").substring(0, 12);
+        Table elsewhere = IngestTables.splitRecords(gatedCatalog(name),
+                "ns");
+        Catalog own = gatedCatalog(name);
+        table = shared ? IngestTables.splitRecords(own, "ns")
+                : own.loadTable(TableIdentifier.of("ns",
+                        IngestTables.SPLIT_RECORDS));
+        // Another pod commits, so there is a version to read again.
+        elsewhere.newFastAppend().appendFile(file("before")).commit();
+
+        GatedFileIO.Gate gate = new GatedFileIO.Gate();
+        Future<?> slow = senders.submit(() ->
+        {
+            GatedFileIO.holdNextRead(gate);
+            table.refresh();
+        });
+        assertThat(gate.reached().await(10, TimeUnit.SECONDS)).isTrue();
+
+        // Iceberg tells its listeners once it has committed and read the
+        // table back: the slow read ends there.
+        CountDownLatch committed = new CountDownLatch(1);
+        String watched = table.name();
+        Listeners.register(event ->
+        {
+            if (event.tableName().equals(watched)
+                    && committed.getCount() > 0)
+            {
+                committed.countDown();
+                try
+                {
+                    slow.get(20, TimeUnit.SECONDS);
+                }
+                catch (Exception failure)
+                {
+                    throw new IllegalStateException(failure);
+                }
+            }
+        }, CreateSnapshotEvent.class);
+        try (QueuedCommits commits = committer())
+        {
+            Future<Snapshot> sent = senders.submit(() -> commits.commit(
+                    table, List.of(file("sent")), List.of()));
+            // Reached at once if a commit can overtake the read.
+            committed.await(2, TimeUnit.SECONDS);
+            gate.open().countDown();
+            assertThat(QueuedCommits.names(sent.get(30, TimeUnit.SECONDS)))
+                    .hasSize(1);
+        }
+        elsewhere.refresh();
+        table = elsewhere;
+        assertThat(files()).containsExactlyInAnyOrder(
+                table.location() + "/data/before.parquet",
+                table.location() + "/data/sent.parquet");
     }
 
     /**

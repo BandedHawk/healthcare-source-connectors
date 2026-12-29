@@ -8,11 +8,14 @@ package com.sdh.healthcare.connector.core.maintenance;
 
 import com.sdh.healthcare.connector.contract.crypto.KeyProvider;
 import com.sdh.healthcare.connector.contract.crypto.WrappedKey;
+import com.sdh.healthcare.connector.contract.table.DataFileRows;
 import com.sdh.healthcare.connector.contract.table.RecordsTable;
 import com.sdh.healthcare.connector.core.checkpoint.TableCommitter;
+import com.sdh.healthcare.connector.core.storage.StoreReads;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -29,6 +32,7 @@ import org.apache.iceberg.RewriteFiles;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 
@@ -56,6 +60,9 @@ import org.apache.iceberg.io.CloseableIterable;
  */
 public final class Rekey implements TableMaintenance.Purge
 {
+
+    /** The most rows of a file read at a time, to count them. */
+    private static final int ROWS_AT_ONCE = 50_000;
 
     /**
      * The column naming a row's KEK: {@code kek_ref}, in every table with
@@ -277,24 +284,8 @@ public final class Rekey implements TableMaintenance.Purge
         {
             return 0;
         }
-        long count = 0;
-        try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
-                .where(Expressions.equal(KEK_REF, kek)).select(KEK_REF)
-                .build())
-        {
-            for (Record row : rows)
-            {
-                if (kek.equals(row.getField(KEK_REF)))
-                {
-                    count++;
-                }
-            }
-        }
-        catch (IOException failure)
-        {
-            throw new UncheckedIOException(failure);
-        }
-        return count;
+        return count(table, Expressions.equal(KEK_REF, kek))
+                .getOrDefault(kek, 0L);
     }
 
     /**
@@ -306,26 +297,132 @@ public final class Rekey implements TableMaintenance.Purge
      */
     public static Map<String, Long> byKek(Table table)
     {
-        Map<String, Long> counts = new TreeMap<>();
         if (!wraps(table) || table.currentSnapshot() == null)
         {
-            return counts;
+            return new TreeMap<>();
         }
-        try (CloseableIterable<Record> rows = IcebergGenerics.read(table)
-                .select(KEK_REF).build())
+        return count(table, Expressions.alwaysTrue());
+    }
+
+    /**
+     * Counts, by KEK, the rows of the files a filter leaves. A file whose
+     * statistics say one KEK wraps all its rows isn't opened; the rest are
+     * read many at once ({@link StoreReads}), the {@code kek_ref} column
+     * alone. A table with delete files is scanned instead, so that rows
+     * deleted aren't counted.
+     *
+     * @param table  the table
+     * @param filter which files, by their column bounds; its rows, if the
+     *               table is scanned
+     * @return rows by KEK, in order
+     */
+    private static Map<String, Long> count(Table table, Expression filter)
+    {
+        Map<String, Long> counts = new TreeMap<>();
+        List<DataFile> files = new ArrayList<>();
+        boolean deletes = false;
+        try (CloseableIterable<FileScanTask> tasks = table.newScan()
+                .includeColumnStats().filter(filter).planFiles())
         {
-            for (Record row : rows)
+            int column = table.schema().findField(KEK_REF).fieldId();
+            for (FileScanTask task : tasks)
             {
-                Object kek = row.getField(KEK_REF);
-                counts.merge(kek == null ? "" : kek.toString(), 1L,
-                        Long::sum);
+                deletes |= !task.deletes().isEmpty();
+                String only = only(task.file(), column);
+                if (only == null)
+                {
+                    files.add(task.file().copyWithoutStats());
+                }
+                else
+                {
+                    counts.merge(only, task.file().recordCount(), Long::sum);
+                }
+            }
+            if (deletes)
+            {
+                counts.clear();
+                try (CloseableIterable<Record> rows = IcebergGenerics
+                        .read(table).where(filter).select(KEK_REF).build())
+                {
+                    rows.forEach(row -> note(row, counts));
+                }
+                return counts;
             }
         }
         catch (IOException failure)
         {
             throw new UncheckedIOException(failure);
         }
+        StoreReads.inOrder(files, file -> count(table, file),
+                (file, found) -> found.forEach((kek, rows) ->
+                        counts.merge(kek, rows, Long::sum)));
         return counts;
+    }
+
+    /**
+     * The one KEK that wraps all of a file's rows, by its statistics: the
+     * least and the greatest value are the same, and none is null. Bounds
+     * cut short never are the same, the upper being raised.
+     *
+     * @param file   the file, with its statistics
+     * @param column the {@code kek_ref} column's ID
+     * @return the KEK; null if the statistics don't say
+     */
+    private static String only(DataFile file, int column)
+    {
+        ByteBuffer lower = file.lowerBounds() == null ? null
+                : file.lowerBounds().get(column);
+        ByteBuffer upper = file.upperBounds() == null ? null
+                : file.upperBounds().get(column);
+        Long nulls = file.nullValueCounts() == null ? null
+                : file.nullValueCounts().get(column);
+        if (lower == null || !lower.equals(upper) || nulls == null
+                || nulls != 0)
+        {
+            return null;
+        }
+        return StandardCharsets.UTF_8.decode(lower.duplicate()).toString();
+    }
+
+    /**
+     * Counts a data file's rows by KEK.
+     *
+     * @param table the table
+     * @param file  the file
+     * @return rows by KEK
+     */
+    private static Map<String, Long> count(Table table, DataFile file)
+    {
+        Map<String, Long> counts = new TreeMap<>();
+        for (long first = 0; first < file.recordCount();
+                first += ROWS_AT_ONCE)
+        {
+            try
+            {
+                DataFileRows.read(table.io(), table.schema(),
+                        file.location(), file.fileSizeInBytes(), first,
+                        (int) Math.min(ROWS_AT_ONCE,
+                                file.recordCount() - first),
+                        List.of(KEK_REF)).forEach(row -> note(row, counts));
+            }
+            catch (IOException failure)
+            {
+                throw new UncheckedIOException(failure);
+            }
+        }
+        return counts;
+    }
+
+    /**
+     * Counts a row by its KEK.
+     *
+     * @param row    the row
+     * @param counts rows by KEK, added to
+     */
+    private static void note(Record row, Map<String, Long> counts)
+    {
+        Object kek = row.getField(KEK_REF);
+        counts.merge(kek == null ? "" : kek.toString(), 1L, Long::sum);
     }
 
     /**
