@@ -13,6 +13,9 @@ info:
     `sdh.audit.control.<operation>` with the caller's principal and the
     request's ID, which every answer carries in `X-Request-Id`. Answers
     hold no PHI: a failure is named by its class alone.
+    The network address a call comes from is audited too. Where
+    `sdh.control.allowed-networks` is set, a call from elsewhere is
+    `403 network-not-allowed`, before its caller is looked at.
 
     Actions (`POST`, `DELETE`) need an `Idempotency-Key` header and a JSON
     body with a `reason`, which is audited. A retry with the same key, path
@@ -1472,6 +1475,18 @@ paths:
                         privacy official's sign-off, the stage's
                         sdh.control.debug.export-sign-off. Refused with
                         export-form-not-signed-off where that is unset.
+                    recipientLocation:
+                      type: string
+                      description: >-
+                        With exportForm: the country or cloud region of who gets
+                        the form. Required where the pipeline has a data boundary
+                        (DATA-BOUNDARY.md); recorded as stated.
+                    locationBasis:
+                      type: string
+                      maxLength: 200
+                      description: >-
+                        What allows a location outside the data boundary, by
+                        reference; required there.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
@@ -1508,6 +1523,18 @@ paths:
                         privacy official's sign-off, the stage's
                         sdh.control.debug.export-sign-off. Refused with
                         export-form-not-signed-off where that is unset.
+                    recipientLocation:
+                      type: string
+                      description: >-
+                        With exportForm: the country or cloud region of who gets
+                        the form. Required where the pipeline has a data boundary
+                        (DATA-BOUNDARY.md); recorded as stated.
+                    locationBasis:
+                      type: string
+                      maxLength: 200
+                      description: >-
+                        What allows a location outside the data boundary, by
+                        reference; required there.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
@@ -1627,6 +1654,18 @@ paths:
                         privacy official's sign-off, the stage's
                         sdh.control.debug.export-sign-off. Refused with
                         export-form-not-signed-off where that is unset.
+                    recipientLocation:
+                      type: string
+                      description: >-
+                        With exportForm: the country or cloud region of who gets
+                        the form. Required where the pipeline has a data boundary
+                        (DATA-BOUNDARY.md); recorded as stated.
+                    locationBasis:
+                      type: string
+                      maxLength: 200
+                      description: >-
+                        What allows a location outside the data boundary, by
+                        reference; required there.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
@@ -1664,6 +1703,18 @@ paths:
                         privacy official's sign-off, the stage's
                         sdh.control.debug.export-sign-off. Refused with
                         export-form-not-signed-off where that is unset.
+                    recipientLocation:
+                      type: string
+                      description: >-
+                        With exportForm: the country or cloud region of who gets
+                        the form. Required where the pipeline has a data boundary
+                        (DATA-BOUNDARY.md); recorded as stated.
+                    locationBasis:
+                      type: string
+                      maxLength: 200
+                      description: >-
+                        What allows a location outside the data boundary, by
+                        reference; required there.
       responses:
         "200": {$ref: "#/components/responses/SealedParts"}
         default: {$ref: "#/components/responses/Problem"}
@@ -2299,6 +2350,18 @@ paths:
                     tier: {type: integer, enum: [1, 2]}
                     phase: {type: string, enum: [diagnose, fix-check, verify]}
                     hours: {type: integer, minimum: 1, maximum: 24, default: 8}
+                    granteeLocation:
+                      type: string
+                      description: >-
+                        The country or cloud region the grantee will read
+                        from. Required where the pipeline has a data boundary
+                        (DATA-BOUNDARY.md); recorded as stated.
+                    locationBasis:
+                      type: string
+                      maxLength: 200
+                      description: >-
+                        What allows a location outside the data boundary, by
+                        reference; required there.
       responses:
         "200":
           description: As it now stands.
@@ -3011,6 +3074,9 @@ components:
         tier: {type: integer, enum: [1, 2]}
         phase: {type: string, enum: [diagnose, fix-check, verify]}
         hours: {type: integer}
+        granteeLocation: {type: string}
+        locationStanding: {type: string, enum: [inside, outside, no-boundary]}
+        locationBasis: {type: string}
         requestedBy: {type: string}
         reason: {type: string}
         requestedAt: {type: string, format: date-time}

@@ -216,6 +216,13 @@ CREATE TABLE IF NOT EXISTS :"control_schema".sdh_debug_grants (
   attested_by    text,
   attested_at    timestamptz
 );
+-- Where the grantee said they would be, and how that stands to the data boundary (DATA-BOUNDARY.md, B5): added where the
+-- table was made by an earlier release.
+ALTER TABLE :"control_schema".sdh_debug_grants
+  ADD COLUMN IF NOT EXISTS location text,
+  ADD COLUMN IF NOT EXISTS location_country text,
+  ADD COLUMN IF NOT EXISTS location_standing text,
+  ADD COLUMN IF NOT EXISTS location_basis text;
 CREATE TABLE IF NOT EXISTS :"control_schema".sdh_debug_reads (
   grant_id  uuid        NOT NULL,
   case_id   uuid        NOT NULL,

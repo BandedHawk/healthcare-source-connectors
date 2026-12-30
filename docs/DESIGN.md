@@ -317,6 +317,33 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-29 (lo), after the user's "Committed, start step 4": **where control API calls come from is recorded and
+can be limited, and grants and exports state where the person is** (DB4 of security/DATA-BOUNDARY.md §6.3).
+- **Origin:** a filter ahead of the sign-in keeps each call's `CallOrigin`: the connection's address, or, when that is in
+  `sdh.control.trusted-proxies`, the last address of `X-Forwarded-For` that isn't a named proxy's. A proxy that names
+  itself was called from inside itself (a port-forward), and nothing before that is believed. What isn't an address
+  is `unknown`, and in no network. It is in every `control.` event of a call, and in `control.unauthenticated`.
+- **The fault found on the way:** on Kubernetes Spring Boot believes that header from any private address by itself.
+  `ControlWebSwitch` now holds `server.forward-headers-strategy` at `none`, ahead of every other setting.
+- **Networks:** `sdh.control.allowed-networks`, off unless set: `403 network-not-allowed` and
+  `control.network_refused`. The probe port is left out.
+- **Stated locations:** `StatedLocation`, checked as a command's arguments are bound, so the API and the CLI refuse
+  alike: `granteeLocation` for a debug grant and `recipientLocation` for a tier 0x export, required once a boundary is
+  set, with `locationBasis` outside it. Audited; a grant keeps its own in four columns (`postgres-relayout.sql`,
+  UPGRADES.md §3.27).
+- **The console's line** cut four characters from every attribute's name, for `sdh.`; it now leaves a name without
+  that prefix whole. The journal and OTLP always had it whole.
+- **Tests:** `CallOriginTest` 5, `FieldsTest` +1, `StatedLocationTest` 3, `ControlServerTest` +2 (the header with
+  Spring's Kubernetes behaviour on: believed without the fix, ignored with it), and the debug case, sealed export and
+  web switch tests.
+- **Tried on the sandbox** (2026-12-29), the transform stage's control API behind Envoy Gateway, each call with a forged
+  `X-Forwarded-For`. No proxy named: the gateway's address was audited. The gateway named: the laptop's own, the
+  gateway's beside it. By a port-forward into the gateway: the forged address was believed at first, which is why a
+  proxy that names itself now ends the search; then the gateway's. From outside the allowed networks: `403`. With a
+  boundary of `CA`: a grant or export with no location, and a grant outside with no basis, were `400`; one in `US` with
+  its basis was kept, seen by its approver, and audited.
+- **Not tried:** AWS, and a load balancer in front of the gateway.
+
 Revision 2026-12-29 (ln), after the user's "Committed, start step 3": **any stage reports where the pipeline's data is,
 and stages with different boundaries are found** (DB3 of security/DATA-BOUNDARY.md §6.3).
 - **Kept:** `LocationRecorder`, on a platform thread in every stage and control API, writes the process's boundary and

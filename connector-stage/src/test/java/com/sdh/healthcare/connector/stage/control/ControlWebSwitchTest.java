@@ -58,11 +58,14 @@ class ControlWebSwitchTest
         StandardEnvironment control = new StandardEnvironment();
         control.getPropertySources().addFirst(new MapPropertySource("yml",
                 Map.of(ControlWebSwitch.TYPE, "none",
+                        ControlWebSwitch.FORWARDED, "native",
                         ControlSettings.MODE, "true")));
         new ControlWebSwitch().postProcessEnvironment(control,
                 new SpringApplication());
         assertThat(control.getProperty(ControlWebSwitch.TYPE))
                 .isEqualTo("servlet");
+        assertThat(control.getProperty(ControlWebSwitch.FORWARDED))
+                .isEqualTo("none");
         assertThat(ControlWebSwitch.controlMode(control)).isTrue();
     }
 }

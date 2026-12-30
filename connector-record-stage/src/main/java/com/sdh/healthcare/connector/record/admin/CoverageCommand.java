@@ -21,6 +21,7 @@ import com.sdh.healthcare.connector.stage.admin.Permission;
 import com.sdh.healthcare.connector.stage.admin.Refusal;
 import com.sdh.healthcare.connector.stage.admin.ReplayCommand;
 import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
+import com.sdh.healthcare.connector.stage.admin.StatedLocation;
 import com.sdh.healthcare.connector.stage.shape.CoverageReport;
 import com.sdh.healthcare.connector.stage.shape.TierZeroSum;
 import java.io.PrintStream;
@@ -84,11 +85,14 @@ public final class CoverageCommand<P extends RecordStageSettings>
      * @param signOff   the privacy official's sign-off of the export
      *                  form, by reference, for tier 0x (DEBUG-ACCESS.md
      *                  §5.2); null for tier 0
+     * @param recipient where who gets the export form is, as stated; null
+     *                  if not stated
      * @param given     the key to seal to, PEM, and after it any signed
      *                  set not yet deployed, with its signature
      */
     public record Request(UUID itemId, Long seq, Instant from, Instant to,
-            String signOff, Given<ReplayCommand.KeyAndSet> given)
+            String signOff, StatedLocation recipient,
+            Given<ReplayCommand.KeyAndSet> given)
     {
     }
 
@@ -131,6 +135,8 @@ public final class CoverageCommand<P extends RecordStageSettings>
                 coverage --item-id <id> [--seq <n>]
                          < operator-public.pem, signature, set.tar.gz
                 coverage ... --export-form --sign-off <reference>
+                         [--recipient-location <region|country>]
+                         [--location-basis <reference>]
                     Maps an item's records again, with no side effect, and
                     prints their read coverage (DEBUG-ACCESS.md §5.1): each
                     input path with how many values it held and how many
@@ -155,7 +161,8 @@ public final class CoverageCommand<P extends RecordStageSettings>
     @Override
     public Set<String> options()
     {
-        return Set.of("item-id", "seq", "from", "to", "sign-off");
+        return Set.of("item-id", "seq", "from", "to", "sign-off",
+                ShapeCommand.RECIPIENT, StatedLocation.BASIS_OPTION);
     }
 
     @Override
@@ -184,6 +191,7 @@ public final class CoverageCommand<P extends RecordStageSettings>
                 span ? ShapeCommand.time("to", arguments.required("to"))
                         : null,
                 ShapeCommand.signOff(arguments),
+                ShapeCommand.recipient(arguments),
                 () -> ReplayCommand.keyAndSet(
                         arguments.input(context::reasonInput)));
     }
@@ -201,6 +209,7 @@ public final class CoverageCommand<P extends RecordStageSettings>
     public Integer run(Request request, RecordStageAdmin<P> context,
             Invocation invocation) throws Exception
     {
+        StatedLocation.audit(invocation.audit(), request.recipient());
         if (request.itemId() == null)
         {
             return sum(request, context, invocation);

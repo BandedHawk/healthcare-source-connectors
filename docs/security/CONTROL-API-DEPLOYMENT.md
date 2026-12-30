@@ -147,6 +147,18 @@ since nothing in front of the pod can read the traffic.
   collector), plus the identity provider. In `jwt` mode each pod fetches the issuer's discovery document and its
   key set (JWKS). Where the pods may not reach the issuer, set `sdh.control.auth.jwt.jwk-set-uri` to a key set they
   can reach. The pods start while the identity provider is down; calls are refused until its keys can be fetched.
+- **Where a call comes from** is in its audit event (`client.address`): the connection's own address. Behind an ingress
+  that is the ingress's, so name the ingress's pods or load balancer in `sdh.control.trusted-proxies`: the address
+  they saw is then read from the end of `X-Forwarded-For`, and theirs is audited beside it
+  (`network.peer.address`). From anyone else the header is ignored, since any pod can send one; name no wider network
+  than the proxies' own: a caller inside it could forge its address. A call by a port-forward into a named proxy is
+  audited as the proxy's own. A proxy that hides its client (address translation, some passthrough load balancers) shows
+  only itself. `Forwarded` (RFC 7239) isn't read, and `server.forward-headers-strategy` has no effect here.
+- **Only from some networks:** `sdh.control.allowed-networks` refuses a call from elsewhere, `403
+  network-not-allowed`, before its token is looked at, audited as `control.network_refused`. It is a second check
+  behind the network's own, and off unless set. List what the pod sees, or, with `trusted-proxies`, what the proxy
+  sees. A network isn't a country: the identity provider's conditional access decides where people sign in from.
+  The probes aren't limited. An operator's CLI call in a pod has no network address; the cluster's audit has it.
 - **The workers** gain no inbound port: the control API is the only listener added (CONTROL-API-DESIGN.md §1).
 
 ## 3. Connecting the identity provider
@@ -247,6 +259,8 @@ Every `sdh.control` setting, in the ConfigMap `sdh-control-<stage>`'s `applicati
 | `sdh.control.address` | every interface | the one address the API's port binds, an IP address or a name the host resolves, on a host with more than one network (NETWORK.md §2) |
 | `sdh.control.probe-address` | every interface | the one address the probe port binds: on a host, the loopback address or the health checker's network |
 | `sdh.control.public-base-path` | none | the path the ingress serves this stage's API under (`/pipelines/<pipeline>/stages/<stage>`, §2.2), put before the paths the API answers: `Location` and `resultAt` |
+| `sdh.control.trusted-proxies` | none | the networks of the proxies whose `X-Forwarded-For` is believed, in CIDR form, §2.4; never every address |
+| `sdh.control.allowed-networks` | anywhere | the networks calls are taken from, in CIDR form, §2.4; a call from elsewhere is `403 network-not-allowed` |
 | `sdh.control.tls.enabled` | `true` | the profile refuses `false` (`control-tls`) |
 | `sdh.control.tls.certificate` | — | the certificate (chain), PEM; required |
 | `sdh.control.tls.key` | — | its private key, PEM; required |
@@ -472,6 +486,9 @@ Before real PHI, and after any change to the control API's settings or the ingre
   audited as `control.unauthenticated`.
 - [ ] A call from outside the operators' networks doesn't reach the ingress, and a pod can't be reached on 8443 from
   any other namespace.
+- [ ] An answered call's audit event has the operator's own address as `client.address`, not the ingress's, and a
+  call sent with a made-up `X-Forwarded-For` still has the operator's own.
+- [ ] Where `allowed-networks` is set, a call from another network is `403 network-not-allowed`.
 - [ ] A viewer's `POST /pause` is `403 permission-required`, audited with `decision=denied`.
 - [ ] `GET /settings` shows the same permission mapping on every stage, as the security official approved it.
 - [ ] A four-eyes request can't be approved by its requester (`403 own-request`).

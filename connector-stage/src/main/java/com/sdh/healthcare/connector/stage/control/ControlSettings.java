@@ -59,6 +59,12 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                    (DEBUG-ACCESS.md §13.8); unset, this stage's own
  *                    schema, beside its audit journal, where no other
  *                    stage finds them
+ * @param trustedProxies  the networks of the proxies whose {@code
+ *                        X-Forwarded-For} is believed (DATA-BOUNDARY.md,
+ *                        B5); null or empty for none, when a call's origin
+ *                        is its connection's address
+ * @param allowedNetworks the networks calls are taken from; null or empty
+ *                        for anywhere
  * @author Jonas Barnett
  * @since 0.1.0
  */
@@ -68,7 +74,8 @@ public record ControlSettings(@DefaultValue("8443") int port,
         @DefaultValue Auth auth, Map<String, List<String>> permissions,
         @DefaultValue Approval approval, String address,
         String probeAddress, String publicBasePath, @DefaultValue Debug debug,
-        String sharedSchema)
+        String sharedSchema, List<String> trustedProxies,
+        List<String> allowedNetworks)
 {
 
     /**
@@ -90,6 +97,30 @@ public record ControlSettings(@DefaultValue("8443") int port,
     public String basePath()
     {
         return blank(publicBasePath) ? "" : publicBasePath.strip();
+    }
+
+    /**
+     * The proxies whose {@code X-Forwarded-For} is believed.
+     *
+     * @return their addresses; empty for none
+     * @throws IllegalArgumentException if one isn't a network
+     */
+    List<NetworkRange> proxies()
+    {
+        return NetworkRange.all(trustedProxies,
+                "sdh.control.trusted-proxies");
+    }
+
+    /**
+     * The networks calls are taken from.
+     *
+     * @return them; empty for anywhere
+     * @throws IllegalArgumentException if one isn't a network
+     */
+    List<NetworkRange> networks()
+    {
+        return NetworkRange.all(allowedNetworks,
+                "sdh.control.allowed-networks");
     }
 
     /** The setting that turns a stage's process into its control mode. */
@@ -375,6 +406,20 @@ public record ControlSettings(@DefaultValue("8443") int port,
             wrong.add("sdh.control.public-base-path must be a path such as"
                     + " /pipelines/claims/stages/split: segments after"
                     + " slashes, none . or .., and no slash at the end");
+        }
+        try
+        {
+            if (proxies().stream().anyMatch(NetworkRange::everything))
+            {
+                wrong.add("sdh.control.trusted-proxies can't be every"
+                        + " address: any caller could then say it comes from"
+                        + " anywhere");
+            }
+            networks();
+        }
+        catch (IllegalArgumentException unread)
+        {
+            wrong.add(unread.getMessage());
         }
         for (String[] listener : new String[][] {
                 {address, "sdh.control.address"},

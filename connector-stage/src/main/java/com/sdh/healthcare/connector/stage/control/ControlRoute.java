@@ -6,7 +6,10 @@
  */
 package com.sdh.healthcare.connector.stage.control;
 
+import com.sdh.healthcare.connector.stage.admin.ShapeCommand;
+import com.sdh.healthcare.connector.stage.admin.StatedLocation;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -516,11 +519,12 @@ public record ControlRoute(String method, String path, String operation,
                         Set.of(), true, Input.SEAL),
                 new ControlRoute("POST", PREFIX
                         + "/failures/{itemId}/{seq}/shape", "shape",
-                        Map.of("itemId", "item-id", "seq", "seq"), EXPORT,
+                        exported("itemId", "item-id", "seq", "seq"), EXPORT,
                         Set.of(), true, Input.SEAL),
                 new ControlRoute("POST", PREFIX + "/items/{itemId}/coverage",
-                        "coverage", Map.of("itemId", "item-id", "seq", "seq"),
-                        EXPORT, Set.of(), true, Input.SEAL_SIGNED_SET),
+                        "coverage", exported("itemId", "item-id", "seq",
+                                "seq"), EXPORT, Set.of(), true,
+                        Input.SEAL_SIGNED_SET),
                 new ControlRoute("POST", PREFIX + "/items/{itemId}/lineage",
                         "lineage", Map.of("itemId", "item-id", "seq", "seq",
                                 "caseId", "case-id", "tier", "tier"),
@@ -530,11 +534,11 @@ public record ControlRoute(String method, String path, String operation,
                                 "caseId", "case-id"),
                         Map.of(), Set.of(), true, Input.SEAL_SET),
                 new ControlRoute("POST", PREFIX + "/failures/shape", "shape",
-                        Map.of("from", "from", "to", "to", "errorCode",
+                        exported("from", "from", "to", "to", "errorCode",
                                 "error-code"), EXPORT, Set.of(), true,
                         Input.SEAL),
                 new ControlRoute("POST", PREFIX + "/items/coverage",
-                        "coverage", Map.of("from", "from", "to", "to"),
+                        "coverage", exported("from", "from", "to", "to"),
                         EXPORT, Set.of(), true, Input.SEAL),
                 new ControlRoute("POST", PREFIX + "/items/find",
                         "find-items", Map.of("from", "from", "to", "to",
@@ -623,7 +627,9 @@ public record ControlRoute(String method, String path, String operation,
                         one, Map.of(), Set.of(), Input.NONE),
                 action("POST", grants, "debug-grant-request", Map.of(
                         "caseId", "case", "grantee", "grantee", "tier",
-                        "tier", "phase", "phase", "hours", "hours"),
+                        "tier", "phase", "phase", "hours", "hours",
+                        "granteeLocation", "grantee-location",
+                        "locationBasis", StatedLocation.BASIS_OPTION),
                         Map.of(), Set.of(), Input.REASON),
                 action("POST", grants + "/{grantId}/approve",
                         "debug-grant-approve", grant, Map.of(), Set.of(),
@@ -637,6 +643,26 @@ public record ControlRoute(String method, String path, String operation,
                 action("POST", grants + "/{grantId}/attest",
                         "debug-grant-attest", grant, Map.of(), Set.of(),
                         Input.NONE));
+    }
+
+    /**
+     * The options of a route that takes the export form: its own, and
+     * where who gets the form is.
+     *
+     * @param own its own options: each path variable or body field, then
+     *            its option
+     * @return them, by path variable or body field
+     */
+    private static Map<String, String> exported(String... own)
+    {
+        Map<String, String> options = new LinkedHashMap<>();
+        for (int at = 0; at < own.length; at += 2)
+        {
+            options.put(own[at], own[at + 1]);
+        }
+        options.put("recipientLocation", ShapeCommand.RECIPIENT);
+        options.put("locationBasis", StatedLocation.BASIS_OPTION);
+        return options;
     }
 
     /**

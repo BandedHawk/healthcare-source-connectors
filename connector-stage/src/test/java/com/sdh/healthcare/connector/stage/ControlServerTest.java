@@ -280,6 +280,110 @@ class ControlServerTest
     }
 
     /**
+     * A caller can't say where it comes from: its {@code X-Forwarded-For}
+     * is ignored, though the pod is on Kubernetes, where Spring Boot would
+     * believe it by itself. The connection's own address is audited, on an
+     * answered call and on an unauthenticated one, and decides whether the
+     * network is allowed. The probes answer whatever the networks.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void believesNoCallersHeaderAboutWhereItComesFrom() throws Exception
+    {
+        int api = freePort();
+        int probe = freePort();
+        List<String> args = jwt(settings(api, probe));
+        args.add("--spring.main.cloud-platform=kubernetes");
+        args.add("--server.forward-headers-strategy=native");
+        try (ConfigurableApplicationContext open = ControlServer.start(cli(),
+                args))
+        {
+            assertThat(from(api, token("alice", "viewers"), "203.0.113.9")
+                    .statusCode()).isEqualTo(200);
+            assertThat(audit.attributes("control.stuck"))
+                    .containsEntry("client.address", "127.0.0.1")
+                    .doesNotContainKey("network.peer.address");
+            assertThat(from(api, "none", "203.0.113.9").statusCode())
+                    .isEqualTo(401);
+            assertThat(audit.attributes("control.unauthenticated"))
+                    .containsEntry("client.address", "127.0.0.1");
+        }
+        args.add("--sdh.control.allowed-networks=203.0.113.0/24");
+        try (ConfigurableApplicationContext closed = ControlServer.start(
+                cli(), args))
+        {
+            HttpResponse<String> refused = from(api, token("alice",
+                    "viewers"), "203.0.113.9");
+            assertThat(refused.statusCode()).isEqualTo(403);
+            assertThat(refused.body())
+                    .contains("urn:sdh:control:network-not-allowed")
+                    .doesNotContain("203.0.113");
+            assertThat(audit.attributes("control.network_refused"))
+                    .containsEntry("client.address", "127.0.0.1")
+                    .containsEntry("sdh.decision", "network-not-allowed")
+                    .containsEntry("sdh.result", "refused");
+            assertThat(HttpClient.newHttpClient().send(HttpRequest
+                    .newBuilder(URI.create("http://127.0.0.1:" + probe
+                            + "/readyz")).build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode())
+                    .isEqualTo(200);
+        }
+    }
+
+    /**
+     * Behind a proxy the operator names, the call's origin is the address
+     * the proxy saw, and what the caller wrote before it isn't read.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void takesTheOriginFromANamedProxy() throws Exception
+    {
+        int api = freePort();
+        List<String> args = jwt(settings(api, freePort()));
+        args.add("--sdh.control.trusted-proxies=127.0.0.1");
+        args.add("--sdh.control.allowed-networks=203.0.113.0/24");
+        try (ConfigurableApplicationContext proxied = ControlServer.start(
+                cli(), args))
+        {
+            String viewer = token("alice", "viewers");
+            assertThat(from(api, viewer, "198.51.100.1, 203.0.113.9")
+                    .statusCode()).isEqualTo(200);
+            assertThat(audit.attributes("control.stuck"))
+                    .containsEntry("client.address", "203.0.113.9")
+                    .containsEntry("network.peer.address", "127.0.0.1");
+            assertThat(from(api, viewer, "203.0.113.9, 198.51.100.1")
+                    .statusCode()).isEqualTo(403);
+            assertThat(from(api, viewer, "unknown").statusCode())
+                    .isEqualTo(403);
+        }
+        args.add("--sdh.control.trusted-proxies=0.0.0.0/0");
+        args.removeIf(each -> each.endsWith("trusted-proxies=127.0.0.1"));
+        assertThatThrownBy(() -> ControlServer.start(cli(), args).close())
+                .hasStackTraceContaining("sdh.control.trusted-proxies");
+    }
+
+    /**
+     * Asks for the stuck items over IPv4, with a header saying where from.
+     *
+     * @param api   the API's port
+     * @param token the bearer token
+     * @param said  the {@code X-Forwarded-For} header
+     * @return the answer
+     * @throws Exception if it can't be sent
+     */
+    static HttpResponse<String> from(int api, String token, String said)
+            throws Exception
+    {
+        return client(pki.clientContext(null)).send(HttpRequest.newBuilder(
+                URI.create("https://localhost:" + api + "/api/v1/stuck"))
+                .header("Authorization", "Bearer " + token)
+                .header("X-Forwarded-For", said).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    /**
      * The token settings, added to a server's.
      *
      * @param args the server's settings

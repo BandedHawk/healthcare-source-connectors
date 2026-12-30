@@ -176,7 +176,8 @@ bucket. Faults that depend on values don't reproduce this way, and go to a case.
 is the same view, marked `"tier":"0x"` and carrying the reference of the privacy official's sign-off. The sign-off
 is the buyer's: the official decides whether the form may leave, and on what terms, and signs; the signed form is
 filed in the buyer's records, and only its reference is set at each stage, as
-`sdh.control.debug.export-sign-off`. Unset, the export form is refused. A draft of the sign-off, and of the
+`sdh.control.debug.export-sign-off`. Unset, the export form is refused. Where the pipeline has a data boundary, the
+request also says where who gets it is (`recipientLocation`), and what allows that if it is outside. A draft of the sign-off, and of the
 debugging-support schedule its recipient works under, are in [agreements/](agreements/README.md), for counsel.
 
 ## 6. The debug case
@@ -532,7 +533,9 @@ DESIGN.md revision (hw).
 - **A grant** (`POST /debug-cases/{id}/grants`, `debug.request`): a grantee (the caller unless named), a tier (1
   or 2; a fix check is 2), a phase (`diagnose`, `fix-check`, `verify`) and 1 to 24 hours, 8 if not given. One
   waiting or active grant per grantee per case; a renewal is a new grant, asked for once the last has ended. It
-  begins when approved, and its state is `awaiting-approval`, `active`, `rejected`, `lapsed`, `expired` or
+  begins when approved. Where the pipeline has a data boundary, it says where the grantee will read from
+  (`granteeLocation`), and what allows that if it is outside (`locationBasis`): the approver sees both
+  (security/DATA-BOUNDARY.md §6.3, DB4). Its state is `awaiting-approval`, `active`, `rejected`, `lapsed`, `expired` or
   `revoked`.
 - **The rules, kept by `DebugCases` in a transaction holding the case's row:**
   - a case isn't approved by its opener; a grant isn't approved by its grantee, and a tier 2 grant not by whoever

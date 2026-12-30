@@ -369,6 +369,9 @@ public final class AdminCli<P, C extends AutoCloseable>
             {
                 return 1;
             }
+            Map<String, String> effective = ComplianceConfiguration
+                    .settings(spring.getEnvironment());
+            parsed = parsed.withBoundary(effective);
             try
             {
                 if (needsFourEyes(command, parsed, context, target)
@@ -413,8 +416,7 @@ public final class AdminCli<P, C extends AutoCloseable>
                             audit.fields());
                 }
                 run(command, parsed, context, target, audit, out,
-                        ComplianceConfiguration.settings(
-                                spring.getEnvironment()));
+                        effective);
                 Telemetry.get().audit(event,
                         audit.fields().with(Attr.RESULT, "ok"));
                 return 0;

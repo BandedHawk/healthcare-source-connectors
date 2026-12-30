@@ -367,7 +367,8 @@ look at a fault in a standards set, ask for the same view in its export form: `"
 (`--export-form --sign-off <reference>` in a pod). It holds what tier 0 holds, with no item ID, marked `"tier":
 "0x"` and carrying the reference of the privacy official's sign-off, which the stage gives
 (`sdh.control.debug.export-sign-off`); without one set it is refused (`403 export-form-not-signed-off`), and tier
-0 doesn't leave. Before sending it: open it, read it or put it through the buyer's DLP check, and send it only as
+0 doesn't leave. Where the pipeline has a data boundary, say where the vendor's engineer is (`recipientLocation`, a
+country or region) and, if that is outside it, the reference of what allows it (`locationBasis`). Before sending it: open it, read it or put it through the buyer's DLP check, and send it only as
 the sign-off says (the support channel, attached to the ticket, never pasted in), citing the sign-off's reference
 (§2.1). `find-items` has no export form: which items name a patient stays inside.
 
@@ -444,7 +445,8 @@ an overdue review stops every grant in it.
 short grants), audit (each read recorded under the grant before it is made), encryption (sealed to the grantee).
 
 1. **Tier 1 first:** `POST /debug-cases/{id}/grants` with `tier` 1, `phase` `diagnose` and the fewest `hours`
-   that will do (8 by default, 24 at most); an approver approves it.
+   that will do (8 by default, 24 at most); an approver approves it. Where the pipeline has a data boundary, add
+   `granteeLocation`, where you will read from, and `locationBasis` if that is outside it.
 2. **`lineage`** at each stage the case names: `POST /items/{itemId}/lineage` with `caseId`, `tier` and `sealTo`.
    The item's forms at that stage, every generation: at transform, its failed input or its gold output; at convert,
    the record JSON transform read. At tier 1 only codes, code systems and units are shown; a form that can't be

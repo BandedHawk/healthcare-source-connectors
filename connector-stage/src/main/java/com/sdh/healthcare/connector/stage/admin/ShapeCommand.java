@@ -55,6 +55,9 @@ public final class ShapeCommand<C extends FailureAdmin>
     /** The flag asking for tier 0x, the export form (DEBUG-ACCESS §5.2). */
     public static final String EXPORT_FORM = "export-form";
 
+    /** The option giving where who gets the export form is. */
+    public static final String RECIPIENT = "recipient-location";
+
     /** The longest span one sum covers. */
     public static final Duration MAX_SPAN = Duration.ofDays(31);
 
@@ -70,10 +73,13 @@ public final class ShapeCommand<C extends FailureAdmin>
      * @param signOff   the privacy official's sign-off of the export
      *                  form, by reference, for tier 0x (DEBUG-ACCESS.md
      *                  §5.2); null for tier 0
+     * @param recipient where who gets the export form is, as stated; null
+     *                  if not stated
      * @param publicKey the key to seal to, PEM
      */
     public record Request(UUID itemId, Long seq, Instant from, Instant to,
-            String errorCode, String signOff, Given<byte[]> publicKey)
+            String errorCode, String signOff, StatedLocation recipient,
+            Given<byte[]> publicKey)
     {
     }
 
@@ -114,6 +120,8 @@ public final class ShapeCommand<C extends FailureAdmin>
                 shape --from <date|instant> --to <date|instant>
                       [--error-code <code>] < operator-public.pem
                 shape ... --export-form --sign-off <reference>
+                      [--recipient-location <region|country>]
+                      [--location-basis <reference>]
                     Prints a failed record's shape (DEBUG-ACCESS.md §5.1):
                     each path, how often it occurs, and its values' forms
                     and text features, every value masked. As JSON,
@@ -131,14 +139,16 @@ public final class ShapeCommand<C extends FailureAdmin>
                     reference, for the vendor's support. Through the
                     control API, the reference is the stage's
                     sdh.control.debug.export-sign-off, and is refused
-                    unset.""";
+                    unset. With a data boundary set, say where who gets it
+                    is, and what allows it if that is outside
+                    (DATA-BOUNDARY.md).""";
     }
 
     @Override
     public Set<String> options()
     {
         return Set.of("item-id", "seq", "from", "to", "error-code",
-                "sign-off");
+                "sign-off", RECIPIENT, StatedLocation.BASIS_OPTION);
     }
 
     @Override
@@ -171,7 +181,7 @@ public final class ShapeCommand<C extends FailureAdmin>
                 span ? AuditCommands.time("to", arguments.required("to"))
                         : null,
                 arguments.option("error-code").orElse(null),
-                signOff(arguments),
+                signOff(arguments), recipient(arguments),
                 () -> FailureCommands.input(
                         arguments.input(context::reasonInput),
                         ExportSealer.MAX_KEY_BYTES, "public key"));
@@ -195,6 +205,7 @@ public final class ShapeCommand<C extends FailureAdmin>
             return sum(request, context, invocation);
         }
         AuditRecord audit = invocation.audit();
+        StatedLocation.audit(audit, request.recipient());
         UUID itemId = request.itemId();
         long seq = request.seq();
         audit.add(Attr.STAGE, context.stage());
@@ -267,6 +278,7 @@ public final class ShapeCommand<C extends FailureAdmin>
             A context, Invocation invocation) throws Exception
     {
         AuditRecord audit = invocation.audit();
+        StatedLocation.audit(audit, request.recipient());
         audit.add(Attr.STAGE, context.stage());
         audit.add(Attr.KIND, "sum");
         audit.add(Attr.SELECTOR, request.from() + "/" + request.to());
@@ -409,6 +421,32 @@ public final class ShapeCommand<C extends FailureAdmin>
         {
             throw new AdminArgs.UsageException(failure.getMessage());
         }
+    }
+
+    /**
+     * Where who gets the export form is, as the request states it. Tier 0
+     * goes to the caller alone, so it takes none.
+     *
+     * @param arguments the request's arguments
+     * @return it; null for tier 0, or if none is stated and no data
+     *         boundary is set
+     * @throws AdminArgs.UsageException if it is given for tier 0, or isn't
+     *                                  as the boundary needs
+     */
+    public static StatedLocation recipient(AdminArgs arguments)
+    {
+        if (arguments.flag(EXPORT_FORM))
+        {
+            return StatedLocation.of(arguments, RECIPIENT);
+        }
+        if (arguments.option(RECIPIENT).isPresent() || arguments
+                .option(StatedLocation.BASIS_OPTION).isPresent())
+        {
+            throw new AdminArgs.UsageException(RECIPIENT + " and "
+                    + StatedLocation.BASIS_OPTION + " go with the export"
+                    + " form only");
+        }
+        return null;
     }
 
     /**

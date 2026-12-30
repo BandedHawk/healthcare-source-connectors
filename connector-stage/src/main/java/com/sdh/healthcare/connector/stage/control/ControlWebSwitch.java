@@ -29,6 +29,15 @@ public final class ControlWebSwitch implements EnvironmentPostProcessor
     /** The setting that picks the web application type. */
     static final String TYPE = "spring.main.web-application-type";
 
+    /**
+     * The setting that has the server take a caller's address from a
+     * header. Unset, Spring Boot turns it on by itself on Kubernetes, for
+     * any peer with a private address, which every pod has; so the control
+     * process always has it off, and reads the header itself, from the
+     * proxies the operator names ({@link CallOrigin}).
+     */
+    static final String FORWARDED = "server.forward-headers-strategy";
+
     /** The property source added for a worker, behind all others. */
     static final String WORKER_SOURCE = "sdh-control-web-switch-worker";
 
@@ -54,7 +63,8 @@ public final class ControlWebSwitch implements EnvironmentPostProcessor
         if (controlMode(environment))
         {
             environment.getPropertySources().addFirst(new MapPropertySource(
-                    CONTROL_SOURCE, Map.of(TYPE, "servlet")));
+                    CONTROL_SOURCE, Map.of(TYPE, "servlet",
+                            FORWARDED, "none")));
         }
         else
         {

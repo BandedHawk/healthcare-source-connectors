@@ -172,7 +172,11 @@ All the keys an audit event can carry. A key appears only on the events that set
 | `sdh.destination` | a destination allowed outside the data boundary | a host, a bucket or a service's name |
 | `sdh.location` | the cloud region or country a destination is in | such as `us-east-2`, `US` |
 | `sdh.data_kind` | what a crossing of the data boundary carries | `phi`, `pseudonymous`, `none` |
-| `sdh.crossing_basis` | what allows a crossing of the data boundary, as configured | a reference in the buyer's records |
+| `sdh.crossing_basis` | what allows a crossing of the data boundary, as configured, or as a request for a grant or export states it | a reference in the buyer's records |
+| `sdh.viewer_location` | where someone who will be shown data is, as the request states it, never proved: a debug grant's grantee, or who gets a tier 0x export (DATA-BOUNDARY.md, B5) | such as `CA`, `us-east-2` |
+| `sdh.location_standing` | how that location stands to the data boundary | `inside`, `outside` (then `sdh.crossing_basis` says what allows it), `no-boundary` |
+| `client.address` | the network address a control API call came from: its connection's, or, through a proxy the operator named, the address that proxy saw. An address isn't a person or a country | an IP address, or `unknown` |
+| `network.peer.address` | the named proxy a control API call came through | an IP address |
 | `sdh.waiver_reason` | why a compliance check was waived, as configured | text about the deployment |
 
 `Attr` has keys that only metrics, traces and logs use, never audit events: `sdh.archive`,
@@ -506,6 +510,7 @@ needed. Actions add `action_reason` and, where needed, `ticket`.
 | `control.operation_approve`, `control.operation_reject`, `control.operation_cancel` | I or W | `operation_id`, `decision`, `result` | a second person approved or rejected an operation, or its requester cancelled it. The requester can't approve their own |
 | `control.operation_result` | I or W | `permission` (`phi.break-glass`), `operation_id`, `decision`, `result`, `bytes` | a break-glass result was fetched, once. **Review:** each must match its approved operation and ticket |
 | `control.unauthenticated` | W | `auth`, `request_id`, `decision` (`unauthenticated`), `result`, `reason` (its class: `no-credential`, `signature`, `keys-unavailable`, `issuer`, `audience`, `expired`, `lifetime`, `mfa`, `principal`, `not-listed`, `other`; [IDENTITY-PROVIDER.md](IDENTITY-PROVIDER.md) §7) | a call whose caller couldn't be authenticated. **Review:** repeated ones |
+| `control.network_refused` | W | `client.address`, `network.peer.address`, `request_id`, `decision` (`network-not-allowed`), `result` | a call from outside `sdh.control.allowed-networks`, refused before its caller was looked at (CONTROL-API-DEPLOYMENT.md §2.4). **Review:** each source; many mean a wrong setting or someone trying |
 | `control.version_held` | W | `stage`, `release` | a control pod's release is neither its workers' current release nor the one before, nor one accepted since the current one was let in, so its `/readyz` answers `503`, its API refuses every call but the release listing (`decision` `held`), and it takes up no approved operation (UPGRADES.md §3, step 5). **Review:** each; deploy the control Deployment from the workers' release, or, after a restore, accept it (HIPAA-OPERATIONS.md §7 step 4) |
 | `control.version_matched` | I | `stage`, `release`, `let_in_by` (`current`, `previous`, `accepted`, `not-checked`) | a held control pod's release became its workers', or was accepted, and it serves again. **Review:** each `accepted` must match a `stage.version_forced` and its ticket |
 

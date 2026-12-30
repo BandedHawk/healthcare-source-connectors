@@ -102,6 +102,8 @@ class ControlDebugCasesTest
         args.add("--sdh.lease.jdbc.password=postgres");
         args.add("--sdh.lease.jdbc.table=" + schema + "_lease");
         args.add("--sdh.registry-schema=" + schema);
+        args.add("--sdh.compliance.boundary=CA");
+        args.add("--sdh.compliance.locations=cluster=CA,issuer.test=CA");
         args.add("--sdh.control.port=" + port);
         args.add("--sdh.control.probe-port=" + ControlServerTest.freePort());
         args.add("--sdh.control.tls.certificate=" + pki.serverCertificate);
@@ -185,14 +187,29 @@ class ControlDebugCasesTest
         assertThat(ControlServerTest.field(again.body(), "title"))
                 .isEqualTo("not-awaiting-approval");
 
+        // The pipeline has a data boundary: where the grantee will be is
+        // stated, with what allows it if that is outside.
+        assertThat(send("POST", "/api/v1/debug-cases/" + caseId + "/grants",
+                key(), dana, body("reason", REASON, "tier", "1", "phase",
+                        "diagnose")).statusCode()).isEqualTo(400);
+        HttpResponse<String> noBasis = send("POST", "/api/v1/debug-cases/"
+                + caseId + "/grants", key(), dana, body("reason", REASON,
+                        "tier", "1", "phase", "diagnose", "granteeLocation",
+                        "US"));
+        assertThat(noBasis.statusCode()).isEqualTo(400);
+        assertThat(noBasis.body()).contains("location-basis");
+
         HttpResponse<String> asked = send("POST", "/api/v1/debug-cases/"
                 + caseId + "/grants", key(), dana, body("reason", REASON,
-                        "tier", "2", "phase", "diagnose", "hours", "4"));
+                        "tier", "2", "phase", "diagnose", "hours", "4",
+                        "granteeLocation", "US", "locationBasis",
+                        "TIA-2026-7"));
         assertThat(asked.statusCode()).as(asked.body()).isEqualTo(200);
         String grantId = ControlServerTest.field(asked.body(), "id");
         HttpResponse<String> official = send("POST", "/api/v1/debug-cases/"
                 + caseId + "/grants", key(), sam, body("reason", REASON,
-                        "tier", "1", "phase", "diagnose"));
+                        "tier", "1", "phase", "diagnose", "granteeLocation",
+                        "CA"));
         assertThat(official.statusCode()).isEqualTo(403);
         assertThat(ControlServerTest.field(official.body(), "title"))
                 .isEqualTo("separation-of-duties");
@@ -202,11 +219,17 @@ class ControlDebugCasesTest
         assertThat(active.statusCode()).as(active.body()).isEqualTo(200);
         assertThat(JSONObjectUtils.parse(active.body()))
                 .containsEntry("state", "active")
-                .containsEntry("hours", 4L);
+                .containsEntry("hours", 4L)
+                .containsEntry("granteeLocation", "US")
+                .containsEntry("locationStanding", "outside")
+                .containsEntry("locationBasis", "TIA-2026-7");
         assertThat(audit.attributes("control.debug_grant_approve"))
                 .containsEntry("sdh.grant_id", grantId)
                 .containsEntry("sdh.grantee", "dana")
                 .containsEntry("sdh.tier", 2L)
+                .containsEntry("sdh.viewer_location", "US")
+                .containsEntry("sdh.location_standing", "outside")
+                .containsEntry("sdh.crossing_basis", "TIA-2026-7")
                 .containsEntry("sdh.grant_phase", "diagnose");
 
         HttpResponse<String> shown = get("/api/v1/debug-cases/" + caseId,

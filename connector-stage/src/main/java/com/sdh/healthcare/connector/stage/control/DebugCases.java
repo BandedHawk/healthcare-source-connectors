@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.core.storage.SchemaChanges;
 import com.sdh.healthcare.connector.stage.admin.AdminArgs;
 import com.sdh.healthcare.connector.stage.admin.DebugGrants;
 import com.sdh.healthcare.connector.stage.admin.Refusal;
+import com.sdh.healthcare.connector.stage.admin.StatedLocation;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -119,7 +120,8 @@ public final class DebugCases implements DebugGrants, AutoCloseable
     private static final String GRANT_COLUMNS = "id, case_id, grantee, tier,"
             + " phase, length_minutes, requested_by, reason, requested_at,"
             + " approve_by, state, decided_by, decided_at, until, ended_by,"
-            + " ended_at, read_count, attested_by, attested_at";
+            + " ended_at, read_count, attested_by, attested_at, location,"
+            + " location_country, location_standing, location_basis";
 
     /** Connections that may write. */
     private final DataSource dataSource;
@@ -387,13 +389,15 @@ public final class DebugCases implements DebugGrants, AutoCloseable
      * @param attestedBy  who checked its copies were deleted (§9); null
      *                    until then
      * @param attestedAt  when; null until then
+     * @param at          where the grantee said they would be
+     *                    (DATA-BOUNDARY.md, B5); null if not stated
      */
     public record Grant(UUID id, UUID caseId, String grantee, int tier,
             Phase phase, Duration length, String requestedBy, String reason,
             Instant requestedAt, Instant approveBy, GrantState state,
             String decidedBy, Instant decidedAt, Instant until,
             String endedBy, Instant endedAt, int reads, String attestedBy,
-            Instant attestedAt)
+            Instant attestedAt, StatedLocation at)
     {
 
         /**
@@ -525,6 +529,12 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                       attested_by    text,
                       attested_at    timestamptz
                     )""".formatted(grants));
+            for (String column : List.of("location", "location_country",
+                    "location_standing", "location_basis"))
+            {
+                SchemaChanges.apply(statement, "ALTER TABLE " + grants
+                        + " ADD COLUMN IF NOT EXISTS " + column + " text");
+            }
             SchemaChanges.apply(statement, """
                     CREATE TABLE IF NOT EXISTS %s (
                       grant_id  uuid        NOT NULL,
@@ -842,13 +852,15 @@ public final class DebugCases implements DebugGrants, AutoCloseable
      * @param length  how long it lasts once approved: at most
      *                {@link #MAX_GRANT}
      * @param reason  why, as checked
+     * @param at      where the grantee will be, as stated; null if not
+     *                stated
      * @param by      who asks
      * @return it, as recorded
      * @throws Refusal if the case gives no grant now, or not to this
      *                 grantee
      */
     public Grant request(UUID caseId, String grantee, int tier, Phase phase,
-            Duration length, String reason, String by)
+            Duration length, String reason, StatedLocation at, String by)
     {
         if (tier != 1 && tier != 2)
         {
@@ -885,9 +897,12 @@ public final class DebugCases implements DebugGrants, AutoCloseable
             try (PreparedStatement insert = connection.prepareStatement(
                     "INSERT INTO " + grants + " (id, case_id, grantee, tier,"
                             + " phase, length_minutes, requested_by, reason,"
-                            + " requested_at, approve_by, state, read_count)"
+                            + " requested_at, approve_by, state, read_count,"
+                            + " location, location_country,"
+                            + " location_standing, location_basis)"
                             + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), now()"
-                            + " + ? * interval '1 millisecond', ?, 0)"))
+                            + " + ? * interval '1 millisecond', ?, 0, ?, ?,"
+                            + " ?, ?)"))
             {
                 insert.setQueryTimeout(TIMEOUT);
                 insert.setObject(1, id);
@@ -900,6 +915,10 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                 insert.setString(8, reason);
                 insert.setLong(9, approvalTtl.toMillis());
                 insert.setString(10, GrantState.AWAITING_APPROVAL.wire());
+                insert.setString(11, at == null ? null : at.location());
+                insert.setString(12, at == null ? null : at.country());
+                insert.setString(13, at == null ? null : at.standing());
+                insert.setString(14, at == null ? null : at.basis());
                 insert.executeUpdate();
             }
             return grant(connection, caseId, id);
@@ -1436,6 +1455,12 @@ public final class DebugCases implements DebugGrants, AutoCloseable
         answer.put("tier", grant.tier());
         answer.put("phase", grant.phase().wire());
         answer.put("hours", grant.length().toHours());
+        if (grant.at() != null)
+        {
+            answer.put("granteeLocation", grant.at().location());
+            answer.put("locationStanding", grant.at().standing());
+            answer.put("locationBasis", grant.at().basis());
+        }
         answer.put("requestedBy", grant.requestedBy());
         answer.put("reason", grant.reason());
         answer.put("requestedAt", text(grant.requestedAt()));
@@ -1842,7 +1867,10 @@ public final class DebugCases implements DebugGrants, AutoCloseable
                 instant(row.getTimestamp(13)), instant(row.getTimestamp(14)),
                 row.getString(15), instant(row.getTimestamp(16)),
                 row.getInt(17), row.getString(18),
-                instant(row.getTimestamp(19)));
+                instant(row.getTimestamp(19)), row.getString(20) == null
+                        ? null : new StatedLocation(row.getString(20),
+                                row.getString(21), row.getString(22),
+                                row.getString(23)));
     }
 
     /**

@@ -250,10 +250,11 @@ public final class ControlService implements AutoCloseable
      * @param key        the {@code Idempotency-Key}; null if not given
      * @param path       the request's path, for its hash
      * @param body       its body; empty for none
+     * @param origin     where it comes from
      */
-    public record Call(ControlRoute route, Authentication caller,
+    record Call(ControlRoute route, Authentication caller,
             Map<String, String> variables, Map<String, String[]> parameters,
-            String key, String path, byte[] body)
+            String key, String path, byte[] body, CallOrigin origin)
     {
     }
 
@@ -561,7 +562,7 @@ public final class ControlService implements AutoCloseable
      * @throws IOException if the answer can't be written
      */
     @SuppressWarnings("unchecked")
-    public void serve(Call call, HttpServletResponse response)
+    void serve(Call call, HttpServletResponse response)
             throws IOException
     {
         ControlRoute route = call.route();
@@ -573,6 +574,7 @@ public final class ControlService implements AutoCloseable
         AuditRecord audit = new AuditRecord(who.principal());
         audit.add(Attr.AUTH, auth.name().toLowerCase(Locale.ROOT));
         audit.add(Attr.REQUEST_ID, requestId);
+        call.origin().audit(audit);
         String event = "control." + route.operation().replace('-', '_');
         boolean listing = "version".equals(route.operation())
                 && "GET".equals(route.method());
@@ -642,8 +644,8 @@ public final class ControlService implements AutoCloseable
             try
             {
                 AdminArgs arguments = arguments(route, call.variables(),
-                        body.fields()).withInput(new ByteArrayInputStream(
-                                input));
+                        body.fields()).withBoundary(effective).withInput(
+                                new ByteArrayInputStream(input));
                 if (arguments.flag(ShapeCommand.EXPORT_FORM))
                 {
                     if (exportSignOff == null)
@@ -860,17 +862,19 @@ public final class ControlService implements AutoCloseable
      * @param caller     the caller, authenticated
      * @param id         the operation's ID, as given; null to list
      * @param parameters the query's parameters
+     * @param origin     where the call comes from
      * @param response   where the answer goes
      * @throws IOException if the answer can't be written
      */
-    public void operations(Authentication caller, String id,
-            Map<String, String[]> parameters, HttpServletResponse response)
-            throws IOException
+    void operations(Authentication caller, String id,
+            Map<String, String[]> parameters, CallOrigin origin,
+            HttpServletResponse response) throws IOException
     {
         String requestId = UUID.randomUUID().toString();
         AuditRecord audit = new AuditRecord(caller.getName());
         audit.add(Attr.AUTH, auth.name().toLowerCase(Locale.ROOT));
         audit.add(Attr.REQUEST_ID, requestId);
+        origin.audit(audit);
         audit.add(Attr.PERMISSION, Permission.PIPELINE_VIEW.key());
         String event = "control.operations";
         if (heldOut(event, audit, requestId, response))
@@ -1006,17 +1010,20 @@ public final class ControlService implements AutoCloseable
      * @param id       the operation's ID, as given
      * @param decision what is asked
      * @param body     the request's body
+     * @param origin   where the call comes from
      * @param response where the answer goes
      * @throws IOException if the answer can't be written
      */
-    public void decide(Authentication caller, String id, Decision decision,
-            byte[] body, HttpServletResponse response) throws IOException
+    void decide(Authentication caller, String id, Decision decision,
+            byte[] body, CallOrigin origin, HttpServletResponse response)
+            throws IOException
     {
         String requestId = UUID.randomUUID().toString();
         String principal = caller.getName();
         AuditRecord audit = new AuditRecord(principal);
         audit.add(Attr.AUTH, auth.name().toLowerCase(Locale.ROOT));
         audit.add(Attr.REQUEST_ID, requestId);
+        origin.audit(audit);
         String event = "control.operation_" + decision.wire();
         if (heldOut(event, audit, requestId, response))
         {
@@ -1126,10 +1133,11 @@ public final class ControlService implements AutoCloseable
      *
      * @param caller   the caller, authenticated
      * @param id       the operation's ID, as given
+     * @param origin   where the call comes from
      * @param response where the answer goes
      * @throws IOException if the answer can't be written
      */
-    public void result(Authentication caller, String id,
+    void result(Authentication caller, String id, CallOrigin origin,
             HttpServletResponse response) throws IOException
     {
         String requestId = UUID.randomUUID().toString();
@@ -1137,6 +1145,7 @@ public final class ControlService implements AutoCloseable
         AuditRecord audit = new AuditRecord(principal);
         audit.add(Attr.AUTH, auth.name().toLowerCase(Locale.ROOT));
         audit.add(Attr.REQUEST_ID, requestId);
+        origin.audit(audit);
         String event = "control.operation_result";
         if (heldOut(event, audit, requestId, response))
         {
@@ -1335,6 +1344,7 @@ public final class ControlService implements AutoCloseable
             try (AutoCloseable target = open(operation.kind()))
             {
                 AdminArgs arguments = arguments(route, variables, fields)
+                        .withBoundary(effective)
                         .withInput(new ByteArrayInputStream(input));
                 // As when it was asked (an acknowledgement with a second
                 // person).

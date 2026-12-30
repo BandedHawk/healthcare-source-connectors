@@ -155,7 +155,7 @@ named crossing.
 | DB1, **built 2026-12-29** (DESIGN.md (ll)) | the settings, the region list, declared locations and named crossings, and the check on what the settings alone tell; a caution in the recovery guidance, which now says "another region" and nothing of borders | B1, B3, half of B2, B4's text |
 | DB2, **built 2026-12-29** (DESIGN.md (lm)) | asking the provider: buckets, access points, keys, replicas; the daily check and alert | rest of B2, B4 |
 | DB3, **built 2026-12-29** (DESIGN.md (ln)) | the location report (CLI, control API, support bundle), and stages with different boundaries found | B6, rest of B1 |
-| DB4 | callers' origin, allowed networks, a grant's and an export's location | B5 |
+| DB4, **built 2026-12-29** (DESIGN.md (lo)) | callers' origin, allowed networks, a grant's and an export's location | B5 |
 | DB5 | the buyer's guide, shared responsibilities, install and onboarding steps | B7 |
 
 **As built, DB1:** two checks. `data-location` refuses a destination with no known location, and can be waived (R2).
@@ -180,3 +180,11 @@ evidence.
 Each step brings its unit tests and a sandbox check. On AWS, one run in the existing region is enough for the refusal:
 a boundary of `CA` must refuse the PoC's `us-east-2` buckets and keys, and `US` must accept them. A Multi-Region Access
 Point needs a second region, and is left out unless a buyer plans to use one.
+
+**As built, DB4:** each control API call audits `client.address`: the connection's own, or what a proxy named in
+`sdh.control.trusted-proxies` saw. A caller's own `X-Forwarded-For` is never believed; before this it would have been
+on Kubernetes, though nothing used it (§6.1, since shown by a test). `sdh.control.allowed-networks`, off unless set,
+refuses calls from elsewhere. With a boundary set, a debug grant needs `granteeLocation` and a tier 0x export
+`recipientLocation`, in the API and the CLI alike; one outside the boundary needs `locationBasis` too. Both are in the
+audit, and the grant's approver sees them before deciding. They are what the request says: nothing proves where a
+person is, and a break-glass result or an `export` asks for none.

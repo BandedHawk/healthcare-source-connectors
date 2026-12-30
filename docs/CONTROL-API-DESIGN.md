@@ -201,7 +201,7 @@ travel only in request bodies.
 | `accounting.deliver` | `GET /accounting/periods/{period}/gold`, `POST /accounting/periods/{period}/delivered` | at the transform stage, for the buyer's FHIR loader only: gold's records of a period by record ID, a page at a time (`after`, `limit`), and the loader's receipts of them (`receipts`: each `recordId`, `outcome` `accepted` or `rejected`, `status`), at most 10,000 a request (PIPELINE-ACCOUNTING.md §15) |
 | `accounting.acknowledge` | `POST /accounting/periods/{period}/acknowledge` | acknowledge a period `CLOSED WITH EXCEPTIONS` under a `ticket`, at the landing node; four eyes where it closed with an unexplained line (PIPELINE-ACCOUNTING.md §13) | action | `accounting-acknowledge` |
 | `debug.request` | `POST /debug-cases` | open a debug case (`ticket`, `stages`, `items`: at most 100, each `itemId` or `itemId/seq`), to wait for approval (DEBUG-ACCESS.md §6, DA5) | action | new |
-| | `POST /debug-cases/{caseId}/grants` | ask for a grant (`grantee`, `tier` 1 or 2, `phase` `diagnose`, `fix-check` or `verify`, `hours` 1 to 24, 8 if not given) | action | new |
+| | `POST /debug-cases/{caseId}/grants` | ask for a grant (`grantee`, `tier` 1 or 2, `phase` `diagnose`, `fix-check` or `verify`, `hours` 1 to 24, 8 if not given; `granteeLocation`, and `locationBasis` outside, where a data boundary is set) | action | new |
 | `debug.approve` | `POST /debug-cases/{caseId}/approve`, `/reject` | decide a case: not by whoever opened it | action | new |
 | | `POST /debug-cases/{caseId}/review`, `/waive`, `/close` | review a case (due every `sdh.control.debug.review`), waive `debug-separate-verifier` for it, close it on the buyer's approval with its summary | action | new |
 | | `POST /debug-cases/{caseId}/grants/{grantId}/approve`, `/reject`, `/revoke`, `/attest` | decide a grant (not by its grantee; tier 2 not by whoever asked), end it early, record its attestation (DEBUG-ACCESS.md §7, §9) | action | new |
@@ -351,6 +351,8 @@ The table `sdh_control_state` holds a row per scope: the stage, or one intake of
 - Each call writes `sdh.audit.control.<operation>`, allowed or denied, with:
   - `sdh.operator` (the principal) and `sdh.auth` (`jwt`, `mtls`; `cli` from the CLI);
   - `sdh.permission`, `sdh.decision` (`allowed`, `denied`, `unauthenticated`);
+  - `client.address`, where the call came from, and `network.peer.address`, the named proxy it came through
+    (security/CONTROL-API-DEPLOYMENT.md §2.4);
   - `sdh.operation_id`, `sdh.approved_by` where there is one, `sdh.idempotent_replay` when a retry was answered
     from the first answer;
   - the operation's own attributes, as the CLI's events have them (item ID, counts, state), and `result`;

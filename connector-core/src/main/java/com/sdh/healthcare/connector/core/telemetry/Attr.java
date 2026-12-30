@@ -410,6 +410,31 @@ public enum Attr
     CROSSING_BASIS("sdh.crossing_basis"),
 
     /**
+     * Where someone who will be shown data is, as the request states it,
+     * not as proved: a debug grant's grantee, or who gets a tier 0x export
+     * (DATA-BOUNDARY.md, B5).
+     */
+    VIEWER_LOCATION("sdh.viewer_location"),
+
+    /**
+     * How a stated location stands to the data boundary: {@code inside},
+     * {@code outside} or {@code no-boundary}.
+     */
+    LOCATION_STANDING("sdh.location_standing"),
+
+    /**
+     * The network address a control API call came from, or {@code unknown};
+     * OpenTelemetry's name for it.
+     */
+    CLIENT_ADDRESS("client.address"),
+
+    /**
+     * The address of the proxy a control API call came through, if it came
+     * through one the operator named; OpenTelemetry's name for it.
+     */
+    PEER_ADDRESS("network.peer.address"),
+
+    /**
      * What an intake or facility is declared to be (DS4P-TAGGING.md T7):
      * {@code part2}, {@code specialty} or {@code none}.
      */

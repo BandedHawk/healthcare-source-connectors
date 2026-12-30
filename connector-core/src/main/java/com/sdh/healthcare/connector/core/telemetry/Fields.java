@@ -261,7 +261,8 @@ public final class Fields
 
     /**
      * Writes the attributes for the console log: {@code key=value} pairs,
-     * each after a space, with the key's {@code sdh.} prefix left off.
+     * each after a space, with the key's {@code sdh.} prefix, if it has
+     * one, left off.
      *
      * @return the pairs, such as {@code " item_id=... seq=3"}; empty if
      *         there are none
@@ -270,7 +271,9 @@ public final class Fields
     {
         StringBuilder text = new StringBuilder();
         values.forEach((attribute, value) -> text.append(' ')
-                .append(attribute.key().substring("sdh.".length()))
+                .append(attribute.key().startsWith("sdh.")
+                        ? attribute.key().substring("sdh.".length())
+                        : attribute.key())
                 .append('=').append(value));
         return text.toString();
     }

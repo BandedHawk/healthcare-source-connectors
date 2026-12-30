@@ -117,6 +117,8 @@ class ControlSealedTest
         args.add("--sdh.lease.jdbc.password=postgres");
         args.add("--sdh.lease.jdbc.table=" + schema + "_lease");
         args.add("--sdh.registry-schema=" + schema);
+        args.add("--sdh.compliance.boundary=CA");
+        args.add("--sdh.compliance.locations=cluster=CA,issuer.test=CA");
         args.add("--sdh.control.port=" + port);
         args.add("--sdh.control.probe-port=" + ControlServerTest.freePort());
         args.add("--sdh.control.tls.certificate=" + pki.serverCertificate);
@@ -353,7 +355,7 @@ class ControlSealedTest
 
         HttpResponse<String> form = send("POST", path, null, shaper,
                 body("reason", REASON, "sealTo", fingerprint, "exportForm",
-                        "true"));
+                        "true", "recipientLocation", "ca-central-1"));
         assertThat(form.statusCode()).as(form.body()).isEqualTo(200);
         JWEObject opened = JWEObject.parse((String) JSONObjectUtils.parse(
                 form.body().split("\n")[1]).get("jwe"));
@@ -364,7 +366,22 @@ class ControlSealedTest
         assertThat(audit.attributes("control.shape"))
                 .containsEntry("sdh.tier", "0x")
                 .containsEntry("sdh.sign_off", SIGN_OFF)
+                .containsEntry("sdh.viewer_location", "ca-central-1")
+                .containsEntry("sdh.location_standing", "inside")
                 .containsEntry("sdh.result", "ok");
+
+        for (String[] fields : new String[][] {
+                {"exportForm", "true"},
+                {"exportForm", "true", "recipientLocation", "US"},
+                {"recipientLocation", "CA"}})
+        {
+            List<String> all = new ArrayList<>(List.of("reason", REASON,
+                    "sealTo", fingerprint));
+            all.addAll(List.of(fields));
+            assertThat(send("POST", path, null, shaper, body(all.toArray(
+                    String[]::new))).statusCode()).as(all.toString())
+                    .isEqualTo(400);
+        }
 
         HttpResponse<String> plain = send("POST", path, null, shaper,
                 body("reason", REASON, "sealTo", fingerprint));
@@ -377,7 +394,8 @@ class ControlSealedTest
 
         HttpResponse<String> own = send("POST", path, null, shaper,
                 body("reason", REASON, "sealTo", fingerprint, "exportForm",
-                        "true", "signOff", "MINE-1"));
+                        "true", "recipientLocation", "CA", "signOff",
+                        "MINE-1"));
         assertThat(own.statusCode()).isEqualTo(400);
     }
 

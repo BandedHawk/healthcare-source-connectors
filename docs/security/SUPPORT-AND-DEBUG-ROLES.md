@@ -152,6 +152,9 @@ engineers are already inside it (§6). The vendor is the buyer's business associ
 7. **Tier 0 views for the vendor go in their export form only,** tier 0x, once the privacy official has signed
    off that form ([agreements/TIER-0X-SIGN-OFF.md](../agreements/TIER-0X-SIGN-OFF.md), kind **0X**) and its
    reference is set as `sdh.control.debug.export-sign-off` (DEBUG-ACCESS.md §5.2; DS-9).
+8. **Where the engineer works from is stated** where the pipeline has a data boundary: in each grant and each tier 0x
+   export, with the reference of what allows it if that is outside (DATA-BOUNDARY.md §6.3). The product records what
+   is stated; conditional access at the identity provider enforces it.
 
 ## 5. Waiving the separate verifier
 

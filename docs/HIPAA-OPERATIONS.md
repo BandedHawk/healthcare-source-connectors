@@ -1815,7 +1815,9 @@ with the replay (§13.10, §13.11).
    the items (at most 100). A sealing key of their own is registered first, by a `keys.admin` holder (§2.3).
 3. **An approver approves it** (`debug.approve`, not the opener): `POST /debug-cases/{id}/approve`.
 4. **Diagnose:** the debugger asks for a grant, `POST /debug-cases/{id}/grants` with tier 1 (codes only) unless
-   values must be seen, phase `diagnose`, and the fewest hours that will do; another approver approves it. Under it,
+   values must be seen, phase `diagnose`, and the fewest hours that will do; another approver approves it. Where the
+   pipeline has a data boundary, the request says where the debugger will read from (`granteeLocation`), and what
+   allows it if that is outside (`locationBasis`); the approver checks both. Under it,
    `lineage` at each stage the case names gives the item's forms, and at tier 2 the transform stage's `replay` maps
    the records again with every call and value traced. Everything comes sealed to the debugger's key: open it on
    their own machine, keep it there, and nowhere else.

@@ -272,6 +272,30 @@ public final class DataBoundary
     }
 
     /**
+     * The location a name stands for: a cloud region, a country's code, or
+     * a name the operator declared ({@code sdh.compliance.locations}).
+     *
+     * @param name the name
+     * @return it; empty if it stands for none
+     */
+    public Optional<Location> locate(String name)
+    {
+        return known(name, given);
+    }
+
+    /**
+     * Whether a location is inside the boundary.
+     *
+     * @param location the location
+     * @return true if so; false if no boundary is set
+     */
+    public boolean allows(Location location)
+    {
+        return allowed.contains(location.name())
+                || allowed.contains(location.country());
+    }
+
+    /**
      * Whether what a setting names gets none of the pipeline's data: a key
      * service, an identity provider or a certificate's revocation list.
      *
@@ -287,6 +311,9 @@ public final class DataBoundary
                 || REVOCATION.matcher(setting).find();
     }
 
+    /** The locations the operator declared, by name. */
+    private final Map<String, String> given;
+
     /**
      * Keeps what was made of the settings.
      *
@@ -296,12 +323,14 @@ public final class DataBoundary
      * @param unanswered   what the provider didn't answer for, and whether
      *                     it is declared
      * @param asked        whether the provider was asked about any
+     * @param given        the locations the operator declared, by name
      */
     private DataBoundary(Set<String> allowed, List<Destination> destinations,
             List<Finding> findings, Map<String, Boolean> unanswered,
-            boolean asked)
+            boolean asked, Map<String, String> given)
     {
         this.asked = asked;
+        this.given = Map.copyOf(given);
         this.unanswered = Map.copyOf(unanswered);
         this.allowed = allowed;
         this.destinations = List.copyOf(destinations);
@@ -443,7 +472,7 @@ public final class DataBoundary
         return new DataBoundary(allowed, destinations,
                 findings.stream().distinct().toList(), unanswered,
                 asker != null && !allowed.isEmpty()
-                        && !finder.questions().isEmpty());
+                        && !finder.questions().isEmpty(), given);
     }
 
     /**

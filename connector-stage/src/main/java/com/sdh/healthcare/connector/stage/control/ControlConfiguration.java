@@ -7,7 +7,6 @@
 package com.sdh.healthcare.connector.stage.control;
 
 import com.sdh.healthcare.connector.core.telemetry.Attr;
-import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
@@ -19,6 +18,11 @@ import com.sdh.healthcare.connector.stage.ListenAddress;
 import com.sdh.healthcare.connector.stage.admin.AuditTarget;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.net.InetAddress;
 import java.time.Duration;
 import java.time.Instant;
@@ -49,6 +53,7 @@ import org.springframework.boot.tomcat.autoconfigure.servlet.TomcatServletWebSer
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.Ssl;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.context.ApplicationContext;
@@ -89,6 +94,7 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.function.RequestPredicates;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
@@ -478,7 +484,7 @@ public class ControlConfiguration
             String id = request.pathVariable("id");
             return ServerResponse.ok().build((in, out) ->
             {
-                service.result(caller, id, out);
+                service.result(caller, id, CallOrigin.of(in), out);
                 return null;
             });
         });
@@ -499,7 +505,8 @@ public class ControlConfiguration
         Authentication caller = caller(request);
         return ServerResponse.ok().build((in, out) ->
         {
-            service.operations(caller, id, in.getParameterMap(), out);
+            service.operations(caller, id, in.getParameterMap(),
+                    CallOrigin.of(in), out);
             return null;
         });
     }
@@ -529,7 +536,8 @@ public class ControlConfiguration
                         null), null);
                 return null;
             }
-            service.decide(caller, id, decision, body, out);
+            service.decide(caller, id, decision, body, CallOrigin.of(in),
+                    out);
             return null;
         });
     }
@@ -572,7 +580,7 @@ public class ControlConfiguration
             service.serve(new ControlService.Call(route, caller,
                     request.pathVariables(), in.getParameterMap(),
                     in.getHeader("Idempotency-Key"), in.getRequestURI(),
-                    body), out);
+                    body, CallOrigin.of(in)), out);
             return null;
         });
     }
@@ -870,6 +878,67 @@ public class ControlConfiguration
     }
 
     /**
+     * Tells where each call of the API comes from, before anything else is
+     * done with it, and refuses, and audits, one from outside the networks
+     * the operator allows ({@code sdh.control.allowed-networks}). The probe
+     * port isn't the API's: the kubelet calls it.
+     *
+     * @param settings the control API's settings
+     * @return the filter, ahead of the sign-in's
+     */
+    @Bean
+    FilterRegistrationBean<OncePerRequestFilter> controlOrigin(
+            ControlSettings settings)
+    {
+        List<NetworkRange> proxies = settings.proxies();
+        List<NetworkRange> networks = settings.networks();
+        FilterRegistrationBean<OncePerRequestFilter> filter =
+                new FilterRegistrationBean<>(new OncePerRequestFilter()
+                {
+
+                    @Override
+                    protected void doFilterInternal(
+                            HttpServletRequest request,
+                            HttpServletResponse response, FilterChain chain)
+                            throws ServletException, IOException
+                    {
+                        CallOrigin origin = CallOrigin.keep(request,
+                                proxies);
+                        if (request.getLocalPort() == settings.probePort()
+                                || networks.isEmpty()
+                                || origin.from(networks))
+                        {
+                            chain.doFilter(request, response);
+                            return;
+                        }
+                        elsewhere(origin, response);
+                    }
+                });
+        filter.setOrder(Ordered.HIGHEST_PRECEDENCE);
+        return filter;
+    }
+
+    /**
+     * Refuses, and audits, a call from outside the allowed networks. The
+     * answer doesn't say which those are.
+     *
+     * @param origin   where it comes from
+     * @param response where the refusal goes
+     * @throws IOException if it can't be written
+     */
+    private static void elsewhere(CallOrigin origin,
+            HttpServletResponse response) throws IOException
+    {
+        String requestId = UUID.randomUUID().toString();
+        Telemetry.get().auditWarn("control.network_refused", origin.fields()
+                .with(Attr.REQUEST_ID, requestId)
+                .with(Attr.DECISION, "network-not-allowed")
+                .with(Attr.RESULT, "refused"));
+        ControlService.send(response, ControlService.problem(403,
+                "network-not-allowed", null, requestId), requestId);
+    }
+
+    /**
      * Lets through only an authenticated request of the API's paths on
      * its port, and only the probes on the probe port. A request refused
      * for want of a credential is audited.
@@ -895,7 +964,8 @@ public class ControlConfiguration
                 && request.getRequestURI().startsWith(
                         ControlRoute.PREFIX + "/");
         AuthenticationEntryPoint unauthenticated = (request, response,
-                failure) -> unauthenticated(settings, failure, response);
+                failure) -> unauthenticated(settings, failure, request,
+                        response);
         AccessDeniedHandler denied = (request, response, failure) ->
                 ControlService.send(response, ControlService.problem(403,
                         "forbidden", null, null), null);
@@ -941,17 +1011,19 @@ public class ControlConfiguration
      *
      * @param settings the control API's settings
      * @param failure  why it was refused
+     * @param request  the request
      * @param response where the refusal goes
-     * @throws java.io.IOException if it can't be written
+     * @throws IOException if it can't be written
      */
     private static void unauthenticated(ControlSettings settings,
-            AuthenticationException failure,
-            jakarta.servlet.http.HttpServletResponse response)
-            throws java.io.IOException
+            AuthenticationException failure, HttpServletRequest request,
+            HttpServletResponse response)
+            throws IOException
     {
         String requestId = UUID.randomUUID().toString();
-        Telemetry.get().auditWarn("control.unauthenticated", Fields
-                .of(Attr.AUTH, settings.auth().mode().name()
+        Telemetry.get().auditWarn("control.unauthenticated", CallOrigin
+                .of(request).fields()
+                .with(Attr.AUTH, settings.auth().mode().name()
                         .toLowerCase(Locale.ROOT))
                 .with(Attr.REQUEST_ID, requestId)
                 .with(Attr.DECISION, "unauthenticated")

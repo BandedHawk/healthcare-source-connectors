@@ -564,6 +564,19 @@ control schema, `sdh_data_location`. **Lay the database out again first:** `depl
 whole once every stage and control API runs this release. Load the alert rules again, for `SdhDataBoundariesDiffer`. A
 release from before this one ignores the table.
 
+### 3.27 Taking the release that records where control API calls come from
+
+From this release (DESIGN.md (lo)) a debug grant keeps where its grantee said they would be, in four new columns of
+`sdh_debug_grants`. **Lay the database out again first:** `deploy/reference/postgres-relayout.sql` with
+`-v pipeline=<p>`, as in §3.8 step 2. Without it a control API whose login doesn't own the table doesn't start. A
+release from before this one ignores the columns.
+
+- **With a data boundary set,** a grant asked for without `granteeLocation`, or a tier 0x export without
+  `recipientLocation`, is now `400`. Tell the debuggers first. A grant asked for before the upgrade keeps no location.
+- **Behind an ingress,** set `sdh.control.trusted-proxies` to its addresses, or every call is audited as coming from
+  the ingress (CONTROL-API-DEPLOYMENT.md §2.4). Until then nothing else changes.
+- `server.forward-headers-strategy` no longer has any effect on a control API.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

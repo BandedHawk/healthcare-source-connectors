@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.stage.admin;
 
+import com.sdh.healthcare.connector.runtime.compliance.DataBoundary;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -53,6 +54,12 @@ public final class AdminArgs
     private final boolean toCaller;
 
     /**
+     * Reads the pipeline's data boundary, for a command told where someone
+     * is; asked only by those, so a wrong setting stops no other.
+     */
+    private final Supplier<DataBoundary> boundary;
+
+    /**
      * Holds parsed arguments.
      *
      * @param command the command name
@@ -63,7 +70,8 @@ public final class AdminArgs
     private AdminArgs(String command, Map<String, String> options,
             Set<String> flags, List<String> configArgs)
     {
-        this(command, options, flags, configArgs, null, false);
+        this(command, options, flags, configArgs, null, false,
+                () -> DataBoundary.of(Map.of()));
     }
 
     /**
@@ -78,10 +86,11 @@ public final class AdminArgs
      *                   standard input
      * @param toCaller   whether the output goes to the control API's
      *                   caller
+     * @param boundary   reads the pipeline's data boundary
      */
     private AdminArgs(String command, Map<String, String> options,
             Set<String> flags, List<String> configArgs, InputStream input,
-            boolean toCaller)
+            boolean toCaller, Supplier<DataBoundary> boundary)
     {
         this.command = command;
         this.options = options;
@@ -89,6 +98,30 @@ public final class AdminArgs
         this.configArgs = configArgs;
         this.input = input;
         this.toCaller = toCaller;
+        this.boundary = boundary;
+    }
+
+    /**
+     * The same arguments, with the pipeline's data boundary, which a
+     * stated location is checked against (DATA-BOUNDARY.md, B5).
+     *
+     * @param settings the settings in force, by canonical name
+     * @return the arguments
+     */
+    public AdminArgs withBoundary(Map<String, String> settings)
+    {
+        return new AdminArgs(command, options, flags, configArgs, input,
+                toCaller, () -> DataBoundary.of(settings));
+    }
+
+    /**
+     * The pipeline's data boundary.
+     *
+     * @return it; one that isn't set if none was given
+     */
+    public DataBoundary boundary()
+    {
+        return boundary.get();
     }
 
     /**
@@ -102,7 +135,7 @@ public final class AdminArgs
     public AdminArgs withInput(InputStream given)
     {
         return new AdminArgs(command, options, flags, configArgs, given,
-                toCaller);
+                toCaller, boundary);
     }
 
     /**
@@ -123,7 +156,7 @@ public final class AdminArgs
         Map<String, String> added = new LinkedHashMap<>(options);
         added.put(name, value);
         return new AdminArgs(command, added, flags, configArgs, input,
-                toCaller);
+                toCaller, boundary);
     }
 
     /**
@@ -136,7 +169,7 @@ public final class AdminArgs
     public AdminArgs withOutputToCaller()
     {
         return new AdminArgs(command, options, flags, configArgs, input,
-                true);
+                true, boundary);
     }
 
     /**

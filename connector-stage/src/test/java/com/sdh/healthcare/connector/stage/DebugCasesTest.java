@@ -97,16 +97,16 @@ class DebugCasesTest
         refused(() -> cases.decide(opened.id(), true, DANA),
                 "not-for-yourself");
         refused(() -> cases.request(opened.id(), DANA, 2, Phase.DIAGNOSE,
-                Duration.ofHours(8), REASON, DANA), "case-not-open");
+                Duration.ofHours(8), REASON, null, DANA), "case-not-open");
         DebugCases.Case approved = cases.decide(opened.id(), true, SAM);
         assertThat(approved.state()).isEqualTo(DebugCases.CaseState.OPEN);
         assertThat(approved.reviewDue()).isAfter(approved.decidedAt()
                 .plus(Duration.ofDays(29)));
 
         DebugCases.Grant asked = cases.request(opened.id(), DANA, 2,
-                Phase.DIAGNOSE, Duration.ofHours(8), REASON, DANA);
+                Phase.DIAGNOSE, Duration.ofHours(8), REASON, null, DANA);
         refused(() -> cases.request(opened.id(), DANA, 1, Phase.DIAGNOSE,
-                Duration.ofHours(8), REASON, DANA), "grant-pending");
+                Duration.ofHours(8), REASON, null, DANA), "grant-pending");
         refused(() -> cases.decide(opened.id(), asked.id(), true, DANA),
                 "not-for-yourself");
         assertThat(cases.active(opened.id(), DANA, 1, item, null)).isEmpty();
@@ -137,9 +137,9 @@ class DebugCasesTest
                 .attestedBy()).isEqualTo(SAM);
 
         refused(() -> cases.request(opened.id(), DANA, 1, Phase.VERIFY,
-                Duration.ofHours(2), REASON, DANA), "separate-verifier");
+                Duration.ofHours(2), REASON, null, DANA), "separate-verifier");
         DebugCases.Grant verify = cases.request(opened.id(), VERA, 1,
-                Phase.VERIFY, Duration.ofHours(2), REASON, VERA);
+                Phase.VERIFY, Duration.ofHours(2), REASON, null, VERA);
         cases.decide(opened.id(), verify.id(), true, SAM);
         refused(() -> cases.close(opened.id(), DANA),
                 "separation-of-duties");
@@ -180,16 +180,17 @@ class DebugCasesTest
         DebugCases.Case opened = openCase();
         cases.decide(opened.id(), true, SAM);
         refused(() -> cases.request(opened.id(), SAM, 1, Phase.DIAGNOSE,
-                Duration.ofHours(8), REASON, SAM), "separation-of-duties");
+                Duration.ofHours(8), REASON, null, SAM),
+                "separation-of-duties");
 
         DebugCases.Grant tierOne = cases.request(opened.id(), DANA, 1,
-                Phase.DIAGNOSE, Duration.ofHours(8), REASON, RAY);
+                Phase.DIAGNOSE, Duration.ofHours(8), REASON, null, RAY);
         assertThat(cases.decide(opened.id(), tierOne.id(), true, RAY)
                 .state()).isEqualTo(DebugCases.GrantState.ACTIVE);
         cases.revoke(opened.id(), tierOne.id(), SAM);
 
         DebugCases.Grant tierTwo = cases.request(opened.id(), DANA, 2,
-                Phase.DIAGNOSE, Duration.ofHours(8), REASON, RAY);
+                Phase.DIAGNOSE, Duration.ofHours(8), REASON, null, RAY);
         refused(() -> cases.decide(opened.id(), tierTwo.id(), true, RAY),
                 "four-eyes");
         cases.decide(opened.id(), tierTwo.id(), false, SAM);
@@ -199,10 +200,10 @@ class DebugCasesTest
         refused(() -> cases.waive(opened.id(), DebugCases.SEPARATE_VERIFIER,
                 REASON, DANA), "separation-of-duties");
         assertThatThrownBy(() -> cases.request(opened.id(), DANA, 1,
-                Phase.FIX_CHECK, Duration.ofHours(8), REASON, DANA))
+                Phase.FIX_CHECK, Duration.ofHours(8), REASON, null, DANA))
                 .isInstanceOf(AdminArgs.UsageException.class);
         assertThatThrownBy(() -> cases.request(opened.id(), DANA, 2,
-                Phase.DIAGNOSE, Duration.ofHours(25), REASON, DANA))
+                Phase.DIAGNOSE, Duration.ofHours(25), REASON, null, DANA))
                 .isInstanceOf(AdminArgs.UsageException.class);
         assertThatThrownBy(() -> cases.open("OPS-91", REASON,
                 List.of("transform"), java.util.stream.LongStream.range(0,
@@ -222,7 +223,7 @@ class DebugCasesTest
         DebugCases.Case opened = openCase();
         cases.decide(opened.id(), true, SAM);
         DebugCases.Grant diagnose = cases.request(opened.id(), DANA, 2,
-                Phase.DIAGNOSE, Duration.ofHours(8), REASON, DANA);
+                Phase.DIAGNOSE, Duration.ofHours(8), REASON, null, DANA);
         cases.decide(opened.id(), diagnose.id(), true, SAM);
         cases.revoke(opened.id(), diagnose.id(), SAM);
 
@@ -236,7 +237,7 @@ class DebugCasesTest
         refused(() -> cases.waive(opened.id(), DebugCases.SEPARATE_VERIFIER,
                 REASON, RAY), "waived-already");
         DebugCases.Grant verify = cases.request(opened.id(), DANA, 1,
-                Phase.VERIFY, Duration.ofHours(2), REASON, DANA);
+                Phase.VERIFY, Duration.ofHours(2), REASON, null, DANA);
         assertThat(cases.decide(opened.id(), verify.id(), true, SAM)
                 .state()).isEqualTo(DebugCases.GrantState.ACTIVE);
     }
@@ -254,10 +255,10 @@ class DebugCasesTest
         DebugCases.Case opened = openCase();
         cases.decide(opened.id(), true, SAM);
         DebugCases.Grant ran = cases.request(opened.id(), DANA, 2,
-                Phase.DIAGNOSE, Duration.ofHours(1), REASON, DANA);
+                Phase.DIAGNOSE, Duration.ofHours(1), REASON, null, DANA);
         cases.decide(opened.id(), ran.id(), true, SAM);
         DebugCases.Grant waiting = cases.request(opened.id(), VERA, 1,
-                Phase.VERIFY, Duration.ofHours(1), REASON, VERA);
+                Phase.VERIFY, Duration.ofHours(1), REASON, null, VERA);
         execute("UPDATE " + schema + ".sdh_debug_grants SET until = now() -"
                 + " interval '1 minute' WHERE id = '" + ran.id() + "'");
         execute("UPDATE " + schema + ".sdh_debug_grants SET approve_by ="
@@ -268,7 +269,7 @@ class DebugCasesTest
                 + "'");
         assertThat(cases.active(opened.id(), DANA, 1, item, null)).isEmpty();
         refused(() -> cases.request(opened.id(), RAY, 1, Phase.DIAGNOSE,
-                Duration.ofHours(1), REASON, RAY), "review-overdue");
+                Duration.ofHours(1), REASON, null, RAY), "review-overdue");
 
         cases.sweep();
         cases.sweep();
@@ -290,7 +291,7 @@ class DebugCasesTest
         assertThat(reviewed.overdue()).isFalse();
         assertThat(reviewed.reviewedBy()).isEqualTo(SAM);
         assertThat(cases.request(opened.id(), RAY, 1, Phase.DIAGNOSE,
-                Duration.ofHours(1), REASON, RAY).state()).isEqualTo(
+                Duration.ofHours(1), REASON, null, RAY).state()).isEqualTo(
                         DebugCases.GrantState.AWAITING_APPROVAL);
     }
 

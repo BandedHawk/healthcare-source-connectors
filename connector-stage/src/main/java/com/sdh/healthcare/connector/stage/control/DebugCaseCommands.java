@@ -17,6 +17,7 @@ import com.sdh.healthcare.connector.stage.admin.FailureCommands;
 import com.sdh.healthcare.connector.stage.admin.Invocation;
 import com.sdh.healthcare.connector.stage.admin.Permission;
 import com.sdh.healthcare.connector.stage.admin.Refusal;
+import com.sdh.healthcare.connector.stage.admin.StatedLocation;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -184,6 +185,7 @@ public final class DebugCaseCommands
         audit.add(Attr.TIER, grant.tier());
         audit.add(Attr.GRANT_PHASE, grant.phase().wire());
         audit.add(Attr.STATE, grant.state().wire());
+        StatedLocation.audit(audit, grant.at());
     }
 
     /**
@@ -709,6 +711,9 @@ public final class DebugCaseCommands
     static final class RequestGrant extends GrantResult<RequestGrant.Request>
     {
 
+        /** The option giving where the grantee will be. */
+        static final String LOCATION = "grantee-location";
+
         /**
          * What is asked.
          *
@@ -718,9 +723,11 @@ public final class DebugCaseCommands
          * @param phase   its phase
          * @param length  how long it lasts
          * @param reason  why
+         * @param at      where they will be, as stated; null if not stated
          */
         record Request(Target target, String grantee, int tier,
-                DebugCases.Phase phase, Duration length, String reason)
+                DebugCases.Phase phase, Duration length, String reason,
+                StatedLocation at)
         {
         }
 
@@ -728,8 +735,10 @@ public final class DebugCaseCommands
         RequestGrant()
         {
             super("debug-grant-request", "POST /debug-cases/{caseId}/grants"
-                    + " {grantee, tier, phase, hours, reason}",
-                    Set.of("case", "grantee", "tier", "phase", "hours"),
+                    + " {grantee, tier, phase, hours, granteeLocation,"
+                            + " locationBasis, reason}",
+                    Set.of("case", "grantee", "tier", "phase", "hours",
+                            LOCATION, StatedLocation.BASIS_OPTION),
                     Permission.DEBUG_REQUEST);
         }
 
@@ -757,7 +766,8 @@ public final class DebugCaseCommands
             }
             return new Request(target(arguments, false), grantee, tier,
                     DebugCases.Phase.of(arguments.required("phase")),
-                    Duration.ofHours(hours), reason(arguments));
+                    Duration.ofHours(hours), reason(arguments),
+                    StatedLocation.of(arguments, LOCATION));
         }
 
         @Override
@@ -771,10 +781,11 @@ public final class DebugCaseCommands
             invocation.audit().add(Attr.TIER, request.tier());
             invocation.audit().add(Attr.GRANT_PHASE,
                     request.phase().wire());
+            StatedLocation.audit(invocation.audit(), request.at());
             DebugCases.Grant grant = context.request(
                     request.target().caseId(), grantee, request.tier(),
                     request.phase(), request.length(), request.reason(),
-                    invocation.principal());
+                    request.at(), invocation.principal());
             invocation.audit().add(Attr.GRANT_ID, grant.id());
             return grant;
         }

@@ -148,4 +148,17 @@ class FieldsTest
         assertThat(Fields.of().failure(null).toAttributes().isEmpty())
                 .isTrue();
     }
+
+    /**
+     * The console's line drops the {@code sdh.} prefix, and keeps whole a
+     * key that hasn't it.
+     */
+    @Test
+    void keepsAStandardKeyWholeInTheLog()
+    {
+        assertThat(Fields.of(Attr.CLIENT_ADDRESS, "192.0.2.7")
+                .with(Attr.RESULT, "ok").toLogString())
+                .contains(" client.address=192.0.2.7")
+                .contains(" result=ok");
+    }
 }
