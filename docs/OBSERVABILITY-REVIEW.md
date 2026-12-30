@@ -1,11 +1,11 @@
 # Observability: the review before the soak
 
-**Review, 2026-12-30. Choices V1 to V8 (§4) decided as recommended the same day; OB1 and OB2 are built (§5.1, §5.2).** Sections 1 to
-3 describe the pipeline as it was before OB1. It opens phase 3 of
-[SOAK-TESTS.md](SOAK-TESTS.md) §4: what the pipeline tells its operators today, what can go wrong without anyone being
-told, and what to build before the 72-hour soak. It sizes again the steps O1 to O13 of
-[security/OBSERVABILITY.md](security/OBSERVABILITY.md) §9.1, now that the privacy work is done. Everything below was
-read from the code, the rules and their tests on 2026-12-30; no pipeline was run for it.
+**Review, 2026-12-30. Choices V1 to V8 (§4) decided as recommended the same day; OB1 to OB3 are built (§5.1 to §5.3).**
+Sections 1 to 3 describe the pipeline as it was before OB1. It opens phase 3 of [SOAK-TESTS.md](SOAK-TESTS.md) §4: what
+the pipeline tells its operators today, what can go wrong without anyone being told, and what to build before the
+72-hour soak. It sizes again the steps O1 to O13 of [security/OBSERVABILITY.md](security/OBSERVABILITY.md) §9.1, now
+that the privacy work is done. Everything below was read from the code, the rules and their tests on 2026-12-30; no
+pipeline was run for it.
 
 ## 1. In short
 
@@ -99,7 +99,7 @@ All decided as recommended, 2026-12-30.
 |---|---|---|
 | OB1 (**built 2026-12-30**) | The alerts that go quiet, failures only in the pod's log, and expiry: metrics, rules, a test for all of the rules, and the documents | V1, V2, V4; O6, O11 |
 | OB2 (**built 2026-12-30**) | Spans in convert and transform, and one trace per document | V3; O1, O2 |
-| OB3 | Security rules, Alertmanager, and a dashboard row each for the lockbox and labels, accounting and audit, and duties | V5, V6; O8, O9, O12 |
+| OB3 (**built 2026-12-30**) | Security rules, Alertmanager, and a dashboard row each for the lockbox and labels, accounting and audit, and duties | V5, V6; O8, O9, O12 |
 | OB4 | On the sandbox: each alert that can be caused there caused and delivered; a collector with a private CA; a search of all telemetry for test patients' names and identifiers | O3, O4, O6 |
 | OB5 | The soak's feed, sampler, shortened clocks and verdict, tried for an hour or two | V7; O13 |
 
@@ -139,9 +139,23 @@ DESIGN.md (lx) has the detail; security/OBSERVABILITY.md §6.2 what a trace show
 **Not covered:** operators' corrections and items completed by the reconciler have no span. No joined trace has been seen
 in a running trace store: that is OB4.
 
+### 5.3 OB3 as built
+
+DESIGN.md (ly) has the detail; security/OBSERVABILITY.md §6.4 the security alerts and §6.5 the delivery.
+
+- **16 security rules** for Loki, and the same conditions as a table for any other store.
+- **Delivery:** an Alertmanager configuration that sends pages, warnings and a heartbeat to three receivers. The
+  heartbeat, new, lets an outside service tell when Prometheus or the delivery is down.
+- **Three dashboard rows:** the lockbox and labels, accounting and audit, and duties.
+- **Tried with real programs** by `scripts/alert-delivery-check.py`, on made-up events.
+
+**Not covered:** real receivers, which are the operator's. An alert on a Part 2 source's record without labels (O8's
+second half): a stage labels everything from an intake declared so, and nothing tells it of one that should have been.
+The alerts from a running pipeline are OB4.
+
 ## 6. What this won't cover
 
-- **An alert that depends on the collector** can't fire while Prometheus itself is down. The operator watches the
-  monitoring, as with any system.
+- **An alert that depends on the collector** can't fire while Prometheus itself is down. The heartbeat (§5.3) shows it, if
+  the operator gives it a service outside the cluster.
 - **Traces are for finding faults, not evidence.** The audit journal stays the record.
 - **The provenance site's alarm** (O12) needs a real mailbox, which is the user's to name.

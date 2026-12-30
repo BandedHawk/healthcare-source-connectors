@@ -661,6 +661,12 @@ Nothing need be done: a document's trace is whole once every stage runs this rel
 transform now send traces, so the trace store takes more: see OBSERVABILITY.md §6.2 for how much, and for keeping a share.
 If you had set a share under a half, landing and split keep that share as before, now the same documents at each.
 
+### 3.34 Taking the release with security alerts and delivery
+
+No stage changes. Load `prometheus-rules.yaml` again, for the heartbeat. Before you do, route `severity="heartbeat"` to a
+service that alarms when it stops: an existing route would send it as an alert that never ends. The security rules and
+`alertmanager.yml` are new and optional (OBSERVABILITY.md §6.4, §6.5; DESIGN.md (ly)).
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

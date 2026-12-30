@@ -1,0 +1,250 @@
+# Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+#
+# Proprietary and confidential. Use is subject to the terms in the LICENSE
+# file in the root of this project.
+#
+# Security alert rules to start with, from the audit events in Loki
+# (OBSERVABILITY.md §6.4), for Loki's ruler. The same conditions for any
+# other store are in that section's table.
+#
+# They read what audit-loki.yaml stores: service.namespace, a stream label
+# there by Loki's defaults, one value a pipeline; the event's name without
+# "sdh.audit.", which is the line; and its fields, structured metadata with
+# dots turned to underscores (security/AUDIT-EVENTS.md).
+#
+# Put it in the ruler's storage under your tenant, and point the ruler at
+# the Alertmanager Prometheus uses. An alert stays while its event is in the
+# window, 30 minutes for most, so one event is one alert. An event that
+# reaches Loki later than that, as after an outage of the collector, raises
+# none: the daily review finds it (HIPAA-OPERATIONS.md §3.1).
+#
+# No alert carries a field's value: they name the pipeline, and the events
+# have the rest.
+
+groups:
+  - name: sdh-security
+    interval: 1m
+    rules:
+      - alert: SdhAuditChanged
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^((admin|control)\.(audit|accounting)_verify)$`
+              | sdh_outcome=`changed`
+            [30m]))
+          > 0
+        labels: { severity: page }
+        annotations:
+          summary: >-
+            A check of the audit journal or a signed period found a change
+          description: >-
+            audit-verify or accounting-verify answered "changed". Treat it as
+            an incident: HIPAA-OPERATIONS.md §3.2.
+      - alert: SdhMessageRejected
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(stage\.message_rejected|split\.rejected)$`
+            [30m]))
+          > 0
+        labels: { severity: page }
+        annotations:
+          summary: >-
+            A stage refused a message
+          description: >-
+            Not signed by the stage it should come from, unreadable, or naming
+            storage the stage does not read: an attack or a fault. sdh.reason
+            on the event says which.
+      - alert: SdhStateTampered
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              | sdh_error_code=`CHECKPOINT_TAMPERED`
+            [30m]))
+          > 0
+        labels: { severity: page }
+        annotations:
+          summary: >-
+            Stored state failed its integrity check
+          description: >-
+            A checkpoint or ledger entry was changed outside the pipeline, or
+            its key is wrong.
+      - alert: SdhBreakGlass
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(admin\.break_glass)$`
+            [30m]))
+          > 0
+        labels: { severity: page }
+        annotations:
+          summary: >-
+            An operator declared a break-glass
+          description: >-
+            Match it to its incident and to the Kubernetes audit of pods/exec,
+            by time and pod.
+      - alert: SdhComplianceOff
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(compliance\.off)$`
+            [30m]))
+          > 0
+        labels: { severity: page }
+        annotations:
+          summary: >-
+            A process started with no compliance profile
+          description: >-
+            Never right for real PHI. Expected only of a test pipeline.
+      - alert: SdhStartRefused
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(compliance\.refused|labels\.lowering_refused)$`
+            [30m]))
+          > 0
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            A process refused to start for a compliance check
+          description: >-
+            sdh.check and sdh.setting on the event name what failed.
+      - alert: SdhProcessesStopping
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(connector\.fatal|lease\.lost)$`
+            [1h]))
+          >= 5
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            Processes keep stopping themselves
+          description: >-
+            One or two in a failover are normal. More mean a store, a database
+            or a lease that keeps failing, or two deployments of one pipeline.
+      - alert: SdhLabelsLowered
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(labels\.changed)$`
+              | sdh_outcome=~`lowered|removed`
+            [30m]))
+          > 0
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            An intake's security labels were lowered or removed
+          description: >-
+            Match it to the privacy officer's decision.
+      - alert: SdhSignInsRefused
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(control\.unauthenticated)$`
+            [15m]))
+          > 10
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            Many calls to the control API could not be authenticated
+          description: >-
+            sdh.reason says why: "signature", "issuer" or "audience" suggest
+            someone trying, "keys-unavailable" the identity provider out of
+            reach.
+      - alert: SdhCallsDenied
+        expr: |
+          max by (service_namespace) (
+            sum by (service_namespace, sdh_operator) (count_over_time(
+              {service_namespace=~".+"}
+                |~ `^(control\..+)$`
+                | sdh_decision=`denied`
+              [15m]))
+          ) > 5
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            One caller keeps being denied by the control API
+          description: >-
+            More than 5 calls in 15 minutes without the permission for them.
+            sdh.operator on the events names the caller.
+      - alert: SdhNetworkRefused
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(control\.network_refused)$`
+            [30m]))
+          > 0
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            The control API was called from a network it does not allow
+          description: >-
+            client.address on the event is the source. Many mean a wrong
+            setting, or someone trying.
+      - alert: SdhPlaintextRestored
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^((admin|control)\.restore)$`
+              | sdh_outcome=`plaintext`
+            [30m]))
+          > 0
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            A source file was restored in plain text
+          description: >-
+            It must have its ticket (HIPAA-OPERATIONS.md §5).
+      - alert: SdhRestrictionOverridden
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(restriction\.overridden)$`
+            [30m]))
+          > 0
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            An override of a person's restriction was put in force
+          description: >-
+            For the privacy official: some laws require a notice
+            (AUDIT-EVENTS.md §4.7).
+      - alert: SdhPurgeFailed
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(data\.purge_failed)$`
+            [30m]))
+          > 0
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            A purge failed
+          description: >-
+            The data is still there. sdh.reason on the event says why.
+      - alert: SdhKeyChangeFailed
+        expr: |
+          sum by (service_namespace) (count_over_time(
+            {service_namespace=~".+"}
+              |~ `^(keys\.(kek_refused|rekey_failed))$`
+            [30m]))
+          > 0
+        labels: { severity: warn }
+        annotations:
+          summary: >-
+            A key could not be used, or a re-key failed
+          description: >-
+            The stage keeps the key it had (KEYS.md).
+      - alert: SdhNoAuditEvents
+        expr: |
+          absent_over_time({service_namespace=~".+"}[1h])
+        for: 5h
+        labels: { severity: page }
+        annotations:
+          summary: >-
+            No audit event has reached the store
+          description: >-
+            From any pipeline, for 6 hours. If documents are arriving, the
+            export or the collector has stopped; the journal still has the
+            events (HIPAA-OPERATIONS.md §3.3).

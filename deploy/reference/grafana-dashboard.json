@@ -2,9 +2,9 @@
   "title": "SDH pipeline",
   "uid": "sdh-pipeline",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
-  "description": "From OBSERVABILITY.md \u00a76. Names as Prometheus 3's OTLP receiver makes them; check yours.",
+  "description": "From OBSERVABILITY.md §6. Names as Prometheus 3's OTLP receiver makes them; check yours.",
   "tags": [
     "sdh"
   ],
@@ -760,6 +760,713 @@
         }
       ],
       "id": 18
+    },
+    {
+      "type": "row",
+      "title": "Lockbox and labels",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      },
+      "panels": [],
+      "id": 19
+    },
+    {
+      "type": "stat",
+      "title": "Restrictions overdue",
+      "description": "Restrictions still resolving past two maintenance intervals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max(sdh_restrictions_overdue{service_namespace=~\"$pipeline\"}) or vector(0)"
+        }
+      ],
+      "id": 20
+    },
+    {
+      "type": "stat",
+      "title": "Oldest restriction resolving",
+      "description": "How long the oldest restriction has waited for its passes over stored records",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 7200
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max(sdh_restrictions_resolving_age_seconds{service_namespace=~\"$pipeline\"}) or vector(0)"
+        }
+      ],
+      "id": 21
+    },
+    {
+      "type": "stat",
+      "title": "Register unreachable, 1 h",
+      "description": "Times the lockbox register could not be read or written: records are held back meanwhile",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum(increase(sdh_restrictions_unavailable_total{service_namespace=~\"$pipeline\"}[1h])) or vector(0)"
+        }
+      ],
+      "id": 22
+    },
+    {
+      "type": "stat",
+      "title": "Feed files refused, 24 h",
+      "description": "Consent feed files not taken: their restrictions are not in force",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum(increase(sdh_consent_feed_files_total{service_namespace=~\"$pipeline\",sdh_outcome!=\"taken\"}[24h])) or vector(0)"
+        }
+      ],
+      "id": 23
+    },
+    {
+      "type": "timeseries",
+      "title": "Reads the lockbox decided, a minute",
+      "description": "Reads of gold held back, opened by an override, or allowed to a reader the restriction does not name; consents received",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 53
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (sdh_outcome) (rate(sdh_restrictions_reads_total{service_namespace=~\"$pipeline\"}[5m])) * 60",
+          "legendFormat": "read: {{sdh_outcome}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "sum by (sdh_outcome) (rate(sdh_restrictions_received_total{service_namespace=~\"$pipeline\"}[5m])) * 60",
+          "legendFormat": "consent: {{sdh_outcome}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "C",
+          "expr": "sum by (sdh_ground) (rate(sdh_restrictions_overridden_total{service_namespace=~\"$pipeline\"}[5m])) * 60",
+          "legendFormat": "override: {{sdh_ground}}"
+        }
+      ],
+      "id": 24
+    },
+    {
+      "type": "timeseries",
+      "title": "Records labelled and held from operators, a minute",
+      "description": "Records whose security labels were added to or raised, by intake; records an operator view left out for their labels, by stage",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 53
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (sdh_intake) (rate(sdh_labels_applied_total{service_namespace=~\"$pipeline\"}[5m])) * 60",
+          "legendFormat": "labelled: {{sdh_intake}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "sum by (sdh_stage) (rate(sdh_labels_restricted_total{service_namespace=~\"$pipeline\"}[5m])) * 60",
+          "legendFormat": "held back: {{sdh_stage}}"
+        }
+      ],
+      "id": 25
+    },
+    {
+      "type": "row",
+      "title": "Accounting and audit",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 61
+      },
+      "panels": [],
+      "id": 26
+    },
+    {
+      "type": "stat",
+      "title": "Accounting periods late",
+      "description": "Periods past their deadline and not closed",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max(sdh_accounting_late_periods{service_namespace=~\"$pipeline\"}) or vector(0)"
+        }
+      ],
+      "id": 27
+    },
+    {
+      "type": "stat",
+      "title": "Periods to acknowledge",
+      "description": "Periods closed with exceptions and not acknowledged in time",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max(sdh_accounting_unacknowledged_periods{service_namespace=~\"$pipeline\"}) or vector(0)"
+        }
+      ],
+      "id": 28
+    },
+    {
+      "type": "stat",
+      "title": "Next expiry",
+      "description": "Time left to the first certificate, trusted CA, revocation list or old key to run out",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 604800
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "min(sdh_expiry_remaining_seconds{service_namespace=~\"$pipeline\"})"
+        }
+      ],
+      "id": 29
+    },
+    {
+      "type": "timeseries",
+      "title": "Audit journal and archive, behind",
+      "description": "How long the oldest audit entry has waited to be written, and to be copied to the archive",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 66
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (job) (sdh_audit_journal_lag_seconds{service_namespace=~\"$pipeline\"})",
+          "legendFormat": "journal: {{job}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "max by (job) (sdh_audit_archive_lag_seconds{service_namespace=~\"$pipeline\"})",
+          "legendFormat": "archive: {{job}}"
+        }
+      ],
+      "id": 30
+    },
+    {
+      "type": "timeseries",
+      "title": "Data outside its boundary",
+      "description": "Buckets, keys and other destinations outside the data boundary, or whose location is not known; how many boundaries the stages have (1 when they agree)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 66
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (job, sdh_outcome) (sdh_compliance_locations{service_namespace=~\"$pipeline\"})",
+          "legendFormat": "{{job}}: {{sdh_outcome}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "max by (service_namespace) (sdh_compliance_boundaries{service_namespace=~\"$pipeline\"})",
+          "legendFormat": "boundaries: {{service_namespace}}"
+        }
+      ],
+      "id": 31
+    },
+    {
+      "type": "row",
+      "title": "Duties",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 74
+      },
+      "panels": [],
+      "id": 32
+    },
+    {
+      "type": "timeseries",
+      "title": "Duties run in 30 minutes",
+      "description": "Claim sweeps, recovery and clean-up that succeeded, by stage. A line at 0 for long is a duty nobody does",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 75
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (job, sdh_duty) (increase(sdh_duties_runs_total{service_namespace=~\"$pipeline\",sdh_result=\"ok\"}[30m]))",
+          "legendFormat": "{{job}}: {{sdh_duty}}"
+        }
+      ],
+      "id": 33
+    },
+    {
+      "type": "timeseries",
+      "title": "Duties failed or skipped in 30 minutes",
+      "description": "Runs that failed, or gave way to other work",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 75
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (job, sdh_duty, sdh_result) (increase(sdh_duties_runs_total{service_namespace=~\"$pipeline\",sdh_result!=\"ok\"}[30m]))",
+          "legendFormat": "{{job}}: {{sdh_duty}} {{sdh_result}}"
+        }
+      ],
+      "id": 34
     }
   ]
 }

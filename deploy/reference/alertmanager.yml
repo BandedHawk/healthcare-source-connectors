@@ -1,0 +1,73 @@
+# Copyright (c) 2026 Smile Digital Health Inc. All rights reserved.
+#
+# Proprietary and confidential. Use is subject to the terms in the LICENSE
+# file in the root of this project.
+#
+# Alert delivery to start with (OBSERVABILITY.md §6.5), for Prometheus's
+# Alertmanager. It takes the alerts of prometheus-rules.yaml from Prometheus
+# and those of loki-security-rules.yaml from Loki's ruler.
+#
+# Each receiver is a webhook whose address is a secret, read from a file:
+# mount the Secret at /etc/alertmanager/secrets with the files page-url,
+# warn-url and heartbeat-url. Replace a webhook with your service's own
+# settings (pagerduty_configs, opsgenie_configs, email_configs and others),
+# keeping the receiver's name and its secret in a file.
+#
+# Alerts carry no PHI: names of pipelines, stages, intakes and duties, and
+# numbers. They still say what is failing: use https addresses only, and a
+# service your risk assessment covers.
+#
+# Check a change with: amtool check-config alertmanager.yml
+
+route:
+  # Anything with no route of its own is a warning, never dropped.
+  receiver: warn
+  # One message a pipeline, not one an alert: an outage fires several.
+  group_by: [service_namespace, severity]
+  group_wait: 1m
+  group_interval: 10m
+  repeat_interval: 24h
+  routes:
+    - receiver: heartbeat
+      matchers: ['severity = "heartbeat"']
+      group_by: [alertname]
+      group_wait: 0s
+      group_interval: 1m
+      # Below the heartbeat service's own limit, such as 15 minutes.
+      repeat_interval: 5m
+    - receiver: page
+      matchers: ['severity = "page"']
+      group_wait: 30s
+      group_interval: 5m
+      # Paged again until it ends or is silenced.
+      repeat_interval: 1h
+
+inhibit_rules:
+  # While a cause pages, what follows from it isn't sent, for the same
+  # pipeline. Pages are held back only by the page that says the same more
+  # exactly; no security alert is ever held back.
+  - source_matchers: ['alertname = "SdhPipelineStopped"']
+    target_matchers:
+      - alertname =~ "SdhNoProgress|SdhBacklogGrowing|SdhFailuresRising"
+    equal: [service_namespace]
+  - source_matchers: ['alertname = "SdhStageDown"']
+    target_matchers:
+      - alertname =~ "SdhNoProgress|SdhTelemetryMissing|SdhDutiesStopped"
+    equal: [service_namespace, job]
+  - source_matchers: ['alertname = "SdhCertificateExpiresSoon"']
+    target_matchers: ['alertname = "SdhCertificateExpiring"']
+    equal: [service_namespace, job, sdh_listener, sdh_kind]
+
+receivers:
+  - name: page
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/page-url
+        send_resolved: true
+  - name: warn
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/warn-url
+        send_resolved: true
+  - name: heartbeat
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/heartbeat-url
+        send_resolved: false

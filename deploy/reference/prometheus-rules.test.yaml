@@ -881,3 +881,15 @@ tests:
       - eval_time: 130m
         alertname: SdhPatientsUnfindable
         exp_alerts: []
+
+  # The heartbeat: always firing.
+  - interval: 1m
+    name: watchdog
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SdhWatchdog
+        exp_alerts:
+          - exp_labels: { severity: heartbeat }
+            exp_annotations:
+              summary: Alerts are being evaluated and delivered
+              description: "Not a fault. The heartbeat service must alarm when it stops."

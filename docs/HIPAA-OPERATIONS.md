@@ -450,7 +450,8 @@ queries say nothing of pruned items. Each run is audited, `stage.registry_pruned
 
 What each event and field means is in the audit event catalogue,
 [security/AUDIT-EVENTS.md](security/AUDIT-EVENTS.md); its rows marked **Review** are the ones below, and others
-worth an alert. The security analyst reviews, at least:
+worth an alert. The most urgent have ready-made alerts ([security/OBSERVABILITY.md](security/OBSERVABILITY.md) §6.4);
+the review still covers them, as an event that reaches the store late raises none. The security analyst reviews, at least:
 
 - `connector.fatal`, `lease.lost`, `lease.fenced_table`, `stage.message_rejected`: possible attack or fault;
 - `compliance.waived`, `compliance.off` and `compliance.refused`;

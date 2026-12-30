@@ -284,9 +284,10 @@ Tune the thresholds to your feeds after a few weeks; these are starting points.
 | Heap near full | `jvm.gc.live.data.size` / `jvm.memory.max` (heap) > 0.8 | raise the memory before it fails |
 | Telemetry missing (`SdhTelemetryMissing`, warn) | a stage's `job` that sent something in the past 3 days sends nothing for 10 minutes | the export or the collector is down; audit events are waiting in the journal |
 
-**Security alerts come from the audit events, in the SIEM,** not from metrics: HIPAA-OPERATIONS.md §3.1 lists the
-events to review and alert on (`connector.fatal`, `lease.lost`, `compliance.*`, `admin.*`,
-`control.unauthenticated` and the rest).
+| Heartbeat (`SdhWatchdog`, heartbeat) | always firing | not a fault: when it stops arriving, Prometheus or the delivery is down (§6.5) |
+
+**Security alerts come from the audit events, in the SIEM,** not from metrics: §6.4 has them, and HIPAA-OPERATIONS.md
+§3.1 what to review daily besides.
 
 ### 6.2 Traces
 
@@ -320,16 +321,78 @@ dropped if the collector can't keep up: they are for finding faults, not evidenc
 
 `deploy/reference/prometheus-rules.yaml` holds §6.1's alerts as Prometheus rules (load it with `rule_files`, or wrap
 its groups in a `PrometheusRule` for the Prometheus Operator), and `deploy/reference/grafana-dashboard.json` a
-dashboard of the same metrics: flow, backlog and latency, failures and resources, with a picker for the pipeline
-(`service_namespace`). Both use the names Prometheus 3's OTLP receiver makes (§4), with `service.namespace` promoted;
-check them against your Prometheus, and translate them for another back end (§5). These thresholds are the
-pipeline's to set: the landing poll's (5 × the poll interval), the backlog's (the latency target), the certificates'
-and the revocation list's (what is left when each is renewed). "Telemetry missing", "stage down" and "no progress"
-look back 3 days, so they last a weekend: Prometheus must keep at least 3 days, and a stage stopped or removed on
-purpose needs a silence. One outage can fire several of them: group them by `service_namespace` when delivering.
-"Failures rising" compares the last half hour with the past week.
+dashboard of the same metrics: flow, backlog and latency, failures, resources, the lockbox and labels, accounting and
+audit, and duties, with a picker for the pipeline (`service_namespace`). Both use the names Prometheus 3's OTLP
+receiver makes (§4), with `service.namespace` promoted; check them against your Prometheus, and translate them for
+another back end (§5). These thresholds are the pipeline's to set: the landing poll's (5 × the poll interval), the
+backlog's (the latency target), the certificates' and the revocation list's (what is left when each is renewed).
+"Telemetry missing", "stage down" and "no progress" look back 3 days, so they last a weekend: Prometheus must keep at
+least 3 days, and a stage stopped or removed on purpose needs a silence. One outage can fire several of them: §6.5
+groups them. "Failures rising" compares the last half hour with the past week.
 `deploy/reference/prometheus-rules.test.yaml` tests each alert with `promtool test rules`: when it fires and when it
 stays quiet. Change a threshold there with the rule.
+
+### 6.4 Security alerts
+
+`deploy/reference/loki-security-rules.yaml` holds these for Loki's ruler, over the events `audit-loki.yaml` stores. For
+another store, write the same conditions in its own language: the table is complete. An event's name is
+`sdh.audit.` and the name below, and its fields are in [AUDIT-EVENTS.md](AUDIT-EVENTS.md) §2. Count by
+`service.namespace`, the pipeline. The window is 30 minutes unless given.
+
+| Alert | Severity | Events and condition | What to do |
+|---|---|---|---|
+| `SdhAuditChanged` | page | `admin.` or `control.` `audit_verify` or `accounting_verify`, `sdh.outcome` = `changed` | an incident: the journal or a signed period was altered (HIPAA-OPERATIONS.md §3.2, §3.5) |
+| `SdhMessageRejected` | page | `stage.message_rejected`, `split.rejected` | an attack or a fault: `sdh.reason` says which |
+| `SdhStateTampered` | page | any event with `sdh.error_code` = `CHECKPOINT_TAMPERED` | stored state was changed outside the pipeline, or its key is wrong |
+| `SdhBreakGlass` | page | `admin.break_glass` | match it to its incident and the `pods/exec` audit |
+| `SdhComplianceOff` | page | `compliance.off` | never right for real PHI; silence it for a test pipeline |
+| `SdhNoAuditEvents` | page | no event from any pipeline for 6 hours | if documents are arriving, the export or collector has stopped; the journal has the events (HIPAA-OPERATIONS.md §3.3) |
+| `SdhStartRefused` | warn | `compliance.refused`, `labels.lowering_refused` | `sdh.check` and `sdh.setting` name what failed |
+| `SdhProcessesStopping` | warn | `connector.fatal`, `lease.lost`: 5 or more in an hour | one or two in a failover are normal |
+| `SdhLabelsLowered` | warn | `labels.changed`, `sdh.outcome` = `lowered` or `removed` | match it to the privacy officer's decision |
+| `SdhSignInsRefused` | warn | `control.unauthenticated`: more than 10 in 15 minutes | `sdh.reason`: someone trying, or the identity provider out of reach |
+| `SdhCallsDenied` | warn | `control.*`, `sdh.decision` = `denied`: more than 5 in 15 minutes by one `sdh.operator` | ask the caller, or suspend them |
+| `SdhNetworkRefused` | warn | `control.network_refused` | `client.address` is the source |
+| `SdhPlaintextRestored` | warn | `admin.` or `control.` `restore`, `sdh.outcome` = `plaintext` | it must have its ticket |
+| `SdhRestrictionOverridden` | warn | `restriction.overridden` | for the privacy official: some laws require a notice |
+| `SdhPurgeFailed` | warn | `data.purge_failed` | the data is still there |
+| `SdhKeyChangeFailed` | warn | `keys.kek_refused`, `keys.rekey_failed` | the stage keeps the key it had |
+
+**What they don't do:**
+- **An event that arrives late raises nothing.** Loki keeps an event under its own time, so one held up longer than the
+  window, as by an outage of the collector, is found only by the daily review.
+- **They don't replace the daily review.** Waivers, changed settings and every other `admin.*` event are for a person to
+  match with a ticket. An alert on each would soon be ignored.
+- **`SdhNoAuditEvents` watches all pipelines together,** and an idle night can set it off: lengthen its `for` to suit.
+- **Reads by an unknown reader aren't alerted on,** as only you know your readers. Once you do, add a rule on
+  `reader.record_read` whose `sdh.reader` or `sdh.purpose` isn't on your list.
+
+### 6.5 Delivering alerts
+
+`deploy/reference/alertmanager.yml` is a configuration to start with for Prometheus's Alertmanager. Point both
+Prometheus (`alerting:`) and Loki's ruler (`alertmanager_url`) at it.
+
+| Severity | Sent | Again while it lasts |
+|---|---|---|
+| `page` | after 30 seconds, to someone on call | every hour |
+| `warn`, and anything without a severity of these | after a minute, to a queue read in working hours | daily |
+| `heartbeat` | every 5 minutes or so, to a service outside your cluster that alarms when it **stops** | |
+
+- **The receivers are yours.** Each is a webhook whose address is read from a file, `page-url`, `warn-url` and
+  `heartbeat-url`, from a Secret mounted at `/etc/alertmanager/secrets`. Replace them with your paging service's own
+  settings.
+- **The heartbeat needs its own service.** Without one, nobody learns that Prometheus or Alertmanager is down.
+- **One message a pipeline,** grouped by `service_namespace`. `SdhPipelineStopped` and `SdhStageDown` hold back
+  the metric alerts that follow from them. No security alert is ever held back.
+- **Alerts carry no PHI,** but they do say what is failing. Use `https` addresses, and count the paging service in your
+  risk assessment and data boundary.
+
+`scripts/alert-delivery-check.py` tries both files with real programs on one machine: made-up audit events in, alerts
+out at the right receiver. Run it after changing either. Then send yourself one test alert through each real receiver:
+
+```sh
+amtool --alertmanager.url=<yours> alert add DeliveryTest severity=page service_namespace=test
+```
 
 ## 7. Checking it works
 
@@ -374,7 +437,11 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
   quiet cases fail on the rules as they were. The new rules haven't been loaded into a running Prometheus.
 - **What the new alerts don't see:** entries still unwritten when a pod is stopped (`audit.journal_not_closed`, in its
   own log; the weekly check finds the chain unclosed); certificates the stage presents as a client, to the database or
-  Kafka; and any fault while Prometheus itself is down.
+  Kafka; and any fault while Prometheus itself is down, unless the heartbeat of §6.5 has a service watching it.
+- **No security rules or delivery were shipped** until 2026-12-30 (DESIGN.md (ly)). Tried with Loki 3.7.8,
+  Prometheus 3.15.0 and Alertmanager 0.35.1: made-up events raised each rule and reached the right receiver, and events
+  just short of each raised none. The conditions also found the sandbox's stored events, from real stages, in its own
+  Loki (nine rules had some). No alert has come from a running pipeline this way, or gone to a real receiver.
 - **Traces stopped at the split stage, and didn't join across stages,** until 2026-12-30 (DESIGN.md (lx)). Tested in
   the unit tests; no joined trace has been looked at in a running trace store yet.
 - **A collector with a private CA's certificate couldn't be trusted** until 2026-11-29 without changing the JVM's
@@ -385,8 +452,10 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
 ### 9.1 Further work (noted 2026-12-18, not scheduled)
 
 **Reviewed 2026-12-30:** [OBSERVABILITY-REVIEW.md](../OBSERVABILITY-REVIEW.md) sets a new order, OB1 to OB5, for the
-steps below. OB2, the traces (O1 and O2), is built, with the item's ID in place of O2's carried context. OB1, the
-alerts, is built: it covers O6's failures and lag, and O11's warning before a list lapses.
+steps below. OB3 is built: O12's delivery, but for the site check's subscriber and the mailbox, and the dashboard rows
+of O8 and O9. O8's alert on an unlabelled record isn't built. OB2, the traces (O1 and O2), is built, with the item's ID
+in place of O2's carried context. OB1, the alerts, is built: it covers O6's failures and lag, and O11's warning before
+a list lapses.
 
 The user asked for this to be noted and sized, to choose what fits the credits of the week of 2026-12-21. Sizes
 are estimates, not measured.

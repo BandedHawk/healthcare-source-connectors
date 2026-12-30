@@ -21,7 +21,8 @@
 # stopped or removed on purpose needs a silence for as long.
 #
 # Security alerts aren't here: they come from the audit events, in the
-# SIEM (HIPAA-OPERATIONS.md §3.1).
+# SIEM (HIPAA-OPERATIONS.md §3.1); loki-security-rules.yaml has them for
+# Loki. alertmanager.yml delivers both.
 
 groups:
   - name: sdh-intake
@@ -614,3 +615,16 @@ groups:
             {{ $labels.instance }} ({{ $labels.job }}) keeps
             {{ $value | humanizePercentage }} of its heap live: raise its
             memory before it fails.
+
+  - name: sdh-watchdog
+    rules:
+      # Always firing. alertmanager.yml sends it to an outside service that
+      # raises the alarm when it stops coming: this Prometheus, or the
+      # delivery, is down, and no other alert can say so.
+      - alert: SdhWatchdog
+        expr: vector(1)
+        labels: { severity: heartbeat }
+        annotations:
+          summary: Alerts are being evaluated and delivered
+          description: >-
+            Not a fault. The heartbeat service must alarm when it stops.

@@ -317,6 +317,20 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-30 (ly), after the user's "Committed, start OB3": **security alerts, and alerts delivered** (OB3 of
+[OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md), V5 and V6). No stage's code changes.
+
+- **`loki-security-rules.yaml`: 16 rules on the audit events.** They match the line, which is the event's name, not Loki's
+  copy of `event_name`, which depends on its version. No alert carries a field's value, an operator's name included.
+- **Only what can't wait for the daily review has a rule.** Waivers are audited at every start of every pod, so they have none.
+- **`alertmanager.yml`:** `page`, `warn` and `heartbeat` to a receiver each, addresses from files. The default route is
+  `warn`, so an alert with another severity isn't lost. Two causes and an expiry hold back what follows from them;
+  `AlertDeliveryTest` keeps security alerts out of that.
+- **`SdhWatchdog`,** always firing, is the one alert that shows when alerting itself has stopped.
+- **`alert-delivery-check.py`** runs the real Loki, Prometheus and Alertmanager on loopback ports. Each rule fired and
+  reached its receiver only, and events just short of each raised nothing (Loki 3.7.8, Prometheus 3.15.0, Alertmanager
+  0.35.1).
+
 Revision 2026-12-30 (lx), after the user's "Committed, start OB2": **one trace a document, landing to gold** (OB2 of
 [OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md), V3).
 

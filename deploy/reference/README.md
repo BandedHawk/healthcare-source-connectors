@@ -49,6 +49,10 @@ performance pipelines follow them too (the hipaa profile, Kafka over SASL_SSL, P
   the stages' OTLP metrics directly (OBSERVABILITY.md §4, §6.3). The thresholds marked "set to yours" depend on the
   pipeline's settings. `prometheus-rules.test.yaml` tests each alert on made-up series
   (`promtool test rules deploy/reference/prometheus-rules.test.yaml`); run it again after changing a rule.
+- `loki-security-rules.yaml`: the security alerts of security/OBSERVABILITY.md §6.4, on the audit events, for Loki's
+  ruler; for another store, that section's table has the conditions.
+- `alertmanager.yml`: delivery to start with, for Prometheus's Alertmanager: pages, warnings and a heartbeat, each to
+  a receiver of yours (OBSERVABILITY.md §6.5). `scripts/alert-delivery-check.py` tries both files with real programs.
 
 - `k8s/`: the pipeline on Kubernetes, below.
 - `collector/`: the operator's collector for the audit events, metrics and traces, and its audit store, below.
