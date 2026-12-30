@@ -717,6 +717,7 @@ public final class ItemLander
     private GroupLanded landAllTraced(List<Grouped> items, int maxItemBytes,
             int readers) throws Exception
     {
+        Instant began = Instant.now();
         Set<UUID> seen = new HashSet<>();
         for (Grouped grouped : items)
         {
@@ -822,6 +823,12 @@ public final class ItemLander
             for (Written each : written)
             {
                 NewItem item = each.item();
+                // In the item's own trace, linked to the group's.
+                Telemetry.get().itemSpan("land.item", item.itemId(),
+                        Fields.of(Attr.INTAKE, settings.intake())
+                                .with(Attr.KIND, item.kind().wireName())
+                                .with(Attr.BYTES, each.size()),
+                        began, Span.current()).end();
                 Telemetry.get().audit("item.landed",
                         Fields.of(Attr.ITEM_ID, item.itemId())
                                 .with(Attr.INTAKE, settings.intake())
@@ -1112,9 +1119,8 @@ public final class ItemLander
      */
     public LandedItem land(NewItem item, ItemOpener opener) throws Exception
     {
-        Span span = Telemetry.get().span("land.item",
-                Fields.of(Attr.ITEM_ID, item.itemId())
-                        .with(Attr.INTAKE, settings.intake())
+        Span span = Telemetry.get().itemSpan("land.item", item.itemId(),
+                Fields.of(Attr.INTAKE, settings.intake())
                         .with(Attr.KIND, item.kind().wireName()));
         try (Scope ignored = span.makeCurrent())
         {

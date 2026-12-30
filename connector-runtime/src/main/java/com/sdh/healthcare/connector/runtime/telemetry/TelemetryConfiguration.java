@@ -29,12 +29,14 @@ import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
+import io.opentelemetry.sdk.trace.samplers.Sampler;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.micrometer.metrics.autoconfigure.MeterRegistryCustomizer;
+import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.SdkTracerProviderBuilderCustomizer;
 import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryProperties;
 import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryResourceAttributes;
 import org.springframework.context.annotation.Bean;
@@ -153,6 +155,33 @@ public class TelemetryConfiguration
         }
         return resource.merge(Resource.create(
                 Attributes.of(SERVICE_NAMESPACE, pipeline)));
+    }
+
+    /**
+     * Gives each item's spans the item's ID as their trace ID.
+     *
+     * @return the customizer
+     */
+    @Bean
+    SdkTracerProviderBuilderCustomizer sdhItemTraceIds()
+    {
+        return builder -> builder.setIdGenerator(new ItemTraceIds());
+    }
+
+    /**
+     * Keeps the share of traces set, in place of Boot's sampler, which
+     * would keep no item's under a half ({@link ItemTraceSampler}).
+     *
+     * @param environment the application's environment
+     * @return the sampler
+     */
+    @Bean
+    Sampler sdhSampler(Environment environment)
+    {
+        return Sampler.parentBased(new ItemTraceSampler(
+                environment.getProperty(
+                        "management.tracing.sampling.probability",
+                        Double.class, 1.0)));
     }
 
     /**

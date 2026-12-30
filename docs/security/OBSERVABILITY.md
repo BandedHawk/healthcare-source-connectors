@@ -32,7 +32,7 @@ exporter and nothing to scrape: no pod serves a `/metrics` page.
 |---|---|---|
 | **Logs** | **Only audit events**, as log records named `sdh.audit.<event>`, with allow-listed attributes and the event name as the body. No other log line is exported | a few per item, sent at once |
 | **Metrics** | the stages' own (`sdh.*`, §6), the JVM's (`jvm.*`, `process.*`, `system.*`), and a few about the OpenTelemetry SDK itself | about 70 JVM series a pod, and the stage's own, every 60 s |
-| **Traces** | from the landing node (`land.group`, `land.item`) and the split stage (one per file); the convert and transform stages send none yet. Every one sampled | a few spans per item |
+| **Traces** | from every stage, one trace a document (§6.2); every one sampled unless set | 5 to 8 KB a document |
 
 **None of it holds PHI.** Every attribute passes an allow-list at the source and again at export, exception
 messages are never recorded (only their classes), and free-text log lines never leave the pod (DESIGN.md §12). So
@@ -290,11 +290,31 @@ events to review and alert on (`connector.fatal`, `lease.lost`, `compliance.*`, 
 
 ### 6.2 Traces
 
-A trace follows one item through one stage: at the landing node `land.group` and `land.item`; at the split stage
-`ingest.item` with `split.batch`, `storage.commit` and `publish.batch` beneath it. Root spans carry `sdh.item_id`
-and `sdh.result`; a failed item's root span has status `ERROR` with `sdh.error_code`. To find an item, search the
-trace store for `sdh.item_id`, which its audit events also carry. The convert and transform stages send no traces:
-their timings are in `sdh.stage.phase_duration`. Traces don't join across stages.
+**One trace follows a document from landing to gold.** Its trace ID is the item's ID without the dashes: item
+`01a2c79f-542e-7038-9c56-fb5645001078` is trace `01a2c79f542e70389c56fb5645001078`. Nothing is carried on the
+messages for it, so a document recovered, tried again or reprocessed joins the same trace.
+
+| Stage | Root span, one per item | Beneath it |
+|---|---|---|
+| landing | `land.item`; one landed with others links to their `land.group`, a trace of its own | |
+| split | `ingest.item` | `split.batch`, `storage.commit`, `publish.batch` |
+| convert, transform | `convert.item`, `transform.item`: one for each batch that touches the item, never one a record | `record.process`, `storage.commit`, `publish.batch` |
+
+Each stage's spans have a root of their own, so the trace has several and no single parent; most viewers show them on
+one time line, and the gap between two stages is the wait on the queue. Root spans carry `sdh.item_id` and
+`sdh.result`. In convert and transform the result is `COMPLETED`, `INCOMPLETE` (more to come, or a failure open) or
+`abandoned` (the batch failed and is tried again), with how many records were made and failed. A failure has status
+`ERROR` with `sdh.error_code`, or the exception's class, never a message. A commit is shared by a batch's items, so
+each item's span of it shows the whole commit.
+
+**Not in the trace:** an operator's correction, an item the reconciler or a revisit completes, and the wait inside a
+batch; the audit events have the first two, by `sdh.item_id`.
+
+**Volume:** about 15 to 25 spans a document, 5 to 8 KB before compression (about 325 bytes a span, measured
+2026-12-30; the count is estimated), so 15 million documents make roughly 75 to 120 GB. To keep a share, set
+`MANAGEMENT_TRACING_SAMPLING_PROBABILITY` (such as `0.05`) **to the same value at every stage**: each then keeps the same
+documents. A tail-sampling processor in the collector can keep every failure instead. Traces wait in memory, and are
+dropped if the collector can't keep up: they are for finding faults, not evidence.
 
 ### 6.3 The rules and dashboard shipped
 
@@ -355,8 +375,8 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
 - **What the new alerts don't see:** entries still unwritten when a pod is stopped (`audit.journal_not_closed`, in its
   own log; the weekly check finds the chain unclosed); certificates the stage presents as a client, to the database or
   Kafka; and any fault while Prometheus itself is down.
-- **Traces stop at the split stage, and don't join across stages:** the convert and transform stages create no
-  spans, and a record's path from landing to gold is followed by `sdh.item_id`, not one trace.
+- **Traces stopped at the split stage, and didn't join across stages,** until 2026-12-30 (DESIGN.md (lx)). Tested in
+  the unit tests; no joined trace has been looked at in a running trace store yet.
 - **A collector with a private CA's certificate couldn't be trusted** until 2026-11-29 without changing the JVM's
   trust store; `sdh.telemetry.otlp.trusted-cas` now names the CAs (§2.1, DESIGN.md (gi)). `OtlpTrustTest` checks
   the file is read and refused when bad; no export to a real collector with a private CA has been tried.
@@ -365,7 +385,8 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
 ### 9.1 Further work (noted 2026-12-18, not scheduled)
 
 **Reviewed 2026-12-30:** [OBSERVABILITY-REVIEW.md](../OBSERVABILITY-REVIEW.md) sets a new order, OB1 to OB5, for the
-steps below. OB1, the alerts, is built: it covers O6's failures and lag, and O11's warning before a list lapses.
+steps below. OB2, the traces (O1 and O2), is built, with the item's ID in place of O2's carried context. OB1, the
+alerts, is built: it covers O6's failures and lag, and O11's warning before a list lapses.
 
 The user asked for this to be noted and sized, to choose what fits the credits of the week of 2026-12-21. Sizes
 are estimates, not measured.

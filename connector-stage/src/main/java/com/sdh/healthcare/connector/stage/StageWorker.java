@@ -43,6 +43,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -1088,6 +1089,9 @@ public final class StageWorker<O> implements BatchHandler,
         Set<StageRegistry.Key> held = Set.of();
         boolean done = false;
         boolean stopped = false;
+        ItemTraces traces = new ItemTraces(processor.stage());
+        Set<UUID> completed = Set.of();
+        Exception failed = null;
         List<ConnectorMessage> recovered = new ArrayList<>();
         try
         {
@@ -1145,12 +1149,13 @@ public final class StageWorker<O> implements BatchHandler,
                 }
             }
             processor.rebuilding(recovered);
+            items.forEach(traces::touched);
             held = Set.copyOf(records.keySet());
             hold(held);
             List<Pending> waiting = new ArrayList<>(records.values());
             while (!waiting.isEmpty())
             {
-                waiting = round(waiting);
+                waiting = round(waiting, traces);
                 if (!waiting.isEmpty())
                 {
                     Thread.sleep(settings.busyPoll().toMillis());
@@ -1161,7 +1166,7 @@ public final class StageWorker<O> implements BatchHandler,
                 return Outcome.RETRY;
             }
             long completing = System.nanoTime();
-            completeItems(items);
+            completed = completeItems(items);
             timed("complete", completing);
             timed("batch", started);
             done = true;
@@ -1172,6 +1177,7 @@ public final class StageWorker<O> implements BatchHandler,
             // Failed by this pod stopping, though close() hasn't begun: at
             // SIGTERM the commit pool can stop first (run 55).
             stopped = QueuedCommits.stopping(failure);
+            failed = failure;
             Telemetry.get().auditWarn("stage.batch_failed",
                     stageFields(ErrorCode.STAGE_BATCH_FAILED)
                             .failure(failure));
@@ -1181,6 +1187,7 @@ public final class StageWorker<O> implements BatchHandler,
         {
             processor.rebuilt(recovered);
             letGo(held, !done, stopped);
+            traces.end(done, completed, failed);
         }
     }
 
@@ -1217,20 +1224,21 @@ public final class StageWorker<O> implements BatchHandler,
      * stored but never sent.
      *
      * @param pending the records
+     * @param traces  the batch's spans
      * @return those another worker holds, to look at again
      * @throws InterruptedException if interrupted
      * @throws ExecutionException   if a record's processing failed
      * @throws TimeoutException     if the broker didn't take a message in
      *                              time
      */
-    private List<Pending> round(List<Pending> pending)
+    private List<Pending> round(List<Pending> pending, ItemTraces traces)
             throws InterruptedException, ExecutionException,
             TimeoutException
     {
         List<Callable<Result<O>>> tasks = new ArrayList<>();
         for (Pending record : pending)
         {
-            tasks.add(() -> claimAndProcess(record));
+            tasks.add(() -> claimAndProcess(record, traces));
         }
         List<Result<O>> owned = new ArrayList<>();
         List<OutboundMessage> resend = new ArrayList<>();
@@ -1267,7 +1275,10 @@ public final class StageWorker<O> implements BatchHandler,
         List<StageRegistry.Key> sent = new ArrayList<>(resent);
         if (!owned.isEmpty())
         {
+            Instant committing = Instant.now();
             List<StageRegistry.Entry> entries = commit(owned);
+            traces.step(ItemTraces.Step.COMMIT, itemIds(entries),
+                    committing);
             long storing = System.nanoTime();
             Set<StageRegistry.Key> marked = registry.store(entries);
             timed("register", storing);
@@ -1294,9 +1305,31 @@ public final class StageWorker<O> implements BatchHandler,
             }
             Telemetry.get().recordsStored(stored);
         }
+        Instant sending = Instant.now();
         send(output, sends);
+        if (!sends.isEmpty())
+        {
+            Set<StageRegistry.Key> keys = Set.copyOf(sent);
+            traces.step(ItemTraces.Step.PUBLISH, pending.stream()
+                    .map(Pending::input)
+                    .filter(input -> keys.contains(input.key()))
+                    .map(StageInput.RecordInput::itemId)
+                    .collect(Collectors.toSet()), sending);
+        }
         registry.markSent(sent);
         return busy;
+    }
+
+    /**
+     * The items of records.
+     *
+     * @param entries the records
+     * @return their items
+     */
+    private static Set<UUID> itemIds(List<StageRegistry.Entry> entries)
+    {
+        return entries.stream().map(StageRegistry.Entry::itemId)
+                .collect(Collectors.toSet());
     }
 
     /**
@@ -1304,10 +1337,11 @@ public final class StageWorker<O> implements BatchHandler,
      * stored it already, processes it.
      *
      * @param record the record
+     * @param traces the batch's spans
      * @return what was found
      * @throws InterruptedException if interrupted
      */
-    private Result<O> claimAndProcess(Pending record)
+    private Result<O> claimAndProcess(Pending record, ItemTraces traces)
             throws InterruptedException
     {
         long claiming = System.nanoTime();
@@ -1321,6 +1355,7 @@ public final class StageWorker<O> implements BatchHandler,
             {
                 String version = processor.version(record.message());
                 long processing = System.nanoTime();
+                Instant start = Instant.now();
                 StageOutput<O> output = record.runId() == null
                         ? processor.process(record.message(), owned.attempts())
                         : processor.process(record.message(), owned.attempts(),
@@ -1328,6 +1363,8 @@ public final class StageWorker<O> implements BatchHandler,
                                         ConnectorMessage.Cause.REPROCESS,
                                         record.runId(), null));
                 timed("process", processing);
+                traces.made(record.input().itemId(), start,
+                        output.failed() ? output.errorCode() : null);
                 yield new Result<>(record, Found.OWNED, output, null,
                         version);
             }

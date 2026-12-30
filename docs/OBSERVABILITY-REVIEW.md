@@ -1,6 +1,6 @@
 # Observability: the review before the soak
 
-**Review, 2026-12-30. Choices V1 to V8 (§4) decided as recommended the same day; OB1 is built (§5.1).** Sections 1 to
+**Review, 2026-12-30. Choices V1 to V8 (§4) decided as recommended the same day; OB1 and OB2 are built (§5.1, §5.2).** Sections 1 to
 3 describe the pipeline as it was before OB1. It opens phase 3 of
 [SOAK-TESTS.md](SOAK-TESTS.md) §4: what the pipeline tells its operators today, what can go wrong without anyone being
 told, and what to build before the 72-hour soak. It sizes again the steps O1 to O13 of
@@ -98,7 +98,7 @@ All decided as recommended, 2026-12-30.
 | Step | What | From |
 |---|---|---|
 | OB1 (**built 2026-12-30**) | The alerts that go quiet, failures only in the pod's log, and expiry: metrics, rules, a test for all of the rules, and the documents | V1, V2, V4; O6, O11 |
-| OB2 | Spans in convert and transform, and one trace per document | V3; O1, O2 |
+| OB2 (**built 2026-12-30**) | Spans in convert and transform, and one trace per document | V3; O1, O2 |
 | OB3 | Security rules, Alertmanager, and a dashboard row each for the lockbox and labels, accounting and audit, and duties | V5, V6; O8, O9, O12 |
 | OB4 | On the sandbox: each alert that can be caused there caused and delivered; a collector with a private CA; a search of all telemetry for test patients' names and identifiers | O3, O4, O6 |
 | OB5 | The soak's feed, sampler, shortened clocks and verdict, tried for an hour or two | V7; O13 |
@@ -124,6 +124,20 @@ through show only in the accounting, at the period's close.
 
 **Not covered:** entries unwritten when a pod stops; certificates presented as a client, to the database or Kafka. The
 alerts haven't been seen firing in a running Prometheus: that is OB4.
+
+### 5.2 OB2 as built
+
+DESIGN.md (lx) has the detail; security/OBSERVABILITY.md §6.2 what a trace shows.
+
+- **One trace a document,** its ID the item's, in all four stages. The messages are unchanged.
+- **Convert and transform send spans:** one root a batch for each item, with processing, commit and sending beneath.
+- **Sampling needed its own sampler.** OpenTelemetry's decides by bits that are partly fixed in an item's ID: any share
+  under a half would have kept no document's trace.
+- **Cost:** about 17 microseconds of CPU an item a stage, and 1.3 KB sent. Transform takes about 150 milliseconds of CPU a
+  record.
+
+**Not covered:** operators' corrections and items completed by the reconciler have no span. No joined trace has been seen
+in a running trace store: that is OB4.
 
 ## 6. What this won't cover
 

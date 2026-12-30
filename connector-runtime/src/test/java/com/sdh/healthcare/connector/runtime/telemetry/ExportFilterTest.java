@@ -11,12 +11,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.logs.Logger;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
 import io.opentelemetry.sdk.testing.exporter.InMemoryLogRecordExporter;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.data.StatusData;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import org.junit.jupiter.api.Test;
 
@@ -54,6 +56,7 @@ class ExportFilterTest
                     .startSpan();
             started.recordException(new IllegalArgumentException(
                     "Patient Smith, DOB 1970-01-01"));
+            started.setStatus(StatusCode.ERROR, "No row for Smith");
             started.end();
             // Read before close: shutting down an in-memory exporter clears
             // it.
@@ -62,6 +65,7 @@ class ExportFilterTest
                     .extracting(AttributeKey::getKey)
                     .containsExactlyInAnyOrder("sdh.item_id", "sdh.seq");
             assertThat(span.getEvents()).isEmpty();
+            assertThat(span.getStatus()).isEqualTo(StatusData.error());
             assertThat(span.toString()).doesNotContain("Smith")
                     .doesNotContain("smith");
         }

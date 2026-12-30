@@ -655,6 +655,12 @@ with the new one.
 4. **`sdh.duties.runs` now has `sdh.result`.** A dashboard or rule of your own that reads it without summing gets three
    series for each duty.
 
+### 3.33 Taking the release with one trace a document
+
+Nothing need be done: a document's trace is whole once every stage runs this release (DESIGN.md (lx)). Convert and
+transform now send traces, so the trace store takes more: see OBSERVABILITY.md §6.2 for how much, and for keeping a share.
+If you had set a share under a half, landing and split keep that share as before, now the same documents at each.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

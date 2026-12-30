@@ -590,9 +590,8 @@ public final class ItemProcessor
     private Outcome traced(UUID itemId, Work work) throws Exception
     {
         Telemetry telemetry = Telemetry.get();
-        Span span = telemetry.span("ingest.item",
-                Fields.of(Attr.ITEM_ID, itemId)
-                        .with(Attr.FORMAT, pipeline.settings().format()));
+        Span span = telemetry.itemSpan("ingest.item", itemId,
+                Fields.of(Attr.FORMAT, pipeline.settings().format()));
         telemetry.itemStartedProcessing();
         try (Scope ignored = span.makeCurrent())
         {

@@ -15,6 +15,7 @@ import io.opentelemetry.sdk.trace.data.DelegatingSpanData;
 import io.opentelemetry.sdk.trace.data.EventData;
 import io.opentelemetry.sdk.trace.data.LinkData;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.data.StatusData;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.util.Collection;
 import java.util.List;
@@ -22,8 +23,8 @@ import java.util.List;
 /**
  * The last line of PHI defence for traces (design §12): whatever produced a
  * span, only allow-listed attribute keys are exported. Span events
- * (including exception events, whose messages could hold PHI) and link
- * attributes are dropped.
+ * (including exception events, whose messages could hold PHI), link
+ * attributes and the status's description are dropped.
  *
  * @author Jonas Barnett
  * @since 0.1.0
@@ -99,6 +100,14 @@ public final class AllowListSpanExporter implements SpanExporter
             public int getTotalRecordedEvents()
             {
                 return 0;
+            }
+
+            @Override
+            public StatusData getStatus()
+            {
+                // Without its description, which is free text.
+                return StatusData.create(
+                        span.getStatus().getStatusCode(), "");
             }
 
             @Override

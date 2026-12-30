@@ -35,6 +35,8 @@ import com.sdh.healthcare.connector.core.landing.LandingTables;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.TableMaintenance;
 import com.sdh.healthcare.connector.core.pipeline.IngestPipeline;
+import com.sdh.healthcare.connector.core.telemetry.Fields;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.file.runtime.ConnectorRuntime;
 import com.sdh.healthcare.connector.file.split.SplitHandler;
 import com.sdh.healthcare.connector.contract.message.Lineage;
@@ -43,6 +45,8 @@ import com.sdh.healthcare.connector.stage.ReprocessStore;
 import com.sdh.healthcare.connector.file.split.SplitReconciler;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.sdk.trace.samplers.Sampler;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -236,6 +240,14 @@ class FileConnectorApplicationTest
         catalog.put("jdbc.schema-version", "V1");
         return catalog;
     }
+
+    /** Which traces the application keeps. */
+    @Autowired
+    private Sampler sampler;
+
+    /** The application's telemetry. */
+    @Autowired
+    private Telemetry telemetry;
 
     /** The app's Camel context. */
     @Autowired
@@ -957,5 +969,20 @@ class FileConnectorApplicationTest
     {
         return messages.stream().filter(type::isInstance).map(type::cast)
                 .toList();
+    }
+
+    /**
+     * The application's own telemetry gives an item's root span the item's
+     * ID as its trace ID (DESIGN.md (lx)).
+     */
+    @Test
+    void anItemsTraceHasItsId()
+    {
+        UUID itemId = UUID.fromString("01a2c79f-542e-7038-9c56-fb5645001078");
+        Span span = telemetry.itemSpan("ingest.item", itemId, Fields.of());
+        span.end();
+        assertThat(span.getSpanContext().getTraceId())
+                .isEqualTo("01a2c79f542e70389c56fb5645001078");
+        assertThat(sampler.getDescription()).contains("ItemTraceSampler");
     }
 }

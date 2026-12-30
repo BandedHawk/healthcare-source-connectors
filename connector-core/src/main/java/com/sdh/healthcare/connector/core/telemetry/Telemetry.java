@@ -16,14 +16,18 @@ import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.LongHistogram;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanBuilder;
 import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.TraceId;
 import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Context;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import org.slf4j.Logger;
@@ -124,6 +128,9 @@ public final class Telemetry
 
     /** Makes the metrics, and the gauges the application adds. */
     private final Meter meter;
+
+    /** The trace ID of the item's root span a thread is starting. */
+    private static final ThreadLocal<String> ITEM_TRACE = new ThreadLocal<>();
 
     /** Source bytes read, by stage. */
     private final LongCounter bytesRead;
@@ -566,6 +573,100 @@ public final class Telemetry
     {
         return tracer.spanBuilder(name)
                 .setAllAttributes(fields.toAttributes()).startSpan();
+    }
+
+    /**
+     * Starts an item's root span in this stage. Its trace has the item's
+     * own ID, so every stage's spans of an item are one trace with nothing
+     * carried between them (DESIGN.md (lx)). It has no parent, even inside
+     * another span.
+     *
+     * @param name   the span's name
+     * @param itemId the item
+     * @param fields its attributes, besides the item's ID
+     * @return the started span
+     */
+    public Span itemSpan(String name, UUID itemId, Fields fields)
+    {
+        return itemSpan(name, itemId, fields, null, null);
+    }
+
+    /**
+     * As {@link #itemSpan(String, UUID, Fields)}, for work already begun
+     * and shared with other items.
+     *
+     * @param name   the span's name
+     * @param itemId the item
+     * @param fields its attributes, besides the item's ID
+     * @param began  when the work began; null for now
+     * @param shared the span of the work shared, which it links to; null
+     *               for none
+     * @return the started span
+     */
+    public Span itemSpan(String name, UUID itemId, Fields fields,
+            Instant began, Span shared)
+    {
+        SpanBuilder builder = tracer.spanBuilder(name).setNoParent()
+                .setAllAttributes(Fields.of(Attr.ITEM_ID, itemId)
+                        .with(fields).toAttributes());
+        if (began != null)
+        {
+            builder.setStartTimestamp(began);
+        }
+        if (shared != null)
+        {
+            builder.addLink(shared.getSpanContext());
+        }
+        ITEM_TRACE.set(traceId(itemId));
+        try
+        {
+            return builder.startSpan();
+        }
+        finally
+        {
+            ITEM_TRACE.remove();
+        }
+    }
+
+    /**
+     * Records a span of work already done, beneath another.
+     *
+     * @param parent the span above it, not yet ended
+     * @param name   the span's name
+     * @param fields its attributes
+     * @param began  when the work began
+     * @param ended  when it ended
+     */
+    public void spanOf(Span parent, String name, Fields fields,
+            Instant began, Instant ended)
+    {
+        tracer.spanBuilder(name).setParent(Context.root().with(parent))
+                .setAllAttributes(fields.toAttributes())
+                .setStartTimestamp(began).startSpan().end(ended);
+    }
+
+    /**
+     * The trace ID of an item: its ID without the dashes. To find an
+     * item's trace, search for that.
+     *
+     * @param itemId the item
+     * @return 32 lower-case hex digits
+     */
+    public static String traceId(UUID itemId)
+    {
+        return TraceId.fromLongs(itemId.getMostSignificantBits(),
+                itemId.getLeastSignificantBits());
+    }
+
+    /**
+     * The trace ID for the root span this thread is starting, which the
+     * SDK's ID generator asks for.
+     *
+     * @return the item's; null if the span is no item's root
+     */
+    public static String itemTrace()
+    {
+        return ITEM_TRACE.get();
     }
 
     /**

@@ -45,7 +45,9 @@ import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.split.SplitterRegistry;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
+import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.ErrorCode;
+import com.sdh.healthcare.connector.core.telemetry.SpanCapture;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
@@ -57,6 +59,7 @@ import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.testing.exporter.InMemoryLogRecordExporter;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.io.ByteArrayInputStream;
 import java.security.KeyPair;
 import java.security.interfaces.ECPrivateKey;
@@ -560,6 +563,43 @@ class ItemProcessorTest
                         String.valueOf(rows.getBoolean(3)),
                         String.valueOf(rows.getBoolean(4)));
             }
+        }
+    }
+
+    /**
+     * An item's landing and its splitting are one trace, whose ID is the
+     * item's, with nothing in it but listed attributes: not the source's
+     * name, nor anything of a record.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void landingAndSplittingAreOneTrace() throws Exception
+    {
+        try (SpanCapture spans = new SpanCapture())
+        {
+            LandedItem item = land(csv(3));
+            process(processor(), item);
+            LandedItem other = land(csv(1));
+
+            List<SpanData> trace = spans.of(item.itemId());
+            assertThat(trace).extracting(SpanData::getName)
+                    .contains("land.item", "ingest.item", "split.batch",
+                            "storage.commit", "publish.batch");
+            assertThat(trace.stream().filter(span -> !span
+                    .getParentSpanContext().isValid()))
+                    .extracting(SpanData::getName)
+                    .containsExactly("land.item", "ingest.item");
+            assertThat(spans.of(other.itemId()))
+                    .extracting(SpanData::getName)
+                    .containsExactly("land.item");
+            assertThat(spans.all()).allSatisfy(span ->
+            {
+                assertThat(span.getAttributes().asMap().keySet())
+                        .extracting(AttributeKey::getKey)
+                        .allMatch(Attr.ALLOWED_KEYS::contains);
+                assertThat(span.toString()).doesNotContain("smith");
+            });
         }
     }
 

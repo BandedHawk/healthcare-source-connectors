@@ -22,10 +22,13 @@ import com.sdh.healthcare.connector.contract.message.Lineage;
 import com.sdh.healthcare.connector.contract.message.PayloadCodec;
 import com.sdh.healthcare.connector.core.failure.CorrectionStore;
 import com.sdh.healthcare.connector.core.failure.FailureStore;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -901,6 +904,111 @@ class StageWorkerTest
                 committed);
         assertThat(sentItems()).extracting(ItemConverted::itemId)
                 .containsExactlyInAnyOrder(item, other);
+    }
+
+    /**
+     * A batch gives each item it touches one root span in the item's own
+     * trace, however many records the item has, with one span beneath it
+     * for each step; the attributes are counts and codes only.
+     *
+     * @throws InterruptedException if interrupted
+     */
+    @Test
+    void tracesEachItemOfABatchInItsOwnTrace() throws InterruptedException
+    {
+        UUID other = UUID.randomUUID();
+        List<BrokerMessage> batch = new ArrayList<>(batch(4));
+        batch.add(StageTestSupport.record(other, 0));
+        assertThat(worker("pod-a", processor()).handle(batch))
+                .isEqualTo(BatchHandler.Outcome.DONE);
+
+        List<SpanData> trace = trace(item);
+        assertThat(trace).extracting(SpanData::getName)
+                .containsExactlyInAnyOrder("record.process",
+                        "storage.commit", "publish.batch",
+                        "convert.item");
+        SpanData root = trace.getLast();
+        assertThat(root.getParentSpanContext().isValid()).isFalse();
+        assertThat(attributes(root)).isEqualTo(Map.of(
+                "sdh.item_id", item.toString(), "sdh.stage", "convert",
+                "sdh.count", 4L, "sdh.failed_count", 0L,
+                "sdh.result", "COMPLETED"));
+        assertThat(trace.subList(0, 3)).allSatisfy(step ->
+        {
+            assertThat(step.getParentSpanId()).isEqualTo(root.getSpanId());
+            assertThat(attributes(step))
+                    .isEqualTo(Map.of("sdh.stage", "convert"));
+            assertThat(step.getStartEpochNanos())
+                    .isBetween(root.getStartEpochNanos(),
+                            step.getEndEpochNanos());
+            assertThat(step.getEndEpochNanos())
+                    .isLessThanOrEqualTo(root.getEndEpochNanos());
+        });
+        assertThat(attributes(trace(other).getLast()))
+                .containsEntry("sdh.count", 1L)
+                .containsEntry("sdh.result", "INCOMPLETE");
+    }
+
+    /**
+     * An item with a failed record has its error's code; a batch that
+     * fails marks its items' spans, with the exception's class and never
+     * its message, and the batch tried again joins the same trace.
+     *
+     * @throws InterruptedException if interrupted
+     */
+    @Test
+    void tracesFailuresByCodeAndClassOnly() throws InterruptedException
+    {
+        StageTestSupport.TestProcessor processor = processor();
+        processor.failures.set(1);
+        StageWorker<String> worker = worker("pod-a", processor);
+        assertThat(worker.handle(batch(5)))
+                .isEqualTo(BatchHandler.Outcome.RETRY);
+        SpanData abandoned = trace(item).getLast();
+        assertThat(abandoned.getStatus().getStatusCode())
+                .isEqualTo(StatusCode.ERROR);
+        assertThat(attributes(abandoned))
+                .containsEntry("sdh.result", "abandoned")
+                .containsEntry("sdh.reason", "ExecutionException");
+
+        assertThat(worker.handle(batch(5)))
+                .isEqualTo(BatchHandler.Outcome.DONE);
+        SpanData root = trace(item).getLast();
+        assertThat(root.getSpanId()).isNotEqualTo(abandoned.getSpanId());
+        assertThat(root.getStatus().getStatusCode())
+                .isEqualTo(StatusCode.ERROR);
+        assertThat(attributes(root)).containsEntry("sdh.count", 5L)
+                .containsEntry("sdh.failed_count", 1L)
+                .containsEntry("sdh.error_code", "TEST_FAILED")
+                .containsEntry("sdh.result", "INCOMPLETE");
+        assertThat(audit.spans().toString())
+                .doesNotContain("A dependency is down");
+    }
+
+    /**
+     * The spans of an item's trace.
+     *
+     * @param itemId the item
+     * @return the spans, in the order they ended
+     */
+    private List<SpanData> trace(UUID itemId)
+    {
+        return audit.spans().stream().filter(span -> span.getTraceId()
+                .equals(itemId.toString().replace("-", ""))).toList();
+    }
+
+    /**
+     * A span's attributes.
+     *
+     * @param span the span
+     * @return the values, by key
+     */
+    private static Map<String, Object> attributes(SpanData span)
+    {
+        Map<String, Object> values = new HashMap<>();
+        span.getAttributes().forEach(
+                (key, value) -> values.put(key.getKey(), value));
+        return values;
     }
 
     /**

@@ -317,6 +317,21 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-30 (lx), after the user's "Committed, start OB2": **one trace a document, landing to gold** (OB2 of
+[OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md), V3).
+
+- **The trace ID is the item's ID.** `Telemetry.itemSpan` starts a root span and `ItemTraceIds`, the SDK's ID generator,
+  gives it the item's 128 bits. No message carries a trace header, so the signed messages are unchanged and work found
+  by the reconciler or tried again joins the trace. Each stage's root has no parent: one would have had to be invented.
+- **`ItemTraceSampler` replaces Boot's ratio sampler.** That one reads the ID's last 64 bits as random, but a UUID's
+  first two there are fixed: under a share of 0.5 it kept no item. The new one leaves them out, and is parent-based.
+- **Record stages** (`ItemTraces`, in `StageWorker`): for each item a batch touches, one root, `<stage>.item`, and at most
+  three spans beneath. Never one a record, so a CSV of many rows doesn't make a trace no store can hold. They are made
+  when the batch ends, from times noted.
+- **Landing:** each item of a group has a `land.item` in its own trace, linked to `land.group`.
+- **`AllowListSpanExporter` now drops a status's description too,** which is free text; nothing of ours set one.
+- **Measured:** 17 µs of CPU and 1.3 KB an item a stage, four spans, exported one at a time.
+
 Revision 2026-12-30 (lw), after the user's "Agree, start OB1": **alerts that don't go quiet while the fault goes on**
 (OB1 of [OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md), whose V1 to V8 are decided as recommended).
 
@@ -4179,7 +4194,7 @@ These never fail a file. They stop the process, which then restarts from the che
 - **`connector-core`** emits through `Telemetry` (`telemetry/`), on the OpenTelemetry **API** only. Until an SDK is installed everything is a no-op, so libraries and tests need nothing.
 - **`file-connector`** installs the SDK that `spring-boot-starter-opentelemetry` builds and exports over OTLP/HTTP (§12.1).
 
-**Traces:** `ingest.file` (root, one per file) contains:
+**Traces** (since (lx), one trace a document over every stage, its ID the item's; security/OBSERVABILITY.md §6.2): `ingest.item` (root, one per item) contains:
 - **`split.batch`** (file ID, format, last seq, count), which contains:
   - `storage.commit` (table, count);
   - `publish.batch` (count). This runs on the publishing thread, and its trace context is carried across, so it stays a child of its batch.

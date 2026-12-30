@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage;
 
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import com.sdh.healthcare.connector.runtime.telemetry.ItemTraceIds;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
@@ -17,6 +18,10 @@ import io.opentelemetry.sdk.metrics.data.LongPointData;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.testing.exporter.InMemoryLogRecordExporter;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +45,9 @@ public final class AuditCapture implements BeforeEachCallback, AfterEachCallback
 
     /** Keeps the events. */
     private InMemoryLogRecordExporter events;
+
+    /** Keeps the spans. */
+    private InMemorySpanExporter spans;
 
     /** Reads the counters. */
     private InMemoryMetricReader metrics;
@@ -65,7 +73,12 @@ public final class AuditCapture implements BeforeEachCallback, AfterEachCallback
     {
         events = InMemoryLogRecordExporter.create();
         metrics = InMemoryMetricReader.create();
+        spans = InMemorySpanExporter.create();
         sdk = OpenTelemetrySdk.builder()
+                .setTracerProvider(SdkTracerProvider.builder()
+                        .setIdGenerator(new ItemTraceIds())
+                        .addSpanProcessor(SimpleSpanProcessor.create(spans))
+                        .build())
                 .setLoggerProvider(SdkLoggerProvider.builder()
                         .addLogRecordProcessor(
                                 SimpleLogRecordProcessor.create(events))
@@ -87,6 +100,16 @@ public final class AuditCapture implements BeforeEachCallback, AfterEachCallback
     {
         Telemetry.install(OpenTelemetry.noop());
         sdk.close();
+    }
+
+    /**
+     * The spans ended so far.
+     *
+     * @return the spans, in the order they ended
+     */
+    public List<SpanData> spans()
+    {
+        return spans.getFinishedSpanItems();
     }
 
     /**

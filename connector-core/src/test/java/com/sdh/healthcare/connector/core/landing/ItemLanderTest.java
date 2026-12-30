@@ -18,6 +18,8 @@ import com.sdh.healthcare.connector.core.crypto.RecordIds;
 import com.sdh.healthcare.connector.core.maintenance.ItemPurge;
 import com.sdh.healthcare.connector.core.pipeline.RetryPolicy;
 import com.sdh.healthcare.connector.core.pipeline.UuidV7;
+import com.sdh.healthcare.connector.core.telemetry.SpanCapture;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -722,6 +724,44 @@ class ItemLanderTest
         assertThat(chunkRows(items.get(2).itemId())).isEqualTo(9);
         assertThat(lander().checkpoint()).hasValueSatisfying(
                 checkpoint -> assertThat(checkpoint.done()).isTrue());
+    }
+
+    /**
+     * Each item of a group has its landing in its own trace, linked to the
+     * span of the group's.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void eachItemOfAGroupIsInItsOwnTrace() throws Exception
+    {
+        byte[] bytes = data(10);
+        NewItem first = fileItem(bytes, "t/1");
+        NewItem second = fileItem(bytes, "t/2");
+        try (SpanCapture spans = new SpanCapture())
+        {
+            lander().landAll(List.of(
+                    new ItemLander.Grouped(first, opener(bytes)),
+                    new ItemLander.Grouped(second, opener(bytes))), BLOCK);
+
+            SpanData group = spans.all().stream()
+                    .filter(span -> "land.group".equals(span.getName()))
+                    .findFirst().orElseThrow();
+            for (NewItem item : List.of(first, second))
+            {
+                assertThat(spans.of(item.itemId())).singleElement()
+                        .satisfies(span ->
+                        {
+                            assertThat(span.getName()).isEqualTo("land.item");
+                            assertThat(span.getParentSpanContext().isValid())
+                                    .isFalse();
+                            assertThat(span.getLinks()).singleElement()
+                                    .satisfies(link -> assertThat(
+                                            link.getSpanContext().getSpanId())
+                                            .isEqualTo(group.getSpanId()));
+                        });
+            }
+        }
     }
 
     /**
