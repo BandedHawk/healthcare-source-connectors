@@ -1,6 +1,6 @@
 # Observability: the review before the soak
 
-**Review, 2026-12-30. Choices V1 to V8 (§4) decided as recommended the same day; OB1 to OB3 are built (§5.1 to §5.3).**
+**Review, 2026-12-30. Choices V1 to V8 (§4) decided as recommended the same day; OB1 to OB4 are built (§5.1 to §5.4).**
 Sections 1 to 3 describe the pipeline as it was before OB1. It opens phase 3 of [SOAK-TESTS.md](SOAK-TESTS.md) §4: what
 the pipeline tells its operators today, what can go wrong without anyone being told, and what to build before the
 72-hour soak. It sizes again the steps O1 to O13 of [security/OBSERVABILITY.md](security/OBSERVABILITY.md) §9.1, now
@@ -100,7 +100,7 @@ All decided as recommended, 2026-12-30.
 | OB1 (**built 2026-12-30**) | The alerts that go quiet, failures only in the pod's log, and expiry: metrics, rules, a test for all of the rules, and the documents | V1, V2, V4; O6, O11 |
 | OB2 (**built 2026-12-30**) | Spans in convert and transform, and one trace per document | V3; O1, O2 |
 | OB3 (**built 2026-12-30**) | Security rules, Alertmanager, and a dashboard row each for the lockbox and labels, accounting and audit, and duties | V5, V6; O8, O9, O12 |
-| OB4 | On the sandbox: each alert that can be caused there caused and delivered; a collector with a private CA; a search of all telemetry for test patients' names and identifiers | O3, O4, O6 |
+| OB4 (**done 2026-12-30**) | On the sandbox: each alert that can be caused there caused and delivered; a collector with a private CA; a search of all telemetry for test patients' names and identifiers | O3, O4, O6 |
 | OB5 | The soak's feed, sampler, shortened clocks and verdict, tried for an hour or two | V7; O13 |
 
 OB1 to OB3 are local work, OB4 and OB5 need the sandbox, and none needs AWS. The local soak follows OB5.
@@ -123,7 +123,7 @@ query of the registries was needed, so nothing had to be measured. The limit: a 
 through show only in the accounting, at the period's close.
 
 **Not covered:** entries unwritten when a pod stops; certificates presented as a client, to the database or Kafka. The
-alerts haven't been seen firing in a running Prometheus: that is OB4.
+alerts were seen firing in OB4 (§5.4).
 
 ### 5.2 OB2 as built
 
@@ -136,8 +136,8 @@ DESIGN.md (lx) has the detail; security/OBSERVABILITY.md §6.2 what a trace show
 - **Cost:** about 17 microseconds of CPU an item a stage, and 1.3 KB sent. Transform takes about 150 milliseconds of CPU a
   record.
 
-**Not covered:** operators' corrections and items completed by the reconciler have no span. No joined trace has been seen
-in a running trace store: that is OB4.
+**Not covered:** operators' corrections and items completed by the reconciler have no span. Joined
+traces were seen in a running trace store in OB4 (§5.4).
 
 ### 5.3 OB3 as built
 
@@ -151,7 +151,32 @@ DESIGN.md (ly) has the detail; security/OBSERVABILITY.md §6.4 the security aler
 
 **Not covered:** real receivers, which are the operator's. An alert on a Part 2 source's record without labels (O8's
 second half): a stage labels everything from an intake declared so, and nothing tells it of one that should have been.
-The alerts from a running pipeline are OB4.
+The alerts from a running pipeline are in §5.4.
+
+### 5.4 OB4 as run
+
+On the sandbox's C-CDA pipeline, 2026-12-30, with `scripts/sandbox.sh observability-check`; DESIGN.md (lz) has the faults
+it found and their fixes. Two runs: all seven steps, then the steps with something to put right, on images with the fixes.
+
+| Checked | Result |
+|---|---|
+| Alerts caused by a real fault and delivered | 31 of the 48 rules, each at the right receiver only |
+| What follows from a stage being down | held back while the page for the stage was sent |
+| Heartbeat | 18 in the second run, at most 300 seconds apart |
+| One trace a document | all 12 sample documents, four stages each |
+| A collector with a private CA | metrics arrive over TLS; a collector another CA signed is refused |
+| Patients' details | 74 names, birth dates, addresses, identifiers and telephone numbers of the 12 documents: none in the audit events, traces or metrics |
+| Documents sent during the faults | 342 and 168: all through once the faults were undone |
+| Dashboard | the new rows looked at in Grafana; the open failures' panels corrected |
+
+**17 rules weren't caused on the sandbox,** and rest on `promtool` or made-up events: `SdhTelemetryMissing`,
+`SdhSourceUnreachable`, `SdhLandingStalled`, `SdhBacklogGrowing`, `SdhDutiesFailing`, `SdhDataOutsideBoundary`,
+`SdhDataLocationUnknown`, `SdhCpuThrottled`, `SdhHeapNearFull`, `SdhStateTampered`, `SdhPurgeFailed`,
+`SdhKeyChangeFailed`, `SdhNetworkRefused`, `SdhLabelsLowered`, `SdhRestrictionOverridden`, `SdhNoAuditEvents` and
+`SdhProcessesStopping`.
+
+**Not covered:** a real receiver, or a person told. The dashboard's two panels on lockbox reads and labels had no data in
+the runs' hours.
 
 ## 6. What this won't cover
 

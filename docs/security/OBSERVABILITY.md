@@ -184,7 +184,7 @@ Prometheus 3 takes OTLP directly; nothing scrapes the stages.
     promote_resource_attributes: [service.instance.id, service.namespace, k8s.namespace.name]
   ```
 
-- `service.name` becomes the `job` label, and `service.instance.id` the `instance` label.
+- `service.namespace` and `service.name` become the `job` label, as `claims/convert-stage`, and `service.instance.id` the `instance` label.
 - **Names change on the way in:** dots become underscores, a counter gains `_total`, and a unit is added:
   `sdh.items.completed` is `sdh_items_completed_total`, `sdh.commit.duration` is
   `sdh_commit_duration_seconds_bucket`, `_sum` and `_count`, and `sdh.process.cpu_time` is
@@ -233,7 +233,7 @@ The stages' own metrics. The names are as they leave the pod; §4 gives Promethe
 | `sdh.labels.applied` | counter | where labels are set | records whose security labels the configured floor added to or raised, by intake ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.9) |
 | `sdh.labels.restricted` | counter | stages and control processes | records an operator's view left out or refused because of their labels, by stage |
 | `sdh.stage.failures`, `sdh.stage.failures_open`, `sdh.stage.failures_oldest_age` | counter, gauges | all | failures recorded; open now; the oldest open one's age |
-| `sdh.audit.archive_lag` | gauge | every stage and control process with an audit archive | how far the audit archive is behind the journal: the oldest uncopied entry's age, or the time since the last pass that succeeded (DESIGN.md (jc)) |
+| `sdh.audit.archive_lag` | gauge | every stage and control process with an audit archive | how far the audit archive is behind the journal: the oldest uncopied entry's age, or the time since the last pass that succeeded, or since the start if none has (DESIGN.md (jc)) |
 | `sdh.audit.journal_lag` | gauge (s) | every stage and control process with an audit journal (not admin commands) | how long the oldest entry not yet written has waited; 0 when none waits (DESIGN.md (lw)) |
 | `sdh.expiry.remaining` | gauge (s) | every process that has loaded one | the time left, below 0 once past, by `sdh.kind`: `certificate`, `trusted_ca`, `revocation_list` or `key_overlap`, and by `sdh.listener`, what uses it. It is for what the process has loaded, not the file as it is now: a renewed certificate counts once the pod restarts |
 | `sdh.accounting.late_periods` | gauge | the landing node, where it closes accounting periods | the accounting periods past their deadline and not closed ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §12) |
@@ -347,7 +347,7 @@ another store, write the same conditions in its own language: the table is compl
 | `SdhBreakGlass` | page | `admin.break_glass` | match it to its incident and the `pods/exec` audit |
 | `SdhComplianceOff` | page | `compliance.off` | never right for real PHI; silence it for a test pipeline |
 | `SdhNoAuditEvents` | page | no event from any pipeline for 6 hours | if documents are arriving, the export or collector has stopped; the journal has the events (HIPAA-OPERATIONS.md §3.3) |
-| `SdhStartRefused` | warn | `compliance.refused`, `labels.lowering_refused` | `sdh.check` and `sdh.setting` name what failed |
+| `SdhStartRefused` | warn | `compliance.refused`, `labels.lowering_refused` | `sdh.check` and `sdh.setting` name what failed. When the collector or the data boundary is itself refused, nothing is sent to it: `SdhStageDown` pages, and the pod's log says why |
 | `SdhProcessesStopping` | warn | `connector.fatal`, `lease.lost`: 5 or more in an hour | one or two in a failover are normal |
 | `SdhLabelsLowered` | warn | `labels.changed`, `sdh.outcome` = `lowered` or `removed` | match it to the privacy officer's decision |
 | `SdhSignInsRefused` | warn | `control.unauthenticated`: more than 10 in 15 minutes | `sdh.reason`: someone trying, or the identity provider out of reach |
@@ -378,6 +378,8 @@ Prometheus (`alerting:`) and Loki's ruler (`alertmanager_url`) at it.
 | `warn`, and anything without a severity of these | after a minute, to a queue read in working hours | daily |
 | `heartbeat` | every 5 minutes or so, to a service outside your cluster that alarms when it **stops** | |
 
+- **While a pipeline already has an alert open,** a new page for it goes out with the group's next message: up to 5
+  minutes, not 30 seconds, and up to 10 for a warning. Shorten `group_interval` if that is too long.
 - **The receivers are yours.** Each is a webhook whose address is read from a file, `page-url`, `warn-url` and
   `heartbeat-url`, from a Secret mounted at `/etc/alertmanager/secrets`. Replace them with your paging service's own
   settings.
@@ -434,25 +436,31 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
 - **Some alerts went quiet while the fault went on,** until 2026-12-30 (DESIGN.md (lw)): a stage that stayed down
   stopped being reported after an hour, a pipeline stopped as a whole raised nothing for push and queue intakes, and
   duties failing every time looked healthy. All 31 rules now have a `promtool` test (3.15.0), and the tests of the
-  quiet cases fail on the rules as they were. The new rules haven't been loaded into a running Prometheus.
+  quiet cases fail on the rules as they were. Loaded and seen firing on the sandbox the same day (below).
 - **What the new alerts don't see:** entries still unwritten when a pod is stopped (`audit.journal_not_closed`, in its
   own log; the weekly check finds the chain unclosed); certificates the stage presents as a client, to the database or
   Kafka; and any fault while Prometheus itself is down, unless the heartbeat of §6.5 has a service watching it.
 - **No security rules or delivery were shipped** until 2026-12-30 (DESIGN.md (ly)). Tried with Loki 3.7.8,
   Prometheus 3.15.0 and Alertmanager 0.35.1: made-up events raised each rule and reached the right receiver, and events
   just short of each raised none. The conditions also found the sandbox's stored events, from real stages, in its own
-  Loki (nine rules had some). No alert has come from a running pipeline this way, or gone to a real receiver.
+  Loki (nine rules had some). None has gone to a real receiver.
 - **Traces stopped at the split stage, and didn't join across stages,** until 2026-12-30 (DESIGN.md (lx)). Tested in
-  the unit tests; no joined trace has been looked at in a running trace store yet.
+  the unit tests, and seen on the sandbox: 12 documents, four stages each.
 - **A collector with a private CA's certificate couldn't be trusted** until 2026-11-29 without changing the JVM's
   trust store; `sdh.telemetry.otlp.trusted-cas` now names the CAs (§2.1, DESIGN.md (gi)). `OtlpTrustTest` checks
-  the file is read and refused when bad; no export to a real collector with a private CA has been tried.
+  the file is read and refused when bad. Tried on the sandbox 2026-12-30: metrics arrive over TLS, and a collector
+  another CA signed is refused.
+- **Tried on a running pipeline 2026-12-30** (OB4, DESIGN.md (lz)): 31 of the 48 rules caused by real faults and delivered
+  to a test receiver, and no test patient's detail in any audit event, trace or metric. It found an archive lag that
+  read 0 when no copy had ever worked, refused starts that never reached the collector, and `SdhTelemetryMissing`
+  firing for the collector itself: all fixed. [OBSERVABILITY-REVIEW.md](../OBSERVABILITY-REVIEW.md) §5.4 names the 17
+  rules not caused.
 - **Only Prometheus's OTLP receiver and Grafana LGTM have been run.** The other back ends of §5 are untested.
 
 ### 9.1 Further work (noted 2026-12-18, not scheduled)
 
 **Reviewed 2026-12-30:** [OBSERVABILITY-REVIEW.md](../OBSERVABILITY-REVIEW.md) sets a new order, OB1 to OB5, for the
-steps below. OB3 is built: O12's delivery, but for the site check's subscriber and the mailbox, and the dashboard rows
+steps below. OB4 is done: O3, O4 and O6's search. OB3 is built: O12's delivery, but for the site check's subscriber and the mailbox, and the dashboard rows
 of O8 and O9. O8's alert on an unlabelled record isn't built. OB2, the traces (O1 and O2), is built, with the item's ID
 in place of O2's carried context. OB1, the alerts, is built: it covers O6's failures and lag, and O11's warning before
 a list lapses.

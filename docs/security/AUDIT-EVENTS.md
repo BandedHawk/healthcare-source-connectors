@@ -199,7 +199,7 @@ HIPAA-OPERATIONS.md §3.1 asks the analyst to look at each day, or one that shou
 | `compliance.checked` | I | all | `profile`, `count` | the compliance profile passed at startup; `count` checks were run |
 | `compliance.waived` | W | all | `profile`, `check`, `setting`, `waiver_reason` | a check was waived, at every start, for each waiver. **Review:** each must match the security official's record |
 | `compliance.off` | W | all | `profile` | the process started with no compliance profile (`none`). **Review:** never for real PHI |
-| `compliance.refused` | E | all | `profile`, `check`, `setting` | a check failed and the process refused to start; also when a table's bucket has no versioning (`StoreVersioningGuard`). **Review** |
+| `compliance.refused` | E | all | `profile`, `check`, `setting` | a check failed and the process refused to start (sent to the collector, not in the journal; only in the pod's log when the collector or the data boundary is what was refused); also when a table's bucket has no versioning (`StoreVersioningGuard`). **Review** |
 | `compliance.boundary` | I | all | `outcome` (`set`, `unset`), `boundary`, `count` | at each start: the data boundary, and how many destinations the settings name; or that none is set |
 | `compliance.crossing` | W | all | `destination`, `location`, `data_kind`, `crossing_basis` | at each start, for each destination allowed outside the data boundary. **Review:** each must match the buyer's assessment or contract it names |
 | `compliance.location_unanswered` | W | all | `destination` | at each start, for each bucket or key the cloud provider wouldn't tell of, or of its copies, that the operator's declaration stands for (CONFIGURATION.md §1.1) |

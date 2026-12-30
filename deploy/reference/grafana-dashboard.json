@@ -163,7 +163,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "sum(sdh_stage_failures_open{service_namespace=~\"$pipeline\"}) or vector(0)"
+          "expr": "sum(max by (service_namespace, job, sdh_stage) (sdh_stage_failures_open{service_namespace=~\"$pipeline\"})) or vector(0)"
         }
       ],
       "id": 3
@@ -598,7 +598,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "sum by (job) (sdh_stage_failures_open{service_namespace=~\"$pipeline\"})",
+          "expr": "sum by (job) (max by (job, sdh_stage) (sdh_stage_failures_open{service_namespace=~\"$pipeline\"}))",
           "legendFormat": "{{job}} open"
         }
       ],
@@ -928,7 +928,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "sum(increase(sdh_restrictions_unavailable_total{service_namespace=~\"$pipeline\"}[1h])) or vector(0)"
+          "expr": "round(sum(increase(sdh_restrictions_unavailable_total{service_namespace=~\"$pipeline\"}[1h]))) or vector(0)"
         }
       ],
       "id": 22
@@ -981,7 +981,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "sum(increase(sdh_consent_feed_files_total{service_namespace=~\"$pipeline\",sdh_outcome!=\"taken\"}[24h])) or vector(0)"
+          "expr": "round(sum(increase(sdh_consent_feed_files_total{service_namespace=~\"$pipeline\",sdh_outcome!=\"taken\"}[24h]))) or vector(0)"
         }
       ],
       "id": 23

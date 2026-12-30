@@ -67,6 +67,11 @@
 #   scripts/sandbox.sh session-alerts-check
 #                                  the AWS session's alert rules under its Prometheus's settings, and the lockbox's
 #                                  three alerts caused and seen firing (25 minutes)
+#   scripts/sandbox.sh observability-check [undo]
+#                                  real faults on the first pipeline, and the reference alert rules and delivery run over
+#                                  what it sends; each document's trace; telemetry over TLS under a private CA; and
+#                                  patients' details looked for in all of it (OBSERVABILITY-REVIEW.md OB4; 2.5 hours).
+#                                  SDH_ALERT_TOOLS: a folder with loki, prometheus and alertmanager
 #   scripts/sandbox.sh csv-privacy-check
 #                                  on a CSV pipeline: a restriction on a person in its rows, a row blocked at its
 #                                  source, a changed header and rows with no patient number, held to gold and to the
@@ -4251,6 +4256,12 @@ case "${1:-}" in
   lockbox-session-check) start_cluster; lockbox_session_check ;;
   close-drill-check) start_cluster; close_drill_check ;;
   session-alerts-check) start_cluster; session_alerts_check ;;
+  observability-check)
+    start_cluster
+    # shellcheck source=scripts/observability-check.sh
+    source "$ROOT/scripts/observability-check.sh"
+    observability_check "${2:-}"
+    ;;
   node-loss-check) start_cluster; node_loss_check "${2:-}" ;;
   recent-check) start_cluster; recent_check ;;
   accounting-check) accounting_check ;;

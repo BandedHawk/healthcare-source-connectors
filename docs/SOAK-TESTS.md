@@ -114,7 +114,8 @@ need to see, so observability waits for them:
 
 **Phase 3, observability,** sized again once phase 2 is done, since phase 2 changes its scope. **Reviewed 2026-12-30**
 ([OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md)): choices V1–V8 decided as recommended, in a new
-order, OB1–OB5; OB1, the alerts, OB2, the traces, and OB3, security alerts and delivery, built:
+order, OB1–OB5; OB1, the alerts, OB2, the traces, OB3, security alerts and delivery, built, and
+OB4, all of it tried on the sandbox, done 2026-12-30; next OB5, the soak's tools:
 
 10. O1–O5 (OBSERVABILITY.md §9.1): spans for convert and transform, traces joined across stages, alert rules
     seen to fire, a collector with a private CA, a second back end.

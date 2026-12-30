@@ -667,6 +667,17 @@ No stage changes. Load `prometheus-rules.yaml` again, for the heartbeat. Before 
 service that alarms when it stops: an existing route would send it as an alert that never ends. The security rules and
 `alertmanager.yml` are new and optional (OBSERVABILITY.md §6.4, §6.5; DESIGN.md (ly)).
 
+### 3.35 Taking the release whose alerts were tried on a running pipeline
+
+Upgrade every stage, then load `prometheus-rules.yaml` and the dashboard again (DESIGN.md (lz)).
+
+- `SdhTelemetryMissing` no longer fires for the collector's own metrics, or any other series without a pipeline.
+- `sdh.audit.archive_lag` now rises when no copy has succeeded since the pod started. If the archive has never worked,
+  `SdhAuditArchiveBehind` starts to fire: it is right to.
+- A start refused over its compliance settings now sends its `compliance.refused` events to the collector before the pod
+  exits, so `SdhStartRefused` can fire. It waits 5 seconds at most.
+- The dashboard's "Failures open" counted a stage once for each of its pods. It now shows a lower, correct number.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

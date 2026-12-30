@@ -140,6 +140,9 @@ tests:
         values: '1x20'
       - series: 'target_info{service_namespace="claims",job="claims/transform-stage",instance="pod-b"}'
         values: '1x2900'
+      # Not a stage: a collector's own metrics, stopped at 20 minutes.
+      - series: 'target_info{job="opentelemetry-collector",instance="one"}'
+        values: '1x20'
     alert_rule_test:
       - eval_time: 25m
         alertname: SdhTelemetryMissing

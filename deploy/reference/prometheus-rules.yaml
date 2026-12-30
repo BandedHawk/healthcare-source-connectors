@@ -5,8 +5,9 @@
 #
 # Alert rules to start with, from OBSERVABILITY.md §6.1, for a Prometheus
 # that takes the stages' OTLP metrics directly (OBSERVABILITY.md §4):
-# service.name is the job label, and service.namespace, promoted, the
-# service_namespace label, one value a pipeline.
+# the job label is service.namespace/service.name, as claims/convert-stage,
+# and service.namespace, promoted, is the service_namespace label, one value
+# a pipeline.
 #
 # Load it with rule_files in prometheus.yml, or wrap its groups in a
 # PrometheusRule for the Prometheus Operator. Check the series' names in
@@ -168,13 +169,15 @@ groups:
       - alert: SdhTelemetryMissing
         # A stage's job that sent metrics in the past 3 days and none in the
         # past 10 minutes. A job stopped on purpose also fires, until 3 days
-        # have passed: silence it.
+        # have passed: silence it. Other programs that send to the same
+        # Prometheus, such as a collector, have no service_namespace, and
+        # aren't the pipeline's to alert on.
         expr: >
           group by (service_namespace, job)
-            (last_over_time(target_info[3d]))
+            (last_over_time(target_info{service_namespace!=""}[3d]))
           unless
           group by (service_namespace, job)
-            (last_over_time(target_info[10m]))
+            (last_over_time(target_info{service_namespace!=""}[10m]))
         labels:
           severity: warn
         annotations:

@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.runtime.compliance;
 import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
 import com.sdh.healthcare.connector.runtime.telemetry.AuditJournals;
+import com.sdh.healthcare.connector.runtime.telemetry.RefusedStart;
 import com.sdh.healthcare.connector.core.telemetry.Attr;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
@@ -52,7 +53,7 @@ import org.springframework.core.env.Environment;
  * <p>A refusal is logged as one {@code compliance.refused} audit event per
  * finding, naming the check and the setting, never a value, and startup
  * fails with the same list. Telemetry isn't exported yet at that point, so
- * these reach the console only. Once the node has started, the profile,
+ * {@link RefusedStart} sends these. Once the node has started, the profile,
  * each waiver and its reason, or that the profile is off, are audited
  * through the exporter as well.
  *
@@ -508,14 +509,7 @@ public class ComplianceConfiguration
                     settings));
             if (!outcome.passed())
             {
-                Telemetry telemetry = Telemetry.get();
-                for (ComplianceRules.Finding finding : outcome.refused())
-                {
-                    telemetry.auditError("compliance.refused",
-                            Fields.of(Attr.PROFILE, outcome.profile().id())
-                                    .with(Attr.CHECK, finding.check().id())
-                                    .with(Attr.SETTING, finding.setting()));
-                }
+                auditRefusal(outcome);
                 throw new IllegalStateException(refusal(outcome));
             }
             if (outcome.profile() == ComplianceProfile.NONE)
@@ -534,6 +528,39 @@ public class ComplianceConfiguration
                                         .distinct()
                                         .collect(Collectors.joining(", "))
                                         + ")");
+            }
+        }
+
+        /**
+         * Audits what was refused, one event a finding, and sends it to
+         * the collector, unless the collector or the data boundary is
+         * among what was refused: then it may be where nothing should go.
+         *
+         * @param outcome what the profile found
+         */
+        private void auditRefusal(ComplianceRules.Outcome outcome)
+        {
+            Consumer<Telemetry> events = telemetry ->
+            {
+                for (ComplianceRules.Finding finding : outcome.refused())
+                {
+                    telemetry.auditError("compliance.refused",
+                            Fields.of(Attr.PROFILE, outcome.profile().id())
+                                    .with(Attr.CHECK, finding.check().id())
+                                    .with(Attr.SETTING, finding.setting()));
+                }
+            };
+            if (outcome.refused().stream()
+                    .map(ComplianceRules.Finding::setting)
+                    .anyMatch(setting -> setting.startsWith(
+                            "sdh.telemetry.otlp.")
+                            || setting.startsWith("sdh.compliance.")))
+            {
+                events.accept(Telemetry.get());
+            }
+            else
+            {
+                RefusedStart.audit(environment, events);
             }
         }
 

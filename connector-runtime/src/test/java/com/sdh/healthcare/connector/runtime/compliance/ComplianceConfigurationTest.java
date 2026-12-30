@@ -8,8 +8,16 @@ package com.sdh.healthcare.connector.runtime.compliance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -55,6 +63,82 @@ class ComplianceConfigurationTest
                             .hasMessageContaining("keys-local")
                             .hasMessageNotContaining("http://vault");
                 });
+    }
+
+    /**
+     * A refusal reaches the collector before the process stops, so that
+     * {@code SdhStartRefused} can fire: nothing else is exported yet.
+     *
+     * @throws IOException if the collector can't start
+     */
+    @Test
+    void aRefusalIsSentToTheCollector() throws IOException
+    {
+        List<String> sent = refusedWith(
+                "sdh.compliance.waive.transport-plaintext=test only");
+        assertThat(sent).singleElement().asString()
+                .contains("compliance.refused", "keys-local",
+                        "service.namespace", "claims")
+                .doesNotContain("a-secret-value");
+    }
+
+    /**
+     * Nothing is sent to a collector that is itself refused, or when the
+     * data boundary is: it may be where nothing should go.
+     *
+     * @throws IOException if the collector can't start
+     */
+    @Test
+    void aRefusedCollectorIsSentNothing() throws IOException
+    {
+        assertThat(refusedWith("sdh.compliance.boundary=CA",
+                "sdh.compliance.waive.transport-plaintext=test only"))
+                .isEmpty();
+        assertThat(refusedWith("sdh.telemetry.otlp.trusted-cas=/none"))
+                .isEmpty();
+    }
+
+    /**
+     * Starts a context that is refused, beside a collector.
+     *
+     * @param settings more settings
+     * @return what the collector received at {@code /v1/logs}
+     * @throws IOException if the collector can't start
+     */
+    private List<String> refusedWith(String... settings) throws IOException
+    {
+        List<String> sent = new CopyOnWriteArrayList<>();
+        HttpServer collector = HttpServer.create(
+                new InetSocketAddress("127.0.0.1", 0), 0);
+        collector.createContext("/v1/logs", exchange ->
+        {
+            byte[] body = exchange.getRequestBody().readAllBytes();
+            if ("gzip".equals(exchange.getRequestHeaders()
+                    .getFirst("Content-Encoding")))
+            {
+                body = new GZIPInputStream(new ByteArrayInputStream(body))
+                        .readAllBytes();
+            }
+            sent.add(new String(body, StandardCharsets.ISO_8859_1));
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        collector.start();
+        try
+        {
+            runner.withPropertyValues("sdh.compliance.profile=hipaa",
+                    "sdh.telemetry.pipeline=claims",
+                    "sdh.crypto.vault.token=a-secret-value",
+                    "sdh.telemetry.otlp.endpoint=http://127.0.0.1:"
+                            + collector.getAddress().getPort())
+                    .withPropertyValues(settings)
+                    .run(context -> assertThat(context).hasFailed());
+        }
+        finally
+        {
+            collector.stop(0);
+        }
+        return sent;
     }
 
     /** Waivers for every check let the context start. */

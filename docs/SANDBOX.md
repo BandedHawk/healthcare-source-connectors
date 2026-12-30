@@ -232,6 +232,8 @@ scripts/sandbox.sh lockbox-keys-check  # its register at a purge, moved to a sec
 scripts/sandbox.sh lockbox-session-check  # the AWS session's lockbox and restore tool, tried whole
 scripts/sandbox.sh close-drill-check   # the session's purge, close and landing-restart drill, tried whole (15 min)
 scripts/sandbox.sh session-alerts-check  # the session's alert rules, and the lockbox's alerts seen firing (25 min)
+SDH_ALERT_TOOLS=<folder> scripts/sandbox.sh observability-check  # causes alerts, sees them sent (3 h; §5.4 of the review)
+scripts/sandbox.sh observability-check undo  # puts back what a stopped run left
 scripts/sandbox.sh revocation-check    # after harness-up: fetched revocation lists and an OCSP responder
 scripts/sandbox.sh row-security-check  # each stage's login against the Iceberg catalog's row security
 scripts/sandbox.sh node-loss-check     # a worker VM destroyed mid-load (300 documents); every item ends once
@@ -1097,6 +1099,12 @@ Checked again since: see the end of this section.
   ended once at each stage. **Found on the way:** the lockbox's alert counters never fired on a pod's first count
   (fixed, images rebuilt, shown firing); killing `minikube kubectl`'s PID left its kubectl forwarding (every check's
   forwards now stopped with it); landing restarted before convert took convert's room. `stop`.
+- **Alerts, traces and telemetry on a running pipeline (2026-12-30, revision (lz); OBSERVABILITY-REVIEW.md §5.4).** On
+  `ccda-push`, `observability-check` in two runs: 31 alerts caused and delivered to a test receiver, 12 documents' traces
+  whole, telemetry over TLS under a private CA, no test patient's detail in the telemetry, and all 510 documents sent
+  during the faults through at the end. `SDH_ALERT_TOOLS` is a folder with `loki`, `prometheus` and `alertmanager`;
+  `SDH_OBS_STEPS` picks steps. A search of hours of traces ran the telemetry pod out of memory, so each of its programs
+  now has a limit of its own (`GOMEMLIMIT`).
 - **CSV privacy end to end (2026-12-30, revision (lu); CSV-PRIVACY.md §9).** On `csv-files`, `csv-privacy-check` passed
   after two lockbox faults it found were fixed: a second copy of a restricted record was shown to operators, and a
   source-blocked record made `lineage` answer `500`. The register's table changed its key at the transform stage's start,

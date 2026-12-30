@@ -78,12 +78,14 @@ public final class AuditArchiver implements AutoCloseable
 
     /**
      * The oldest uncopied entry's time as of the last pass, in epoch
-     * milliseconds; 0 if none, -1 before the first pass or after a failed
-     * one.
+     * milliseconds; 0 if none, -1 before the first pass.
      */
     private final AtomicLong oldestUncopied = new AtomicLong(-1);
 
-    /** When the last pass that succeeded ended, in epoch milliseconds. */
+    /**
+     * When the last pass that succeeded ended, or the archiver started, in
+     * epoch milliseconds; -1 before either.
+     */
     private final AtomicLong lastPass = new AtomicLong(-1);
 
     /**
@@ -122,6 +124,8 @@ public final class AuditArchiver implements AutoCloseable
         {
             throw new IllegalStateException("Already started");
         }
+        // Until a pass succeeds, the time since the start counts.
+        lastPass.compareAndSet(-1, clock.millis());
         runner = Executors.newSingleThreadScheduledExecutor(task ->
         {
             Thread thread = new Thread(task, "sdh-audit-archiver");
@@ -154,27 +158,56 @@ public final class AuditArchiver implements AutoCloseable
     {
         int chains = 0;
         long entries = 0;
-        for (UUID chainId : behind())
+        try
         {
-            long copied = copy(chainId);
-            if (copied > 0)
+            for (UUID chainId : behind())
             {
-                chains++;
-                entries += copied;
+                long copied = copy(chainId);
+                if (copied > 0)
+                {
+                    chains++;
+                    entries += copied;
+                }
             }
         }
-        Instant oldest = oldestUncopied();
-        oldestUncopied.set(oldest == null ? 0 : oldest.toEpochMilli());
+        catch (SQLException | RuntimeException failure)
+        {
+            // Measured all the same: the entries' own age counts on
+            // across the stage's restarts, as the time since a pass
+            // doesn't.
+            try
+            {
+                measure();
+            }
+            catch (SQLException | RuntimeException unread)
+            {
+                failure.addSuppressed(unread);
+            }
+            throw failure;
+        }
+        measure();
         lastPass.set(clock.millis());
         return new Pass(chains, entries);
+    }
+
+    /**
+     * Notes the oldest uncopied entry's time.
+     *
+     * @throws SQLException if the journal can't be read
+     */
+    private void measure() throws SQLException
+    {
+        Instant oldest = oldestUncopied();
+        oldestUncopied.set(oldest == null ? 0 : oldest.toEpochMilli());
     }
 
     /**
      * How far the archive is behind the journal (NIST SP 800-53 AU-5:
      * a failure of audit storage is alerted on): the age of the oldest
      * entry not yet copied, as of the last pass, or, if passes are
-     * failing, the time since the last one that succeeded, whichever is
-     * longer. For the gauge {@code sdh.audit.archive_lag}.
+     * failing, the time since the last one that succeeded, or since the
+     * start if none has, whichever is longer. For the gauge
+     * {@code sdh.audit.archive_lag}.
      *
      * @return the lag in seconds; 0 when everything is copied
      */

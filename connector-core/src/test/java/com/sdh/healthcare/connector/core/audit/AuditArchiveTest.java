@@ -38,6 +38,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.postgresql.ds.PGSimpleDataSource;
 
 /**
  * Tests the audit journal's archive outside the database (revision (jc)):
@@ -269,6 +270,40 @@ class AuditArchiveTest
         archiver.pass();
         archiver.pass();
         assertThat(archiver.lagSeconds()).isZero();
+    }
+
+    /**
+     * An archive that has refused every write since the stage started, for
+     * its place or its permissions are wrong, is behind: by the oldest
+     * entry's age, which a restart doesn't reset, or, if the journal can't
+     * be read either, by the time since the start.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void isBehindWhenNoWriteHasEverSucceeded() throws Exception
+    {
+        journal(250);
+        Files.write(store.resolve("refused"), new byte[1]);
+        AuditArchive refusing = new AuditArchive(new LocalFileIO(),
+                store.resolve("refused/audit").toString(),
+                tables.archiveScope());
+        AuditArchiver archiver = new AuditArchiver(dataSource, tables,
+                refusing, 100, Clock.offset(Clock.systemUTC(),
+                        Duration.ofMinutes(30)));
+        assertThatThrownBy(archiver::pass)
+                .isInstanceOf(RuntimeException.class);
+        assertThat(archiver.lagSeconds()).isBetween(1700L, 1900L);
+
+        PGSimpleDataSource nowhere = new PGSimpleDataSource();
+        nowhere.setUrl("jdbc:postgresql://localhost:1/none");
+        try (AuditArchiver blind = new AuditArchiver(nowhere, tables,
+                refusing, 100, Clock.systemUTC())
+                .start(Duration.ofSeconds(1)))
+        {
+            Thread.sleep(2500);
+            assertThat(blind.lagSeconds()).isGreaterThanOrEqualTo(2);
+        }
     }
 
     /**

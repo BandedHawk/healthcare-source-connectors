@@ -317,6 +317,21 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-30 (lz), after the user's "Committed, start OB4": **alerts, traces and telemetry tried on the running
+sandbox** (OB4 of [OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md) §5.4). `scripts/sandbox.sh observability-check` causes
+each fault, runs the real alert programs beside the pipeline, and undoes everything. It found three faults:
+
+- **An archive that had never worked read as up to date.** `AuditArchiver` measured its lag from the last pass that
+  succeeded, and showed 0 without one. It now counts from its start, and measures again after a failed pass.
+- **A start refused over compliance settings never reached the collector:** the process ended before telemetry began, so
+  `SdhStartRefused` could not fire. `RefusedStart` sends those events alone, for 5 seconds at most. It sends nothing if the
+  refused setting is the collector's own or one of `sdh.compliance.*`, as the address may be what was refused. The
+  journal isn't written: the process may not touch its stores.
+- **`SdhTelemetryMissing` fired for the collector's own metrics,** which have no pipeline. It now needs one.
+
+The dashboard's open failures were summed over pods that each report the whole stage: now the highest of a stage's pods.
+Left as it is, and in KNOWN-GAPS.md: a signed-in caller refused for a path outside the API isn't audited.
+
 Revision 2026-12-30 (ly), after the user's "Committed, start OB3": **security alerts, and alerts delivered** (OB3 of
 [OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md), V5 and V6). No stage's code changes.
 
@@ -3639,7 +3654,7 @@ A product its customers operate must refuse to start in a way that would break H
 
 **When:**
 - **Before any other bean is made** (a `BeanFactoryPostProcessor`), so a refused node never connects to a store, a broker or a KMS.
-- **Startup fails** with the list of refusals. Each refusal is also logged as a `compliance.refused` audit event, which reaches the console only, since nothing is exported yet.
+- **Startup fails** with the list of refusals. Each refusal is also logged as a `compliance.refused` audit event, sent to the collector before the process stops (`RefusedStart`, waiting 5 seconds at most), unless the collector or the data boundary is itself refused; the audit journal isn't written (revision (lz)).
 - **Once the node has started,** the outcome is audited through the exporter as well:
   - `compliance.checked` (profile, and the number of waived findings);
   - one `compliance.waived` per waived finding (check, setting, reason);
