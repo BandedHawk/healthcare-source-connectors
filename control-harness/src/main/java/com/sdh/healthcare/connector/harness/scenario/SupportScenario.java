@@ -40,7 +40,7 @@ public final class SupportScenario implements Scenario
     @Override
     public String summary()
     {
-        return "health, settings, compliance and the support bundle, with"
+        return "health, settings, compliance, locations and the bundle, with"
                 + " no secret";
     }
 
@@ -70,16 +70,25 @@ public final class SupportScenario implements Scenario
                     "/compliance").expect(200);
             HarnessFailure.check(compliance.field("profile") != null,
                     stage + ": no profile in " + compliance);
+            Reply locations = harness.stage(stage).get(VIEWER,
+                    "/locations").expect(200);
+            HarnessFailure.check(Boolean.TRUE.equals(locations.json().get(
+                    "pipeline")), stage + ": the pipeline's locations aren't"
+                    + " kept (" + locations.json().get("problem") + ")");
+            HarnessFailure.check(Boolean.TRUE.equals(locations.json().get(
+                    "sameBoundary")), stage + ": boundaries differ in "
+                    + locations);
             Reply bundle = harness.stage(stage).get(VIEWER,
                     "/support-bundle").expect(200);
             for (String part : List.of("build", "health", "settings",
-                    "compliance", "control", "status", "operations"))
+                    "compliance", "locations", "control", "status",
+                    "operations"))
             {
                 HarnessFailure.check(bundle.json().containsKey(part),
                         stage + ": the bundle has no " + part);
             }
             for (Reply answer : List.of(health, settings, compliance,
-                    bundle))
+                    locations, bundle))
             {
                 for (String secret : harness.target().secrets())
                 {

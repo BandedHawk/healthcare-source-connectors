@@ -164,12 +164,25 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Answer"}
         default: {$ref: "#/components/responses/Problem"}
+  /locations:
+    get:
+      operationId: locations
+      summary: Where the pipeline's data is, and whether its stages agree
+      description: Permission `pipeline.view`. Each stage's destinations as
+        it last kept them, with the region or country, who said so
+        (`found`, `settings`, `declared`, `unknown`), the standing to the
+        data boundary and the kind of data; whether every running stage has
+        the same boundary; the stages not seen in the last hour; and what
+        the product can't see. Names hosts, buckets and keys, no PHI.
+      responses:
+        "200": {$ref: "#/components/responses/Answer"}
+        default: {$ref: "#/components/responses/Problem"}
   /support-bundle:
     get:
       operationId: supportBundle
       summary: Everything support needs, as one JSON document, no PHI
       description: Permission `pipeline.view`. The build, health,
-        settings (secrets removed), compliance, control state, the stage's
+        settings (secrets removed), compliance, locations, control state, the stage's
         status and the last 50 operations without their parameters or
         reasons. A part that can't be read names only the failure's class.
       responses:

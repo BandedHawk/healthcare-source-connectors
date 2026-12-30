@@ -9,6 +9,7 @@ package com.sdh.healthcare.connector.stage.admin;
 import com.sdh.healthcare.connector.core.audit.AuditArchive;
 import com.sdh.healthcare.connector.core.audit.AuditTables;
 import com.sdh.healthcare.connector.core.audit.AuditTrail;
+import com.sdh.healthcare.connector.runtime.compliance.LocationLedger;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.stage.ControlState;
@@ -204,6 +205,19 @@ public final class AuditTarget implements AutoCloseable
             statement.setQueryTimeout(10);
             statement.execute("SELECT 1");
         }
+    }
+
+    /**
+     * Where the pipeline's processes keep its data, to read
+     * (DATA-BOUNDARY.md, B6).
+     *
+     * @param schema the pipeline's shared control schema
+     * @return the rows, on a read-only connection
+     * @throws IllegalArgumentException if the schema isn't a plain name
+     */
+    public LocationLedger locations(String schema)
+    {
+        return new LocationLedger(reading.dataSource(), schema);
     }
 
     /**

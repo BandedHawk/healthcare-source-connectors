@@ -317,6 +317,25 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-29 (ln), after the user's "Committed, start step 3": **any stage reports where the pipeline's data is,
+and stages with different boundaries are found** (DB3 of security/DATA-BOUNDARY.md §6.3).
+- **Kept:** `LocationRecorder`, on a platform thread in every stage and control API, writes the process's boundary and
+  destinations, as the guard or the daily check last found them, to `sdh_data_location` in the shared control schema
+  (`LocationLedger`): at its start and every 5 minutes. A database that fails, or a table not laid out, is logged and
+  stops nothing.
+- **Compared:** the boundaries of the processes seen within the hour, in any order of their values, none counting as
+  one: `compliance.boundaries_differ`, and the gauge `sdh.compliance.boundaries` for `SdhDataBoundariesDiffer` (an hour).
+- **Reported:** `locations`, `GET /locations` (`pipeline.view`), and in the support bundle, with the stages not running
+  and what the product can't see. Without the shared schema, one process's settings only, said so.
+- **Layout:** the table is in `postgres-layout.sql`; a database laid out before needs `postgres-relayout.sql`
+  (UPGRADES.md §3.26).
+- **Tried on the sandbox** (2026-12-29): `locations` at split listed all four stages. With a boundary set at split alone,
+  split audited the difference as it started, and the other stages' gauges rose within their 5 minutes; taken away, they
+  agreed again. The harness's `support` scenario read `GET /locations` at every stage's control API. The alert rules'
+  tests passed. `StageRolesIT`: each stage's own login writes and reads the table `postgres-relayout.sql` adds, and
+  can't delete from it or make it. Its database is now kept in memory.
+- **Not tried:** AWS, where the report would show what a provider told; the sandbox's store can't be asked.
+
 Revision 2026-12-29 (lm), after the user's "Committed, start step 2": **a stage asks its cloud provider where its
 buckets, keys and their copies are** (DB2 of security/DATA-BOUNDARY.md §6.3).
 - **Asked:** `ProviderLocations` asks S3 (`HeadBucket`, `GetBucketReplication`), S3 Control for an access point's

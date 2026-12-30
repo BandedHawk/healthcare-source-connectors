@@ -92,6 +92,10 @@ public final class DataBoundary
     private static final Pattern SIGN_KEY =
             Pattern.compile("[.]key[.-]?ref$");
 
+    /** Settings that name a certificate revocation list or responder. */
+    private static final Pattern REVOCATION =
+            Pattern.compile("[.-](crl|ocsp)[.-]");
+
     /** An S3 access point's ARN, of one region or several. */
     private static final Pattern ACCESS_POINT = Pattern.compile(
             "arn:aws[a-z-]*:s3:[a-z0-9-]*:[0-9]+:accesspoint/.+");
@@ -168,6 +172,9 @@ public final class DataBoundary
      */
     private final Map<String, Boolean> unanswered;
 
+    /** Whether the provider was asked about any destination. */
+    private final boolean asked;
+
     /**
      * A location.
      *
@@ -238,6 +245,46 @@ public final class DataBoundary
             Location location, Source source, boolean inside,
             Crossing crossing)
     {
+
+        /**
+         * What goes there, for the location report: what its crossing
+         * says, else by the settings that name it. A collector gets item
+         * IDs, {@code pseudonymous}; an identity provider, a revocation
+         * list and a KMS get none of the pipeline's data; any other may
+         * hold PHI.
+         *
+         * @return {@code phi}, {@code pseudonymous} or {@code none}
+         */
+        public String data()
+        {
+            if (crossing != null)
+            {
+                return crossing.data();
+            }
+            if (settings.stream().allMatch(DataBoundary::noData))
+            {
+                return "none";
+            }
+            return settings.stream().allMatch(each -> noData(each)
+                    || each.startsWith("sdh.telemetry.otlp."))
+                            ? "pseudonymous" : "phi";
+        }
+    }
+
+    /**
+     * Whether what a setting names gets none of the pipeline's data: a key
+     * service, an identity provider or a certificate's revocation list.
+     *
+     * @param setting the setting
+     * @return true if so
+     */
+    private static boolean noData(String setting)
+    {
+        return WRAP_KEY.matcher(setting).find()
+                || SIGN_KEY.matcher(setting).find()
+                || setting.startsWith("sdh.crypto.")
+                || SIGN_IN.stream().anyMatch(setting::startsWith)
+                || REVOCATION.matcher(setting).find();
     }
 
     /**
@@ -248,10 +295,13 @@ public final class DataBoundary
      * @param findings     what was found against the boundary
      * @param unanswered   what the provider didn't answer for, and whether
      *                     it is declared
+     * @param asked        whether the provider was asked about any
      */
     private DataBoundary(Set<String> allowed, List<Destination> destinations,
-            List<Finding> findings, Map<String, Boolean> unanswered)
+            List<Finding> findings, Map<String, Boolean> unanswered,
+            boolean asked)
     {
+        this.asked = asked;
         this.unanswered = Map.copyOf(unanswered);
         this.allowed = allowed;
         this.destinations = List.copyOf(destinations);
@@ -391,7 +441,9 @@ public final class DataBoundary
             }
         });
         return new DataBoundary(allowed, destinations,
-                findings.stream().distinct().toList(), unanswered);
+                findings.stream().distinct().toList(), unanswered,
+                asker != null && !allowed.isEmpty()
+                        && !finder.questions().isEmpty());
     }
 
     /**
@@ -528,6 +580,17 @@ public final class DataBoundary
     }
 
     /**
+     * Whether the provider was asked about any destination: only with a
+     * boundary set, and a bucket or key it can be asked about.
+     *
+     * @return true if it was, whether or not it answered
+     */
+    boolean asked()
+    {
+        return asked;
+    }
+
+    /**
      * Whether the provider answered everything it was asked.
      *
      * @return true if it did, or wasn't asked
@@ -535,6 +598,40 @@ public final class DataBoundary
     boolean answered()
     {
         return unanswered.isEmpty();
+    }
+
+    /**
+     * Whether the provider didn't answer for a destination, or not wholly,
+     * so copies of it may not be known.
+     *
+     * @param id the destination
+     * @return true if it didn't
+     */
+    boolean unanswered(String id)
+    {
+        return unanswered.containsKey(id);
+    }
+
+    /**
+     * How a destination stands to the boundary.
+     *
+     * @param destination the destination
+     * @return {@code inside}, {@code crossing}, {@code outside},
+     *         {@code unknown} if its location isn't known, or
+     *         {@code no-boundary} if none is set
+     */
+    String standing(Destination destination)
+    {
+        if (destination.location() == null)
+        {
+            return "unknown";
+        }
+        if (!set())
+        {
+            return "no-boundary";
+        }
+        return destination.inside() ? "inside"
+                : destination.crossing() == null ? "outside" : "crossing";
     }
 
     /**

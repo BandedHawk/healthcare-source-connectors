@@ -10,6 +10,7 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceRules;
 import com.sdh.healthcare.connector.runtime.compliance.DataBoundary;
+import com.sdh.healthcare.connector.runtime.compliance.LocationLedger;
 import com.sdh.healthcare.connector.runtime.config.SettingsView;
 import com.sdh.healthcare.connector.stage.ControlState;
 import java.io.PrintStream;
@@ -39,7 +40,8 @@ import org.apache.iceberg.Table;
  * Every stage's support commands (CONTROL-API-DESIGN.md §5, HIPAA.md P5,
  * §8.1 item 11): {@code health}, whether each dependency answers;
  * {@code settings}, the settings in force with their secrets removed;
- * {@code compliance}, what the profile makes of them; and
+ * {@code compliance}, what the profile makes of them; {@code locations},
+ * where the pipeline's data is (DATA-BOUNDARY.md, B6); and
  * {@code support-bundle}, all of those with the stage's build, control
  * state, status and recent operations, as one JSON document to send to
  * support. None of them reads PHI, so support never needs it.
@@ -69,6 +71,22 @@ public final class SupportCommands
     /** The collector's endpoint setting. */
     static final String OTLP_ENDPOINT = "sdh.telemetry.otlp.endpoint";
 
+    /** The stages a whole pipeline has, by their scopes' first part. */
+    private static final List<String> STAGES =
+            List.of("landing", "split", "convert", "transform");
+
+    /**
+     * What no stage can see, so the report leaves out and says so
+     * (DATA-BOUNDARY.md §6).
+     */
+    private static final List<String> NOT_SEEN = List.of(
+            "the database's backups and their copies",
+            "a mounted directory's own storage",
+            "an Azure storage account's second copy",
+            "a Vault's replicas", "a replica's own replicas",
+            "gold's readers, and what they copy",
+            "where the container images and logs are kept");
+
     /** Not created: holds the commands. */
     private SupportCommands()
     {
@@ -82,7 +100,7 @@ public final class SupportCommands
     public static List<AdminCommand<SupportTarget>> all()
     {
         return List.of(new Health(), new Settings(), new Compliance(),
-                new Bundle());
+                new Locations(), new Bundle());
     }
 
     /**
@@ -398,6 +416,62 @@ public final class SupportCommands
     }
 
     /**
+     * Where the pipeline's data is, as answered: each stage's destinations
+     * as it last kept them, and whether the stages have the same boundary.
+     * Without the pipeline's shared rows, only what this process's own
+     * settings tell, with no provider asked.
+     *
+     * @param target what the commands read
+     * @return the answer
+     */
+    static Map<String, Object> locationsAnswer(SupportTarget target)
+    {
+        String schema = target.settings().getOrDefault(LocationLedger.SCHEMA,
+                "").strip();
+        String problem = schema.isEmpty() ? "no-shared-schema" : null;
+        List<LocationLedger.Row> rows = List.of();
+        if (problem == null)
+        {
+            try
+            {
+                rows = target.audit().locations(schema).all();
+                problem = rows.isEmpty() ? "none-kept" : null;
+            }
+            catch (RuntimeException failure)
+            {
+                problem = failure.getClass().getSimpleName();
+            }
+        }
+        if (problem != null)
+        {
+            DataBoundary own = DataBoundary.of(target.settings());
+            return Answers.object("pipeline", false, "problem", problem,
+                    "sameBoundary", null, "missing", null, "stages",
+                    List.of(Answers.object("stage", target.audit().source(),
+                            "part", "settings", "running", null, "seenAt",
+                            null, "askedAt", null, "boundary",
+                            own.allowed().stream().sorted().toList(),
+                            "destinations", LocationLedger.describe(own))),
+                    "notSeen", NOT_SEEN);
+        }
+        List<LocationLedger.Row> kept = rows;
+        return Answers.object("pipeline", true, "problem", null,
+                "sameBoundary", LocationLedger.boundaries(kept) <= 1,
+                "missing", STAGES.stream().filter(stage -> kept.stream()
+                        .noneMatch(row -> row.current()
+                                && "worker".equals(row.part())
+                                && row.scope().startsWith(stage + "/")))
+                        .toList(),
+                "stages", Answers.list(kept, row -> Answers.object(
+                        "stage", row.scope(), "part", row.part(),
+                        "running", row.current(), "seenAt", row.seenAt(),
+                        "askedAt", row.askedAt(),
+                        "boundary", row.boundary(),
+                        "destinations", row.destinations())),
+                "notSeen", NOT_SEEN);
+    }
+
+    /**
      * The scope's control state as answered.
      *
      * @param state the scope's state
@@ -664,6 +738,107 @@ public final class SupportCommands
         }
     }
 
+    /** {@code locations}: where the pipeline's data is. */
+    static final class Locations extends Query<Map<String, Object>>
+    {
+
+        /** Creates the command. */
+        Locations()
+        {
+        }
+
+        @Override
+        public String name()
+        {
+            return "locations";
+        }
+
+        @Override
+        public String usage()
+        {
+            return """
+                    locations
+                        Where the pipeline's data is, stage by stage: each
+                        database, broker, bucket, key and other destination,
+                        its region or country, whether the cloud provider,
+                        the settings or the operator said so, how it stands
+                        to the data boundary, and what goes there. Says
+                        whether every stage has the same boundary, which
+                        stages haven't been seen in the last hour, and what
+                        the product can't see. Each stage keeps its own part
+                        in the pipeline's shared control schema, every 5
+                        minutes; without one (sdh.control.shared-schema),
+                        shows what this process's settings tell.""";
+        }
+
+        @Override
+        public Map<String, Object> run(Request request,
+                SupportTarget context, Invocation invocation)
+        {
+            return locationsAnswer(context);
+        }
+
+        @Override
+        public Map<String, Object> answer(Map<String, Object> result)
+        {
+            return result;
+        }
+
+        @Override
+        public void print(Map<String, Object> result, PrintStream out)
+        {
+            if (result.get("problem") != null)
+            {
+                out.println("This process's settings only, no provider"
+                        + " asked (" + result.get("problem") + ")");
+            }
+            else
+            {
+                out.println("Same boundary at every stage: "
+                        + (Boolean.TRUE.equals(result.get("sameBoundary"))
+                                ? "yes" : "NO"));
+                List<?> missing = (List<?>) result.get("missing");
+                if (!missing.isEmpty())
+                {
+                    out.println("Not seen in the last hour: " + missing);
+                }
+            }
+            for (Object each : (List<?>) result.get("stages"))
+            {
+                Map<?, ?> stage = (Map<?, ?>) each;
+                List<?> boundary = (List<?>) stage.get("boundary");
+                out.println(stage.get("stage") + " " + stage.get("part")
+                        + ": boundary " + (boundary.isEmpty() ? "not set"
+                                : boundary)
+                        + (stage.get("seenAt") == null ? "" : ", seen "
+                                + stage.get("seenAt"))
+                        + (Boolean.FALSE.equals(stage.get("running"))
+                                ? " (not running)" : "")
+                        + (stage.get("askedAt") == null ? ""
+                                : ", provider asked "
+                                        + stage.get("askedAt")));
+                for (Object one : (List<?>) stage.get("destinations"))
+                {
+                    Map<?, ?> at = (Map<?, ?>) one;
+                    out.println("  " + at.get("destination") + ": "
+                            + (at.get("location") == null
+                                    ? "location not known"
+                                    : at.get("location") + " ("
+                                            + at.get("country") + "), "
+                                            + at.get("known"))
+                            + ", " + at.get("standing") + ", data "
+                            + at.get("data")
+                            + (at.get("basis") == null ? ""
+                                    : ", because " + at.get("basis"))
+                            + (Boolean.FALSE.equals(at.get("copiesTold"))
+                                    ? ", copies NOT told" : ""));
+                }
+            }
+            out.println("Not seen by the product: " + String.join("; ",
+                    NOT_SEEN));
+        }
+    }
+
     /**
      * {@code support-bundle}: everything support needs, as one JSON
      * document, no PHI.
@@ -689,7 +864,8 @@ public final class SupportCommands
                     support-bundle
                         One JSON document for support: the stage's build,
                         health, settings (secrets removed), compliance
-                        outcome, control state, status and, through the
+                        outcome, data locations, control state, status
+                        and, through the
                         control API, its recent operations (no parameters
                         or reasons). A part that can't be read says so.
                         Holds no PHI: IDs, counts, codes and settings.""";
@@ -709,6 +885,7 @@ public final class SupportCommands
                     context)))));
             bundle.put("settings", part(() -> settingsAnswer(context)));
             bundle.put("compliance", part(() -> complianceAnswer(context)));
+            bundle.put("locations", part(() -> locationsAnswer(context)));
             bundle.put("control", part(() -> controlAnswer(context.audit()
                     .controlState(false))));
             bundle.put("status", context.status() == null ? null

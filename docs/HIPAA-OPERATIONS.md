@@ -54,7 +54,8 @@ the records are the evidence an auditor asks for (§ 164.316(b)).
 | Each working day | Review the accounting: alerts, the periods, each exception, sign-offs | Operations lead | ACCOUNTING-RUNBOOK.md §2 to §5 |
 | Each day | A base backup of the database (or the managed service's own) | Platform administrator | §7 |
 | As alerted | `SdhAuditArchiveBehind` (the audit archive behind), `SdhAccountingPeriodLate`, `SdhAccountingPeriodUnacknowledged`, `SdhClientRevocationUnavailable` and `SdhCrlFetchFailing` (clients' revocation can't be checked, so they are refused, or let in under the `revocation-soft-fail` waiver) | Whoever the security official names for each | §3, §3.5, ACCOUNTING-RUNBOOK.md §2, CONTROL-API-DEPLOYMENT.md §3.2 |
-| As alerted | `SdhDataOutsideBoundary`: a bucket, a key or a copy of one is outside the data boundary, most often a replication rule or key replica just added. Find it in the stage's audit log (`compliance.location_changed`), then have whoever added it take it away, or name it as a crossing if the privacy officer allows it ([CONFIGURATION.md](security/CONFIGURATION.md) §1.1). Data already copied there has left the boundary: tell the privacy officer. Until it is settled the stage runs, but a pod that restarts, or is added, doesn't start |
+| As alerted | `SdhDataOutsideBoundary`: a bucket, a key or a copy of one is outside the data boundary, most often a replication rule or key replica just added. Find it in the stage's audit log (`compliance.location_changed`), then have whoever added it take it away, or name it as a crossing if the privacy officer allows it ([CONFIGURATION.md](security/CONFIGURATION.md) §1.1). Data already copied there has left the boundary: tell the privacy officer. Until it is settled the stage runs, but a pod that restarts, or is added, doesn't start | Operator, with the privacy officer | OBSERVABILITY.md §6.1 |
+| As alerted | `SdhDataBoundariesDiffer`: a pipeline's running stages have had different data boundaries, or only some have had one, for an hour. Compare them with `GET /locations` at any stage, and give each the boundary the privacy officer agreed ([CONFIGURATION.md](security/CONFIGURATION.md) §1.1) | Operator | OBSERVABILITY.md §6.1 |
 | As alerted | `SdhDutiesStopped`: a stage's recovery (`claim_sweep`, `reconcile`) or clean-up (`maintenance`) has not finished a run in over an hour. No data is lost, but records whose messages were lost wait, and retention and purges aren't carried out. Find the pod with `stage.duties_taken` last in its logs, take a thread dump (`kill -3` in a debug container) for the vendor, and restart it | Operator | OBSERVABILITY.md §6.1 |
 | Each week | `audit-verify --archive` on every stage | Security analyst | §3.2 |
 | Each week | Review the week's closed periods, sign-offs and any unexplained line, as a possible breach | Privacy official | ACCOUNTING-RUNBOOK.md §6 |
@@ -1733,8 +1734,8 @@ keys ends the rest is [security/RETENTION.md](security/RETENTION.md) (D9); the s
 
 ## 9. Support and diagnostics
 
-Support never needs PHI. What a support case needs comes from four queries on each stage's control API, all
-`pipeline.view`, also on the CLI (`health`, `settings`, `compliance`, `support-bundle`):
+Support never needs PHI. What a support case needs comes from five queries on each stage's control API, all
+`pipeline.view`, also on the CLI (`health`, `settings`, `compliance`, `locations`, `support-bundle`):
 
 - `GET /health`: whether the control pod reaches the database, the store, the KMS, each broker and the
   collector, each in 10 seconds, with the failure's class when not.
@@ -1742,6 +1743,9 @@ Support never needs PHI. What a support case needs comes from four queries on ea
   replaced by `<redacted>`.
 - `GET /compliance`: the profile's outcome, with each waiver and its reason, and the data boundary, or that none is
   set.
+- `GET /locations`: where the whole pipeline's data is, from any one stage: each destination's region or country, who
+  said so, how it stands to the data boundary and what goes there; whether every stage has the same boundary; and what
+  the product can't see ([CONFIGURATION.md](security/CONFIGURATION.md) §1.1). It names hosts, buckets and keys.
 - `GET /support-bundle`: all of these as one JSON document, with the build, the control state, the stage's
   status and its last 50 operations (who and when, no parameters or reasons). It holds IDs, counts, codes and
   settings, and no document content.

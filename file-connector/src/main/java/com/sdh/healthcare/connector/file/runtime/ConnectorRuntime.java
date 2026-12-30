@@ -54,6 +54,7 @@ import com.sdh.healthcare.connector.file.split.SplitReprocess;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.LabelLedger;
+import com.sdh.healthcare.connector.runtime.compliance.LocationRecorder;
 import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
@@ -202,6 +203,9 @@ public final class ConnectorRuntime implements AutoCloseable
     /** The KEK new batches are wrapped with, as rotated (§11). */
     private final KekWatch kek;
 
+    /** Keeps where the stage's data goes, for the location report. */
+    private final LocationRecorder locations;
+
     /** The stage's registry schema, which accounting counts from. */
     private final String registrySchema;
 
@@ -242,6 +246,7 @@ public final class ConnectorRuntime implements AutoCloseable
      * @param gate           the drain check
      * @param watch          the pause's watch
      * @param kek            the KEK's watch
+     * @param locations      keeps where the stage's data goes
      * @param registrySchema the stage's registry schema
      */
     private record Parts(HikariDataSource dataSource, Catalog catalog,
@@ -252,7 +257,7 @@ public final class ConnectorRuntime implements AutoCloseable
             StageReceiver receiver, StageHealth health, StageDuties duties,
             Tables tables, KeyMaterial keys, AuditJournals.Opened journal,
             RecordIds ids, DrainGate gate, PauseWatch watch, KekWatch kek,
-            String registrySchema)
+            LocationRecorder locations, String registrySchema)
     {
     }
 
@@ -276,6 +281,7 @@ public final class ConnectorRuntime implements AutoCloseable
         this.receiver = parts.receiver();
         this.watch = parts.watch();
         this.kek = parts.kek();
+        this.locations = parts.locations();
         this.registrySchema = parts.registrySchema();
         this.health = parts.health();
         this.duties = parts.duties();
@@ -624,7 +630,12 @@ public final class ConnectorRuntime implements AutoCloseable
                     processor, splitter, correcting, reprocess, receiver,
                     health, duties,
                     new Tables(splitRecords, landedItems, checkpoints), keys,
-                    journal, ids, gate, watch, kek, stage.registrySchema()));
+                    journal, ids, gate, watch, kek,
+                    // Last, since nothing after it can fail (B6 of
+                    // security/DATA-BOUNDARY.md).
+                    LocationRecorder.start(dataSource, control.scope(),
+                            LocationRecorder.WORKER),
+                    stage.registrySchema()));
         }
         catch (Exception | Error failure)
         {
@@ -998,6 +1009,7 @@ public final class ConnectorRuntime implements AutoCloseable
         gate.close();
         watch.close();
         kek.close();
+        locations.close();
         receiver.close();
         corrections.close();
         duties.close();

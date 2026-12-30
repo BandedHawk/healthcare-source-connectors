@@ -621,7 +621,8 @@ class ControlServerTest
     @Test
     void answersTheSupportQueries() throws Exception
     {
-        for (String path : List.of("/health", "/settings", "/compliance"))
+        for (String path : List.of("/health", "/settings", "/compliance",
+                "/locations"))
         {
             HttpResponse<String> answer = get("/api/v1" + path,
                     token("alice", "viewers"));
@@ -634,8 +635,8 @@ class ControlServerTest
         assertThat(bundle.statusCode()).as(bundle.body()).isEqualTo(200);
         Map<String, Object> answer = JSONObjectUtils.parse(bundle.body());
         assertThat(answer).containsEntry("generatedBy", "alice")
-                .containsKeys("health", "settings", "compliance", "control",
-                        "status");
+                .containsKeys("health", "settings", "compliance", "locations",
+                        "control", "status");
         assertThat(answer.get("operations")).isInstanceOf(List.class);
         assertThat(bundle.body()).doesNotContain("password\":\"postgres");
         assertThat(audit.attributes("control.support_bundle"))

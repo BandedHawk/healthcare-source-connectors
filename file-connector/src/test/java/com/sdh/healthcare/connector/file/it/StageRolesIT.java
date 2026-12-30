@@ -19,6 +19,8 @@ import com.sdh.healthcare.connector.core.maintenance.JdbcReplacedFiles;
 import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
+import com.sdh.healthcare.connector.runtime.compliance.DataBoundary;
+import com.sdh.healthcare.connector.runtime.compliance.LocationLedger;
 import com.sdh.healthcare.connector.stage.ControlState;
 import com.sdh.healthcare.connector.stage.PurgeRequests;
 import com.sdh.healthcare.connector.stage.StageRegistry;
@@ -109,6 +111,8 @@ class StageRolesIT
     {
         requireDocker();
         postgres = new PostgreSQLContainer("postgres:18.4");
+        // In memory: nothing of it is kept, and a full disk can't stop it.
+        postgres.withTmpFs(Map.of("/var/lib/postgresql", "rw"));
         for (String file : List.of("postgres.sql", "postgres-layout.sql",
                 "postgres-stage-roles.sql", "postgres-relayout.sql"))
         {
@@ -463,6 +467,56 @@ class StageRolesIT
         {
             assertThat(new DebugCases(transform, shared, Duration.ofHours(24),
                     Duration.ofDays(30)).find(caseId)).isPresent();
+        }
+    }
+
+    /**
+     * postgres-relayout.sql adds the locations table to a pipeline laid out
+     * by an earlier release, and each stage then keeps where its data goes
+     * there as its own role, and reads the others' (UPGRADES.md §3.26).
+     *
+     * @throws Exception if the test fails
+     */
+    @Test
+    void everyStageKeepsItsLocationsInTheSharedControlSchema()
+            throws Exception
+    {
+        String shared = "control_" + PIPELINE;
+        try (Connection owner = DriverManager.getConnection(
+                postgres.getJdbcUrl().replace("/" + postgres
+                        .getDatabaseName(), "/sdh_" + PIPELINE),
+                postgres.getUsername(), postgres.getPassword());
+                Statement statement = owner.createStatement())
+        {
+            statement.execute("DROP TABLE " + shared + ".sdh_data_location");
+        }
+        List<String> stages =
+                List.of("landing", "split", "convert", "transform");
+        try (HikariDataSource pool = pool("split", PIPELINE))
+        {
+            assertThatThrownBy(() -> new LocationLedger(pool, shared)
+                    .createIfMissing()).hasMessageContaining(NO_RIGHT);
+        }
+        psql("postgres-relayout.sql", PIPELINE);
+        for (String stage : stages)
+        {
+            try (HikariDataSource pool = pool(stage, PIPELINE))
+            {
+                LocationLedger ledger = new LocationLedger(pool, shared);
+                ledger.createIfMissing();
+                ledger.put(stage + "/a", "worker", DataBoundary.of(Map.of(
+                        DataBoundary.BOUNDARY, "CA")), null);
+                ledger.put(stage + "/a", "worker", DataBoundary.of(Map.of(
+                        DataBoundary.BOUNDARY, "US")), null);
+                assertRefused(pool, "DELETE FROM " + shared
+                        + ".sdh_data_location");
+            }
+        }
+        try (HikariDataSource pool = pool("landing", PIPELINE))
+        {
+            assertThat(new LocationLedger(pool, shared).all())
+                    .hasSize(4).allSatisfy(row -> assertThat(row.boundary())
+                            .containsExactly("US"));
         }
     }
 

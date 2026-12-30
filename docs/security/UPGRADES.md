@@ -555,6 +555,15 @@ refused: `s3:GetReplicationConfiguration` in each stage's IAM policy, and `kms:D
 again, for `SdhDataOutsideBoundary` and `SdhDataLocationUnknown`. With no boundary set, nothing is asked and nothing
 changes.
 
+### 3.26 Taking the release that reports where data is
+
+From this release (DESIGN.md (ln)) every stage and control API keeps where its data goes in a new table of the shared
+control schema, `sdh_data_location`. **Lay the database out again first:** `deploy/reference/postgres-relayout.sql` with
+`-v pipeline=<p>`, as in §3.8 step 2. It adds the table. Without it the stages run, but log
+`compliance.locations_not_kept` every 5 minutes, and `GET /locations` shows one process's settings only. A report is
+whole once every stage and control API runs this release. Load the alert rules again, for `SdhDataBoundariesDiffer`. A
+release from before this one ignores the table.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

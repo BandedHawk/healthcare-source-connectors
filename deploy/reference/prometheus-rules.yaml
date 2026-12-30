@@ -137,6 +137,23 @@ groups:
             or their copies, are. Check the stage's rights
             (CONFIGURATION.md §1.1).
 
+      - alert: SdhDataBoundariesDiffer
+        # DATA-BOUNDARY.md B1: every stage of a pipeline has one boundary.
+        # A new one is set at one stage after another, so an hour is given.
+        # The stage that finds it audits compliance.boundaries_differ.
+        expr: >
+          max by (service_namespace) (sdh_compliance_boundaries) > 1
+        for: 1h
+        labels:
+          severity: warn
+        annotations:
+          summary: "A pipeline's stages have different data boundaries"
+          description: >
+            {{ $labels.service_namespace }}: its running stages have
+            {{ $value }} different data boundaries, or only some have one.
+            Compare them with the locations command, and give each the same
+            sdh.compliance.boundary (HIPAA-OPERATIONS.md §1.1).
+
       - alert: SdhDutiesStopped
         # DESIGN.md (lk): no run of one of a stage's duties (claim_sweep,
         # reconcile, maintenance) has ended in 30 minutes, for 45: the pod

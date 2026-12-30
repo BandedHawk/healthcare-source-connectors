@@ -395,6 +395,30 @@ tests:
               summary: "A stage's recovery or clean-up has stopped"
               description: "claims/transform-stage of claims: no run of reconcile has ended for over an hour. Records whose messages were lost aren't found, or old data isn't removed. Take a thread dump of the pod that holds the duties, then restart it (HIPAA-OPERATIONS.md §1.1).\n"
 
+  # A boundary being set at one stage after another isn't told of; stages
+  # that still differ after an hour are.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_compliance_boundaries{service_namespace="claims",job="claims/file-connector"}'
+        values: '2x40 1x100'
+      - series: 'sdh_compliance_boundaries{service_namespace="labs",job="labs/file-connector"}'
+        values: '1x10 2x130'
+      - series: 'sdh_compliance_boundaries{service_namespace="labs",job="labs/transform-stage"}'
+        values: '1x10 2x130'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: SdhDataBoundariesDiffer
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: SdhDataBoundariesDiffer
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: labs
+            exp_annotations:
+              summary: "A pipeline's stages have different data boundaries"
+              description: "labs: its running stages have 2 different data boundaries, or only some have one. Compare them with the locations command, and give each the same sdh.compliance.boundary (HIPAA-OPERATIONS.md §1.1).\n"
+
   # A replica appears outside the boundary while a stage runs: at once.
   # A key the provider won't tell of: after 3 hours.
   - interval: 1m

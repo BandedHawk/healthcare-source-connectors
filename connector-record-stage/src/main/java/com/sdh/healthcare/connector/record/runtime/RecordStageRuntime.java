@@ -58,6 +58,7 @@ import com.sdh.healthcare.connector.record.config.RecordStageSettings;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.LabelLedger;
+import com.sdh.healthcare.connector.runtime.compliance.LocationRecorder;
 import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.AccessLogSettings;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
@@ -582,6 +583,10 @@ public final class RecordStageRuntime implements AutoCloseable
                     List.of(receiver, worker));
             // Closed before the input, so no resume starts it again.
             opened.add(watch);
+            // Where its data goes, for the location report (B6 of
+            // security/DATA-BOUNDARY.md).
+            opened.add(LocationRecorder.start(dataSource, control.scope(),
+                    LocationRecorder.WORKER));
             // Last, so closed first: shutting down stops a held pod's wait.
             opened.add(gate);
             Telemetry.get().audit("connector.started",

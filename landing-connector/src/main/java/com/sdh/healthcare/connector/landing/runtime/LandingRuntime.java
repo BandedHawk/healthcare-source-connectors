@@ -63,6 +63,7 @@ import com.sdh.healthcare.connector.landing.web.PushController;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.InboundDirectoryClaim;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
+import com.sdh.healthcare.connector.runtime.compliance.LocationRecorder;
 import com.sdh.healthcare.connector.runtime.compliance.SettingsLedger;
 import com.sdh.healthcare.connector.runtime.config.KeyMaterial;
 import com.sdh.healthcare.connector.runtime.publish.ResultsChannel;
@@ -184,6 +185,9 @@ public final class LandingRuntime implements AutoCloseable
     /** The KEK new batches are wrapped with, as rotated (§11). */
     private final KekWatch kek;
 
+    /** Keeps where the node's data goes, for the location report. */
+    private final LocationRecorder locations;
+
     /**
      * The landing tables and what writes them, for table maintenance.
      *
@@ -241,6 +245,7 @@ public final class LandingRuntime implements AutoCloseable
         this.route = paused.route();
         this.pause = paused.watch();
         this.kek = paused.kek();
+        this.locations = paused.locations();
         this.dataSource = dataSource;
         this.catalog = catalog;
         this.lease = lease;
@@ -283,8 +288,10 @@ public final class LandingRuntime implements AutoCloseable
      * @param route its route; null for an HTTP intake
      * @param watch reads whether it is paused, started
      * @param kek   reads the KEK it was rotated to, started
+     * @param locations keeps where the node's data goes, started
      */
-    private record Pause(PausableRoute route, PauseWatch watch, KekWatch kek)
+    private record Pause(PausableRoute route, PauseWatch watch, KekWatch kek,
+            LocationRecorder locations)
     {
     }
 
@@ -542,7 +549,12 @@ public final class LandingRuntime implements AutoCloseable
                     new Tables(committer, items, ledgerTable, lander,
                             ids, control, keys.wrap(), dataSource,
                             controlSchema, storageSettings.namespace()),
-                    resubmitter, journal, new Pause(route, pause, kekWatch));
+                    resubmitter, journal, new Pause(route, pause, kekWatch,
+                            // Last, since nothing after it can fail (B6
+                            // of security/DATA-BOUNDARY.md).
+                            LocationRecorder.start(dataSource,
+                                    control.scope(),
+                                    LocationRecorder.WORKER)));
         }
         catch (Exception | Error failure)
         {
@@ -846,6 +858,7 @@ public final class LandingRuntime implements AutoCloseable
     {
         pause.close();
         kek.close();
+        locations.close();
         if (brokerWatch != null)
         {
             brokerWatch.close();

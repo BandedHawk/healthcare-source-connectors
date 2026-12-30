@@ -124,7 +124,8 @@ names every check.
 Where the pipeline's data may be held and handled ([DATA-BOUNDARY.md](DATA-BOUNDARY.md)). Unset, nothing is refused:
 the start audits `compliance.boundary` `unset`, and `GET /compliance` says none is set. Set, each stage checks at
 startup every destination its settings name, then asks the cloud provider where its buckets, its keys and their copies
-really are. Give every stage of a pipeline the same settings; nothing compares them yet.
+really are. Give every stage of a pipeline the same settings: stages whose boundaries differ are found, and alerted, but
+not stopped.
 
 ```yaml
 sdh:
@@ -177,6 +178,21 @@ sdh:
   back end). An in-cluster name that leads outside (`ExternalName`) counts as in the cluster unless declared by its
   own name. The identity provider is checked, the certificate authority's revocation lists aren't: neither is sent
   anything about a patient.
+- **The location report:** `GET /locations` at any stage's control API, or `locations` on its CLI (`pipeline.view`; also
+  in the support bundle), lists every stage's and control API's destinations: the region or country, who said so
+  (`known`: `found` by asking the provider, `settings`, `declared`, `unknown`), its `standing` to the boundary
+  (`inside`, `crossing` with its basis, `outside`, `unknown`, `no-boundary`), and what goes there (`data`). `data` is the
+  crossing's, else the product's own reading: a collector `pseudonymous`, an identity provider or KMS `none`, any other
+  `phi`. `copiesTold` is false where the provider didn't say whether there are copies. It is what a privacy impact or
+  transfer assessment starts from, with `notSeen`, the list of what the product can't see.
+- **How it is kept:** each stage and control API writes its own part in the pipeline's shared control schema
+  (`sdh.control.shared-schema`) at its start and every 5 minutes, and marks one not seen for an hour as not running. A
+  connector taken out of use stays listed so. `missing` names a stage of the four (`landing`, `split`, `convert`,
+  `transform`) with none running. Without the schema, the report shows only what the answering process's settings tell,
+  and says so.
+- **Stages that differ:** a pipeline whose running stages have different boundaries, or only some have one, audits
+  `compliance.boundaries_differ` and, after an hour, raises `SdhDataBoundariesDiffer`. Setting a boundary at one stage
+  after another does so for a while; nothing is stopped.
 - **From the environment:** `SDH_COMPLIANCE_BOUNDARY` and `SDH_COMPLIANCE_LOCATIONS` take commas between values, and
   a crossing is `SDH_COMPLIANCE_CROSSINGS_0_DESTINATION`, `_LOCATION`, `_DATA` and `_BASIS`.
 
@@ -314,6 +330,8 @@ What the profile can't check, and a deployment needs:
 
 1. Start each stage with the profile on and nothing waived: a stage that starts has passed §1.
 2. Read the control API's `compliance` view on each stage: the profile, and any waiver with its reason.
+   With a boundary set, read `locations` on any one: every destination `inside` or a known `crossing`, `sameBoundary`
+   true and `missing` empty.
 3. Read the `settings` view (secrets removed) against this guide's §2 to §8.
 4. Check §9 with the platform's own tools, and record the result in the risk analysis.
 

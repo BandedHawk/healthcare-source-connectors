@@ -398,3 +398,19 @@ CREATE INDEX IF NOT EXISTS sdh_accounting_receipt_at
   ON :"control_schema".sdh_accounting_receipt (period, at);
 ALTER TABLE :"control_schema".sdh_accounting_receipt OWNER TO :"catalog";
 GRANT SELECT, INSERT ON :"control_schema".sdh_accounting_receipt TO :"fhir";
+-- Where each of the pipeline's processes keeps its data, and the data boundary it runs under (docs/security/
+-- DATA-BOUNDARY.md, B6): each stage and control API writes its own row; every stage reads them all, for the location
+-- report and to find stages whose boundaries differ. As connector-runtime's LocationLedger.ddl makes it. Hosts,
+-- buckets, keys, regions and settings' names only: no PHI.
+CREATE TABLE IF NOT EXISTS :"control_schema".sdh_data_location (
+  scope        text        NOT NULL,
+  part         text        NOT NULL,
+  boundary     text        NOT NULL,
+  asked_at     timestamptz,
+  seen_at      timestamptz NOT NULL,
+  destinations text        NOT NULL,
+  PRIMARY KEY (scope, part)
+);
+ALTER TABLE :"control_schema".sdh_data_location OWNER TO :"catalog";
+GRANT SELECT, INSERT, UPDATE ON :"control_schema".sdh_data_location
+  TO :"landing", :"splitter", :"convert", :"fhir";

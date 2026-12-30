@@ -11,6 +11,7 @@ import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
+import com.sdh.healthcare.connector.runtime.compliance.LocationRecorder;
 import com.sdh.healthcare.connector.stage.ClientRevocation;
 import com.sdh.healthcare.connector.stage.RevocationChecker;
 import com.sdh.healthcare.connector.stage.RevokingTrustManager;
@@ -368,6 +369,28 @@ public class ControlConfiguration
         {
             return LeaseDatabase.dataSource(target.lease().jdbc(),
                     "sdh-control", POOL);
+        }
+    }
+
+    /**
+     * Keeps where the control API's own data goes, for the pipeline's
+     * location report (DATA-BOUNDARY.md, B6): its settings may name what
+     * the stage's don't, such as an identity provider.
+     *
+     * @param controlDatabase the pool
+     * @param commands        the stage's operator commands
+     * @param context         the context, for the stage's settings
+     * @return the recorder, started
+     */
+    @Bean(destroyMethod = "close")
+    LocationRecorder locationRecorder(HikariDataSource controlDatabase,
+            ControlServer.Commands commands, ApplicationContext context)
+    {
+        try (AuditTarget target = commands.cli().stage().audit()
+                .apply(stageSettings(commands, context)))
+        {
+            return LocationRecorder.start(controlDatabase, target.source(),
+                    LocationRecorder.CONTROL);
         }
     }
 

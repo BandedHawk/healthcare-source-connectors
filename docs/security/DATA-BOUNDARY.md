@@ -1,8 +1,8 @@
 # Data boundary: where a pipeline's data may be held and seen
 
-**Draft, 2026-12-20. Steps DB1 and DB2 of §6.3 are built (2026-12-29); the rest isn't.** This is not legal advice: the statutes below are listed so the
-product can be designed for them. Each must be confirmed by counsel for the buyers it is sold to, as the
-agreements in [../agreements/](../agreements/README.md) are.
+**Draft, 2026-12-20. Steps DB1 to DB3 of §6.3 are built (2026-12-29); the rest isn't.** This is not legal advice: the
+statutes below are listed so the product can be designed for them. Each must be confirmed by counsel for the buyers it
+is sold to, as the agreements in [../agreements/](../agreements/README.md) are.
 
 ## 1. The gap
 
@@ -154,7 +154,7 @@ named crossing.
 |---|---|---|
 | DB1, **built 2026-12-29** (DESIGN.md (ll)) | the settings, the region list, declared locations and named crossings, and the check on what the settings alone tell; a caution in the recovery guidance, which now says "another region" and nothing of borders | B1, B3, half of B2, B4's text |
 | DB2, **built 2026-12-29** (DESIGN.md (lm)) | asking the provider: buckets, access points, keys, replicas; the daily check and alert | rest of B2, B4 |
-| DB3 | the location report (CLI, control API, support bundle), and stages with different boundaries found | B6, rest of B1 |
+| DB3, **built 2026-12-29** (DESIGN.md (ln)) | the location report (CLI, control API, support bundle), and stages with different boundaries found | B6, rest of B1 |
 | DB4 | callers' origin, allowed networks, a grant's and an export's location | B5 |
 | DB5 | the buyer's guide, shared responsibilities, install and onboarding steps | B7 |
 
@@ -169,6 +169,13 @@ tells a bucket's region, even of a bucket the stage may not read, so `s3:GetBuck
 or declared (R2). The daily check audits and alerts, and never stops a stage (R4), but the next start is refused, so a
 stage that scales can't add pods until it is settled. Azure can't be asked: a storage account's region and second copy
 are the management plane's to tell.
+
+**As built, DB3:** a command of its own, `locations` (`GET /locations`), not an option of `compliance`: `compliance` is
+about one process's settings, the report about the whole pipeline. Each process keeps its part in the shared control
+schema, so any stage answers for all, with what the provider told each. Stages whose boundaries differ are audited and
+alerted, never stopped, since a boundary is set at one stage after another. The report ends with what the product can't
+see. A stage may write any stage's part, as with the other shared tables: the audit journal, not the report, is the
+evidence.
 
 Each step brings its unit tests and a sandbox check. On AWS, one run in the existing region is enough for the refusal:
 a boundary of `CA` must refuse the PoC's `us-east-2` buckets and keys, and `US` must accept them. A Multi-Region Access

@@ -231,6 +231,7 @@ The stages' own metrics. The names are as they leave the pod; §4 gives Promethe
 | `sdh.stage.version_differs`, `sdh.stage.superseded_on_arrival`, `sdh.stage.reprocessed` | counter | record stages | records seen again under another version, stored after a newer one, or reprocessed |
 | `sdh.commit.duration`, `sdh.publish.duration`, `sdh.stage.phase_duration` | histogram (s) | all | time per commit, per send, and per phase of an item |
 | `sdh.compliance.locations` | gauge | every stage and control process with a data boundary set | its buckets, keys and other destinations outside the boundary that no crossing allows (`sdh.outcome` `outside`), or whose location isn't known (`unknown`), as last asked ([CONFIGURATION.md](CONFIGURATION.md) §1.1) |
+| `sdh.compliance.boundaries` | gauge | every stage and control process, where `sdh.control.shared-schema` is set | how many different data boundaries the pipeline's running stages have between them, none counting as one: 1 when they agree, read every 5 minutes |
 | `sdh.duties.runs` | counter | all | runs of a stage's duties that ended, failed ones too, by `sdh.duty`: `claim_sweep`, `reconcile`, `maintenance` (at landing, `maintenance` only) |
 | `sdh.push.requests`, `sdh.push.wait_duration` | counter, histogram | landing (HTTP push) | pushes by result, and their wait |
 | `sdh.process.cpu_time`, `sdh.process.cpu_wait`, `sdh.process.gc_time` | counter (s) | all | the container's CPU, time throttled, time in GC |
@@ -259,6 +260,7 @@ Tune the thresholds to your feeds after a few weeks; these are starting points.
 | Duties stopped (`SdhDutiesStopped`, warn) | `sdh.duties.runs` didn't rise in 30 minutes for a duty (`sdh.duty`), for 45 | the pod that recovers lost records and cleans up is stuck, or none does it: restart it (HIPAA-OPERATIONS.md §1.1; DESIGN.md (lk)) |
 | Data outside the boundary (`SdhDataOutsideBoundary`, page) | `sdh.compliance.locations` `outside` > 0 | a bucket, a key or a copy of one is outside the data boundary: the stage goes on, but its next start is refused (HIPAA-OPERATIONS.md §1.1) |
 | Data location unknown (`SdhDataLocationUnknown`, warn) | `sdh.compliance.locations` `unknown` > 0 for 3 hours | the cloud provider doesn't say where a bucket, a key or its copies are |
+| Data boundaries differ (`SdhDataBoundariesDiffer`, warn) | `sdh.compliance.boundaries` > 1 for an hour | the pipeline's stages have different data boundaries, or only some have one (HIPAA-OPERATIONS.md §1.1) |
 | CPU throttled | rate of `sdh.process.cpu_wait` / rate of `sdh.process.cpu_time` > 0.25 | raise the CPU limit |
 | Heap near full | `jvm.gc.live.data.size` / `jvm.memory.max` (heap) > 0.8 | raise the memory before it fails |
 | Telemetry missing | no series from a stage's `job` for 10 min | the export or the collector is down; audit events are waiting in the journal |

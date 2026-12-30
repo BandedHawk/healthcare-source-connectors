@@ -16,6 +16,7 @@ import com.sun.management.HotSpotDiagnosticMXBean;
 import com.sun.management.VMOption;
 import java.lang.management.ManagementFactory;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -321,8 +322,14 @@ public class ComplianceConfiguration
         /** The outcome of the last check, for the audit after startup. */
         private static volatile ComplianceRules.Outcome last;
 
-        /** The boundary of the last check, for the audit after startup. */
-        private static volatile DataBoundary boundary;
+        /**
+         * The boundary of the last check, or as the watch last asked, for
+         * the audit after startup and the location report.
+         */
+        private static volatile LocationRecorder.Located boundary;
+
+        /** The pipeline's shared control schema; null if none is set. */
+        private static volatile String sharedSchema;
 
         /** Makes the watch over it; null if no boundary is set. */
         private static volatile Supplier<LocationWatch> watch;
@@ -384,7 +391,30 @@ public class ComplianceConfiguration
          */
         static DataBoundary lastBoundary()
         {
+            LocationRecorder.Located now = boundary;
+            return now == null ? null : now.boundary();
+        }
+
+        /**
+         * The data boundary of the last check in this process, or as asked
+         * again since, and when that was.
+         *
+         * @return it; null if no check has run
+         */
+        static LocationRecorder.Located lastLocated()
+        {
             return boundary;
+        }
+
+        /**
+         * The pipeline's shared control schema, as the last check in this
+         * process read it.
+         *
+         * @return it; null if none is set
+         */
+        static String sharedSchema()
+        {
+            return sharedSchema;
         }
 
         /**
@@ -413,6 +443,20 @@ public class ComplianceConfiguration
         }
 
         /**
+         * The boundary asked for again, and kept as the last.
+         *
+         * @param settings the settings
+         * @return the boundary
+         */
+        private DataBoundary askedAgain(Map<String, String> settings)
+        {
+            DataBoundary now = asked(settings);
+            boundary = new LocationRecorder.Located(now,
+                    now.asked() ? Instant.now() : null);
+            return now;
+        }
+
+        /**
          * Keeps the environment to read the settings from.
          *
          * @param environment the node's environment
@@ -438,6 +482,7 @@ public class ComplianceConfiguration
             ComplianceRules.Outcome outcome = ComplianceRules.evaluate(
                     settings, jvmOption, hostFile);
             DataBoundary located = DataBoundary.of(settings);
+            Instant askedAt = null;
             watch = null;
             if (located.set() && outcome.passed())
             {
@@ -447,13 +492,15 @@ public class ComplianceConfiguration
                 DataBoundary first = asked(settings);
                 outcome = ComplianceRules.with(outcome, first, settings);
                 located = first;
+                askedAt = first.asked() ? Instant.now() : null;
                 boolean waived = ComplianceRules.waivers(settings)
                         .containsKey(ComplianceCheck.DATA_LOCATION);
                 watch = () -> new LocationWatch(first,
-                        () -> asked(settings), interval, waived);
+                        () -> askedAgain(settings), interval, waived);
             }
             last = outcome;
-            boundary = located;
+            boundary = new LocationRecorder.Located(located, askedAt);
+            sharedSchema = settings.get(LocationLedger.SCHEMA);
             SettingsLedger.remember(settings);
             LabelLedger.remember(settings, outcome.profile());
             IngestTables.whenOpened(storeGuard(outcome.profile(), settings));

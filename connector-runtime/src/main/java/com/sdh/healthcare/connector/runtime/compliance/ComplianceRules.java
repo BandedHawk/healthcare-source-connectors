@@ -197,7 +197,7 @@ public final class ComplianceRules
                 CONTROL_CRL_URLS, CONTROL_CRL_FETCH, CONTROL_SOFT_FAIL,
                 PUSH_CRL_URLS, PUSH_CRL_FETCH, PUSH_SOFT_FAIL,
                 JURISDICTIONS, DataBoundary.BOUNDARY, DataBoundary.LOCATIONS,
-                LocationWatch.INTERVAL,
+                LocationWatch.INTERVAL, LocationLedger.SCHEMA,
                 ACCESS_SUBJECTS_KEK, ACCESS_LOG_RETENTION,
                 ACCOUNTABLE, SUBJECT_COLUMNS, SPLIT_FORMAT));
         names.addAll(KEY_PROVIDERS);

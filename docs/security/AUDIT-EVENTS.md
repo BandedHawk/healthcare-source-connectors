@@ -200,6 +200,7 @@ HIPAA-OPERATIONS.md §3.1 asks the analyst to look at each day, or one that shou
 | `compliance.crossing` | W | all | `destination`, `location`, `data_kind`, `crossing_basis` | at each start, for each destination allowed outside the data boundary. **Review:** each must match the buyer's assessment or contract it names |
 | `compliance.location_unanswered` | W | all | `destination` | at each start, for each bucket or key the cloud provider wouldn't tell of, or of its copies, that the operator's declaration stands for (CONFIGURATION.md §1.1) |
 | `compliance.location_changed` | I, W | all | `destination`, `location` (`unknown` if not told), `outcome` (`inside`, `crossing`, `outside`, `unknown`, `gone`) | a running stage's daily check found a bucket, a key or a copy of one in a new place, or gone from one. `outside` and `unknown` are warnings. **Review:** each; `outside` is raised as `SdhDataOutsideBoundary` too |
+| `compliance.boundaries_differ` | W | all | `control_scope`, `boundary` (this process's, or `unset`), `count` | a process found that the pipeline's running stages have `count` different data boundaries, none counting as one; once, until they agree again. **Review:** unless a new boundary is being set. Raised as `SdhDataBoundariesDiffer` after an hour |
 | `settings.checked` | I | landing, split, convert, transform | `settings_digest`, `count`, `outcome` (`first`, `same`, `changed`) | at each start: a digest of the process's settings, the values `GET /settings` hides left out, compared with the last start's ([UPGRADES.md](UPGRADES.md) §3.5) |
 | `labels.configured` | I | split, convert, transform | `labels_digest`, `count`, `outcome` (`first`, `same`, `changed`); then one more for each labelled intake and facility: `labels_digest`, `intake`, `facility` (a facility's only), `declared`, `label_codes` | at each start: the security labels in force ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.7), reasons left out. The same digest at two stages means they treat every intake alike |
 | `labels.changed` | I, W | split, convert, transform | `intake`, `outcome` (`added`, `raised`, `lowered`, `removed`), `labels_reason` (a lowering's) | an intake's labels differ from the last start's. A lowering or removal is a warning. **Review:** each lowering against the privacy officer's decision |
@@ -437,7 +438,7 @@ Every operator command is audited, through the CLI as `admin.<command>` and thro
 | `keys`, `rotate` | all | | `control_scope`, `kek` |
 | `rekey` | all | yes | `control_scope`, `operation_id`, `kek_from`, `kek_to`, `files`, `rows` |
 | `retention`, `retention-set` | all | | `control_scope`, `retention` |
-| `health`, `settings`, `compliance`, `support-bundle` | all | | — |
+| `health`, `settings`, `compliance`, `locations`, `support-bundle` | all | | — |
 | `purges`, `purge` | all | `purge`: yes | `control_scope`, `operation_id`, `item_id`, `files`, `rows`, `ticket` |
 | `erase` | all | yes | `control_scope`, `tables`, `objects`, `ticket` |
 | `restore-check`, `restore-repair`, `restore-release` | all | `restore-repair`, `restore-release`: yes | `control_scope`, `tables`, `files`, `objects`, `ticket`, `result` |

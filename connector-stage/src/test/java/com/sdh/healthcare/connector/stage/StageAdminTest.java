@@ -520,6 +520,28 @@ class StageAdminTest
     }
 
     /**
+     * The locations are this process's own settings' without a shared
+     * schema, or with nothing kept in it, and say so; and name what the
+     * product can't see.
+     */
+    @Test
+    void showsWhereTheDataIs()
+    {
+        Result alone = admin("locations", "--sdh.compliance.boundary=CA",
+                "--sdh.compliance.locations=cluster=CA");
+        assertThat(alone.status()).as(alone.err()).isZero();
+        assertThat(alone.out()).startsWith("This process's settings only,"
+                + " no provider asked (no-shared-schema)")
+                .contains("boundary [CA]", "cluster: CA (CA), declared,"
+                        + " inside, data phi", "Not seen by the product: ");
+        Result unkept = admin("locations",
+                "--sdh.control.shared-schema=" + schema);
+        assertThat(unkept.status()).as(unkept.err()).isZero();
+        assertThat(unkept.out()).contains("(IllegalStateException)",
+                "boundary not set");
+    }
+
+    /**
      * The support bundle is one JSON document with every part, the
      * stage's status among them, and no secret.
      *
@@ -536,7 +558,7 @@ class StageAdminTest
                 JSONObjectUtils.parse(bundle.out().strip());
         assertThat(answer).containsEntry("service", "test-stage")
                 .containsKeys("build", "generatedAt", "health", "settings",
-                        "compliance", "control", "status")
+                        "compliance", "locations", "control", "status")
                 .containsEntry("generatedBy", "alice")
                 .containsEntry("operations", null);
         assertThat(answer.get("status").toString())
