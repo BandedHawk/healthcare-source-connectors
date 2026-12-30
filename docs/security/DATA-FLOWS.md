@@ -133,6 +133,8 @@ What retention, a purge or an erasure doesn't reach at once, for the disposal pr
 - **Where a threat meets plain text:** the producer's systems, the stages' and readers' memory, and decrypted
   results in operators' hands. Everything else needs a KMS permission or a private key as well as access to the
   data.
+- **Where each asset is:** the location report (`GET /locations`), completed with what the product can't see, against
+  the data boundary the privacy official decided (DATA-BOUNDARY-GUIDE.md §4, §6).
 - **Residual risks to record:** PHI in memory while processed (HIPAA-OPERATIONS.md §2.9); the plain
   `item_sha256` for intakes of small, guessable items; free-text reasons and tickets; noncurrent versions and
   backups after a removal.

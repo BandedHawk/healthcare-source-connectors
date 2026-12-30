@@ -101,7 +101,7 @@ need to see, so observability waits for them:
    (Part 2, the lockbox, the data boundary), review what privacy means for CSV buyers (KNOWN-GAPS.md, "CSV privacy
    review").
 7. **The data boundary** (DATA-BOUNDARY.md, B1–B8): a boundary setting and its compliance check, recovery
-   inside it, and access origin audited.
+   inside it, and access origin audited. **Built 2026-12-29** (DESIGN.md (ll) to (lp)); its AWS checks are owed.
 8. **FIPS 140 mode on BC-FIPS and BCFKS:** estimated 2026-12-17, if the user decides it's in.
 9. **Enforced feed- and facility-level DS4P tagging,** with restricted records recognised in every format.
    **Designed 2026-12-21:** [DS4P-TAGGING.md](DS4P-TAGGING.md) (DESIGN.md (jv)), choices T1–T8 decided

@@ -41,6 +41,15 @@ opens a new path in.
    A Part 2 sender is still best given a pipeline of its own (CLEARINGHOUSE-PART2.md §2.3, way A); the labels then
    mark its records too, in gold and wherever its rows are read.
 
+7. **Where the sender is,** if the pipeline has a data boundary ([DATA-BOUNDARY-GUIDE.md](DATA-BOUNDARY-GUIDE.md) §9).
+   - **A source the landing node reads** (§3) is a destination: declare its host's location in
+     `sdh.compliance.locations`, or a bucket's if the provider can't be asked. If it is outside, the privacy official
+     allows it first, and it is named in `sdh.compliance.crossings` with the reference. Without either, the landing
+     node doesn't start.
+   - **A push producer** isn't seen by the check. If it is outside, the receipts, results and failure reports you send
+     it leave the boundary: the privacy official allows them before they are turned on (§2, steps 5 and 7), and the
+     ticket has the reference.
+
 ## 2. A producer pushing to an HTTP push intake
 
 The intake is `POST https://<host>:8443/intakes/<intake>/items` behind the push load balancer (NETWORK.md §1,
@@ -135,7 +144,7 @@ producer names what a resend corrects in a marker file, a table append's propert
    bucket intake (SANDBOX.md, "Checked").
 5. **The record:** the ticket with the approval, the agreement, the fingerprints confirmed and how, the settings
    before and after (`GET /settings`), the labels decided and by whom, the date, and the network map and asset
-   inventory updated.
+   inventory updated. With a data boundary: where the sender is, who said so, and the location report read again.
 
 Only then does the sender send PHI.
 
@@ -152,8 +161,8 @@ When a sender stops, or a credential is to be replaced:
 1. Let everything sent be landed (`sdh-admin status`), then remove the subject, CA, host key, account or client.
 2. Revoke the sender's certificate at its CA (the revocation list then refuses it), disable its token client, its
    SFTP or SMB account, or its role's bucket rights.
-3. Remove its address ranges from the perimeter and the network policies, and update the network map and asset
-   inventory.
+3. Remove its address ranges from the perimeter and the network policies, its location or crossing from the data
+   boundary's settings, and update the network map and asset inventory.
 4. Keep what was landed under the retention schedule (RETENTION.md); offboarding deletes nothing.
 
 ## 7. The consent system as a sender

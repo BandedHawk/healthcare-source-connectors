@@ -30,6 +30,9 @@ Decide, and write down in the project's change record:
 - **The cloud provider's BAA** is signed and covers every service the pipeline uses (the KMS, the object store, the
   managed database and broker, the logging services). Check the provider's list of covered services: not every
   service is.
+- **The data boundary:** the countries or regions the data may be in, decided by the privacy official with counsel
+  (DATA-BOUNDARY-GUIDE.md (D27) §3), or the decision that none is needed. Every region chosen below, the recovery
+  region included, is inside it.
 - **Sizes and targets:** expected volumes, the initial load, the RPO and RTO (HIPAA-OPERATIONS.md §7, "Choosing
   the RPO and RTO"), and the latency the feeds need.
 
@@ -39,7 +42,8 @@ Decide, and write down in the project's change record:
 1. **The account baseline:** the cloud's audit trail on for every region, sent to a log archive in another account
    that the pipeline's staff can't change; the root or global administrator locked away with MFA; an organisation
    policy (SCP or equivalent) denying the regions and services the pipeline doesn't use, and denying anyone the
-   right to turn the audit trail off.
+   right to turn the audit trail off. Denying every region outside the data boundary stops a copy being made there
+   at all; the product only finds one afterwards.
 2. **Quotas:** request the node, IP address, KMS request, private endpoint and load balancer quotas the sizing of
    phase 0 needs, before they block a deploy (DEPLOYMENT.md, "Sizing Postgres and Kafka for an initial load").
 3. **The network,** as NETWORK.md (D1) §1 to §6: private subnets only; no public address on any node, database,
@@ -136,7 +140,8 @@ another pipeline's key, bucket or topic (try it from a debug pod with the restri
 
 **Steps:**
 1. **The settings,** from `deploy/reference/` with the profile at `hipaa` and nothing waived (CONFIGURATION.md
-   (D6)). Every value that differs from the reference is in the change record, with why.
+   (D6)). Every value that differs from the reference is in the change record, with why. With a data boundary, its
+   settings are the same on every stage (D27 §5).
 2. **Deploy** the stages and their control Deployments from `deploy/reference/k8s/` (its README, "Deploying"),
    which follows the kits' READMEs, by image digest. Fill in `<pipeline>` in each Deployment's
    `OTEL_RESOURCE_ATTRIBUTES` (OBSERVABILITY.md §2.2).
@@ -153,7 +158,9 @@ another pipeline's key, bucket or topic (try it from a debug pod with the restri
    record. Changes from here on go through that repository (UPGRADES.md §3.5).
 
 **Gate 5:** `GET /api/v1/compliance` on every stage shows no finding and no waiver; CONFIGURATION.md §10's
-checklist passes; the saved settings match the repository.
+checklist passes; the saved settings match the repository. With a data boundary, D27 §6 has been followed: the
+location report has every stage and nothing outside but the crossings allowed, and is completed by hand, filed, and
+signed by the privacy official.
 
 ## 6. Observability and the audit trail
 
@@ -228,7 +235,7 @@ official.
 
 **Steps:**
 1. **The risk analysis** updated with this environment: the data flows (DATA-FLOWS.md (D5) §6), the gates' results,
-   the pen test, the accepted risks.
+   the pen test, the accepted risks, the location report (D27 §6).
 2. **The asset inventory and network map** current and dated.
 3. **The runbooks in place** for the operators: HIPAA-OPERATIONS.md (daily, weekly, incidents, requests from
    individuals), UPGRADES.md for changes, RETENTION.md (D9) for removals, ACCOUNTING-RUNBOOK.md for the daily
@@ -246,7 +253,7 @@ official.
 - **On every change,** UPGRADES.md: a release, a WSTL set, a pipeline's configuration (§3.5), with the gates that
   change touches run again (a new intake: gates 5 to 7, and a pen test if it opens a new path in).
 - **Every 12 months:** the network map and asset inventory reviewed, the access reviewed, the pen test repeated,
-  the restore drill repeated.
+  the restore drill repeated, the data boundary and its crossings looked at again (D27 §10).
 - **At the end:** RETENTION.md §6 for the end of a contract; decommissioning the environment removes its keys last,
   as the erasure certificate names them (RETENTION.md §4).
 

@@ -21,6 +21,7 @@ audit event (`sdh.tier=0x`, `sdh.sign_off`). Unsetting it withdraws this sign-of
 | Pipelines and stages | `[pipeline]`: `convert`, `transform` (the stages that give tier 0) |
 | Product release reviewed | `[version]`; its release notes, and DEBUG-ACCESS.md §5.1 and §5.2 as of that release |
 | Recipient | `[vendor]`, under the business associate agreement `[reference]` and its debugging-support schedule `[reference]`, clause DS-9 |
+| Where the recipient's engineers work from | `[countries]`; if outside the pipeline's data boundary, allowed by `[reference]`, which each export gives (DATA-BOUNDARY-GUIDE.md §8) |
 
 ## 2. What a tier 0x export holds
 

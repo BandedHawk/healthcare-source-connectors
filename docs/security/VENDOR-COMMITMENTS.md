@@ -94,6 +94,13 @@ agreement, if counsel finds the vendor is one) and, in Ontario, the network prov
 > offered only under agreements of their own (a BAA among them), which say how the commitments of §2 and §3 apply
 > when the vendor operates the pipeline and applies fixes itself.
 
+> **For review (V15): where the vendor's people work from.** A customer with a data boundary must know the country of
+> anyone who sees its data (DATA-BOUNDARY-GUIDE.md §8). The product's owner and counsel to say: the countries the
+> vendor's support engineers work from; whether a customer may require its own country only, for access-based support
+> (V1a) and for tier 0x exports; how the vendor keeps to it (travel, on-call cover, subcontractors); where the support
+> channel keeps what it is sent; and, for a managed service (V1b), the countries it is run and seen from. Answer:
+> *open*.
+
 ### 1.4 What it doesn't have yet
 
 **The PoC is outside the standard process.** The items below are expected to be closed by incorporating the build
@@ -189,6 +196,7 @@ SBOMs do the same (V5).
 | V10 | Is FIPS 140 support planned, and when (HIPAA.md §11.1 P8)? | product owner | *open* |
 | V11–V13 | For payer data exchange: IG versions kept current, mapping defects fixed as High, and where a managed service sits: in [PAYER-DATA-EXCHANGE.md](PAYER-DATA-EXCHANGE.md) §8 | product owner, counsel | *open* |
 | V14 | Do the contracts say who bears a record missed for want of an identifier, that readers use the supplied library, and what happens while the register is down (§1.3)? | product owner, counsel | *open* |
+| V15 | From which countries do the vendor's support and managed service staff work, may a customer limit it to its own, and where is what the support channel is sent kept (§1.3)? | product owner, counsel | *open* |
 
 ## Sources
 

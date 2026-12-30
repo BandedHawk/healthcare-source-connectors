@@ -65,6 +65,8 @@ the records are the evidence an auditor asks for (§ 164.316(b)).
 | Each week | Failures waiting for a producer's resend (`waiting --days 14`), and each producer's failure report, with `--warnings` where the producer has agreed to hear of data left out of mapped records | Operator, producer contact | UPSTREAM-CORRECTIONS.md §7 |
 | Each week | Capacity: the pipeline's queues, stores and database against their limits | Platform administrator | §7 |
 | Each quarter | The accounting drill, at a stage in turn | Operator, watched by the operations lead | ACCOUNTING-RUNBOOK.md §7 |
+| Each quarter | The location report (`GET /locations`) read again, completed with what the product can't see, and filed | Platform administrator, reviewed by the security official | security/DATA-BOUNDARY-GUIDE.md §6 |
+| Each year, and when a law, a contract or a crossing changes | Review the data boundary and each crossing | Privacy official | security/DATA-BOUNDARY-GUIDE.md §10 |
 | Each year | A restore test, and the contingency plan rehearsed | Platform administrator, security official | §7 |
 | After each upgrade | The upgrade's steps; a restore test if it changes a table or the registries; the accounting drill at every stage if it changes the accounting | Platform administrator, operator | security/UPGRADES.md, §7, ACCOUNTING-RUNBOOK.md §7 |
 
@@ -1178,7 +1180,7 @@ you: read where a dual-region or geo-redundant store keeps its second copy befor
 only one region, use a second account and more zones there, or record the crossing and what allows it. The settings'
 own check (`sdh.compliance.boundary`, [CONFIGURATION.md](security/CONFIGURATION.md) §1.1) asks AWS for a bucket's
 replicas and a key's, but sees no database backup, nor an Azure account's second copy: write down where each is
-([DATA-BOUNDARY.md](security/DATA-BOUNDARY.md)).
+([DATA-BOUNDARY-GUIDE.md](security/DATA-BOUNDARY-GUIDE.md) §4).
 
 Not backed up: Kafka's messages, which the stages rebuild from the tables. Iceberg snapshots are not a backup: they
 expire after `snapshot-retention` (an hour), in the same bucket.

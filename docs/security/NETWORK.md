@@ -220,6 +220,8 @@ or a producer. It records:
 - the load balancers and ingresses, their certificates and when they expire;
 - the private endpoints, and the key and bucket policy conditions that name them;
 - each producer: its network, its intake, its credentials and who issues them;
+- the country or region of each destination of §3, and of the back ends the collector sends to, against the data
+  boundary (DATA-BOUNDARY-GUIDE.md §4; `GET /locations` gives those the product knows);
 - the operator's path in, and who holds access to it;
 - the network policies applied to each namespace (`kubectl get networkpolicy -A -o yaml`).
 

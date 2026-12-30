@@ -1,10 +1,13 @@
 # Data boundary: where a pipeline's data may be held and seen
 
-**Draft, 2026-12-20. Steps DB1 to DB3 of §6.3 are built (2026-12-29); the rest isn't.** This is not legal advice: the
+**Draft, 2026-12-20, for counsel and the product's own design.** What it asks for is built (§6.3, 2026-12-29); how a
+buyer decides, sets and keeps a boundary is [DATA-BOUNDARY-GUIDE.md](DATA-BOUNDARY-GUIDE.md) (D27). This is not legal advice: the
 statutes below are listed so the product can be designed for them. Each must be confirmed by counsel for the buyers it
 is sold to, as the agreements in [../agreements/](../agreements/README.md) are.
 
 ## 1. The gap
+
+As it stood on 2026-12-20, before §6.3's steps:
 
 A buyer decides where its pipeline runs, but the product neither knows nor checks where its data goes:
 
@@ -79,7 +82,7 @@ Part 1, Schedule 1 and the amendments not in force. Its regulations, and the ord
   (s. 11), lets a person withdraw consent in part (s. 17), and has a service provider tell the organisation of any
   breach (s. 61). Look again before a Canadian contract is signed.
 
-## 3. What the product must provide (B1–B8, part built: §6.3)
+## 3. What the product must provide (B1–B8, built: §6.3)
 
 | # | Requirement | Notes |
 |---|---|---|
@@ -156,7 +159,7 @@ named crossing.
 | DB2, **built 2026-12-29** (DESIGN.md (lm)) | asking the provider: buckets, access points, keys, replicas; the daily check and alert | rest of B2, B4 |
 | DB3, **built 2026-12-29** (DESIGN.md (ln)) | the location report (CLI, control API, support bundle), and stages with different boundaries found | B6, rest of B1 |
 | DB4, **built 2026-12-29** (DESIGN.md (lo)) | callers' origin, allowed networks, a grant's and an export's location | B5 |
-| DB5 | the buyer's guide, shared responsibilities, install and onboarding steps | B7 |
+| DB5, **written 2026-12-29** (DESIGN.md (lp)) | the buyer's guide, shared responsibilities, install and onboarding steps | B7 |
 
 **As built, DB1:** two checks. `data-location` refuses a destination with no known location, and can be waived (R2).
 `data-boundary` refuses one outside, and can't: a named crossing is the way, since a waiver would let every destination
@@ -188,3 +191,8 @@ refuses calls from elsewhere. With a boundary set, a debug grant needs `granteeL
 `recipientLocation`, in the API and the CLI alike; one outside the boundary needs `locationBasis` too. Both are in the
 audit, and the grant's approver sees them before deciding. They are what the request says: nothing proves where a
 person is, and a break-glass result or an `export` asks for none.
+
+**As written, DB5:** the guide is a document of its own (D27), so this one stays the draft for counsel. The steps are in
+ENVIRONMENT-SETUP.md, INSTALL-AWS.md and INTAKE-ONBOARDING.md, and the recurring duties in HIPAA-OPERATIONS.md §1.1.
+Where the vendor's people work from isn't answered: VENDOR-COMMITMENTS.md V15 asks it, and the two draft agreements
+have a place for it.

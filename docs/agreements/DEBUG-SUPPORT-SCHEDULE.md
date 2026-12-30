@@ -72,6 +72,14 @@ role in an open debug case (DS-5.2).
 the Customer's key administrator registers the public key, for no longer than the case needs. The private key never
 leaves that device.
 
+4.5 **Where they work from.** A Named Engineer reads what a grant gives, or a tier 0x export, only from the countries
+Annex A gives for them, and not while elsewhere. Where the Customer's Pipeline has a data boundary, each grant and
+export states the location, and, if it is outside the boundary, the Customer's reference for what allows it
+([DATA-BOUNDARY-GUIDE.md](../security/DATA-BOUNDARY-GUIDE.md) §8).
+
+> Drafting note: the Pipeline records the location as stated and doesn't prove it. The Customer's identity provider
+> may enforce it by conditional access. Which countries the Vendor offers is open (VENDOR-COMMITMENTS.md V15).
+
 ## DS-5. In each debug case
 
 5.1 **The Customer decides.** The Customer opens or accepts each debug case, and its security official (or a
@@ -190,9 +198,9 @@ the parties agree whether this schedule needs to change before the Customer depl
 
 ## Annex A: Named Engineers
 
-| Name | Role at the Vendor | Principal in the Customer's identity provider | HIPAA training completed | Accepted by the Customer (date) | Removed (date) |
-|---|---|---|---|---|---|
-| `[●]` | `[●]` | `[●]` | `[●]` | `[●]` | |
+| Name | Role at the Vendor | Principal in the Customer's identity provider | Countries they work from (DS-4.5) | HIPAA training completed | Accepted by the Customer (date) | Removed (date) |
+|---|---|---|---|---|---|---|
+| `[●]` | `[●]` | `[●]` | `[●]` | `[●]` | `[●]` | |
 
 ## Annex B: Contacts and channels
 

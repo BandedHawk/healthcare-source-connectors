@@ -372,3 +372,15 @@ isn't the fix, which came the same day (DESIGN.md (lk)).
   it. Since fixed: the script has the landing node check it, with `accounting-verify` (DESIGN.md (lk)).
 - **The tail's 38 minutes:** about 26 until convert's pass could begin (the backlog cleared, then 15 minutes of quiet),
   4.5 for the pass, which opened 35,000 files not yet merged, and 7 for the last 1,068 items at one pod a stage.
+
+### 11.4 Owed at the next session: the data boundary
+
+Steps DB1 to DB4 (DESIGN.md (ll) to (lo)) were built after the session of 2026-12-29. They need images built from their
+commits, and first `deploy/reference/postgres-relayout.sql` on the PoC's database, and the PoC's IAM change
+(`s3:GetReplicationConfiguration`, `deploy/aws/terraform/persistent/iam.tf`), which isn't applied and needs the user's
+approval. Then:
+
+- a stage in the cluster with a boundary of `CA` is refused, naming the `us-east-2` buckets and keys, and with `US` starts;
+- `GET /locations` at one stage lists all four, with AWS's own answers (`found`);
+- a control API call through a load balancer has the caller's own address, and a made-up `X-Forwarded-For` isn't believed;
+- from (lk): the duties pods without the Java setting above, and a closed period's signature by `accounting-verify`.

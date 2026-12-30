@@ -121,7 +121,8 @@ names every check.
 
 ### 1.1 The data boundary
 
-Where the pipeline's data may be held and handled ([DATA-BOUNDARY.md](DATA-BOUNDARY.md)). Unset, nothing is refused:
+Where the pipeline's data may be held and handled. How to decide it, set it and keep it, step by step:
+[DATA-BOUNDARY-GUIDE.md](DATA-BOUNDARY-GUIDE.md). Unset, nothing is refused:
 the start audits `compliance.boundary` `unset`, and `GET /compliance` says none is set. Set, each stage checks at
 startup every destination its settings name, then asks the cloud provider where its buckets, its keys and their copies
 really are. Give every stage of a pipeline the same settings: stages whose boundaries differ are found, and alerted, but

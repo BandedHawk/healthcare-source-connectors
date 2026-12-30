@@ -317,6 +317,19 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-29 (lp), after the user's "Committed, start step 5": **the buyer's documents for the data boundary** (DB5
+of security/DATA-BOUNDARY.md §6.3), which completes its build.
+- **The guide:** [security/DATA-BOUNDARY-GUIDE.md](security/DATA-BOUNDARY-GUIDE.md) (D27): who does what (buyer, product,
+  vendor), deciding the boundary, every place the data goes and which the product can't see, setting it, checking it,
+  crossings, people, producers and readers, and keeping it. DATA-BOUNDARY.md stays the draft for counsel.
+- **Steps added:** ENVIRONMENT-SETUP.md (phase 0, 1, 5, 9 and 10, gate 5), INSTALL-AWS.md (§0.2, §5.1, §5.4),
+  INTAKE-ONBOARDING.md (a sender outside), NETWORK.md, DATA-FLOWS.md, and the recurring duties (HIPAA-OPERATIONS.md §1.1).
+- **Open, for the product's owner and counsel:** the countries the vendor's people work from (VENDOR-COMMITMENTS.md V15).
+  The two draft agreements have a place for it.
+- **Test:** `DataBoundaryGuideTest` puts the guide's settings in the reference's, stage and control API together: they
+  pass in Canada, are refused in Ohio, and the example crossing lets a collector outside pass. No code changed.
+- **Not tried:** a buyer following the guide; the AWS steps (AWS-SESSION-PLAN.md §11.4).
+
 Revision 2026-12-29 (lo), after the user's "Committed, start step 4": **where control API calls come from is recorded and
 can be limited, and grants and exports state where the person is** (DB4 of security/DATA-BOUNDARY.md §6.3).
 - **Origin:** a filter ahead of the sign-in keeps each call's `CallOrigin`: the connection's address, or, when that is in

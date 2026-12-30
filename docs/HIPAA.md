@@ -793,6 +793,8 @@ item 6 is completed by [security/RETENTION.md](security/RETENTION.md). The other
 - Incident response, and breach assessment and notice.
 - Contingency plans and their testing.
 - The choice of retention period.
+- The choice of where the data may be held and seen, the assessment of whatever is outside it, and the places the
+  product can't see ([security/DATA-BOUNDARY-GUIDE.md](security/DATA-BOUNDARY-GUIDE.md) §2, §4).
 - Accounting of disclosures to individuals.
 - The documentation it must keep for 6 years (§ 164.316(b)(2)(i)).
 

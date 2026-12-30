@@ -36,7 +36,12 @@ ceremony (§4.3) runs on a workstation of its own, below.
 
 Decide and record (D17 §0) the pipeline's name, the region, the bucket prefix (unique across S3, as your
 organisation's short name), the Cognito domain prefix, and the roles: the platform administrator's (who applies
-`platform/`), the key custodians' (who applies `keys/`, KEYS.md §3), and the cluster administrators'. Then:
+`platform/`), the key custodians' (who applies `keys/`, KEYS.md §3), and the cluster administrators'.
+
+**The region is inside your data boundary** (DATA-BOUNDARY-GUIDE.md §3), and so is the one you would recover in: for
+Canada, `ca-central-1` with `ca-west-1`; for the United States, `us-east-2` with `us-west-2`. Every store, key and
+backup this guide makes is in the one region, with no copy in another. `egress_domains`, below, changes with it. The
+guide has been run in `us-east-2` only: check that the region has each service and instance type it uses. Then:
 
 ```sh
 # not yet run
@@ -1165,6 +1170,10 @@ the signature at every start. The rest stays as the reference has it, except, ea
   (`sdh.accounting.key`, `alias/sdh-${PIPELINE}-accounting`, §4.3), which closes each period with a signed report
   kept in the audit bucket: **its Object Lock retention must be at least six years** (2,190 days), or the buyer's
   longer rule;
+- **the data boundary,** if you set one: the block of DATA-BOUNDARY-GUIDE.md §5, the same in the four stages'
+  settings. Here only `cluster` needs declaring, with this region: RDS's, MSK's and Cognito's host names tell theirs.
+  Add any collector or source outside the cluster that isn't AWS's. The rights it needs are in `platform/` and
+  `keys/`;
 - **security labels and the lockbox,** if the pipeline needs them (PRIVACY-RUNBOOK.md §3, in that order): the
   jurisdictions on the transform stage; `sdh.crypto.keys.restrictions-kek` (`alias/sdh-${PIPELINE}-restrictions`)
   on the transform stage and its control Deployment; `restrictions-schema` uncommented on split and convert (the
@@ -1274,6 +1283,10 @@ and the control APIs, which require `amr` `mfa`, took the token.
 **Run 2026-12-04 (part 3): passed** the same way, on a pool made afresh: each control API audited one allowed
 `control.compliance` and one refused `control.unauthenticated`. The first temporary password went unused and was
 sent again (`admin-create-user --message-action RESEND`, which voids the first).
+
+**With a data boundary, not yet run on this platform:** the same call to `/api/v1/locations` at any one stage lists
+all four (`missing` empty, `sameBoundary` true), each bucket and key `found` in this region and `inside`. Then follow
+DATA-BOUNDARY-GUIDE.md §6: RDS's backups, the collector's audit store and the logs' region are yours to add.
 
 ### 5.5 Accounting, before real documents
 
