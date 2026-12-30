@@ -186,6 +186,8 @@ CSV feed goes live, and whenever its sender or set changes, check that:
 - **the split stage has `csv.columns`** (CONFIGURATION.md), which refuses a file whose header isn't the one the set was
   made for. Without it, or with no header in the file, an added column can make a label or a patient's identifier be
   read from the wrong one, with no error. When a sender changes its columns, change over as UPGRADES.md §3.29 says;
+- **the set's `wstl-set.json` says `"patients": "identified"`,** so a row whose patient no restriction could find
+  fails. Without it, the row is stored, and only an alert says so (`SdhPatientsUnfindable`);
 - **the patient's identifier has exactly the form the restrictions will use** (`1234-567-890` isn't `1234567890`);
 - **the privacy decisions in the kit's report are true,** and no column the set leaves out (`unmapped`) says anything of
   privacy;

@@ -1050,6 +1050,22 @@ public final class Telemetry
         failuresRecorded.add(0, Fields.of(Attr.STAGE, stage).toAttributes());
     }
 
+    /**
+     * Starts the count of one rule's issues, which an alert watches, at 0
+     * (see {@link #revocationCountersAtZero}).
+     *
+     * @param stage    the stage
+     * @param rule     the rule
+     * @param severity the issues' severity
+     */
+    public void recordIssuesAtZero(String stage, String rule,
+            RecordIssue.Severity severity)
+    {
+        recordIssues.add(0, Fields.of(Attr.STAGE, stage)
+                .with(Attr.RULE, rule)
+                .with(Attr.SEVERITY, severity.label()).toAttributes());
+    }
+
     /** Counts a file processed to the end. */
     public void itemCompleted()
     {

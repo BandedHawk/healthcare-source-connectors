@@ -108,7 +108,8 @@ volume takes the image's `/work`, owned by 10001.
 
 ```
 my-set/
-  wstl-set.json        name, version, reads, makes (as STAGES.md §17.10.2); facility, optional (§6)
+  wstl-set.json        name, version, reads, makes (as STAGES.md §17.10.2); facility and
+                       patients, optional (§6; CSV-PRIVACY.md §8)
   main.wstl            the entry point, and any files it imports
   tables/              code tables, CSV (§5)
   cases/<name>/        one per case: input.json (record JSON, as add-case makes it), expected.json, source name

@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.core.telemetry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sdh.healthcare.connector.contract.table.RecordIssue;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
@@ -131,6 +132,11 @@ class AlertCountersTest
                     EnumSet.allOf(ErrorCode.class));
             telemetry.crlFetched("control", "failed");
             telemetry.dutyAtZero("reconcile");
+            telemetry.recordIssuesAtZero("transform", "SDH-PATIENT",
+                    RecordIssue.Severity.WARNING);
+            assertThat(points(reader, "sdh.records.issues",
+                    AttributeKey.stringKey("sdh.rule")))
+                    .containsEntry("SDH-PATIENT", 0L);
             assertThat(points(reader, "sdh.duties.runs",
                     AttributeKey.stringKey("sdh.duty")))
                     .containsEntry("reconcile", 0L);

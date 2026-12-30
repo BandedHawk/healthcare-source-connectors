@@ -319,6 +319,7 @@ nothing.
 | `TRANSFORM_TOO_LARGE` | Larger than `sdh.transform.max-bytes` | A limit |
 | `TRANSFORM_SKIPPED` | Tried three times; a pod stopped each time | Memory or the platform |
 | `TRANSFORM_LABELS_FAILED` | The intake's configured security labels couldn't be applied to what the set made (DS4P-TAGGING.md §5.3) | The set: an output that isn't FHIR, or labels not in FHIR's form |
+| `TRANSFORM_PATIENT_UNIDENTIFIED` | The set says every record is about a patient a restriction can find, and this one has no Patient, or one with no identifier with both a system and a value (CSV-PRIVACY.md §8) | The data, an empty patient column; or a mapping that leaves out the identifier or its system |
 
 **And the silent kind:** an item mapped with no failure, but a field dropped, a resource made twice, or a value in
 the wrong place. Found by a reader downstream (§6).

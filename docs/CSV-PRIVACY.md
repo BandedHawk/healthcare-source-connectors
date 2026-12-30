@@ -1,8 +1,8 @@
 # Privacy for CSV feeds: the review
 
-**Review, 2026-12-29. Choices P1 to P7 (§4) were decided as recommended the same day; CP1, the set kit's part (§6),
-and CP2, the header check (§7), were built 2026-12-30; CP3 and CP4 are not built.** §3 describes the product before
-them. It is the review
+**Review, 2026-12-29. Choices P1 to P7 (§4) were decided as recommended the same day. CP1, the set kit's part (§6),
+CP2, the header check (§7), and CP3, the patient check in service (§8), were built 2026-12-30; CP4 is not built.** §3
+describes the product before them. It is the review
 [PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md) §7 promised once the labels, the lockbox and the data boundary were
 done. A CSV row carries no privacy of its own, so its protection rests on how the buyer sets the feed up, and on the
 WSTL set the buyer's delivery team makes.
@@ -14,6 +14,7 @@ WSTL set the buyer's delivery team makes.
 5. [Order of building](#5-order-of-building)
 6. [CP1 as built](#6-cp1-as-built)
 7. [CP2 as built](#7-cp2-as-built)
+8. [CP3 as built](#8-cp3-as-built)
 
 ## 1. In short
 
@@ -115,7 +116,7 @@ needs, the identifier's form agreed with the consent system, and a trial with a 
 |---|---|---|---|
 | CP1 (**built 2026-12-30**, §6) | The kit: `kit::Handling`, the `privacy` part, empty cells, the identifier check, the guide's chapter | P2 (kit), P3, P4, P5 | the four sets of §3 are refused; the template passes |
 | CP2 (**built 2026-12-30**, §7) | The header check at split, its compliance check, and the kit writing the setting | P1 | §3.1's file is refused whole, quoting no header text, as a file without a header would show a patient's row |
-| CP3 | In service: the row that fails, the count and the alert for the other formats | P2 (stage) | each format; a set that says it makes no patients |
+| CP3 (**built 2026-12-30**, §8) | In service: the row that fails, the count and the alert for the other formats | P2 (stage) | each format; a set that says it makes no patients |
 | CP4 | PRIVACY-OPTIONS.md, INTAKE-ONBOARDING.md and the runbook revised; a sandbox run with a restriction on a CSV patient, a blocked row and a changed header | all | `labels-check` and a new `csv-privacy-check` |
 
 CP1 to CP3 change no table. A set made with today's kit keeps running: the new `kit.json` parts are asked for when it is
@@ -166,3 +167,26 @@ Built 2026-12-30 (DESIGN.md (ls)):
   queue, or reprocessed later, are read by the new set's places. UPGRADES.md §3.29 says how to change over safely;
   nothing enforces it.
 - **A file with no header,** or one whose header is right over columns that aren't.
+
+## 8. CP3 as built
+
+Built 2026-12-30 (DESIGN.md (lt)). A record can be found if it has a Patient, and every Patient in it has an identifier
+with both a `system` and a value. The transform stage checks this on what the set made:
+
+| The set's manifest, `wstl-set.json` | A Patient that can't be found | No Patient at all |
+|---|---|---|
+| `"patients": "identified"` | the record fails, `TRANSFORM_PATIENT_UNIDENTIFIED` | the same |
+| `"patients": "none"` | stored, with the warning `SDH-PATIENT` | stored, nothing said |
+| nothing (the C-CDA set, and sets made before this) | stored, with the warning | stored, with the warning |
+
+- **The kit** gives new CSV sets `identified`, and its check refuses a manifest that disagrees
+  with `kit.json`.
+- **The warning** is on the record's row, in the producer's report (`--warnings`), and counted in `sdh.records.issues`;
+  `SdhPatientsUnfindable` alerts when any are stored. PRIVACY-RUNBOOK.md §8 says what to do.
+- **For C-CDA** few are expected: the US Core set already fails a patient with no usable identifier, unless the
+  document says why it has none (a nullFlavor).
+
+**What it doesn't cover:**
+
+- **Records stored before this release.** Reprocessing them checks them.
+- **An identifier in another form** than the restrictions use, or under another system: it counts as findable.

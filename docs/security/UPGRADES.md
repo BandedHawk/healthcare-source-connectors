@@ -611,6 +611,20 @@ would be read by the new set's places. Unless the change only adds columns at th
 3. retry the refused files;
 4. **never reprocess files taken before the change with the new set.** Use the old one.
 
+### 3.30 Taking the release that checks patients can be found
+
+From this release (DESIGN.md (lt)) the transform stage checks that a restriction could find each record's patients.
+
+1. **Load the alert rules again** (`prometheus-rules.yaml`): `SdhPatientsUnfindable` is new. It may fire on feeds that
+   were always like this: PRIVACY-RUNBOOK.md §8.
+2. **Upgrade the transform stage and its control API before giving them a set made with the new kit.** Its manifest has
+   the new field `patients`, and an earlier stage refuses to load such a set. Going back to the earlier release means
+   going back to the earlier set too.
+3. **Existing sets run as before,** with a warning on each such record. To have a CSV set's records fail instead, add
+   `"patients": "identified"` to its `wstl-set.json`, raise its version, and check, sign and deploy it as any change.
+   The new kit asks for the field at the set's next check.
+4. **Records already stored aren't checked.** Reprocess a sensitive sender's to have them checked.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

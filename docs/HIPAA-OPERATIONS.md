@@ -61,7 +61,7 @@ the records are the evidence an auditor asks for (§ 164.316(b)).
 | Each week | Review the week's closed periods, sign-offs and any unexplained line, as a possible breach | Privacy official | ACCOUNTING-RUNBOOK.md §6 |
 | Each working day | The consent feed's files and any restriction still resolving | Consent desk | PRIVACY-RUNBOOK.md §4 |
 | Each week | Review each lockbox override that was in force, and `restriction.accessed` | Privacy official | PRIVACY-RUNBOOK.md §6.4 |
-| As alerted | `SdhRestrictionsUnavailable`, `SdhRestrictionResolvingTooLong`, `SdhConsentFeedRefused` | Operator, consent desk | PRIVACY-RUNBOOK.md §8 |
+| As alerted | `SdhRestrictionsUnavailable`, `SdhRestrictionResolvingTooLong`, `SdhConsentFeedRefused`, `SdhPatientsUnfindable` | Operator, consent desk | PRIVACY-RUNBOOK.md §8 |
 | Each week | Failures waiting for a producer's resend (`waiting --days 14`), and each producer's failure report, with `--warnings` where the producer has agreed to hear of data left out of mapped records | Operator, producer contact | UPSTREAM-CORRECTIONS.md §7 |
 | Each week | Capacity: the pipeline's queues, stores and database against their limits | Platform administrator | §7 |
 | Each quarter | The accounting drill, at a stage in turn | Operator, watched by the operations lead | ACCOUNTING-RUNBOOK.md §7 |
@@ -194,7 +194,8 @@ QueueReader.builder()
   (`sdh.restrictions.reads`).
 - **Alerts** (OBSERVABILITY.md §6.1): `SdhRestrictionsUnavailable` (page; the register can't be reached, so records
   are held back: an availability incident), `SdhRestrictionResolvingTooLong` (a restriction's passes aren't
-  finishing), `SdhConsentFeedRefused` (a feed file's restrictions aren't in force).
+  finishing), `SdhConsentFeedRefused` (a feed file's restrictions aren't in force), `SdhPatientsUnfindable` (records
+  stored that no person's restriction can find).
 - By default each read goes to the application's `sdh.audit` log; with `TelemetryReadAudit` it goes through the
   application's own OpenTelemetry SDK and, if it installs one, a `JdbcAuditJournal`. Either way the application's
   owner sends it to the SIEM and keeps it.

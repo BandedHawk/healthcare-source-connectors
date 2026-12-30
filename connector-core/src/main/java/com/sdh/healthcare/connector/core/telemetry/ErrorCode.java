@@ -337,6 +337,14 @@ public enum ErrorCode
     TRANSFORM_LABELS_FAILED,
 
     /**
+     * The WSTL set says each record it makes is about patients who can be
+     * found, and this one has no Patient, or one with no identifier that
+     * has both a system and a value: no restriction could ever match it
+     * (CSV-PRIVACY.md P2). It is stored in gold as it came.
+     */
+    TRANSFORM_PATIENT_UNIDENTIFIED,
+
+    /**
      * A stage had already stored a record, and produced different output
      * for it when it came again: the converter or the mapping changed
      * between the two. No longer raised: since 2026-11-08 a record received

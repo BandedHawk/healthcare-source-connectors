@@ -317,6 +317,20 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-30 (lt), after the user's "Committed, start CP3": **a record no restriction could find is no longer
+stored with nothing said** (CP3 of CSV-PRIVACY.md, P2 in service). A set's manifest may say `"patients"`: `identified`,
+every record it makes is about Patients who each have an identifier with its system, or `none`, it may make no Patient.
+The transform stage looks at every Patient of what the set made, at any depth, as the patient index does
+(`FindablePatients`). If one can't be found, or there is none, a record of an `identified` set fails with the new
+`TRANSFORM_PATIENT_UNIDENTIFIED`. Any other set's record is stored as before with a warning of the stage's own rule,
+`SDH-PATIENT`, on its row, unless the set says `none` and made no Patient. No new metric or column:
+`sdh.records.issues` counts the warning, and `SdhPatientsUnfindable` alerts on it. The producer's report and a
+debugger's replay say the same. The set kit's template says `identified`, and its check refuses a manifest that
+disagrees with `kit.json` (`privacy.patients_undeclared`), using the stage's own test. **The US Core C-CDA set says
+nothing**, as P2 decided: its own rules already fail a Patient with no usable identifier (`IDENTIFIER-2`), except one
+whose id has a nullFlavor (`IDENTIFIER-1`), which is now warned of. **Not covered:** records stored before this release
+aren't looked at.
+
 Revision 2026-12-30 (ls), after the user's "Committed, start CP2": **a CSV file with another header is refused whole** (CP2
 of CSV-PRIVACY.md, P1). A new split option, `csv.columns`, gives the names a file's header must have, exactly and in
 order, always separated by commas. `CsvSplitter` checks it before the first row, so no row is stored; the item fails with

@@ -458,3 +458,31 @@ tests:
             exp_annotations:
               summary: "The location of data can't be checked"
               description: "labs/file-connector of labs: the cloud provider hasn't said where 1 of its buckets or keys, or their copies, are. Check the stage's rights (CONFIGURATION.md §1.1).\n"
+
+  # A record no restriction can find is stored an hour in: at once, until an
+  # hour later. The set's own warnings, and records that failed, don't count.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_records_issues_total{service_namespace="claims",job="claims/transform-stage",sdh_stage="transform",sdh_rule="SDH-PATIENT",sdh_severity="warning"}'
+        values: '0x59 1x200'
+      - series: 'sdh_records_issues_total{service_namespace="labs",job="labs/transform-stage",sdh_stage="transform",sdh_rule="SDH-PATIENT",sdh_severity="error"}'
+        values: '0+1x260'
+      - series: 'sdh_records_issues_total{service_namespace="labs",job="labs/transform-stage",sdh_stage="transform",sdh_rule="DATE-1",sdh_severity="warning"}'
+        values: '0+1x260'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: SdhPatientsUnfindable
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: SdhPatientsUnfindable
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+            exp_annotations:
+              summary: "Records are stored that no restriction can find"
+              description: "claims/transform-stage of claims stored records whose patient is missing or has no identifier with its system, so a person's restriction can't hold them back. Find them by the issue SDH-PATIENT (PRIVACY-RUNBOOK.md §8).\n"
+      - eval_time: 130m
+        alertname: SdhPatientsUnfindable
+        exp_alerts: []

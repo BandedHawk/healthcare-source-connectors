@@ -3041,7 +3041,10 @@ needed the user are decided in §17.10.10; the rest is proposed.
 Five new codes in `ErrorCode` (`connector-core`): `TRANSFORM_UNSUPPORTED`, `TRANSFORM_SKIPPED`,
 `TRANSFORM_TOO_LARGE`, `TRANSFORM_CHECK_FAILED` and `TRANSFORM_FAILED`. A sixth since 2026-12-21 (DESIGN.md (jx)):
 `TRANSFORM_LABELS_FAILED`, a bundle the floor of the intake's security labels can't be applied to
-(DS4P-TAGGING.md §5.3), kept as it came with its row labelled as the intake's.
+(DS4P-TAGGING.md §5.3), kept as it came with its row labelled as the intake's. A seventh since 2026-12-30 (DESIGN.md
+(lt)): `TRANSFORM_PATIENT_UNIDENTIFIED`, a record whose patient no restriction could find, from a set whose manifest
+says `"patients": "identified"` (CSV-PRIVACY.md §8). From any other set it is stored with the stage's own warning,
+`SDH-PATIENT`; no set's rule may start with `SDH-`.
 
 #### 17.10.4 A failure's issue, and diagnosing it (revised 2026-11-10, with the user)
 

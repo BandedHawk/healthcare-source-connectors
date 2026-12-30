@@ -316,6 +316,24 @@ groups:
             maintenance intervals. Look for restriction.passes_failed and
             restriction.tested in its logs.
 
+      - alert: SdhPatientsUnfindable
+        # CSV-PRIVACY.md P2: records stored whose patient has no identifier
+        # with its system, so no restriction can ever match them. A set
+        # that says "patients": "identified" fails such records instead.
+        expr: >
+          sum by (service_namespace, job) (increase(
+            sdh_records_issues_total{sdh_rule="SDH-PATIENT",
+            sdh_severity="warning"}[1h])) > 0
+        labels:
+          severity: warn
+        annotations:
+          summary: "Records are stored that no restriction can find"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }} stored
+            records whose patient is missing or has no identifier with its
+            system, so a person's restriction can't hold them back. Find
+            them by the issue SDH-PATIENT (PRIVACY-RUNBOOK.md §8).
+
       - alert: SdhConsentFeedRefused
         # LOCKBOX.md §6.2: a consent feed file was refused (unsigned, a
         # signature no trusted key makes, too large, not a Bundle). The
