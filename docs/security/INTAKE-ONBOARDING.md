@@ -22,7 +22,9 @@ opens a new path in.
 4. **One pipeline, one kind of content** (DESIGN.md revision (bi)): a sender of another content type, or another
    standard, goes to its own pipeline (§5), never into this intake.
 5. **Who on the sender's side** is the technical contact, who is told of a certificate's or key's replacement,
-   and who answers for a delivery that fails.
+   and who answers for a delivery that fails. **For CSV:** the file has a header row, and the sender tells you before
+   it adds, removes, renames or moves a column. The split stage's `csv.columns` (CONFIGURATION.md, `csv-columns`)
+   refuses a file with any other header, so an untold change stops the feed until the set is made again.
 6. **The sender's security labels** ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.1). The privacy officer decides
    whether the sender is a Part 2 program, a specialty source (behavioural health, HIV, sexual health) or neither,
    and whether one facility within its feed is (a clinic within a regional feed, say). What is decided goes in

@@ -183,8 +183,9 @@ The review of CSV feeds was made on 2026-12-29 ([CSV-PRIVACY.md](../CSV-PRIVACY.
 decided. A set checked with an earlier kit wasn't tested for either: check it again. The rest is still by hand. Before a
 CSV feed goes live, and whenever its sender or set changes, check that:
 
-- **the sender will tell you before it adds, removes or moves a column.** The set reads columns by position, and an
-  added column can make a label or a patient's identifier be read from the wrong one, with no error;
+- **the split stage has `csv.columns`** (CONFIGURATION.md), which refuses a file whose header isn't the one the set was
+  made for. Without it, or with no header in the file, an added column can make a label or a patient's identifier be
+  read from the wrong one, with no error. When a sender changes its columns, change over as UPGRADES.md §3.29 says;
 - **the patient's identifier has exactly the form the restrictions will use** (`1234-567-890` isn't `1234567890`);
 - **the privacy decisions in the kit's report are true,** and no column the set leaves out (`unmapped`) says anything of
   privacy;

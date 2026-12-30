@@ -161,6 +161,12 @@ public final class ComplianceRules
     /** The split stage's format: set on that stage only. */
     static final String SPLIT_FORMAT = "sdh.split.format";
 
+    /** Whether CSV files have a header row, at split. */
+    static final String CSV_HEADER = "sdh.split.options.csv.header";
+
+    /** The columns a CSV file must have, at split. */
+    static final String CSV_COLUMNS = "sdh.split.options.csv.columns";
+
     /** The host's swap areas, one a line after a heading. */
     static final String PROC_SWAPS = "/proc/swaps";
 
@@ -199,7 +205,8 @@ public final class ComplianceRules
                 JURISDICTIONS, DataBoundary.BOUNDARY, DataBoundary.LOCATIONS,
                 LocationWatch.INTERVAL, LocationLedger.SCHEMA,
                 ACCESS_SUBJECTS_KEK, ACCESS_LOG_RETENTION,
-                ACCOUNTABLE, SUBJECT_COLUMNS, SPLIT_FORMAT));
+                ACCOUNTABLE, SUBJECT_COLUMNS, SPLIT_FORMAT, CSV_HEADER,
+                CSV_COLUMNS));
         names.addAll(KEY_PROVIDERS);
         for (ComplianceCheck check : ComplianceCheck.values())
         {
@@ -584,6 +591,14 @@ public final class ComplianceRules
             findings.add(new Finding(ComplianceCheck.PROVENANCE_OFF,
                     PROVENANCE_ENABLED));
         }
+        if (settings.getOrDefault(SPLIT_FORMAT, "").strip()
+                .toLowerCase(Locale.ROOT).startsWith("csv")
+                && Boolean.parseBoolean(splitOption(settings, CSV_HEADER))
+                && splitOption(settings, CSV_COLUMNS).isEmpty())
+        {
+            findings.add(new Finding(ComplianceCheck.CSV_COLUMNS,
+                    CSV_COLUMNS));
+        }
         Set<String> jurisdictions = jurisdictions(settings);
         if (jurisdictions.stream()
                 .anyMatch(AccessLogSettings.ACCESS_LOG::contains))
@@ -678,6 +693,26 @@ public final class ComplianceRules
         {
             return Optional.empty();
         }
+    }
+
+    /**
+     * A split option's value, by whichever of its two names it was set: an
+     * option's own name has a dot, so a file gives it in brackets
+     * ({@code sdh.split.options[csv.header]}), and an environment variable
+     * or nested YAML without.
+     *
+     * @param settings the settings
+     * @param name     the setting, without brackets
+     * @return its value; empty if it is unset or blank
+     */
+    private static String splitOption(Map<String, String> settings,
+            String name)
+    {
+        String plain = settings.getOrDefault(name, "").strip();
+        int options = "sdh.split.options".length();
+        return !plain.isEmpty() ? plain : settings.getOrDefault(
+                name.substring(0, options) + "[" + name.substring(options + 1)
+                        + "]", "").strip();
     }
 
     /**

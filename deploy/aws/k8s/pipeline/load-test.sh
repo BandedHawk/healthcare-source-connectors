@@ -84,7 +84,8 @@ export KUBECONFIG="$STATE/kubeconfig"   # always the PoC's, never a sandbox's
 ACCOUNT=493469777520
 COPIES="${1:-80}" ERROR_COPIES="${2:-10}"
 # CSV items in place of C-CDA (docs/PERFORMANCE.md §13.2): COPIES items of this many rows each, no error inputs, no
-# gold check; the pipeline must split CSV (apply.sh SDH_SPLIT_FORMAT=csv), and the transform stage keeps the
+# gold check; the pipeline must split CSV (apply.sh SDH_SPLIT_FORMAT=csv, SDH_SPLIT_OPTIONS
+# '{"[csv.header]": "true", "[csv.columns]": "seq,item,text"}'), and the transform stage keeps the
 # records as they came (TRANSFORM_UNSUPPORTED). 0: C-CDA.
 CSV_ROWS="${SDH_LOAD_CSV_ROWS:-0}"
 [[ "$CSV_ROWS" =~ ^[0-9]+$ ]] || { echo "SDH_LOAD_CSV_ROWS: rows an item, or 0" >&2; exit 2; }

@@ -146,6 +146,8 @@ workspace.
    Each must be read, or named in `kit.json`'s `unmapped`, with why: a dropped column is then a decision on the
    record, not an accident. A field only tested, in a condition or a comparison, passes with a note
    (`coverage.field_tested`) for the reviewer. How it is found, and its limits, is §11, question 1.
+   First, every case's header must have its columns in the same places (`case.columns_differ`); the report then gives
+   the split stage's `csv.columns` for the extract (built 2026-12-30, DESIGN.md (ls); CSV-PRIVACY.md P1).
 7. **Privacy** (built 2026-12-30, DESIGN.md (lr); CSV-PRIVACY.md P2 to P5): `kit.json`'s `privacy` says which column
    holds the patient's identifier, each kind of label and the facility, or why none does, what an empty cell means,
    and who decided. The check tries it on the cases: every Patient has an identifier with its system; what each named

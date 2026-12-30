@@ -1,7 +1,8 @@
 # Privacy for CSV feeds: the review
 
-**Review, 2026-12-29. Choices P1 to P7 (§4) were decided as recommended the same day; CP1, the set kit's part, was built
-2026-12-30 (§6), and CP2 to CP4 are not built.** §3 describes the product before CP1. It is the review
+**Review, 2026-12-29. Choices P1 to P7 (§4) were decided as recommended the same day; CP1, the set kit's part (§6),
+and CP2, the header check (§7), were built 2026-12-30; CP3 and CP4 are not built.** §3 describes the product before
+them. It is the review
 [PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md) §7 promised once the labels, the lockbox and the data boundary were
 done. A CSV row carries no privacy of its own, so its protection rests on how the buyer sets the feed up, and on the
 WSTL set the buyer's delivery team makes.
@@ -12,6 +13,7 @@ WSTL set the buyer's delivery team makes.
 4. [The choices, decided as recommended](#4-the-choices-decided-as-recommended)
 5. [Order of building](#5-order-of-building)
 6. [CP1 as built](#6-cp1-as-built)
+7. [CP2 as built](#7-cp2-as-built)
 
 ## 1. In short
 
@@ -112,7 +114,7 @@ needs, the identifier's form agreed with the consent system, and a trial with a 
 | Step | What | Choices | Tests |
 |---|---|---|---|
 | CP1 (**built 2026-12-30**, §6) | The kit: `kit::Handling`, the `privacy` part, empty cells, the identifier check, the guide's chapter | P2 (kit), P3, P4, P5 | the four sets of §3 are refused; the template passes |
-| CP2 | The header check at split, its compliance check, and the kit writing the setting | P1 | §3.1's file is refused whole, quoting no header text, as a file without a header would show a patient's row |
+| CP2 (**built 2026-12-30**, §7) | The header check at split, its compliance check, and the kit writing the setting | P1 | §3.1's file is refused whole, quoting no header text, as a file without a header would show a patient's row |
 | CP3 | In service: the row that fails, the count and the alert for the other formats | P2 (stage) | each format; a set that says it makes no patients |
 | CP4 | PRIVACY-OPTIONS.md, INTAKE-ONBOARDING.md and the runbook revised; a sandbox run with a restriction on a CSV patient, a blocked row and a changed header | all | `labels-check` and a new `csv-privacy-check` |
 
@@ -142,3 +144,25 @@ CP2's.
 
 **What it can't tell:** whether a reason is true, whether a column was forgotten, or whether the sender marks its rows
 rightly.
+
+## 7. CP2 as built
+
+Built 2026-12-30 (DESIGN.md (ls)):
+
+- **The setting** is a split option, `csv.columns`: the names, in order, separated by commas whatever the file's own
+  delimiter. As an environment variable it is `SDH_SPLIT_OPTIONS_CSV_COLUMNS`.
+- **At split,** the header is compared before any row is read: same names, same order, capitals and spaces included.
+  Quoting, the line ending and a byte order mark don't matter. Any other file fails whole with `PARSE_CSV_COLUMNS` and
+  stores no record. The error quotes nothing, since the first line of a file with no header is a person's row.
+- **A column added at the end is refused too,** though the set would still read the right places: only a person can say
+  whether the new column holds something the record must be protected by.
+- **The HIPAA profile requires it** for files with a header (`csv-columns`), waivable with a reason.
+- **The kit gives the value,** from its cases' headers, in the check's report and again in `verify`, and refuses cases
+  whose columns are in different places.
+
+**What it doesn't cover:**
+
+- **Rows already split when the sender changes its columns.** A record doesn't keep its header, so rows still in the
+  queue, or reprocessed later, are read by the new set's places. UPGRADES.md §3.29 says how to change over safely;
+  nothing enforces it.
+- **A file with no header,** or one whose header is right over columns that aren't.

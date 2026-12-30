@@ -10,6 +10,7 @@ import static com.sdh.healthcare.connector.core.split.SplitTesting.config;
 import static com.sdh.healthcare.connector.core.split.SplitTesting.splitAndCheckResume;
 import static com.sdh.healthcare.connector.core.split.SplitTesting.splitError;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.split.SplitException;
@@ -143,5 +144,82 @@ class CsvSplitterTest
                 .withLimits(new SplitLimits(1 << 20, 8, 100));
         assertThat(splitError(splitter, "1,ok\n2,\"" + "x".repeat(1000),
                 settings).code()).isEqualTo(ErrorCode.LIMIT_RECORD_SIZE);
+    }
+
+    /**
+     * A file whose header is the one expected splits as it does with none
+     * expected, however the header is quoted, ended or marked.
+     *
+     * @throws Exception if the split fails
+     */
+    @Test
+    void theExpectedHeaderSplits() throws Exception
+    {
+        SplitConfig settings = expecting("mrn,\"name, full\",policy");
+        for (String header : new String[] {"mrn,\"name, full\",policy\n",
+            "\"mrn\",\"name, full\",\"policy\"\r\n",
+            "\uFEFFmrn,\"name, full\",policy\n"})
+        {
+            assertThat(splitAndCheckResume(splitter, header
+                    + "1,x,\n2,y,\n", settings)).hasSize(2);
+        }
+        SplitConfig tabs = expecting("mrn,policy")
+                .withOption("csv.delimiter", "\\t");
+        assertThat(splitAndCheckResume(splitter, "mrn\tpolicy\n1\tx\n",
+                tabs)).hasSize(1);
+    }
+
+    /**
+     * A file whose columns were added to, removed, renamed or moved, or
+     * that has no header, is refused before any row, quoting nothing.
+     */
+    @Test
+    void anotherHeaderIsRefusedWhole()
+    {
+        SplitConfig settings = expecting("mrn,family,policy");
+        for (String header : new String[] {"mrn,family,ward,policy",
+            "mrn,family,policy,ward", "mrn,family", "family,mrn,policy",
+            "mrn,family,Policy", "mrn,family, policy", "mrn;family;policy",
+            "SYN0001,Testperson,42CFRPart2", "mrn,\"family\"x,policy"})
+        {
+            SplitException refused = splitError(splitter, header
+                    + "\n1,2,3\n", settings);
+            assertThat(refused.code()).as(header)
+                    .isEqualTo(ErrorCode.PARSE_CSV_COLUMNS);
+            assertThat(refused.offset()).isZero();
+            assertThat(refused.getMessage()).doesNotContain("SYN0001");
+        }
+    }
+
+    /**
+     * An expected header that could never be checked, or can't be read, is
+     * refused as the stage starts.
+     */
+    @Test
+    void anExpectedHeaderMustBeUsable()
+    {
+        splitter.validate(expecting("mrn,policy"));
+        assertThatThrownBy(() -> splitter.validate(config("csv")
+                .withOption("csv.columns", "mrn,policy")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("csv.header");
+        for (String wrong : new String[] {"mrn,\"policy", "mrn\npolicy"})
+        {
+            assertThatThrownBy(() -> splitter.validate(expecting(wrong)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("csv.columns");
+        }
+    }
+
+    /**
+     * Settings for a file with a header, which must be the one given.
+     *
+     * @param columns the columns, as {@code csv.columns} gives them
+     * @return the settings
+     */
+    private static SplitConfig expecting(String columns)
+    {
+        return config("csv").withOption("csv.header", "true")
+                .withOption("csv.columns", columns);
     }
 }

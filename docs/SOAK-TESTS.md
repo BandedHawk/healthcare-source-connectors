@@ -100,7 +100,7 @@ need to see, so observability waits for them:
    (DESIGN.md (kj)); LB8 next. **Then, once all the privacy handling is done**
    (Part 2, the lockbox, the data boundary), review what privacy means for CSV buyers: **reviewed 2026-12-29**
    ([CSV-PRIVACY.md](CSV-PRIVACY.md)); choices P1–P7 decided; CP1 (the set kit)
-   built 2026-12-30; CP2–CP4 next.
+   and CP2 (the header check) built 2026-12-30; CP3 and CP4 next.
 7. **The data boundary** (DATA-BOUNDARY.md, B1–B8): a boundary setting and its compliance check, recovery
    inside it, and access origin audited. **Built 2026-12-29** (DESIGN.md (ll) to (lp)); its AWS checks are owed.
 8. **FIPS 140 mode on BC-FIPS and BCFKS:** estimated 2026-12-17, if the user decides it's in.

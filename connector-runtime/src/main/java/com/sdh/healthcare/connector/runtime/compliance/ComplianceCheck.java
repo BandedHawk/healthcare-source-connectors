@@ -255,6 +255,17 @@ public enum ComplianceCheck
             "CSV split for an access log with no patient columns"),
 
     /**
+     * A split stage of CSV files with a header row, with no columns to
+     * expect ({@code sdh.split.options}, {@code csv.columns}). A mapping
+     * reads columns by place, so after a sender moved one, a security label
+     * or a patient's identifier would be read from the wrong column with no
+     * error (CSV-PRIVACY.md P1). Asked under the profile whatever the
+     * jurisdictions.
+     */
+    CSV_COLUMNS("csv-columns",
+            "CSV split without checking the header is the expected one"),
+
+    /**
      * A subject register kept for less time than the audit archive's lock
      * keeps the journal ({@code sdh.access-log.retention}), or kept for a
      * set time when the archive's store won't say for how long: older

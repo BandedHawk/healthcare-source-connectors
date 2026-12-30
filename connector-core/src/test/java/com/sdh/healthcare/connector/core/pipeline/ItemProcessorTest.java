@@ -41,6 +41,7 @@ import com.sdh.healthcare.connector.core.landing.NewItem;
 import com.sdh.healthcare.connector.core.landing.MessageIndex;
 import com.sdh.healthcare.connector.core.pipeline.IngestPipelineTest.RecordingPublisher;
 import com.sdh.healthcare.connector.core.publish.OutboundMessage;
+import com.sdh.healthcare.connector.core.split.SplitConfig;
 import com.sdh.healthcare.connector.core.split.SplitterRegistry;
 import com.sdh.healthcare.connector.core.storage.CommittedRecords;
 import com.sdh.healthcare.connector.core.storage.IngestTables;
@@ -212,10 +213,25 @@ class ItemProcessorTest
      */
     ItemProcessor processor(Interruptions interruptions) throws Exception
     {
+        return processor(interruptions, SplitConfig.defaults("csv"));
+    }
+
+    /**
+     * A processor that looks for newer generations, and splits, as given.
+     *
+     * @param interruptions says when a newer generation is queued
+     * @param split         the split settings
+     * @return the processor
+     * @throws Exception if the signer can't be made
+     */
+    ItemProcessor processor(Interruptions interruptions, SplitConfig split)
+            throws Exception
+    {
         RecordIds ids = new RecordIds(IdKeys.loadOrCreateShared(records,
                 keys, RECORDS_KEK));
         PipelineSettings settings = PipelineSettings.defaults("splitter",
                 "csv", "prod", RECORDS_KEK)
+                .withSplit(split)
                 .withCommit(3, 1L << 30, Duration.ofHours(1)).withWorkers(2)
                 .withRetry(new RetryPolicy(2, Duration.ofMillis(1),
                         Duration.ofMillis(2)));
@@ -796,6 +812,35 @@ class ItemProcessorTest
         assertThat(processor().checkpoint(item.itemId())).hasValueSatisfying(
                 checkpoint -> assertThat(checkpoint.state())
                         .isEqualTo(Checkpoint.State.FAILED));
+    }
+
+    /**
+     * A file whose sender moved its columns fails whole, with none of its
+     * rows stored or sent on (CSV-PRIVACY.md P1).
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void storesNoRowOfAFileWithOtherColumns() throws Exception
+    {
+        SplitConfig expecting = SplitConfig.defaults("csv")
+                .withOption("csv.header", "true")
+                .withOption("csv.columns", "mrn,policy");
+        LandedItem item = land("mrn,ward,policy\n1,,42CFRPart2\n2,,\n");
+        ItemProcessor.Outcome outcome = process(
+                processor(Interruptions.NONE, expecting), item);
+        assertThat(outcome.result()).isEqualTo(ItemProcessor.Result.FAILED);
+        assertThat(outcome.failure().code())
+                .isEqualTo(ErrorCode.PARSE_CSV_COLUMNS);
+        assertThat(outcome.recordCount()).isZero();
+        assertThat(messages()).noneMatch(RecordSplit.class::isInstance);
+        assertThat(failures().failures(item.itemId())).singleElement()
+                .satisfies(stored -> assertThat(stored.failure().seq())
+                        .isEqualTo(FailureStore.WHOLE_ITEM));
+
+        LandedItem right = land("mrn,policy\n1,42CFRPart2\n2,\n");
+        assertThat(process(processor(Interruptions.NONE, expecting), right)
+                .recordCount()).isEqualTo(2);
     }
 
     /**

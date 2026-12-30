@@ -9,11 +9,17 @@ package com.sdh.healthcare.connector.file.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 /**
  * Tests for {@link ConnectorProperties}.
@@ -27,6 +33,41 @@ class ConnectorPropertiesTest
     /** Creates the tests; JUnit runs each test on a new instance. */
     ConnectorPropertiesTest()
     {
+    }
+
+    /**
+     * A split option reaches the splitter by each name it may be set by,
+     * and the HIPAA profile's check sees it by each too: in brackets, as
+     * nested YAML and as an environment variable.
+     */
+    @Test
+    void aSplitOptionIsReadByEveryName()
+    {
+        for (PropertySource<?> source : List.of(
+                new MapPropertySource("brackets", Map.of(
+                        "sdh.split.format", "csv",
+                        "sdh.split.options[csv.header]", "true",
+                        "sdh.split.options[csv.columns]", "mrn,policy")),
+                new MapPropertySource("nested", Map.of(
+                        "sdh.split.format", "csv",
+                        "sdh.split.options.csv.header", "true",
+                        "sdh.split.options.csv.columns", "mrn,policy")),
+                new SystemEnvironmentPropertySource("systemEnvironment",
+                        Map.of("SDH_SPLIT_FORMAT", "csv",
+                                "SDH_SPLIT_OPTIONS_CSV_HEADER", "true",
+                                "SDH_SPLIT_OPTIONS_CSV_COLUMNS",
+                                "mrn,policy"))))
+        {
+            StandardEnvironment environment = new StandardEnvironment();
+            environment.getPropertySources().addFirst(source);
+            assertThat(Binder.get(environment)
+                    .bindOrCreate("sdh", ConnectorProperties.class)
+                    .split().options()).as(source.getName())
+                    .containsEntry("csv.header", "true")
+                    .containsEntry("csv.columns", "mrn,policy");
+            assertThat(ComplianceConfiguration.settings(environment)
+                    .values()).as(source.getName()).contains("mrn,policy");
+        }
     }
 
     /**

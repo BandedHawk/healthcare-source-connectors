@@ -592,6 +592,25 @@ next checked with the new kit. Then:
 **Check every deployed CSV set again, even if nothing else changes:** an earlier kit passed sets whose patients no
 restriction can find.
 
+### 3.29 Taking the release that checks a CSV file's header
+
+From this release (DESIGN.md (ls)) the split stage can refuse a CSV file whose header isn't the one its set was made
+for. **Under the HIPAA profile, a split stage of CSV files with a header doesn't start without it** (`csv-columns`). Before
+upgrading:
+
+1. check each CSV set with the new kit. It prints `Split setting: csv.columns=...`. If it refuses the cases
+   (`case.columns_differ`), some were made from files with other columns: find out which the sender uses now;
+2. compare that with the first line of a recent real file. They must be the same, or every file will be refused;
+3. add it to `sdh.split.options`, beside `csv.header`.
+
+**When a sender changes its columns later,** the header isn't kept with each row, so rows split under the old header
+would be read by the new set's places. Unless the change only adds columns at the end:
+
+1. let the pipeline finish every file it has taken, with the sender's new files refused or held back;
+2. deploy the new set and the new `csv.columns` together;
+3. retry the refused files;
+4. **never reprocess files taken before the change with the new set.** Use the old one.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

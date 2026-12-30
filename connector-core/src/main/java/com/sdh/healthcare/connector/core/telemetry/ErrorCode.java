@@ -153,6 +153,15 @@ public enum ErrorCode
     PARSE_UNTERMINATED_QUOTE,
 
     /**
+     * A CSV file whose header row isn't the one its mapping was made for
+     * ({@code csv.columns}): its sender added, removed, renamed or moved a
+     * column, or it has no header. The file fails as a whole, before any
+     * row is read, since a value read from the wrong column can't be told
+     * from a right one (CSV-PRIVACY.md P1).
+     */
+    PARSE_CSV_COLUMNS,
+
+    /**
      * An XML file that ends with elements still open, or closes one it never
      * opened.
      */

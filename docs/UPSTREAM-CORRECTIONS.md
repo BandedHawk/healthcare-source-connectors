@@ -184,6 +184,10 @@ Rules:
 
 ### 4.3 CSV
 
+**A file refused for its columns** (`PARSE_CSV_COLUMNS`) had another header than the one agreed, so none of its rows was
+taken. If the change was a mistake, send the file again with the agreed header. If it was meant, tell the operator: they
+change the pipeline and retry the file as it is.
+
 CSV has no standard way to say a row replaces another, so the marker file (§4.2) is how it is said, and the
 producer's columns are left alone. A line per row: the row's number in the resent file, from 0 for the first data
 row (a header row is not counted), then the row it corrects:

@@ -955,6 +955,9 @@ csv_set() {
   if ! (cd "$work/csv-labels" && java -jar "$jar" wstl-set check --no-validation > "$work/check.txt" 2>&1); then
     cat "$work/check.txt" >&2; rm -rf "$work"; echo "The set csv-labels didn't pass the kit's check" >&2; exit 1
   fi
+  # The header the set was made for, which the split stage takes files with and no other (CSV-PRIVACY.md P1).
+  sed -n 's/^Split setting: csv\.columns=//p' "$work/check.txt" > "$STATE/wstl-csv-labels.columns"
+  [[ -s "$STATE/wstl-csv-labels.columns" ]] || { echo "The kit's check gave no csv.columns" >&2; exit 1; }
   cp "$work/csv-labels/out/set.tar.gz" "$STATE/wstl-csv-labels.tar.gz.tmp"
   mv "$STATE/wstl-csv-labels.tar.gz.tmp" "$STATE/wstl-csv-labels.tar.gz"
   rm -rf "$work"
@@ -1061,7 +1064,10 @@ deploy_pipeline() {
   # A CSV pipeline: CSV with a header row at split and convert, from a folder in the intake bucket. Else C-CDA,
   # pushed.
   if [[ "$kind" == csv ]]; then
-    SPLIT_FORMAT="csv"; SPLIT_OPTIONS='{"[csv.header]": "true"}'; CONVERT_OPTIONS="$SPLIT_OPTIONS"
+    [[ -s "$STATE/wstl-csv-labels.columns" ]] || { echo "No csv.columns: run scripts/sandbox.sh images" >&2; exit 1; }
+    SPLIT_FORMAT="csv"; CONVERT_OPTIONS='{"[csv.header]": "true"}'
+    SPLIT_OPTIONS="$(python3 -I -c 'import json, sys
+print(json.dumps({"[csv.header]": "true", "[csv.columns]": sys.argv[1]}))' "$(cat "$STATE/wstl-csv-labels.columns")")"
     LANDING_SOURCE="$(envsubst '$PIPELINE $INTAKE_BUCKET' < "$DEPLOY/pipeline/landing-source-bucket.yml")"
   else
     LANDING_SOURCE="$(envsubst '$PRODUCER_SUBJECT' < "$DEPLOY/pipeline/landing-source-push.yml")"

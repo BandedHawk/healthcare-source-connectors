@@ -898,4 +898,35 @@ class ComplianceRulesTest
         assertThat(message).contains("transport-database: sdh.lease.jdbc.url")
                 .doesNotContain("s3cret-value").doesNotContain("db/sdh");
     }
+
+    /**
+     * A CSV split with a header row must say which columns to expect, by
+     * whichever name its options were set (CSV-PRIVACY.md P1); one with no
+     * header has none to check, and other formats aren't asked.
+     */
+    @Test
+    void aCsvSplitSaysItsColumns()
+    {
+        for (String name : List.of("sdh.split.options[csv.%s]",
+                "sdh.split.options.csv.%s"))
+        {
+            Map<String, String> split = passing();
+            split.put("sdh.split.format", "csv");
+            assertThat(refused(split)).isEmpty();
+            split.put(name.formatted("header"), "true");
+            assertThat(refused(split)).containsExactly(new Finding(
+                    ComplianceCheck.CSV_COLUMNS,
+                    "sdh.split.options.csv.columns"));
+            split.put(name.formatted("columns"), " ");
+            assertThat(refused(split)).hasSize(1);
+            split.put(name.formatted("columns"), "mrn,policy");
+            assertThat(refused(split)).isEmpty();
+            split.remove(name.formatted("columns"));
+            split.put("sdh.compliance.waive.csv-columns", "inventory only");
+            assertThat(refused(split)).isEmpty();
+            split.remove("sdh.compliance.waive.csv-columns");
+            split.put("sdh.split.format", "ccda");
+            assertThat(refused(split)).isEmpty();
+        }
+    }
 }
