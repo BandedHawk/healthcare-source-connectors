@@ -9,11 +9,23 @@ package com.sdh.healthcare.connector.runtime.maintenance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.TableMaintenance;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -125,6 +137,103 @@ class MaintenanceSchedulerTest
             assertThat(given).isSameAs(purge);
             failed++;
         }
+    }
+
+    /**
+     * A run that fails, one that gives way to an item being written and one
+     * that works are counted apart: {@code SdhDutiesFailing} watches the
+     * first and the last.
+     *
+     * @throws Exception if interrupted
+     */
+    @Test
+    void countsRunsByWhatCameOfThem() throws Exception
+    {
+        InMemoryMetricReader reader = InMemoryMetricReader.create();
+        ReentrantLock writer = new ReentrantLock();
+        AtomicBoolean down = new AtomicBoolean(true);
+        try (OpenTelemetrySdk sdk = OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder()
+                        .registerMetricReader(reader).build()).build())
+        {
+            Telemetry.install(sdk);
+            MaintenanceScheduler scheduler = new MaintenanceScheduler(null,
+                    MaintenanceSettings.DEFAULT,
+                    new MaintenanceScheduler.Schedule(true,
+                            Duration.ofMillis(50), false,
+                            Duration.ofHours(24)),
+                    () ->
+                    {
+                        if (down.get())
+                        {
+                            throw new IllegalStateException("store down");
+                        }
+                        return List.of();
+                    }, writer, reason ->
+                    {
+                    }, Clock.systemUTC());
+            try (scheduler)
+            {
+                scheduler.start();
+                await(reader, "failed");
+                assertThat(runs(reader)).containsEntry("ok", 0L)
+                        .containsEntry("skipped", 0L);
+                writer.lock();
+                try
+                {
+                    await(reader, "skipped");
+                    assertThat(runs(reader)).containsEntry("ok", 0L);
+                }
+                finally
+                {
+                    writer.unlock();
+                }
+                down.set(false);
+                await(reader, "ok");
+            }
+        }
+        finally
+        {
+            Telemetry.install(OpenTelemetry.noop());
+        }
+    }
+
+    /**
+     * Waits until a run with a result has been counted.
+     *
+     * @param reader the metrics
+     * @param result the result
+     * @throws InterruptedException if interrupted
+     */
+    private static void await(InMemoryMetricReader reader, String result)
+            throws InterruptedException
+    {
+        long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+        while (runs(reader).getOrDefault(result, 0L) == 0
+                && System.nanoTime() < deadline)
+        {
+            Thread.sleep(20);
+        }
+        assertThat(runs(reader).get(result)).isPositive();
+    }
+
+    /**
+     * The runs counted.
+     *
+     * @param reader the metrics
+     * @return how many, by result
+     */
+    private static Map<String, Long> runs(InMemoryMetricReader reader)
+    {
+        Map<String, Long> runs = new HashMap<>();
+        reader.collectAllMetrics().stream()
+                .filter(metric -> "sdh.duties.runs".equals(metric.getName()))
+                .flatMap(metric -> metric.getLongSumData().getPoints()
+                        .stream())
+                .forEach(point -> runs.put(point.getAttributes().get(
+                        AttributeKey.stringKey("sdh.result")),
+                        point.getValue()));
+        return runs;
     }
 
     /** The interval must be positive. */

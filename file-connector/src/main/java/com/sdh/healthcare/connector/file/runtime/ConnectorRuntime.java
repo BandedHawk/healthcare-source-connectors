@@ -556,7 +556,7 @@ public final class ConnectorRuntime implements AutoCloseable
                     releases, splitter, reprocess,
                     leaseSettings.renewInterval(), leaseSettings.ttl());
 
-            StageHealth health = new StageHealth();
+            StageHealth health = new StageHealth().reported();
             receiver = new StageReceiver(camel, input,
                     new SplitHandler(splitter, keys.inbox(), intake,
                             landing.storage().catalogName(),

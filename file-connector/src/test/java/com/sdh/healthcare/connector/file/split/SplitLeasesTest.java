@@ -336,12 +336,15 @@ class SplitLeasesTest
                 {
                     Thread.sleep(20);
                 }
-                Map<String, Long> runs = runs(reader);
+                Map<String, Long> runs = runs(reader, null);
+                assertThat(runs(reader, "failed"))
+                        .containsEntry("claim_sweep", 1L)
+                        .containsEntry("reconcile", 0L);
                 assertThat(runs).containsEntry("reconcile", 1L)
                         .doesNotContainKey("maintenance")
                         .containsEntry("claim_sweep", (long) sweeps.get());
                 Thread.sleep(500);
-                assertThat(runs(reader)).isEqualTo(runs);
+                assertThat(runs(reader, null)).isEqualTo(runs);
             }
         }
         finally
@@ -354,18 +357,23 @@ class SplitLeasesTest
      * The duties' runs counted.
      *
      * @param reader the metrics' reader
+     * @param result the result to count; null for all
      * @return each duty's count
      */
-    static Map<String, Long> runs(InMemoryMetricReader reader)
+    static Map<String, Long> runs(InMemoryMetricReader reader,
+            String result)
     {
         Map<String, Long> runs = new HashMap<>();
         reader.collectAllMetrics().stream()
                 .filter(metric -> metric.getName().equals("sdh.duties.runs"))
                 .flatMap(metric -> metric.getLongSumData().getPoints()
                         .stream())
-                .forEach(point -> runs.put(point.getAttributes().get(
+                .filter(point -> result == null || result.equals(
+                        point.getAttributes().get(
+                                AttributeKey.stringKey("sdh.result"))))
+                .forEach(point -> runs.merge(point.getAttributes().get(
                         AttributeKey.stringKey("sdh.duty")),
-                        point.getValue()));
+                        point.getValue(), Long::sum));
         return runs;
     }
 

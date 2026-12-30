@@ -1626,8 +1626,8 @@ D17 §7's steps, on AWS:
    - **A real outage, after step 7's measurements** (it stops a stage): hold the convert stage at no pods with
      `kubectl -n sdh-claims annotate scaledobject convert autoscaling.keda.sh/paused-replicas=0`, copy in one
      small slice, and wait. Within about 11 minutes `SdhTelemetryMissing` must fire for the convert stage
-     (`curl -s localhost:9090/api/v1/alerts`); `SdhNoProgress` must not, since a stage with no pod sends no series
-     (it is for a stage that runs and stores nothing). Then remove the annotation
+     (`curl -s localhost:9090/api/v1/alerts`), and so must `SdhStageDown`; `SdhNoProgress` fires as well if the
+     other stages still store 15 minutes after (rules since 2026-12-30, DESIGN.md (lw)). Then remove the annotation
      (`kubectl -n sdh-claims annotate scaledobject convert autoscaling.keda.sh/paused-replicas-`), and check that
      the slice's items reach gold, none lost or twice, and the alert clears within 10 minutes. Journal the times.
 

@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage.control;
 
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.core.telemetry.Expiries;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.LeaseDatabase;
 import com.sdh.healthcare.connector.runtime.compliance.ComplianceConfiguration;
@@ -1198,6 +1199,12 @@ public class ControlConfiguration
                         : null;
                 factory.setSslBundles(new DefaultSslBundleRegistry(BUNDLE,
                         SslBundle.of(new PemSslStoreBundle(key, trust))));
+                Expiries.watchCertificates(Expiries.CERTIFICATE,
+                        RevokingTrustManager.Control.LISTENER,
+                        tls.certificate());
+                Expiries.watchCertificates(Expiries.TRUSTED_CA,
+                        RevokingTrustManager.Control.LISTENER,
+                        mtls ? settings.auth().mtls().trustedCa() : null);
                 Ssl ssl = new Ssl();
                 ssl.setEnabled(true);
                 ssl.setBundle(BUNDLE);

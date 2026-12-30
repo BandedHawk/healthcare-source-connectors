@@ -232,6 +232,12 @@ public final class JdbcAuditJournal implements AuditJournal, AutoCloseable
     private volatile boolean failing;
 
     /**
+     * When the oldest entry being written was made; null when none is.
+     * Those still queued are newer.
+     */
+    private volatile Instant writing;
+
+    /**
      * Creates the journal; {@link #start} starts it.
      *
      * @param dataSource connections to the database: a pool of the
@@ -267,6 +273,22 @@ public final class JdbcAuditJournal implements AuditJournal, AutoCloseable
     public UUID chainId()
     {
         return chainId;
+    }
+
+    /**
+     * How far the journal is behind (NIST SP 800-53 AU-5: a failure to
+     * keep the audit trail is alerted on): the age of the oldest entry
+     * taken to be written and not yet stored. It grows while the database
+     * refuses writes, or takes them too slowly. For the gauge {@code
+     * sdh.audit.journal_lag}.
+     *
+     * @return the lag in seconds; 0 when nothing waits
+     */
+    public long lagSeconds()
+    {
+        Instant oldest = writing;
+        return oldest == null ? 0 : Math.max(0,
+                Duration.between(oldest, clock.instant()).toSeconds());
     }
 
     /**
@@ -496,6 +518,7 @@ public final class JdbcAuditJournal implements AuditJournal, AutoCloseable
                         sealIfDue(false);
                         continue;
                     }
+                    writing = first.at();
                     batch.add(first);
                     queue.drainTo(batch, settings.batchSize() - 1);
                     linger(batch);
@@ -504,6 +527,7 @@ public final class JdbcAuditJournal implements AuditJournal, AutoCloseable
                 {
                     store(batch);
                     failing = false;
+                    writing = null;
                     batch.clear();
                     backoff = Duration.ofSeconds(1);
                     sealIfDue(false);

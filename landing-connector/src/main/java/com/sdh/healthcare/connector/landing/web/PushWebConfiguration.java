@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.landing.web;
 
+import com.sdh.healthcare.connector.core.telemetry.Expiries;
 import com.sdh.healthcare.connector.landing.config.HttpSettings;
 import com.sdh.healthcare.connector.landing.config.LandingProperties;
 import com.sdh.healthcare.connector.stage.ClientRevocation;
@@ -307,6 +308,12 @@ public class PushWebConfiguration
                             location(settings.trustedCas().toString()));
             factory.setSslBundles(new DefaultSslBundleRegistry(BUNDLE,
                     SslBundle.of(new PemSslStoreBundle(key, trust))));
+            Expiries.watchCertificates(Expiries.CERTIFICATE,
+                    RevokingTrustManager.Push.LISTENER,
+                    settings.certificate());
+            Expiries.watchCertificates(Expiries.TRUSTED_CA,
+                    RevokingTrustManager.Push.LISTENER,
+                    settings.trustedCas());
             Ssl ssl = new Ssl();
             ssl.setEnabled(true);
             ssl.setBundle(BUNDLE);

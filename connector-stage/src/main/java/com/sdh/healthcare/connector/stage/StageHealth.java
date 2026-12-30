@@ -8,6 +8,7 @@ package com.sdh.healthcare.connector.stage;
 
 import com.sdh.healthcare.connector.broker.receive.BrokerHealth;
 import com.sdh.healthcare.connector.broker.receive.BrokerProblem;
+import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +33,21 @@ public final class StageHealth implements BrokerHealth
     /** Creates a health that starts out answering. */
     public StageHealth()
     {
+    }
+
+    /**
+     * Reports the input's state as the gauge {@code sdh.stage.input_up},
+     * which an alert watches (DESIGN.md (lw)).
+     *
+     * @return this
+     */
+    public StageHealth reported()
+    {
+        Telemetry.get().gauge("sdh.stage.input_up", "1",
+                "1 while the stage's input broker answers, 0 during an"
+                        + " outage",
+                () -> problem == null ? 1 : 0);
+        return this;
     }
 
     @Override

@@ -13,6 +13,7 @@ import com.sdh.healthcare.connector.core.checkpoint.LeaseStatus;
 import com.sdh.healthcare.connector.core.checkpoint.LeaseStore;
 import com.sdh.healthcare.connector.core.checkpoint.LeasedCommitter;
 import com.sdh.healthcare.connector.core.checkpoint.TableCommitter;
+import com.sdh.healthcare.connector.core.telemetry.DutyResult;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.maintenance.MaintenanceScheduler;
@@ -506,7 +507,7 @@ public final class StageDuties implements AutoCloseable
         try
         {
             task.reconcile();
-            Telemetry.get().dutyRan(name);
+            Telemetry.get().dutyRan(name, DutyResult.OK);
         }
         catch (InterruptedException interrupted)
         {
@@ -522,7 +523,7 @@ public final class StageDuties implements AutoCloseable
                 fatal.exit(reason.get());
                 throw new InterruptedException();
             }
-            Telemetry.get().dutyRan(name);
+            Telemetry.get().dutyRan(name, DutyResult.FAILED);
             LOG.warn("stage.{}_failed stage={} error={} next_in_s={}", name,
                     stage, failure.getClass().getSimpleName(),
                     interval.toSeconds());

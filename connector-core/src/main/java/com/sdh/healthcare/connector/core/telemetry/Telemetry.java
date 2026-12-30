@@ -23,6 +23,7 @@ import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import org.slf4j.Logger;
@@ -377,8 +378,8 @@ public final class Telemetry
                 .build();
         dutyRuns = meter.counterBuilder("sdh.duties.runs")
                 .setUnit("{run}")
-                .setDescription("Runs of a stage's duties that ended,"
-                        + " whether they did their work or failed, by duty")
+                .setDescription("Runs of a stage's duties that ended, by"
+                        + " duty and result")
                 .build();
         consentFeedFiles = meter.counterBuilder("sdh.consent_feed.files")
                 .setUnit("{file}")
@@ -439,6 +440,13 @@ public final class Telemetry
                 .setDescription("Bytes split / file size of the current file")
                 .buildWithCallback(measurement -> measurement.record(
                         progressPerMillion.get() / (double) WHOLE_FILE));
+        meter.gaugeBuilder("sdh.expiry.remaining").ofLongs().setUnit("s")
+                .setDescription("Seconds until a certificate, trusted CA,"
+                        + " revocation list or key overlap in use runs out;"
+                        + " negative once it has")
+                .buildWithCallback(measurement -> Expiries.report(
+                        Instant.now(), (fields, left) -> measurement.record(
+                                left, fields.toAttributes())));
         ProcessMetrics.register(meter);
     }
 
@@ -868,18 +876,35 @@ public final class Telemetry
     /**
      * Counts a run of one of a stage's duties that ended (DESIGN.md (lk)):
      * an alert fires when none has for over an hour, as when the pod that
-     * does them is stuck.
+     * does them is stuck, and another when runs fail and none does its
+     * work (DESIGN.md (lw)).
      *
-     * @param duty {@code claim_sweep}, {@code reconcile} or
-     *             {@code maintenance}
+     * @param duty   {@code claim_sweep}, {@code reconcile} or
+     *               {@code maintenance}
+     * @param result what came of it
      */
-    public void dutyRan(String duty)
+    public void dutyRan(String duty, DutyResult result)
     {
-        dutyRuns.add(1, Fields.of(Attr.DUTY, duty).toAttributes());
+        dutyRuns.add(1, dutyFields(duty, result));
     }
 
     /**
-     * Starts a duty's counter at 0. Each pod that may do the duty does so
+     * A duty's attributes.
+     *
+     * @param duty   the duty
+     * @param result what came of a run
+     * @return the attributes
+     */
+    private static Attributes dutyFields(String duty, DutyResult result)
+    {
+        return Fields.of(Attr.DUTY, duty)
+                .with(Attr.RESULT, result.name().toLowerCase(Locale.ROOT))
+                .toAttributes();
+    }
+
+    /**
+     * Starts a duty's counters at 0, one for each result. Each pod that may
+     * do the duty does so
      * as it starts, whether it does it or waits, so the alert's series is
      * there even if the pod doing it is stuck before its first run ends,
      * or can't send its metrics.
@@ -888,7 +913,10 @@ public final class Telemetry
      */
     public void dutyAtZero(String duty)
     {
-        dutyRuns.add(0, Fields.of(Attr.DUTY, duty).toAttributes());
+        for (DutyResult result : DutyResult.values())
+        {
+            dutyRuns.add(0, dutyFields(duty, result));
+        }
     }
 
     /**

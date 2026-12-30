@@ -140,6 +140,8 @@ class AlertCountersTest
             assertThat(points(reader, "sdh.duties.runs",
                     AttributeKey.stringKey("sdh.duty")))
                     .containsEntry("reconcile", 0L);
+            assertThat(points(reader, "sdh.duties.runs", RESULT))
+                    .containsOnlyKeys("ok", "failed", "skipped");
             assertThat(points(reader, "sdh.tls.revocation_checks", RESULT))
                     .containsEntry("unavailable_refused", 0L)
                     .containsEntry("unavailable_allowed", 0L);

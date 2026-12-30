@@ -191,7 +191,10 @@ public enum Attr
      */
     SIGHTING("sdh.sighting"),
 
-    /** What kind of item was landed, such as {@code file}. */
+    /**
+     * What kind of item was landed, such as {@code file}; on {@code
+     * sdh.expiry.remaining}, what runs out, such as {@code certificate}.
+     */
     KIND("sdh.kind"),
 
     /**
@@ -680,7 +683,9 @@ public enum Attr
     /**
      * The TLS listener a client certificate was checked at: {@code
      * control} for the control API, {@code landing.push} for an HTTP push
-     * intake (DESIGN.md (jm)).
+     * intake (DESIGN.md (jm)). On {@code sdh.expiry.remaining}, also {@code
+     * collector} for the telemetry's CAs and {@code messages} for a key
+     * overlap.
      */
     LISTENER("sdh.listener"),
 

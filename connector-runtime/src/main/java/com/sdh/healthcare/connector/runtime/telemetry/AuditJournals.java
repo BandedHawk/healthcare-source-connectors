@@ -154,6 +154,14 @@ public final class AuditJournals
                             FLUSH_WAIT, CLOSE_WAIT, settings.linger()),
                     Clock.systemUTC()).start();
             Telemetry.journal(journal);
+            if (archiving)
+            {
+                // A lasting process: SdhAuditJournalBehind alerts on it.
+                Telemetry.get().gauge("sdh.audit.journal_lag", "s",
+                        "How long the oldest audit entry not yet written to"
+                        + " the journal has waited",
+                        journal::lagSeconds);
+            }
             Closeable copying = archiving && settings.archive().enabled()
                     ? archiver(lease, tables, settings.archive())
                     : () ->

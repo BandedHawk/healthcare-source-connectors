@@ -170,7 +170,11 @@ class RevocationCheckerTest
         served.set(pki.crl(pki.root()));
         RevocationChecker checker = checker(settings(List.of(listUri()),
                 false, false, null, false));
+        assertThat(checker.listsLapse()).as("none held").isNull();
         checker.refresh();
+        assertThat(checker.listsLapse()).as("a day's list")
+                .isBetween(clock.instant().plus(Duration.ofHours(23)),
+                        clock.instant().plus(Duration.ofHours(25)));
         trust(checker);
         RevokingTrustManager manager = new RevokingTrustManager.Control();
         manager.checkClientTrusted(new X509Certificate[] {

@@ -6,6 +6,7 @@
  */
 package com.sdh.healthcare.connector.runtime.telemetry;
 
+import com.sdh.healthcare.connector.core.telemetry.Expiries;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
 import com.sdh.healthcare.connector.runtime.config.ConnectorSettings;
@@ -308,11 +309,16 @@ public class TelemetryConfiguration
      * gauges to the result.
      *
      * @param openTelemetry the SDK Spring Boot built
+     * @param settings      the application's settings
      * @return the installed telemetry
      */
     @Bean
-    Telemetry telemetry(OpenTelemetry openTelemetry)
+    Telemetry telemetry(OpenTelemetry openTelemetry,
+            ConnectorSettings settings)
     {
+        CommonSettings.Otlp otlp = settings.telemetry().otlp();
+        Expiries.watchCertificates(Expiries.TRUSTED_CA, "collector",
+                otlp == null ? null : otlp.trustedCas());
         return Telemetry.install(openTelemetry, () -> flush(openTelemetry));
     }
 

@@ -7,6 +7,7 @@
 package com.sdh.healthcare.connector.stage;
 
 import com.sdh.healthcare.connector.core.telemetry.Attr;
+import com.sdh.healthcare.connector.core.telemetry.Expiries;
 import com.sdh.healthcare.connector.core.telemetry.Fields;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import java.io.ByteArrayInputStream;
@@ -34,6 +35,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Date;
 import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -314,6 +316,7 @@ public final class RevocationChecker implements AutoCloseable
         this.settings = settings;
         this.clock = clock;
         Telemetry.get().revocationCountersAtZero(listener);
+        Expiries.watch(Expiries.REVOCATION_LIST, listener, this::listsLapse);
         this.http = HttpClient.newBuilder()
                 .connectTimeout(settings.timeout())
                 .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -461,6 +464,29 @@ public final class RevocationChecker implements AutoCloseable
             }
         }
         return newest;
+    }
+
+    /**
+     * When the first of the CAs has no list in force any more, unless a
+     * newer one is had: the first of their newest lists' next updates.
+     *
+     * @return the time; null while no list is held
+     */
+    Instant listsLapse()
+    {
+        Map<X500Principal, Instant> newest = new HashMap<>();
+        List<X509CRL> lists = new ArrayList<>(fileCrls);
+        fetched.values().forEach(each -> lists.addAll(each.crls()));
+        for (X509CRL list : lists)
+        {
+            if (list.getNextUpdate() != null)
+            {
+                newest.merge(list.getIssuerX500Principal(),
+                        list.getNextUpdate().toInstant(),
+                        (one, other) -> one.isAfter(other) ? one : other);
+            }
+        }
+        return newest.values().stream().min(Instant::compareTo).orElse(null);
     }
 
     /**

@@ -61,6 +61,10 @@ the records are the evidence an auditor asks for (§ 164.316(b)).
 | Each week | Review the week's closed periods, sign-offs and any unexplained line, as a possible breach | Privacy official | ACCOUNTING-RUNBOOK.md §6 |
 | Each working day | The consent feed's files and any restriction still resolving | Consent desk | PRIVACY-RUNBOOK.md §4 |
 | Each week | Review each lockbox override that was in force, and `restriction.accessed` | Privacy official | PRIVACY-RUNBOOK.md §6.4 |
+| As alerted | `SdhStageDown`, `SdhPipelineStopped`, `SdhInputUnreachable`, `SdhNoProgress`: documents wait. Check, in this order, the database, the broker, then the stage's pods (`kubectl get pods`, and the last log lines of one that restarts). Nothing is lost while they are down; confirm afterwards in the accounting that each document was settled | Operator | OBSERVABILITY.md §6.1 |
+| As alerted | `SdhAuditJournalBehind`: audit entries can't be written. Check the database first: is it up, is its disk full, can the stage's role write (`audit.journal_write_failed` in the pod's log names the error). **Don't restart the pod before that is fixed:** the entries waiting in it would be lost. If a pod did stop meanwhile, tell the security official, and run the journal check (§3.2) | Platform administrator, with the security official | §3.1 |
+| As alerted | `SdhDutiesFailing`: every run of a stage's recovery or clean-up fails. The log of the pod with `stage.duties_taken` last names the error, most often the object store or the database refusing it. Retention isn't carried out until it is fixed | Operator | OBSERVABILITY.md §6.1 |
+| As alerted | `SdhCertificateExpiring`, `SdhCertificateExpiresSoon`, `SdhRevocationListLapsing`, `SdhKeyOverlapEnding`: renew the certificate and restart the pods; publish or fetch a newer list; finish the key's replacement | Whoever the certificate register names; the key custodians | ENVIRONMENT-SETUP.md §2, CONTROL-API-DEPLOYMENT.md §3.2, KEYS.md §5 |
 | As alerted | `SdhRestrictionsUnavailable`, `SdhRestrictionResolvingTooLong`, `SdhConsentFeedRefused`, `SdhPatientsUnfindable` | Operator, consent desk | PRIVACY-RUNBOOK.md §8 |
 | Each week | Failures waiting for a producer's resend (`waiting --days 14`), and each producer's failure report, with `--warnings` where the producer has agreed to hear of data left out of mapped records | Operator, producer contact | UPSTREAM-CORRECTIONS.md §7 |
 | Each week | Capacity: the pipeline's queues, stores and database against their limits | Platform administrator | §7 |
@@ -455,7 +459,8 @@ worth an alert. The security analyst reviews, at least:
 - `admin.patients` runs: each must match a request on the privacy official's log;
 - `reader.record_read` from an unregistered reader, or with an unexpected purpose;
 - `audit.journal_waiting`, `audit.journal_write_failed`, `audit.journal_not_closed` in the stage logs: the journal
-  falling behind.
+  falling behind. `SdhAuditJournalBehind` pages for the first two; the third, a pod that stopped with entries unwritten,
+  is in that pod's log only.
 
 Each review is recorded (who, when, what was found): § 164.316(b)(1)(ii).
 

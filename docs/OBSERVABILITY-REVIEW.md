@@ -1,0 +1,133 @@
+# Observability: the review before the soak
+
+**Review, 2026-12-30. Choices V1 to V8 (§4) decided as recommended the same day; OB1 is built (§5.1).** Sections 1 to
+3 describe the pipeline as it was before OB1. It opens phase 3 of
+[SOAK-TESTS.md](SOAK-TESTS.md) §4: what the pipeline tells its operators today, what can go wrong without anyone being
+told, and what to build before the 72-hour soak. It sizes again the steps O1 to O13 of
+[security/OBSERVABILITY.md](security/OBSERVABILITY.md) §9.1, now that the privacy work is done. Everything below was
+read from the code, the rules and their tests on 2026-12-30; no pipeline was run for it.
+
+## 1. In short
+
+Metrics are broad: 22 alert rules, a dashboard, and an audit event for almost everything that matters. The weak part
+is what happens **when something stops altogether or keeps failing**. Several of those cases raise no alert, or raise
+one that clears by itself while the fault goes on. Convert and transform send no traces, and nothing delivers an alert
+to a person. The alerts come first, as an unattended 72-hour run depends on them.
+
+## 2. What works today
+
+| Part | State |
+|---|---|
+| Metrics | every stage and control pod, each with its pipeline's and pod's name; allow-listed attributes only |
+| Alert rules | 22; 18 have a `promtool` test. The 17 there were on 2026-12-23 were loaded and evaluated in a running Prometheus; no record was found of all 22 loaded together |
+| Alerts seen firing in a running Prometheus | at least five: the three first lockbox alerts, `SdhFailuresOpen` and `SdhTelemetryMissing`. The two revocation alerts' expressions were seen true, not held for their 15 minutes |
+| Dashboard | flow, failures and resources; nothing on the lockbox, labels, accounting, audit archive, data boundary or duties |
+| Audit events | exported as logs, and kept in the journal and its archive |
+| Traces | landing and split only, not joined |
+| Private data | an allow-list at the source and again at export; free-text log lines never leave the pod |
+
+## 3. What can go wrong without anyone being told
+
+### 3.1 A stage that stays down stops being reported
+
+`SdhTelemetryMissing` compares the past hour with the past 10 minutes, so it clears an hour after the last metric
+arrived, though the stage is still down. The rule's own test expects that (quiet at 90 minutes). `SdhNoProgress` can't
+take over: a stage that sends nothing has no rate to compare with 0.
+
+### 3.2 A pipeline that stops as a whole raises nothing for some intakes
+
+`SdhNoProgress` needs another stage of the pipeline to be storing. If the shared database or broker stops them all, it
+stays quiet. `SdhBacklogGrowing` sees it only for an intake that lists its source: HTTP push and queue intakes have no
+age to report. The stages after landing rely on the broker's consumer lag, for which nothing is shipped.
+
+### 3.3 Clean-up and recovery that fail every time look healthy
+
+`sdh.duties.runs` counts a run that failed as well as one that worked, so `SdhDutiesStopped` sees a stuck pod but not
+one whose every run fails. `maintenance.failed` is a line in the pod's log only. Retention that never succeeds is a
+privacy matter, not only a disk one.
+
+### 3.4 Some failures appear only in the pod's own log
+
+Only audit events are exported, never log lines. `HIPAA-OPERATIONS.md` §3.1 asks the analyst to review
+`audit.journal_write_failed`, `audit.journal_waiting` and `audit.journal_not_closed` "in the stage logs": someone who
+relies on the collector never sees them. While the journal can't be written, entries wait in memory, up to a limit, and
+then work stops. `SdhAuditArchiveBehind` probably catches a database that is down, as the archive's passes fail too. It
+wouldn't catch writes alone failing, since the archive then finds nothing left to copy.
+
+### 3.5 Things that expire give no warning
+
+No metric says when a certificate, a revocation list or a signing key's overlap runs out. The certificate register
+(ENVIRONMENT-SETUP.md) asks the operator to set alerts at 30 and 7 days by hand. A lapsed revocation list refuses every
+client of its CA; `SdhCrlFetchFailing` warns only if fetching is on and fails.
+
+### 3.6 Security events have a list, not rules
+
+`stage.message_rejected` (a message with a wrong signature), `connector.fatal`, `lease.lost`, break-glass use and
+refused sign-ins are exported, and HIPAA-OPERATIONS.md §3.1 lists them for the SIEM. No rule is shipped for them in any
+form, so each buyer writes their own or has none.
+
+### 3.7 Nobody is sent anything
+
+There is no Alertmanager in the reference files, on the sandbox or on AWS. An alert is seen by whoever asks.
+
+### 3.8 Smaller
+
+- Four rules have no test: `SdhAccountingPeriodLate`, `SdhAccountingPeriodUnacknowledged`,
+  `SdhClientRevocationUnavailable` and `SdhCrlFetchFailing`.
+- Nine metrics aren't in OBSERVABILITY.md §6, the two label counters among them.
+- No check searches metrics, traces and logs for a test patient's name or identifier across the whole pipeline.
+- A document's path can't be followed as one trace; convert and transform give timings only as totals.
+
+## 4. The choices
+
+All decided as recommended, 2026-12-30.
+
+| | Choice | Recommended |
+|---|---|---|
+| V1 | Alerts that go quiet (§3.1 to §3.3) | **Fix them first.** A missing stage keeps alerting for days; a pipeline with documents waiting and none finished pages; failed duty runs are counted apart, with their own alert |
+| V2 | Failures only in the pod's log (§3.4) | **Give them metrics and alerts; don't export log lines.** Library lines aren't filtered, so exporting logs would weaken the rule that nothing free-text leaves the pod |
+| V3 | One trace from landing to gold | **Make the trace ID from the item's ID.** Both are 128 bits, and every stage already knows the item, so the traces join with no change to the signed messages, and records recovered or sent again join too. The earlier plan (O2) carried a trace header on each message |
+| V4 | Expiry (§3.5) | **A gauge of the time left** for each certificate, revocation list and key overlap a stage has loaded, with alerts at 30 and 7 days (a list: before its next update) |
+| V5 | Security alerts (§3.6) | **Ship rules in Loki's form,** the only log store tried here, and a table of the same conditions for other SIEMs |
+| V6 | Delivery (§3.7) | **A reference Alertmanager configuration,** `page` and `warn` apart, shown on the sandbox reaching a test receiver. Real addresses are the operator's |
+| V7 | The soak's tools (SOAK-TESTS.md §3) | **Build them in this phase:** a steady feed, a 5-minute sampler that asks Postgres, Kafka and the pods directly, and a verdict |
+| V8 | Left out | **A second back end (O5)** until a buyer names one; **FIPS (O10)**, which isn't supported; **exporters for Postgres and Kafka**, which are the platform's; the soak's sampler doesn't need them |
+
+## 5. Order of building
+
+| Step | What | From |
+|---|---|---|
+| OB1 (**built 2026-12-30**) | The alerts that go quiet, failures only in the pod's log, and expiry: metrics, rules, a test for all of the rules, and the documents | V1, V2, V4; O6, O11 |
+| OB2 | Spans in convert and transform, and one trace per document | V3; O1, O2 |
+| OB3 | Security rules, Alertmanager, and a dashboard row each for the lockbox and labels, accounting and audit, and duties | V5, V6; O8, O9, O12 |
+| OB4 | On the sandbox: each alert that can be caused there caused and delivered; a collector with a private CA; a search of all telemetry for test patients' names and identifiers | O3, O4, O6 |
+| OB5 | The soak's feed, sampler, shortened clocks and verdict, tried for an hour or two | V7; O13 |
+
+OB1 to OB3 are local work, OB4 and OB5 need the sandbox, and none needs AWS. The local soak follows OB5.
+
+### 5.1 OB1 as built
+
+DESIGN.md (lw) has the detail; security/OBSERVABILITY.md §6 the metrics and alerts.
+
+| Gap | Now |
+|---|---|
+| A stage that stays down (§3.1) | `SdhTelemetryMissing` and `SdhNoProgress` look back 3 days. `SdhStageDown`, new, sees a stage's own pods gone even while its control pod still sends |
+| A pipeline that stops as a whole (§3.2) | `SdhPipelineStopped`: items landed, nothing stored or failed since. It keeps firing until a stage does something. `SdhInputUnreachable`: no pod of a stage reaches its broker |
+| Duties that fail every time (§3.3) | runs counted by result, and `SdhDutiesFailing` |
+| Audit entries that can't be written (§3.4) | a gauge of how long the oldest has waited, and `SdhAuditJournalBehind` |
+| Expiry (§3.5) | a gauge of the time left, and four alerts |
+| Untested rules, undocumented metrics (§3.8) | all 31 rules tested; the nine metrics documented |
+
+**How to tell that documents are waiting:** from the metrics alone, by what landed against what was stored or failed. No
+query of the registries was needed, so nothing had to be measured. The limit: a few documents stuck while others go
+through show only in the accounting, at the period's close.
+
+**Not covered:** entries unwritten when a pod stops; certificates presented as a client, to the database or Kafka. The
+alerts haven't been seen firing in a running Prometheus: that is OB4.
+
+## 6. What this won't cover
+
+- **An alert that depends on the collector** can't fire while Prometheus itself is down. The operator watches the
+  monitoring, as with any system.
+- **Traces are for finding faults, not evidence.** The audit journal stays the record.
+- **The provenance site's alarm** (O12) needs a real mailbox, which is the user's to name.

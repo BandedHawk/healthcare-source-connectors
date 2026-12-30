@@ -132,14 +132,14 @@ tests:
               summary: "A stage is stuck"
               description: "claims/convert-stage of claims has stored no records for 15 minutes while the pipeline's other stages store.\n"
 
-  # A stage's telemetry stops at 20 minutes; another's goes on. It fires
-  # from 10 minutes after the last series until an hour after it.
+  # A stage's telemetry stops at 20 minutes; another's goes on. It fires 10
+  # minutes after the last series, and still does two days later.
   - interval: 1m
     input_series:
       - series: 'target_info{service_namespace="claims",job="claims/convert-stage",instance="pod-a"}'
         values: '1x20'
       - series: 'target_info{service_namespace="claims",job="claims/transform-stage",instance="pod-b"}'
-        values: '1x100'
+        values: '1x2900'
     alert_rule_test:
       - eval_time: 25m
         alertname: SdhTelemetryMissing
@@ -154,9 +154,404 @@ tests:
             exp_annotations:
               summary: "No metrics are arriving from a stage"
               description: "claims/convert-stage of claims: the export or the collector is down; audit events are waiting in the journal.\n"
-      - eval_time: 90m
+      - eval_time: 48h
+        alertname: SdhTelemetryMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "No metrics are arriving from a stage"
+              description: "claims/convert-stage of claims: the export or the collector is down; audit events are waiting in the journal.\n"
+
+  # A stage's workers are gone while its control pod, with the same job, still
+  # sends: the stage is down, though its telemetry isn't missing.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_duties_runs_total{service_namespace="claims",job="claims/convert-stage",instance="worker",sdh_duty="claim_sweep",sdh_result="ok"}'
+        values: '0+1x20'
+      - series: 'target_info{service_namespace="claims",job="claims/convert-stage",instance="control"}'
+        values: '1x2900'
+      - series: 'sdh_duties_runs_total{service_namespace="claims",job="claims/transform-stage",instance="worker",sdh_duty="claim_sweep",sdh_result="ok"}'
+        values: '0+1x2900'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SdhStageDown
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: SdhStageDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "A stage's pods are down"
+              description: "claims/convert-stage of claims: none of the pods that do its work or its duties has sent metrics for 10 minutes. If other stages alert at the same time, check the collector first (HIPAA-OPERATIONS.md §1.1).\n"
+      - eval_time: 48h
+        alertname: SdhStageDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "A stage's pods are down"
+              description: "claims/convert-stage of claims: none of the pods that do its work or its duties has sent metrics for 10 minutes. If other stages alert at the same time, check the collector first (HIPAA-OPERATIONS.md §1.1).\n"
+      - eval_time: 35m
         alertname: SdhTelemetryMissing
         exp_alerts: []
+
+  # A stage whose pods are gone, and send no more, has stopped too.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_records_stored_total{service_namespace="claims",job="claims/file-connector",format="ccda"}'
+        values: '0+10x130'
+      - series: 'sdh_records_stored_total{service_namespace="claims",job="claims/convert-stage"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SdhNoProgress
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SdhNoProgress
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "A stage is stuck"
+              description: "claims/convert-stage of claims has stored no records for 15 minutes while the pipeline's other stages store.\n"
+      - eval_time: 2h
+        alertname: SdhNoProgress
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "A stage is stuck"
+              description: "claims/convert-stage of claims has stored no records for 15 minutes while the pipeline's other stages store.\n"
+
+  # Every stage after landing stops at 20 minutes, while an HTTP push intake
+  # lands until 100. It fires, and goes on once nothing more arrives, until a
+  # stage works again at 300 minutes. A pipeline that works stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_landing_items_total{service_namespace="claims",job="claims/landing-connector",sdh_intake="claims",sdh_kind="file"}'
+        values: '0+1x100 100x300'
+      - series: 'sdh_records_stored_total{service_namespace="claims",job="claims/file-connector",format="ccda"}'
+        values: '0+1x20 20x279 21+1x100'
+      - series: 'sdh_landing_items_total{service_namespace="labs",job="labs/landing-connector",sdh_intake="labs",sdh_kind="file"}'
+        values: '0+1x400'
+      - series: 'sdh_records_stored_total{service_namespace="labs",job="labs/file-connector",format="csv"}'
+        values: '0+1x400'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: SdhPipelineStopped
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: SdhPipelineStopped
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+            exp_annotations:
+              summary: "Documents are arriving and none is processed"
+              description: "claims has landed documents, and no stage after landing has stored or failed a record in 30 minutes. Check the database, the broker and the stages' pods (HIPAA-OPERATIONS.md §1.1).\n"
+      - eval_time: 4h
+        alertname: SdhPipelineStopped
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+            exp_annotations:
+              summary: "Documents are arriving and none is processed"
+              description: "claims has landed documents, and no stage after landing has stored or failed a record in 30 minutes. Check the database, the broker and the stages' pods (HIPAA-OPERATIONS.md §1.1).\n"
+      - eval_time: 305m
+        alertname: SdhPipelineStopped
+        exp_alerts: []
+
+  # A quiet feed: one document an hour, stored by a new pod whose count
+  # starts at 1. It was processed, so nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_landing_items_total{service_namespace="claims",job="claims/landing-connector",sdh_intake="claims",sdh_kind="file"}'
+        values: '5x60 6x120'
+      - series: 'sdh_records_stored_total{service_namespace="claims",job="claims/file-connector",format="ccda"}'
+        values: '_x61 1x119'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: SdhPipelineStopped
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: SdhPipelineStopped
+        exp_alerts: []
+      - eval_time: 95m
+        alertname: SdhPipelineStopped
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: SdhPipelineStopped
+        exp_alerts: []
+
+  # No pod of a stage reaches its broker from 10 minutes on; at another stage
+  # one of two pods does.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_stage_input_up_ratio{service_namespace="claims",job="claims/convert-stage",instance="a"}'
+        values: '1x9 0x20'
+      - series: 'sdh_stage_input_up_ratio{service_namespace="claims",job="claims/transform-stage",instance="a"}'
+        values: '1x9 0x20'
+      - series: 'sdh_stage_input_up_ratio{service_namespace="claims",job="claims/transform-stage",instance="b"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: SdhInputUnreachable
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: SdhInputUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "A stage can't reach its input queue"
+              description: "claims/convert-stage of claims has had no answer from its broker for over 5 minutes: documents are waiting.\n"
+
+  # Every run of maintenance fails, or gives way; the reconciler fails at
+  # times. Runs end, so SdhDutiesStopped is quiet.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_duties_runs_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_duty="maintenance",sdh_result="failed"}'
+        values: '0+1x150'
+      - series: 'sdh_duties_runs_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_duty="maintenance",sdh_result="skipped"}'
+        values: '0+1x150'
+      - series: 'sdh_duties_runs_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_duty="maintenance",sdh_result="ok"}'
+        values: '0x150'
+      - series: 'sdh_duties_runs_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_duty="reconcile",sdh_result="failed"}'
+        values: '0+1x150'
+      - series: 'sdh_duties_runs_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_duty="reconcile",sdh_result="ok"}'
+        values: '0x14 1x14 2x14 3x14 4x14 5x14 6x14 7x14 8x14 9x14'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SdhDutiesFailing
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: SdhDutiesFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+              sdh_duty: maintenance
+            exp_annotations:
+              summary: "A stage's recovery or clean-up fails every time"
+              description: "claims/transform-stage of claims: every run of maintenance has failed for over an hour. Records whose messages were lost aren't found, or old data isn't removed. The pod's log names the error (HIPAA-OPERATIONS.md §1.1).\n"
+      - eval_time: 2h
+        alertname: SdhDutiesStopped
+        exp_alerts: []
+
+  # A certificate with 20 days left warns; one with 3 pages as well; one with 60
+  # does neither.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_expiry_remaining_seconds{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_kind="certificate",sdh_listener="control"}'
+        values: '1728000x40'
+      - series: 'sdh_expiry_remaining_seconds{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_kind="trusted_ca",sdh_listener="control"}'
+        values: '5184000x40'
+      - series: 'sdh_expiry_remaining_seconds{service_namespace="claims",job="claims/landing-connector",instance="a",sdh_kind="certificate",sdh_listener="landing.push"}'
+        values: '259200x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SdhCertificateExpiresSoon
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/landing-connector
+              sdh_listener: landing.push
+              sdh_kind: certificate
+            exp_annotations:
+              summary: "A certificate runs out within 7 days, or has"
+              description: "claims/landing-connector of claims: the certificate its landing.push uses has 3d 0h 0m 0s left. Once it runs out, callers are refused. Renew it, then restart the pods.\n"
+      - eval_time: 10m
+        alertname: SdhCertificateExpiring
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SdhCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+              sdh_listener: control
+              sdh_kind: certificate
+            exp_annotations:
+              summary: "A certificate runs out within 30 days"
+              description: "claims/transform-stage of claims: the certificate its control uses runs out in 20d 0h 0m 0s. Renew it, then restart the pods.\n"
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/landing-connector
+              sdh_listener: landing.push
+              sdh_kind: certificate
+            exp_annotations:
+              summary: "A certificate runs out within 30 days"
+              description: "claims/landing-connector of claims: the certificate its landing.push uses runs out in 3d 0h 0m 0s. Renew it, then restart the pods.\n"
+
+  # A revocation list with 5 hours left and none newer, and an overlap with 10
+  # hours left; another stage's have days.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_expiry_remaining_seconds{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_kind="revocation_list",sdh_listener="control"}'
+        values: '18000x40'
+      - series: 'sdh_expiry_remaining_seconds{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_kind="key_overlap",sdh_listener="messages"}'
+        values: '36000x40'
+      - series: 'sdh_expiry_remaining_seconds{service_namespace="claims",job="claims/convert-stage",instance="a",sdh_kind="revocation_list",sdh_listener="control"}'
+        values: '172800x40'
+      - series: 'sdh_expiry_remaining_seconds{service_namespace="claims",job="claims/convert-stage",instance="a",sdh_kind="key_overlap",sdh_listener="messages"}'
+        values: '172800x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SdhRevocationListLapsing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/transform-stage
+              sdh_listener: control
+            exp_annotations:
+              summary: "A CA's revocation list is about to lapse"
+              description: "claims/transform-stage of claims (control): a revocation list has 5h 0m 0s left, and no newer one has been had. Once it lapses, that CA's clients are refused unless OCSP answers (CONTROL-API-DEPLOYMENT.md §3.2).\n"
+      - eval_time: 10m
+        alertname: SdhKeyOverlapEnding
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+            exp_annotations:
+              summary: "A key replacement's overlap ends within a day"
+              description: "claims/transform-stage of claims: the old key opens messages for 10h 0m 0s more. Check that the stage before uses the new key and that keys.previous_key_read has stopped, or lengthen the overlap (KEYS.md §5).\n"
+
+  # Audit entries can't be written from 10 minutes on; another stage's are.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_audit_journal_lag_seconds{service_namespace="claims",job="claims/convert-stage",instance="a"}'
+        values: '0x9 60+60x20'
+      - series: 'sdh_audit_journal_lag_seconds{service_namespace="claims",job="claims/transform-stage",instance="a"}'
+        values: '0 1 0 1 0x30'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: SdhAuditJournalBehind
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: SdhAuditJournalBehind
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service_namespace: claims
+              job: claims/convert-stage
+            exp_annotations:
+              summary: "Audit entries can't be written"
+              description: "claims/convert-stage of claims: an audit entry has waited 7m 0s to be written. Look for audit.journal_write_failed in the pods' logs, and check the database (HIPAA-OPERATIONS.md §3.1).\n"
+
+  # SdhAccountingPeriodLate: a pipeline with a period to look at, and one without.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_accounting_late_periods{service_namespace="claims",job="claims/landing-connector",instance="a"}'
+        values: '0x9 2x60'
+      - series: 'sdh_accounting_late_periods{service_namespace="labs",job="labs/landing-connector",instance="a"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SdhAccountingPeriodLate
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SdhAccountingPeriodLate
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+            exp_annotations:
+              summary: "An accounting period is past its deadline"
+              description: "claims: 2 accounting period(s) past their deadline and not closed. List them with GET /accounting/periods (standing LATE) and read each one's report for what holds it (HIPAA-OPERATIONS.md §3.5).\n"
+
+  # SdhAccountingPeriodUnacknowledged: a pipeline with a period to look at, and one without.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_accounting_unacknowledged_periods{service_namespace="claims",job="claims/landing-connector",instance="a"}'
+        values: '0x9 2x60'
+      - series: 'sdh_accounting_unacknowledged_periods{service_namespace="labs",job="labs/landing-connector",instance="a"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SdhAccountingPeriodUnacknowledged
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SdhAccountingPeriodUnacknowledged
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+            exp_annotations:
+              summary: "An accounting period closed with exceptions is unacknowledged"
+              description: "claims: 2 accounting period(s) closed with exceptions and not acknowledged in time. Review each (GET /accounting/periods/{period}) and acknowledge it under a ticket; one with an unexplained line needs a second person and the privacy official's breach assessment (HIPAA-OPERATIONS.md §3.5).\n"
+
+  # One client certificate checked with no status to be had; good ones don't
+  # count.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_tls_revocation_checks_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_listener="control",sdh_result="unavailable_refused"}'
+        values: '0x9 1x30'
+      - series: 'sdh_tls_revocation_checks_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_listener="landing.push",sdh_result="good"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SdhClientRevocationUnavailable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: SdhClientRevocationUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+              sdh_listener: control
+            exp_annotations:
+              summary: "Client certificates' revocation status can't be had"
+              description: "claims/transform-stage of claims (control): client certificates were checked with no current revocation list or OCSP answer. Check the CA's list and responder can be reached (NETWORK.md §3) and that its list is current (CONTROL-API-DEPLOYMENT.md §3.2).\n"
+
+  # Every fetch of a revocation list fails at one listener; at another, one
+  # works.
+  - interval: 1m
+    input_series:
+      - series: 'sdh_tls_crl_fetches_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_listener="control",sdh_result="failed"}'
+        values: '0+1x90'
+      - series: 'sdh_tls_crl_fetches_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_listener="control",sdh_result="ok"}'
+        values: '0x90'
+      - series: 'sdh_tls_crl_fetches_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_listener="landing.push",sdh_result="failed"}'
+        values: '0+1x90'
+      - series: 'sdh_tls_crl_fetches_total{service_namespace="claims",job="claims/transform-stage",instance="a",sdh_listener="landing.push",sdh_result="ok"}'
+        values: '0x30 1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SdhCrlFetchFailing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SdhCrlFetchFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              service_namespace: claims
+              job: claims/transform-stage
+              sdh_listener: control
+            exp_annotations:
+              summary: "The CAs' revocation lists can't be fetched"
+              description: "claims/transform-stage of claims (control): no revocation list fetched in an hour. Once the last one passes its next update, every client certificate of that CA is refused.\n"
 
   # Failures open from 30 minutes on fire an hour later, once for a stage
   # whose two pods both report them; a stage with none open stays quiet.

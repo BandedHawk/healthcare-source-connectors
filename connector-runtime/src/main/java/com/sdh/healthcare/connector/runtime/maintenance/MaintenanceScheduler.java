@@ -14,6 +14,7 @@ import com.sdh.healthcare.connector.core.maintenance.JdbcReplacedFiles;
 import com.sdh.healthcare.connector.core.maintenance.MaintenanceSettings;
 import com.sdh.healthcare.connector.core.maintenance.ReplacedFiles;
 import com.sdh.healthcare.connector.core.maintenance.TableMaintenance;
+import com.sdh.healthcare.connector.core.telemetry.DutyResult;
 import com.sdh.healthcare.connector.core.telemetry.Telemetry;
 import com.sdh.healthcare.connector.runtime.FatalExit;
 import com.sdh.healthcare.connector.runtime.config.CommonSettings;
@@ -509,9 +510,10 @@ public final class MaintenanceScheduler implements AutoCloseable
         if (!writer.tryLock())
         {
             LOG.info("maintenance.skipped reason=item_in_progress");
-            Telemetry.get().dutyRan(DUTY);
+            Telemetry.get().dutyRan(DUTY, DutyResult.SKIPPED);
             return;
         }
+        DutyResult result = DutyResult.FAILED;
         try
         {
             Instant now = clock.instant();
@@ -544,6 +546,7 @@ public final class MaintenanceScheduler implements AutoCloseable
                 rewriteManifests();
                 expireSnapshots();
             }
+            result = DutyResult.OK;
         }
         catch (LeaseLostException | CommitStateUnknownException
                 | CheckpointTamperedException failure)
@@ -562,7 +565,7 @@ public final class MaintenanceScheduler implements AutoCloseable
         finally
         {
             writer.unlock();
-            Telemetry.get().dutyRan(DUTY);
+            Telemetry.get().dutyRan(DUTY, result);
         }
     }
 

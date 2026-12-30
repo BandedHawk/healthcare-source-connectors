@@ -16,6 +16,10 @@
 # The thresholds are starting points: tune them to your feeds after a few
 # weeks. Those marked "set to yours" depend on the pipeline's settings.
 #
+# Three rules look back 3 days, so that a stage that is down keeps firing
+# over a weekend: Prometheus must keep at least that much, and a stage
+# stopped or removed on purpose needs a silence for as long.
+#
 # Security alerts aren't here: they come from the audit events, in the
 # SIEM (HIPAA-OPERATIONS.md §3.1).
 
@@ -64,11 +68,15 @@ groups:
             has an item waiting {{ $value | humanizeDuration }}.
 
       - alert: SdhNoProgress
-        # A stage stores nothing for 15 minutes while another stage of the
-        # same pipeline does.
+        # A stage that has stored records in the past 3 days stores none for
+        # 15 minutes while another stage of the same pipeline does. It needn't
+        # be sending metrics, so a stage whose pods are gone counts.
         expr: >
+          group by (service_namespace, job)
+            (last_over_time(sdh_records_stored_total[3d]))
+          unless
           sum by (service_namespace, job)
-            (rate(sdh_records_stored_total[15m])) == 0
+            (rate(sdh_records_stored_total[15m])) > 0
           and on (service_namespace)
           sum by (service_namespace)
             (rate(sdh_records_stored_total[15m])) > 0
@@ -82,13 +90,87 @@ groups:
             no records for 15 minutes while the pipeline's other stages
             store.
 
-      - alert: SdhTelemetryMissing
-        # A stage's job that sent metrics in the past hour and none in the
-        # past 10 minutes. A job stopped on purpose also fires, until an
-        # hour has passed.
+      - alert: SdhPipelineStopped
+        # OBSERVABILITY-REVIEW.md §3.2: items were landed in the past 30
+        # minutes, and in that time no stage stored a record or recorded a
+        # failure. Landing counts what it took by any intake, so this holds
+        # for HTTP push and queue intakes too. A series that is new and above
+        # 0 is progress as well: a pod's first count has no 0 before it. The
+        # last part keeps it firing once nothing more arrives, until a stage
+        # does something; if there was nothing left to do, the next document
+        # clears it.
+        expr: >
+          (
+            sum by (service_namespace)
+              (increase(sdh_landing_items_total[30m])) > 0
+            or
+            group by (service_namespace)
+              (ALERTS{alertname="SdhPipelineStopped",alertstate="firing"})
+          )
+          unless
+          sum by (service_namespace) (increase(
+            {__name__=~"sdh_records_stored_total|sdh_stage_failures_total|sdh_items_failed_total"}[30m]))
+          > 0
+          unless
+          group by (service_namespace) (
+            {__name__=~"sdh_records_stored_total|sdh_stage_failures_total|sdh_items_failed_total"} > 0
+            unless
+            {__name__=~"sdh_records_stored_total|sdh_stage_failures_total|sdh_items_failed_total"} offset 30m)
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "Documents are arriving and none is processed"
+          description: >
+            {{ $labels.service_namespace }} has landed documents, and no
+            stage after landing has stored or failed a record in 30 minutes.
+            Check the database, the broker and the stages' pods
+            (HIPAA-OPERATIONS.md §1.1).
+
+      - alert: SdhStageDown
+        # No pod that does a stage's duties has sent anything for 10 minutes.
+        # Every such pod sends sdh_duties_runs_total from its start; control
+        # pods, which share the stage's job label, don't, so they don't hide
+        # it as they do from SdhTelemetryMissing. It fires for 3 days: a
+        # stage removed on purpose needs a silence.
         expr: >
           group by (service_namespace, job)
-            (last_over_time(target_info[1h]))
+            (last_over_time(sdh_duties_runs_total[3d]))
+          unless
+          group by (service_namespace, job)
+            (last_over_time(sdh_duties_runs_total[10m]))
+        labels:
+          severity: page
+        annotations:
+          summary: "A stage's pods are down"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: none of
+            the pods that do its work or its duties has sent metrics for 10
+            minutes. If other stages alert at the same time, check the
+            collector first (HIPAA-OPERATIONS.md §1.1).
+
+      - alert: SdhInputUnreachable
+        # The broker a stage takes its messages from doesn't answer any of
+        # its pods, for 5 minutes. Landing's own is SdhSourceUnreachable.
+        expr: >
+          max by (service_namespace, job)
+            (max_over_time(sdh_stage_input_up_ratio[5m])) == 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "A stage can't reach its input queue"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }} has had no
+            answer from its broker for over 5 minutes: documents are waiting.
+
+      - alert: SdhTelemetryMissing
+        # A stage's job that sent metrics in the past 3 days and none in the
+        # past 10 minutes. A job stopped on purpose also fires, until 3 days
+        # have passed: silence it.
+        expr: >
+          group by (service_namespace, job)
+            (last_over_time(target_info[3d]))
           unless
           group by (service_namespace, job)
             (last_over_time(target_info[10m]))
@@ -177,8 +259,120 @@ groups:
             a thread dump of the pod that holds the duties, then restart it
             (HIPAA-OPERATIONS.md §1.1).
 
+      - alert: SdhDutiesFailing
+        # DESIGN.md (lw): a duty's runs fail, and none has done its work in an
+        # hour. SdhDutiesStopped counts failed runs too, so it stays quiet. If
+        # an interval is set above 30 minutes, lengthen the times.
+        expr: >
+          sum by (service_namespace, job, sdh_duty)
+            (increase(sdh_duties_runs_total{sdh_result="failed"}[1h])) > 0
+          unless
+          sum by (service_namespace, job, sdh_duty)
+            (increase(sdh_duties_runs_total{sdh_result="ok"}[1h])) > 0
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "A stage's recovery or clean-up fails every time"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: every run
+            of {{ $labels.sdh_duty }} has failed for over an hour. Records
+            whose messages were lost aren't found, or old data isn't removed.
+            The pod's log names the error (HIPAA-OPERATIONS.md §1.1).
+
+  - name: sdh-expiry
+    rules:
+      - alert: SdhCertificateExpiring
+        # Set to yours: 30 days. For certificates that live 90 days or less,
+        # shorter than what is left when they are renewed. What counts is
+        # what the pod has loaded: a certificate renewed in its Secret counts
+        # once the pod is restarted.
+        expr: >
+          min by (service_namespace, job, sdh_listener, sdh_kind)
+            (sdh_expiry_remaining_seconds{
+              sdh_kind=~"certificate|trusted_ca"}) < 30 * 86400
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "A certificate runs out within 30 days"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: the
+            {{ $labels.sdh_kind }} its {{ $labels.sdh_listener }} uses runs
+            out in {{ $value | humanizeDuration }}. Renew it, then restart
+            the pods.
+
+      - alert: SdhCertificateExpiresSoon
+        # Set to yours: 7 days, as above.
+        expr: >
+          min by (service_namespace, job, sdh_listener, sdh_kind)
+            (sdh_expiry_remaining_seconds{
+              sdh_kind=~"certificate|trusted_ca"}) < 7 * 86400
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "A certificate runs out within 7 days, or has"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: the
+            {{ $labels.sdh_kind }} its {{ $labels.sdh_listener }} uses has
+            {{ $value | humanizeDuration }} left. Once it runs out, callers
+            are refused. Renew it, then restart the pods.
+
+      - alert: SdhRevocationListLapsing
+        # Set to yours: less than what is left when your CA publishes its
+        # next list, and long enough to replace a list by hand.
+        expr: >
+          min by (service_namespace, job, sdh_listener)
+            (sdh_expiry_remaining_seconds{sdh_kind="revocation_list"}) < 21600
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "A CA's revocation list is about to lapse"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}
+            ({{ $labels.sdh_listener }}): a revocation list has
+            {{ $value | humanizeDuration }} left, and no newer one has been
+            had. Once it lapses, that CA's clients are refused unless OCSP
+            answers (CONTROL-API-DEPLOYMENT.md §3.2).
+
+      - alert: SdhKeyOverlapEnding
+        # KEYS.md §5: from the overlap's end the old key opens nothing.
+        expr: >
+          min by (service_namespace, job)
+            (sdh_expiry_remaining_seconds{sdh_kind="key_overlap"}) < 86400
+        labels:
+          severity: warn
+        annotations:
+          summary: "A key replacement's overlap ends within a day"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: the old key
+            opens messages for {{ $value | humanizeDuration }} more. Check
+            that the stage before uses the new key and that
+            keys.previous_key_read has stopped, or lengthen the overlap
+            (KEYS.md §5).
+
   - name: sdh-audit
     rules:
+      - alert: SdhAuditJournalBehind
+        # NIST SP 800-53 AU-5: audit entries can't be written, or not fast
+        # enough. They wait in the pod's memory, up to a limit, and then the
+        # stage stops; a pod that dies meanwhile loses them. The database is
+        # down, full or refusing the stage's role.
+        expr: >
+          max by (service_namespace, job)
+            (sdh_audit_journal_lag_seconds) > 120
+        for: 3m
+        labels:
+          severity: page
+        annotations:
+          summary: "Audit entries can't be written"
+          description: >
+            {{ $labels.job }} of {{ $labels.service_namespace }}: an audit
+            entry has waited {{ $value | humanizeDuration }} to be written.
+            Look for audit.journal_write_failed in the pods' logs, and check
+            the database (HIPAA-OPERATIONS.md §3.1).
       - alert: SdhAuditArchiveBehind
         # NIST SP 800-53 AU-5: a failure of audit storage is alerted on. The
         # archive copies each minute; ten minutes behind, for five, means its

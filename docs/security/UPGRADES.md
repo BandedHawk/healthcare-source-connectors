@@ -644,6 +644,17 @@ one can refuse a whole record as damaged (`ChunkIntegrityException`, "Row does n
 record was made twice, after a crash or a restore, and its file has since been compacted. Nothing is lost: read it again
 with the new one.
 
+### 3.32 Taking the release whose alerts don't go quiet
+
+1. **Upgrade every stage, then load the alert rules again** (`prometheus-rules.yaml`, DESIGN.md (lw)). Nine are new, and
+   most of them read metrics only this release sends; loaded first, those stay quiet.
+2. **Keep at least 3 days in Prometheus,** which three rules look back over. A stage stopped or removed on purpose now
+   alerts for 3 days: silence it.
+3. **Expect certificate warnings at once** if any has under 30 days left, an old CA still in a trust file included: take
+   that CA out of the file. Set the thresholds for certificates that live 90 days or less.
+4. **`sdh.duties.runs` now has `sdh.result`.** A dashboard or rule of your own that reads it without summing gets three
+   series for each duty.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

@@ -27,6 +27,7 @@ import com.sdh.healthcare.connector.contract.jose.JoseCrypto;
 import com.sdh.healthcare.connector.contract.jose.MessageOpener;
 import com.sdh.healthcare.connector.contract.jose.PodSigner;
 import com.sdh.healthcare.connector.core.pipeline.Outage;
+import com.sdh.healthcare.connector.core.telemetry.Expiries;
 import com.sdh.healthcare.connector.kms.AwsKmsKeyProvider;
 import com.sdh.healthcare.connector.kms.AzureKeyVaultKeyProvider;
 import com.sdh.healthcare.connector.kms.GcpKmsKeyProvider;
@@ -1073,6 +1074,9 @@ public record KeyMaterial(KeyProvider wrap, JWSSigner signer,
             KeyOverlapAudit.endedBeforeStart(until);
             return null;
         }
+        // Once it is over there is nothing left to warn of.
+        Expiries.watch(Expiries.KEY_OVERLAP, "messages",
+                () -> clock.instant().isBefore(until) ? until : null);
         Map<String, PrivateKey> oldInboxes = new LinkedHashMap<>();
         if (overlap.inbox() != null)
         {

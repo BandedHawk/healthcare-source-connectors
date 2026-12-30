@@ -485,7 +485,7 @@ public final class RecordStageRuntime implements AutoCloseable
                                     keys.recipient(), keys.recipientKid()),
                             publisher, workerSettings, reprocessing);
             opened.add(worker);
-            StageHealth health = new StageHealth();
+            StageHealth health = new StageHealth().reported();
             StageReceiver receiver = new StageReceiver(camel,
                     stage.receiveRecords(Set.of()), worker, health,
                     Fields.of(Attr.STAGE, stageName),

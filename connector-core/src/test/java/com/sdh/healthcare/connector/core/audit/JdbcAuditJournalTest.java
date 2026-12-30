@@ -409,6 +409,48 @@ class JdbcAuditJournalTest
     }
 
     /**
+     * While entries can't be written the journal's lag grows, and is 0
+     * again once they are, which the alert {@code SdhAuditJournalBehind}
+     * watches.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void lagsWhileTheDatabaseRefusesWrites() throws Exception
+    {
+        try (JdbcAuditJournal journal = newJournal(true))
+        {
+            append(journal, 3);
+            journal.flush();
+            assertThat(journal.lagSeconds()).isZero();
+
+            sql("ALTER TABLE " + tables.events() + " RENAME TO away");
+            append(journal, 2);
+            Thread.sleep(2500);
+            assertThat(journal.lagSeconds()).isGreaterThanOrEqualTo(2);
+
+            sql("ALTER TABLE " + away() + " RENAME TO "
+                    + tables.events().substring(
+                            tables.events().lastIndexOf('.') + 1));
+            journal.flush();
+            assertThat(journal.lagSeconds()).isZero();
+        }
+        assertThat(events()).isEqualTo(5);
+        assertThat(verify().intact()).isTrue();
+    }
+
+    /**
+     * The events' table's name while it is moved away, in its schema.
+     *
+     * @return the name
+     */
+    private String away()
+    {
+        String name = tables.events();
+        return name.substring(0, name.lastIndexOf('.') + 1) + "away";
+    }
+
+    /**
      * How many events the journal's table holds.
      *
      * @return the count

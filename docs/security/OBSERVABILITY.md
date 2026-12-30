@@ -219,20 +219,30 @@ The stages' own metrics. The names are as they leave the pod; §4 gives Promethe
 | `sdh.intake.last_poll_age` | gauge (s) | landing | time since the source was last listed |
 | `sdh.intake.outage_seconds` | gauge (s) | landing | how long the source has been unreachable |
 | `sdh.landing.backlog`, `sdh.landing.oldest_waiting_age` | gauge | landing | items seen and not yet landed, and the oldest's age (the age for an intake that lists its source; an HTTP push intake has the backlog only) |
-| `sdh.landing.items` | counter | landing | items landed and announced |
+| `sdh.landing.items`, `sdh.landing.bytes` | counter | landing | items landed and announced, and their bytes, by intake and kind |
+| `sdh.landing.duplicates` | counter | landing | messages and pushes sent again and recognised as already landed, by intake |
+| `sdh.landing.batch_size` | histogram | landing | messages landed in each batch, by intake |
+| `sdh.intake.list_duration` | histogram (s) | landing | how long listing the source takes, by intake |
+| `sdh.stage.input_up` | gauge (0/1) | split, convert, transform | whether the broker the stage takes its messages from answered this pod |
+| `sdh.bytes.read` | counter | split | source bytes read, by stage |
+| `sdh.split.items_held`, `sdh.split.generations_interrupted` | counter | split | items held part way because another version of the stage began them; generations of an item stopped for a newer one |
 | `sdh.items.in_progress`, `sdh.item.progress_ratio` | gauge | split | files being split, and how far |
 | `sdh.items.completed`, `sdh.items.failed` | counter | split | files done; failed by error code and stage |
 | `sdh.records.stored`, `sdh.records.published`, `sdh.records.failed` | counter | split; `stored` also convert and transform | records committed, sent on, and kept in their original form after failing |
 | `sdh.records.issues` | counter | record stages | issues raised on records stored, by stage, rule ID (`sdh.rule`, `none` when a check names none) and severity (`sdh.severity`): which checks warn most, from no record |
+| `sdh.labels.applied` | counter | where labels are set | records whose security labels the configured floor added to or raised, by intake ([DS4P-TAGGING.md](../DS4P-TAGGING.md) §5.9) |
+| `sdh.labels.restricted` | counter | stages and control processes | records an operator's view left out or refused because of their labels, by stage |
 | `sdh.stage.failures`, `sdh.stage.failures_open`, `sdh.stage.failures_oldest_age` | counter, gauges | all | failures recorded; open now; the oldest open one's age |
 | `sdh.audit.archive_lag` | gauge | every stage and control process with an audit archive | how far the audit archive is behind the journal: the oldest uncopied entry's age, or the time since the last pass that succeeded (DESIGN.md (jc)) |
+| `sdh.audit.journal_lag` | gauge (s) | every stage and control process with an audit journal (not admin commands) | how long the oldest entry not yet written has waited; 0 when none waits (DESIGN.md (lw)) |
+| `sdh.expiry.remaining` | gauge (s) | every process that has loaded one | the time left, below 0 once past, by `sdh.kind`: `certificate`, `trusted_ca`, `revocation_list` or `key_overlap`, and by `sdh.listener`, what uses it. It is for what the process has loaded, not the file as it is now: a renewed certificate counts once the pod restarts |
 | `sdh.accounting.late_periods` | gauge | the landing node, where it closes accounting periods | the accounting periods past their deadline and not closed ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §12) |
 | `sdh.accounting.unacknowledged_periods` | gauge | the landing node, where it closes accounting periods | the periods closed with exceptions, not acknowledged, that closed longer ago than `sdh.accounting.acknowledge-within` ([PIPELINE-ACCOUNTING.md](../PIPELINE-ACCOUNTING.md) §13) |
 | `sdh.stage.version_differs`, `sdh.stage.superseded_on_arrival`, `sdh.stage.reprocessed` | counter | record stages | records seen again under another version, stored after a newer one, or reprocessed |
 | `sdh.commit.duration`, `sdh.publish.duration`, `sdh.stage.phase_duration` | histogram (s) | all | time per commit, per send, and per phase of an item |
 | `sdh.compliance.locations` | gauge | every stage and control process with a data boundary set | its buckets, keys and other destinations outside the boundary that no crossing allows (`sdh.outcome` `outside`), or whose location isn't known (`unknown`), as last asked ([CONFIGURATION.md](CONFIGURATION.md) §1.1) |
 | `sdh.compliance.boundaries` | gauge | every stage and control process, where `sdh.control.shared-schema` is set | how many different data boundaries the pipeline's running stages have between them, none counting as one: 1 when they agree, read every 5 minutes |
-| `sdh.duties.runs` | counter | all | runs of a stage's duties that ended, failed ones too, by `sdh.duty`: `claim_sweep`, `reconcile`, `maintenance` (at landing, `maintenance` only) |
+| `sdh.duties.runs` | counter | all | runs of a stage's duties that ended, by `sdh.duty`: `claim_sweep`, `reconcile`, `maintenance` (at landing, `maintenance` only), and by `sdh.result`: `ok`, `failed`, or `skipped` (it gave way to other work) |
 | `sdh.push.requests`, `sdh.push.wait_duration` | counter, histogram | landing (HTTP push) | pushes by result, and their wait |
 | `sdh.process.cpu_time`, `sdh.process.cpu_wait`, `sdh.process.gc_time` | counter (s) | all | the container's CPU, time throttled, time in GC |
 | `jvm.memory.used`, `jvm.gc.live.data.size`, `jvm.threads.live` | gauge | all | heap by pool, the heap a stage really needs, threads |
@@ -248,6 +258,7 @@ Tune the thresholds to your feeds after a few weeks; these are starting points.
 | Backlog growing | `sdh.landing.oldest_waiting_age` above your latency target (minutes); for the stages after landing, their input topics' consumer lag, from the broker's own metrics | the pipeline is falling behind |
 | Failures open | `sdh.stage.failures_open` > 0 for an hour, or `sdh.stage.failures_oldest_age` > 1 day | records waiting for someone to correct them (HIPAA-OPERATIONS.md, failures) |
 | Audit archive behind (`SdhAuditArchiveBehind`, page) | `sdh.audit.archive_lag` > 10 minutes for 5 | the archive's store is unreachable or refusing writes; new audit entries rest on the journal alone (NIST SP 800-53 AU-5; HIPAA-OPERATIONS.md §3.4) |
+| Audit journal behind (`SdhAuditJournalBehind`, page) | `sdh.audit.journal_lag` > 2 minutes for 3 | audit entries can't be written: they wait in the pod's memory, up to a limit, and then the stage stops; a pod that dies meanwhile loses them. Usually the database is down (HIPAA-OPERATIONS.md §3.1) |
 | Accounting period late (`SdhAccountingPeriodLate`, warn) | `sdh.accounting.late_periods` > 0 for 15 minutes | a period is past its deadline (24 hours after it ends, by default) and not closed: documents of it still in progress, or a stage that hasn't counted it; its report names what holds it (HIPAA-OPERATIONS.md §3.5) |
 | Accounting period unacknowledged (`SdhAccountingPeriodUnacknowledged`, warn) | `sdh.accounting.unacknowledged_periods` > 0 for 15 minutes | a period closed with exceptions has been neither acknowledged nor amended back to closed within `sdh.accounting.acknowledge-within` (3 days by default): review it and acknowledge it under a ticket, with a second person for an unexplained line (HIPAA-OPERATIONS.md §3.5) |
 | Client revocation unavailable (`SdhClientRevocationUnavailable`, warn) | `sdh.tls.revocation_checks` with `sdh.result` `unavailable_refused` or `unavailable_allowed` in 15 minutes | client certificates checked with no current list or OCSP answer: refused (fail closed), or let in under the `revocation-soft-fail` waiver; the CA's list or responder is out of reach, or its list has lapsed (DESIGN.md (jm); CONTROL-API-DEPLOYMENT.md §3.2) |
@@ -257,14 +268,21 @@ Tune the thresholds to your feeds after a few weeks; these are starting points.
 | Consent feed file refused (`SdhConsentFeedRefused`, warn) | `sdh.consent_feed.files` other than `taken` rose in an hour | a feed file was unsigned, signed by no trusted key, too large or not a Bundle: its restrictions aren't in force (LOCKBOX.md §6.2) |
 | Patients no restriction can find (`SdhPatientsUnfindable`, warn) | `sdh.records.issues` with `sdh.rule` `SDH-PATIENT` and `sdh.severity` `warning` rose in an hour | records were stored whose patient is missing or has no identifier with its system, so no person's restriction holds them back (PRIVACY-RUNBOOK.md §8; CSV-PRIVACY.md §8) |
 | Failures rising | rate of `sdh.stage.failures` or `sdh.items.failed` above its usual | a source or mapping problem |
-| No progress | rate of `sdh.records.stored` = 0 for 15 min on a stage while the one before it stores | a stage is stuck |
+| No progress (`SdhNoProgress`, page) | a stage that stored records in the past 3 days stores none for 15 minutes, or sends nothing, while another stage of the pipeline stores | a stage is stuck |
+| Pipeline stopped (`SdhPipelineStopped`, page) | `sdh.landing.items` rose in 30 minutes, and no stage stored a record or recorded a failure, for 15; it goes on firing until one does | documents arrive, by any intake, and none is processed: the shared database, the broker or every stage is down |
+| Stage down (`SdhStageDown`, page) | `sdh.duties.runs` seen in the past 3 days and not in the past 10 minutes | none of the stage's own pods is sending. A control pod doesn't hide it, as it does from "telemetry missing" |
+| Input unreachable (`SdhInputUnreachable`, page) | `sdh.stage.input_up` 0 at every pod of a stage for 5 minutes | the stage can't reach its broker: documents wait |
 | Duties stopped (`SdhDutiesStopped`, warn) | `sdh.duties.runs` didn't rise in 30 minutes for a duty (`sdh.duty`), for 45 | the pod that recovers lost records and cleans up is stuck, or none does it: restart it (HIPAA-OPERATIONS.md §1.1; DESIGN.md (lk)) |
+| Duties failing (`SdhDutiesFailing`, warn) | `sdh.duties.runs` with `sdh.result` `failed` rose in an hour and `ok` didn't, for 15 minutes | recovery or clean-up runs and fails each time: lost messages aren't found, or retention isn't carried out |
+| Certificate expiring (`SdhCertificateExpiring`, warn; `SdhCertificateExpiresSoon`, page) | `sdh.expiry.remaining` of a `certificate` or `trusted_ca` below 30 days; below 7 | renew it and restart the pods. For certificates that live 90 days or less, set both lower |
+| Revocation list lapsing (`SdhRevocationListLapsing`, page) | `sdh.expiry.remaining` of a `revocation_list` below 6 hours | once it lapses, that CA's clients are refused unless OCSP answers. Set it below what is left when your CA publishes the next |
+| Key overlap ending (`SdhKeyOverlapEnding`, warn) | `sdh.expiry.remaining` of a `key_overlap` below a day | the old key is about to open nothing: check that `keys.previous_key_read` has stopped ([KEYS.md](KEYS.md) §5) |
 | Data outside the boundary (`SdhDataOutsideBoundary`, page) | `sdh.compliance.locations` `outside` > 0 | a bucket, a key or a copy of one is outside the data boundary: the stage goes on, but its next start is refused (HIPAA-OPERATIONS.md §1.1) |
 | Data location unknown (`SdhDataLocationUnknown`, warn) | `sdh.compliance.locations` `unknown` > 0 for 3 hours | the cloud provider doesn't say where a bucket, a key or its copies are |
 | Data boundaries differ (`SdhDataBoundariesDiffer`, warn) | `sdh.compliance.boundaries` > 1 for an hour | the pipeline's stages have different data boundaries, or only some have one (HIPAA-OPERATIONS.md §1.1) |
 | CPU throttled | rate of `sdh.process.cpu_wait` / rate of `sdh.process.cpu_time` > 0.25 | raise the CPU limit |
 | Heap near full | `jvm.gc.live.data.size` / `jvm.memory.max` (heap) > 0.8 | raise the memory before it fails |
-| Telemetry missing | no series from a stage's `job` for 10 min | the export or the collector is down; audit events are waiting in the journal |
+| Telemetry missing (`SdhTelemetryMissing`, warn) | a stage's `job` that sent something in the past 3 days sends nothing for 10 minutes | the export or the collector is down; audit events are waiting in the journal |
 
 **Security alerts come from the audit events, in the SIEM,** not from metrics: HIPAA-OPERATIONS.md §3.1 lists the
 events to review and alert on (`connector.fatal`, `lease.lost`, `compliance.*`, `admin.*`,
@@ -284,10 +302,12 @@ their timings are in `sdh.stage.phase_duration`. Traces don't join across stages
 its groups in a `PrometheusRule` for the Prometheus Operator), and `deploy/reference/grafana-dashboard.json` a
 dashboard of the same metrics: flow, backlog and latency, failures and resources, with a picker for the pipeline
 (`service_namespace`). Both use the names Prometheus 3's OTLP receiver makes (§4), with `service.namespace` promoted;
-check them against your Prometheus, and translate them for another back end (§5). Three thresholds are the
-pipeline's to set: the landing poll's (5 × the poll interval), the backlog's (the latency target), and how long a
-job may stop on purpose before "telemetry missing" fires. "No progress" fires for a stage that stores nothing while
-another stage of its pipeline stores; "failures rising" compares the last half hour with the past week.
+check them against your Prometheus, and translate them for another back end (§5). These thresholds are the
+pipeline's to set: the landing poll's (5 × the poll interval), the backlog's (the latency target), the certificates'
+and the revocation list's (what is left when each is renewed). "Telemetry missing", "stage down" and "no progress"
+look back 3 days, so they last a weekend: Prometheus must keep at least 3 days, and a stage stopped or removed on
+purpose needs a silence. One outage can fire several of them: group them by `service_namespace` when delivering.
+"Failures rising" compares the last half hour with the past week.
 `deploy/reference/prometheus-rules.test.yaml` tests each alert with `promtool test rules`: when it fires and when it
 stays quiet. Change a threshold there with the rule.
 
@@ -328,6 +348,13 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
   (gf)). `promtool check rules` (Prometheus 3.5.0) passes all nine rules (the tenth, `SdhAuditArchiveBehind`, added
   2026-12-14 with its test case, hasn't been run through `promtool` yet); neither has been loaded into a running
   Prometheus or Grafana, and no alert has been seen to fire on the sandbox.
+- **Some alerts went quiet while the fault went on,** until 2026-12-30 (DESIGN.md (lw)): a stage that stayed down
+  stopped being reported after an hour, a pipeline stopped as a whole raised nothing for push and queue intakes, and
+  duties failing every time looked healthy. All 31 rules now have a `promtool` test (3.15.0), and the tests of the
+  quiet cases fail on the rules as they were. The new rules haven't been loaded into a running Prometheus.
+- **What the new alerts don't see:** entries still unwritten when a pod is stopped (`audit.journal_not_closed`, in its
+  own log; the weekly check finds the chain unclosed); certificates the stage presents as a client, to the database or
+  Kafka; and any fault while Prometheus itself is down.
 - **Traces stop at the split stage, and don't join across stages:** the convert and transform stages create no
   spans, and a record's path from landing to gold is followed by `sdh.item_id`, not one trace.
 - **A collector with a private CA's certificate couldn't be trusted** until 2026-11-29 without changing the JVM's
@@ -336,6 +363,9 @@ collector configuration of §3.2 applies unchanged, with the file storage on loc
 - **Only Prometheus's OTLP receiver and Grafana LGTM have been run.** The other back ends of §5 are untested.
 
 ### 9.1 Further work (noted 2026-12-18, not scheduled)
+
+**Reviewed 2026-12-30:** [OBSERVABILITY-REVIEW.md](../OBSERVABILITY-REVIEW.md) sets a new order, OB1 to OB5, for the
+steps below. OB1, the alerts, is built: it covers O6's failures and lag, and O11's warning before a list lapses.
 
 The user asked for this to be noted and sized, to choose what fits the credits of the week of 2026-12-21. Sizes
 are estimates, not measured.

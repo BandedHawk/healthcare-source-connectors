@@ -317,6 +317,27 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-30 (lw), after the user's "Agree, start OB1": **alerts that don't go quiet while the fault goes on**
+(OB1 of [OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md), whose V1 to V8 are decided as recommended).
+
+- **Metrics:** `sdh.duties.runs` by `sdh.result` (`ok`, `failed`, `skipped`, each started at 0);
+  `sdh.audit.journal_lag`, from the time the oldest unwritten entry was taken up; `sdh.stage.input_up`, the readiness
+  check's answer about the broker; `sdh.expiry.remaining` (`Expiries`), for listeners' certificates and trusted CAs,
+  the collector's CAs, revocation lists and the message key's overlap. What is watched is what the process loaded.
+- **Rules, 22 to 31:** nine new, and `SdhTelemetryMissing` and `SdhNoProgress` look back 3 days. `SdhPipelineStopped`
+  compares what landed with what was stored or failed; it refers to its own firing state, so it doesn't clear when
+  documents stop arriving. A new series above 0 counts as progress, since `sdh.records.stored` isn't started at 0.
+- **Why `SdhStageDown` reads the duties' counter:** a stage's control pod has the same job name, so `target_info` goes on
+  while the workers are gone. Only pods that do the stage's work send the duties' counts.
+- **Kept as it was:** no log line is exported. A failure worth an alert gets a metric.
+
+Revision 2026-12-30 (lv), after the user's "Committed, start review": **observability reviewed before the soak,**
+in [OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md) (D29). No code changed. The metrics are broad; the alerts are weak
+where something stops altogether or keeps failing: `SdhTelemetryMissing` clears after an hour with the stage still
+down, a pipeline stopped as a whole raises nothing for push and queue intakes, a duty whose every run fails counts as
+running, and an audit journal that can't be written says so only in the pod's log. Choices V1 to V8 and build steps OB1
+to OB5 were put to the user.
+
 Revision 2026-12-30 (lu), after the user's "Committed, start CP4": **a CSV feed's privacy tried end to end** (CP4 of
 CSV-PRIVACY.md, its §9), by the new `scripts/sandbox.sh csv-privacy-check`; the onboarding guide, the buyer's options
 and the privacy runbook finished with what a CSV sender must settle and how to try it. The gold check prints what came

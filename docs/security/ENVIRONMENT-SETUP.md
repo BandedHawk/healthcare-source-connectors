@@ -91,7 +91,9 @@ SIEM. *Not tried:* the egress firewall and proxy with the stages, private endpoi
    | The collector's, if outside the cluster | OTLP over `https://` | untried (OBSERVABILITY.md §9) |
    | The object store's, if self-hosted | SeaweedFS's S3 gateway, MinIO | |
 
-   Alert 30 days before each expires, and again at 7. Renew well ahead: a pod that reads its certificate at start
+   Alert 30 days before each expires, and again at 7. `SdhCertificateExpiring` and `SdhCertificateExpiresSoon` do so
+   for the push endpoint's, the control APIs' and the CAs they and the collector's connection trust; set reminders for
+   the others, the database's and the broker's among them. Renew well ahead: a pod that reads its certificate at start
    is restarted one replica at a time.
 4. **Secrets:** Secrets encrypted at rest with a KMS key, or an external secret store (HARDENING.md (D4) §2.2).
    Nothing secret in a ConfigMap, a URI or a manifest in Git (the profile refuses a secret in a URI).
