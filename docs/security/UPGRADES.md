@@ -577,6 +577,21 @@ release from before this one ignores the columns.
   the ingress (CONTROL-API-DEPLOYMENT.md §2.4). Until then nothing else changes.
 - `server.forward-headers-strategy` no longer has any effect on a control API.
 
+### 3.28 Taking the set kit that checks privacy
+
+From this release (DESIGN.md (lr)) `wstl-set check` refuses a set whose `kit.json` doesn't say how its records are
+protected. **A set already deployed keeps running, and its bundle still verifies:** nothing is asked until the set is
+next checked with the new kit. Then:
+
+- add the `privacy` part to its `kit.json`, as the guide's section 9 describes, once the customer's privacy officer has
+  decided it. Each column named needs a value in some case;
+- to block rows, `kit::Handling` is needed: take `lib/kit.wstl` from a new workspace, and add `KIT-9` to `rules.json`.
+  This changes the set's digest, so raise its version;
+- the report's steps are renumbered: validation is 8 and the pack 9.
+
+**Check every deployed CSV set again, even if nothing else changes:** an earlier kit passed sets whose patients no
+restriction can find.
+
 ## 4. Going back
 
 **The release current before is always let in** (`previous`), whatever is part way: `kubectl rollout undo`, stage

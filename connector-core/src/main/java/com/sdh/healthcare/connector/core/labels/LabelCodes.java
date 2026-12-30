@@ -181,6 +181,17 @@ public final class LabelCodes
     }
 
     /**
+     * The handling codes, for a copy elsewhere to be checked against, such
+     * as the WSTL set kit's (CSV-PRIVACY.md P3).
+     *
+     * @return them, unmodifiable
+     */
+    public static Set<String> handlings()
+    {
+        return HANDLING;
+    }
+
+    /**
      * Whether a code is a refrain on redisclosure without a consent
      * directive, one of which a Part 2 declaration must have.
      *

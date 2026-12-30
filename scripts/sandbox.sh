@@ -951,6 +951,7 @@ csv_set() {
   work="$(mktemp -d)"
   (cd "$work" && java -jar "$jar" wstl-set new csv-labels --input csv-row/2 --makes fhir-r4/csv-labels >/dev/null)
   python3 -I "$ROOT/scripts/csv-labels-set.py" "$work/csv-labels"
+  (cd "$work/csv-labels" && java -jar "$jar" wstl-set add-case sources/labelled.csv >/dev/null)
   if ! (cd "$work/csv-labels" && java -jar "$jar" wstl-set check --no-validation > "$work/check.txt" 2>&1); then
     cat "$work/check.txt" >&2; rm -rf "$work"; echo "The set csv-labels didn't pass the kit's check" >&2; exit 1
   fi

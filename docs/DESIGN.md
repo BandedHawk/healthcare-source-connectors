@@ -317,6 +317,24 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-30 (lr), after the user's "Agree, start the kit": **the set kit checks a CSV set's privacy** (CP1 of
+CSV-PRIVACY.md; P1 to P7 decided as recommended). `kit.json` gains a required `privacy` part: the column, or why there
+is none, for the patient, each kind of label and the facility, what an empty cell means, and who decided. A new check
+step, `7 privacy` (`PrivacyCheck`), tries it on the cases by emptying each named cell and mapping again; validation is
+now step 8 and the pack 9. Facilities are told by the stage's own `FacilityRule`. **Beyond P5,** an empty facility cell
+must be decided too, since such a row silently gets the feed's labels only. The CSV template gains `kit::Handling`
+(`KIT-9`), its codes compared with `LabelCodes.handlings()` (new). The guide has a privacy chapter (section 9, so 9 to
+14 became 10 to 15). The sandbox's `csv-labels` set is made with a decision and a case that fills its label columns. A
+column the sender moves later is still not caught (CP2), nor is a record in service whose patient can't be found (CP3).
+
+Revision 2026-12-29 (lq), after the user's "Committed, start review": **the CSV privacy review**, promised in (ke):
+[CSV-PRIVACY.md](CSV-PRIVACY.md) (D28). No code changed. After mapping, a CSV record is protected as a C-CDA record is;
+before it, four mistakes reach gold with nothing said. Three were shown with the real set kit on made-up rows: a
+column added by the sender lost a row's `42CFRPart2` label with no error; sets making a Patient with no identifier, or
+one with no `system`, passed the check (without the HL7 validator); a `blocked` column named as unmapped passed. The
+fourth, an empty label cell read as no label, is by design. Choices P1 to P7 and steps CP1 to CP4 await the user.
+Meanwhile PRIVACY-OPTIONS.md §7 lists what to check by hand, and KNOWN-GAPS.md's two rows are brought up to date.
+
 Revision 2026-12-29 (lp), after the user's "Committed, start step 5": **the buyer's documents for the data boundary** (DB5
 of security/DATA-BOUNDARY.md §6.3), which completes its build.
 - **The guide:** [security/DATA-BOUNDARY-GUIDE.md](security/DATA-BOUNDARY-GUIDE.md) (D27): who does what (buyer, product,

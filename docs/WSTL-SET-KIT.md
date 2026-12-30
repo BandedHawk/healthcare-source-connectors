@@ -146,10 +146,15 @@ workspace.
    Each must be read, or named in `kit.json`'s `unmapped`, with why: a dropped column is then a decision on the
    record, not an accident. A field only tested, in a condition or a comparison, passes with a note
    (`coverage.field_tested`) for the reviewer. How it is found, and its limits, is §11, question 1.
-7. **Validation:** every output validated against the profile the buyer chose, from the implementation guide
+7. **Privacy** (built 2026-12-30, DESIGN.md (lr); CSV-PRIVACY.md P2 to P5): `kit.json`'s `privacy` says which column
+   holds the patient's identifier, each kind of label and the facility, or why none does, what an empty cell means,
+   and who decided. The check tries it on the cases: every Patient has an identifier with its system; what each named
+   column gives is gone from the output when its cell is emptied; and the row then fails, or not, as decided. The
+   decisions are in the report. A new workspace names no one, so it fails until someone has decided.
+8. **Validation:** every output validated against the profile the buyer chose, from the implementation guide
    packages `kit.json` names (`.tgz` files in the workspace, so no network: AU Core, an EU profile, US Core), with
    the HL7 validator. Errors fail the check, as US Core errors do in mapping's own build; warnings are listed.
-8. **The pack:** the set packed reproducibly (entries sorted, times, owners and modes fixed, gzip with no time or
+9. **The pack:** the set packed reproducibly (entries sorted, times, owners and modes fixed, gzip with no time or
    name), so the same files always give the same bytes and the same digest; the digest line printed. Over 1 MiB is
    a warning: a ConfigMap holds no more (§10).
 
@@ -181,7 +186,7 @@ templates' files into a workspace. A set imports the helpers by name; they are o
 - **Code-table lookup** (§5).
 - **Failures:** raising a data check's failure with a code and the input's position, quoting no value (the
   runtime's `CheckPlugin`, which the stage already reads). Each check names a stable rule ID
-  (`check::ruleError("LAB-1", ...)`; the helpers' own are `KIT-1` to `KIT-8`), which the set's `rules.json` lists
+  (`check::ruleError("LAB-1", ...)`; the helpers' own are `KIT-1` to `KIT-9`), which the set's `rules.json` lists
   with a summary; a pipeline keeps the rule ID, severity and position of an issue, never its message, and `check`
   fails a set whose checks and catalogue disagree (`rules.disagree`; built 2026-12-13, DESIGN.md (im)).
 
@@ -232,7 +237,8 @@ def LabelsOf(row) {
 
 and `meta: LabelsOf(row)` in `Patient` and in `Result`. A code outside the lists the stage checks against
 (`hl7.terminology.r4#5.0.0`, DS4P-TAGGING.md T6) fails the row, quoting no value: `KIT-6` for confidentiality
-(only `U`, `L`, `M`, `N`, `R`, `V`), `KIT-7` for sensitivity, `KIT-8` for policy; the template's `rules.json`
+(only `U`, `L`, `M`, `N`, `R`, `V`), `KIT-7` for sensitivity, `KIT-8` for policy, and `KIT-9` for
+`kit::Handling`, which can block a row (CSV-PRIVACY.md P3); the template's `rules.json`
 lists all three, so a set made from it needs no change to use them. One code a column; an extract with two
 sensitivity codes a row maps two columns. The transform stage then applies the intake's floor over them (§5.3 of
 DS4P-TAGGING.md): a row's codes are kept, and its confidentiality is raised to the floor's if lower, so a column

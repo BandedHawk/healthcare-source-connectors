@@ -75,8 +75,8 @@ it. Each read is audited with the outcome `restricted`.
   resources it covers (DESIGN.md (ff)), so the record is blocked;
 - **an intake or a facility**: `handling` listing one of the three codes blocks every record of that feed or
   facility. This suits a feed whose every record needs the person's consent; it is coarse for anything finer;
-- **a CSV row**: not yet. The set kit's helpers map confidentiality, sensitivity and policy columns, but no
-  handling column (§4).
+- **a CSV row**: a column holding one of the three codes, or the sender's own turned into one by a code table, mapped
+  by the set with `kit::Handling` (§4; built 2026-12-30).
 
 OLIS's own block flag arrives in HL7 v2 messages, which the product doesn't read yet
 ([HL7V2-FUTURE-WORK.md](../HL7V2-FUTURE-WORK.md)), or, in its FHIR R4 query guide (v2.0.2), as an extension on the
@@ -87,9 +87,9 @@ something was withheld (the receiving application, from the reader's `notice`), 
 (the buyer, under Ontario Health's terms).
 
 **An extract made from OLIS, or from any source with blocks, loses them unless the buyer acts.** A CSV column that
-says "blocked" does nothing today, whatever the set maps it to (§4). Until it can, the buyer either sends the
-blocked rows as files in a folder of their own, declared as a facility whose `handling` lists `NODSCLCD`, or leaves
-them out of the extract and records that it did. Never send them among the others.
+says "blocked" does nothing unless the set maps it with `kit::Handling` (§4). A buyer who can't have it mapped either
+sends the blocked rows as files in a folder of their own, declared as a facility whose `handling` lists `NODSCLCD`, or
+leaves them out of the extract and records that it did. Never send them unmarked among the others.
 
 ## 3. The options, by source format
 
@@ -99,7 +99,7 @@ them out of the extract and records that it did. Never send them among the other
 | Labels for one clinic in a regional feed | facility by folder or by organization (the set reads the Composition's custodian) | facility by folder; by organization if the set maps a facility column to the Patient's managing organization | facility by folder |
 | Labels that differ record by record | the sender's DS4P markings | label columns in the extract, mapped by the set | a set of the buyer's own |
 | Part 2 records | a pipeline of its own for a Part 2 sender (CLEARINGHOUSE-PART2.md §2.3, way A), declared `part2`; or the sender's `42CFRPart2` markings | a pipeline of its own, declared `part2`; or a policy column holding `42CFRPart2` | a pipeline of its own, declared `part2` |
-| Blocks at the source | the sender's refrain markings; or intake or facility `handling` | intake or facility `handling` only | intake or facility `handling` |
+| Blocks at the source | the sender's refrain markings; or intake or facility `handling` | a handling column in the extract, mapped by the set; or intake or facility `handling` | intake or facility `handling` |
 | A person's restriction matched to records | by the patient identifiers the set maps, each with its issuer | the same: the set must map each identifier column with its system | the same, once a set exists |
 
 ## 4. CSV: choosing an approach
@@ -119,9 +119,9 @@ strongest to the finest-grained:
 4. **An organization facility.** The extract has a facility column, and the set maps it to the Patient's managing
    organization (WSTL-SET-KIT.md, "Facilities"). This works within one file, but a facility declared Part 2 after its
    records reached gold needs a reprocess (DS4P-TAGGING.md §5.8).
-5. **Row label columns.** The sender marks each row: a confidentiality, a sensitivity and a policy column, mapped
-   by `kit::Confidentiality`, `kit::Sensitivity` and `kit::Policy`. The finest-grained, and only as good as the
-   sender's marking. The floor still applies, so a row can be raised above the intake's labels but never lowered.
+5. **Row label columns.** The sender marks each row: a confidentiality, a sensitivity, a policy and a handling column,
+   mapped by `kit::Confidentiality`, `kit::Sensitivity`, `kit::Policy` and `kit::Handling`. The finest-grained,
+   and only as good as the sender's marking. The floor still applies, so a row can be raised above the intake's labels but never lowered.
 
 For a person's restriction to reach a CSV record, the set must map every patient identifier column to
 `Patient.identifier` with the system of the organization that issued it. The register matches identifiers exactly,
@@ -129,10 +129,11 @@ system and value, and the pipeline has no master patient index (LOCKBOX.md §6.3
 data (`class`, such as `Observation`) works on the resources a row's Bundle holds. One scoped to a specific
 document needs the set to give each Bundle an identifier.
 
-**Not yet for CSV:** a block or other handling code per row (no `kit::Handling` helper; §2 says what to do with a
-source's blocked rows), and anything inferred
-from the data, such as reading a diagnosis code as sensitive. The product doesn't infer labels for any format
-(KNOWN-GAPS.md §5).
+**Someone at the buyer decides these columns before the set is made:** the kit's check refuses a set until `kit.json`
+says which column holds each, or why none does, and who decided. The decisions are in the report the reviewer signs.
+
+**Not for CSV:** anything inferred from the data, such as reading a diagnosis code as sensitive. The product doesn't
+infer labels for any format (KNOWN-GAPS.md §5).
 
 ## 5. What a reader of gold sets
 
@@ -175,13 +176,19 @@ QueueReader.builder()
   is incomplete, is the buyer's duty, whatever the source format (HIPAA-OPERATIONS.md §6.2).
 - **A consent feed's full set must be one file** (64 MiB), and the feed is read from an object store only (§8).
 
-## 7. To review once the privacy work is done
+## 7. CSV: what to check by hand
 
-CSV has no privacy fields of its own, so how well a CSV feed is protected rests on how the buyer sets it up. Once
-the privacy handling is complete (Part 2 handling switched on, the lockbox LB2–LB8, the data boundary B1–B8), this
-guide and the CSV path are to be reviewed together: what privacy means for a CSV buyer, which of the options above
-the kit and the product should make easier or the default, and whether row-level handling codes are needed
-(KNOWN-GAPS.md, "CSV privacy review"; SOAK-TESTS.md).
+The review of CSV feeds was made on 2026-12-29 ([CSV-PRIVACY.md](../CSV-PRIVACY.md)). Since
+2026-12-30 the set kit refuses a set whose patients can't be found by a restriction, or whose privacy columns no one has
+decided. A set checked with an earlier kit wasn't tested for either: check it again. The rest is still by hand. Before a
+CSV feed goes live, and whenever its sender or set changes, check that:
+
+- **the sender will tell you before it adds, removes or moves a column.** The set reads columns by position, and an
+  added column can make a label or a patient's identifier be read from the wrong one, with no error;
+- **the patient's identifier has exactly the form the restrictions will use** (`1234-567-890` isn't `1234567890`);
+- **the privacy decisions in the kit's report are true,** and no column the set leaves out (`unmapped`) says anything of
+  privacy;
+- **a made-up restriction holds back a made-up patient's row,** end to end.
 
 ## 8. Sending restrictions to the pipeline
 

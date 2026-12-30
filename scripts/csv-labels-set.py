@@ -2,11 +2,12 @@
 lab-results mapping, with the row's own security labels read from three columns the template's extract doesn't
 have (11 confidentiality, 12 sensitivity, 13 policy; one code each, or empty) through the kit's label helpers
 (WSTL-SET-KIT.md §6, rules KIT-6 to KIT-8), on the Patient and on each Observation. scripts/sandbox.sh images runs
-it between `wstl-set new` and `wstl-set check`; the transform stage raises the labels to the intake's or facility's
-floor (DS4P-TAGGING.md T2), never lowers them.
+it between `wstl-set new` and `wstl-set add-case sources/labelled.csv`, then `wstl-set check`; the transform stage
+raises the labels to the intake's or facility's floor (DS4P-TAGGING.md T2), never lowers them.
 
     python3 -I scripts/csv-labels-set.py <workspace>
 """
+import json
 import pathlib
 import sys
 
@@ -18,6 +19,11 @@ def LabelsOf(row) {
   security[]: kit::Policy(kit::Field(row, 12), kit::At(row, 12, "policy"))
 }
 '''
+
+# A made-up row with the three label columns filled, for `wstl-set add-case`.
+LABELLED = """mrn,family,given,birth_date,sex,test_code,test_name,value,unit,collected,confidentiality,sensitivity,policy
+SYN0099,Testperson,Sam,01/02/1990,M,GLU,Glucose,101,mg/dL,03/11/2026 09:30,R,ETH,42CFRPart2
+"""
 
 
 def replace(text, old, new):
@@ -36,6 +42,16 @@ def main():
                    '  resourceType: "Patient"\n  id: kit::Id("Patient", Mrn(row))\n  meta: LabelsOf(row)\n')
     text = replace(text, '  resourceType: "Observation"\n', '  resourceType: "Observation"\n  meta: LabelsOf(row)\n')
     main_wstl.write_text(text)
+    # The template's cases don't have the label columns, so one more does, with each filled; and the workspace says
+    # what was decided of its privacy, as `wstl-set check` requires (CSV-PRIVACY.md P4).
+    workspace = main_wstl.parent
+    kit = workspace / "kit.json"
+    settings = json.loads(kit.read_text())
+    settings["privacy"]["decidedBy"] = "The sandbox's scripts; every record is made up"
+    for label in ("confidentiality", "sensitivity", "policy"):
+        settings["privacy"][label] = {"column": label, "empty": "ordinary"}
+    kit.write_text(json.dumps(settings, indent=2) + "\n")
+    (workspace / "sources" / "labelled.csv").write_text(LABELLED)
 
 
 if __name__ == "__main__":
