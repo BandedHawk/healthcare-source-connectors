@@ -26,7 +26,7 @@ the version each record is stamped with (STAGES.md §14.2).
 |---|---|---|
 | **The stage's version:** the build, the splitter or the format's mapping, the WSTL set, and a digest of the settings that change the output | the **drain check:** a pod of a new release waits, not ready and taking no work, while any item is part way under a version it wouldn't stamp; the old pods finish those items. An item is made under one version | `DrainGate`; §3 |
 | **The messages between the stages:** the contract version, now `3.0` | a reader takes any minor version of its major, and ignores fields it doesn't know. A later major version waits on the broker, unacknowledged, until the stage is upgraded; an earlier one, which no upgrade reads, is rejected and its item recovered by the reconcilers | `ContractVersion`; §3.1 |
-| **The database's tables** (registries, fail store, control tables) | each pod makes its tables at startup, and a release only **adds:** a table, a column, an index, or drops a default or a `NOT NULL`. So the old pods, still running through the rollout, and the release before, after a rollback, read them | `SchemaChanges`; §4 |
+| **The database's tables** (registries, fail store, control tables) | each pod makes its tables at startup, and a release only **adds:** a table, a column, an index, or drops a default, a `NOT NULL` or, once (§3.31), a key too narrow for what it kept. So the old pods, still running through the rollout, and the release before, after a rollback, read them | `SchemaChanges`; §4 |
 | **The Iceberg tables** | only optional columns are added, at startup; a reader that doesn't know one ignores it | `IngestTables` |
 | **Settings** | a setting that changes the output is in the version's digest, so it is a new release, held by the drain check like a new build. Under the `hipaa` profile a release may add compliance checks: a pod that fails one refuses to start, naming the check (CONFIGURATION.md) | §3.3 |
 | **Keys** | a release changes no key, and reads what earlier releases sealed | KEYS.md |
@@ -624,6 +624,25 @@ From this release (DESIGN.md (lt)) the transform stage checks that a restriction
    `"patients": "identified"` to its `wstl-set.json`, raise its version, and check, sign and deploy it as any change.
    The new kit asks for the field at the set's next check.
 4. **Records already stored aren't checked.** Reprocess a sensitive sender's to have them checked.
+
+### 3.31 Taking the release that holds back every copy of a record
+
+Until this release (DESIGN.md (lu)), a record that reached the pipeline twice, in two files or documents, was held back
+from operators in the first only, and a purge of the first opened the second to gold's readers (LOCKBOX.md §6.4). **If
+the transform stage keeps the lockbox's register** (`sdh.crypto.keys.restrictions-kek`):
+
+1. **Before upgrading, purge no item** unless you know no restricted record of it came twice.
+2. Upgrade the transform stage first, then its control API. At its start it widens the key of `sdh_restricted_record`.
+3. **Match every restriction again:** `POST /api/v1/restrictions/rematch {"reason": "...", "restriction": "all"}`
+   (PRIVACY-RUNBOOK.md §5.7). The earlier release never wrote the second copies' rows; this writes them. Wait until
+   each is `active` again.
+4. If an item was purged before the upgrade, the match puts back what that purge opened. Whether a reader was given such
+   a record meanwhile is in the read audit (`reader.record_read`): the privacy official decides what follows.
+
+**Every application that reads gold with `connector-queue-reader`** takes this release's too, lockbox or not. An earlier
+one can refuse a whole record as damaged (`ChunkIntegrityException`, "Row does not match the record's location") if the
+record was made twice, after a crash or a restore, and its file has since been compacted. Nothing is lost: read it again
+with the new one.
 
 ## 4. Going back
 

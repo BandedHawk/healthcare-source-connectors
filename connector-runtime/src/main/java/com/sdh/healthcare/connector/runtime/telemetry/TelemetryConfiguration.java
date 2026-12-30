@@ -285,6 +285,21 @@ public class TelemetryConfiguration
                 .meterFilter(JvmMetricsExport.filter());
     }
 
+    /**
+     * Exports the counters' zeros before the application takes any work.
+     *
+     * @param meters    the metrics
+     * @param telemetry installed first, so the counters exist
+     * @return what does it as the application starts
+     */
+    @Bean
+    @ConditionalOnProperty("sdh.telemetry.otlp.endpoint")
+    FirstMetricsExport sdhFirstMetricsExport(SdkMeterProvider meters,
+            Telemetry telemetry)
+    {
+        return new FirstMetricsExport(meters);
+    }
+
     /** The longest a flush waits for the collector. */
     private static final Duration FLUSH_WAIT = Duration.ofSeconds(2);
 

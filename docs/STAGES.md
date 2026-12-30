@@ -440,8 +440,10 @@ became `sdh.stage.autostart`, and the audit events moved from `convert.*` to `st
 - A failed record's row keeps `message_index` and `message_refs_enc` (`RecordBatchWriter.place`), read back by
   `CommittedRecords.failed(table, item, keys)`.
 - **Two copies of a record.** A worker that loses its claim between checking it and committing can append a record
-  a successor appends too (§6). The reader now reads a record's chunks from the batch of the first row it meets and
-  skips rows of the same record from another batch; `CommittedRecords` reads each record once.
+  a successor appends too (§6). The reader now reads a record's chunks from the batch of the first row it meets that
+  matches the message, and skips rows of the same record from another batch; `CommittedRecords` reads each record
+  once. Copies of a gold record can differ in length, since its ID leaves out the stage's Provenance (2026-12-30,
+  DESIGN.md (lu)).
 - The duties are the split stage's, moved to `connector-stage` as `StageDuties` (lease `<stage>/<id>/duties`),
   with `StageFailures` deciding what is fatal. Which pods take them is `sdh.stage.duties` (revision (dz),
   2026-11-19): by default any pod, at once, as a standby; `only: true` makes a pod that does the duties alone,

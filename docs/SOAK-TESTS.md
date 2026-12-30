@@ -100,7 +100,8 @@ need to see, so observability waits for them:
    (DESIGN.md (kj)); LB8 next. **Then, once all the privacy handling is done**
    (Part 2, the lockbox, the data boundary), review what privacy means for CSV buyers: **reviewed 2026-12-29**
    ([CSV-PRIVACY.md](CSV-PRIVACY.md)); choices P1–P7 decided; CP1 (the set kit),
-   CP2 (the header check) and CP3 (patients no restriction can find) built 2026-12-30; CP4 next.
+   CP2 (the header check), CP3 (patients no restriction can find) and CP4 (the guides, and
+   `csv-privacy-check` on the sandbox) done 2026-12-30.
 7. **The data boundary** (DATA-BOUNDARY.md, B1–B8): a boundary setting and its compliance check, recovery
    inside it, and access origin audited. **Built 2026-12-29** (DESIGN.md (ll) to (lp)); its AWS checks are owed.
 8. **FIPS 140 mode on BC-FIPS and BCFKS:** estimated 2026-12-17, if the user decides it's in.
@@ -142,6 +143,7 @@ the sandbox's checks, as `labels-check` and `access-log-check` already are.
 | Phase 1 (gold count, resender, catalog row security, revocation, warnings) | the harness's sandbox level, all scenarios; `accounting-check` | as on 2026-12-20 |
 | The access log (AL1–AL6) | `access-log-check` | a transform pod killed mid-batch |
 | DS4P labels (DS1–DS6) | `labels-check`, both pipelines | as above |
+| CSV privacy (CP1–CP4) | `csv-privacy-check`, on the CSV pipeline and the C-CDA one: a restriction on a CSV patient, a blocked row, a changed header, rows with no patient number | the same row in two files |
 | Lockbox: operator side (LB4–LB7) | `lockbox-check`, new: restrictions added and withdrawn by hand and by the signed feed mid-load, operator views refused at each stage, overrides asked, approved, revoked and reviewed, `restriction-rematch`, the policy row and the alert rules | a transform pod killed during matching and during a pass; the database unreachable (fail closed, `SdhRestrictionsUnavailable`, then recovery); the store unreachable while changes are made (kept by the duty after); a feed file unsigned or signed by no trusted key |
 | Lockbox: readers (LB3, LB7) | `gold-check`, new on the sandbox, in its lockbox mode: every gold record read with the register on; none a restriction covers comes back whole; outcomes counted | restrictions made and withdrawn while it reads |
 | Lockbox: recovery (LB7a) | `lockbox-check --restore`: the demo pipeline's database backed up, restrictions and grants changed, restored, `restore-check` and `restore-repair` on the transform stage | the restore itself |

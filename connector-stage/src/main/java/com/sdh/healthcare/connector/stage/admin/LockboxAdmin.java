@@ -70,10 +70,27 @@ public interface LockboxAdmin
     }
 
     /**
-     * Refuses a view of a record a person's restriction holds back, before
-     * it is read, unless the operator's override grants open it; the
-     * refusal is audited, without naming the restriction, and a view a
-     * grant opened names the grants.
+     * Whether a record's source blocked it, by its labels where the stage
+     * keeps it (LOCKBOX.md §6.3). No override grant opens such a record to
+     * an operator. A stage that stores no records says no.
+     *
+     * @param itemId the record's item
+     * @param seq    its number in the item; null for any of the item's
+     *               records
+     * @return true if it did
+     * @throws Exception if the labels can't be read: the view is then
+     *                   refused
+     */
+    default boolean sourceBlocked(UUID itemId, Long seq) throws Exception
+    {
+        return false;
+    }
+
+    /**
+     * Refuses a view of a record its source blocked, or one a person's
+     * restriction holds back, before it is read, unless the operator's
+     * override grants open the restriction; the refusal is audited, without
+     * naming the restriction, and a view a grant opened names the grants.
      *
      * @param context the stage
      * @param audit   the operation's audit record
@@ -86,6 +103,13 @@ public interface LockboxAdmin
     static void refuseHeld(LockboxAdmin context, AuditRecord audit,
             UUID itemId, Long seq) throws Exception
     {
+        if (context.sourceBlocked(itemId, seq))
+        {
+            audit.add(Attr.OUTCOME, "lockboxed");
+            throw new IllegalStateException("The record's source blocked it"
+                    + " (LOCKBOX.md §6.3): it isn't shown to the pipeline's"
+                    + " operators");
+        }
         RestrictedRecords.Decision decision = context.lockbox(itemId, seq,
                 audit.operator());
         if (!decision.overrides().isEmpty())

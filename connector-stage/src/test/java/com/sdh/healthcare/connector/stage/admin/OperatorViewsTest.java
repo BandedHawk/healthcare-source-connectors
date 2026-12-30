@@ -130,6 +130,42 @@ class OperatorViewsTest
     }
 
     /**
+     * A record its source blocked is refused before it is read, whatever
+     * grant the operator holds, and audited as one held back.
+     *
+     * @throws Exception if the check fails
+     */
+    @Test
+    void aBlockedRecordIsRefused() throws Exception
+    {
+        LockboxAdmin context = new LockboxAdmin()
+        {
+            @Override
+            public RestrictedRecords.Decision lockbox(UUID itemId, Long seq,
+                    String principal)
+            {
+                return new RestrictedRecords.Decision(false,
+                        List.of("grant-1"));
+            }
+
+            @Override
+            public boolean sourceBlocked(UUID itemId, Long seq)
+            {
+                return seq == null || seq == 2L;
+            }
+        };
+        LockboxAdmin.refuseHeld(context, new AuditRecord("operator"),
+                UUID.randomUUID(), 1L);
+        AuditRecord audit = new AuditRecord("operator");
+        assertThatThrownBy(() -> LockboxAdmin.refuseHeld(context, audit,
+                UUID.randomUUID(), 2L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("source blocked it");
+        assertThat(audit.fields().toStrings())
+                .containsEntry(Attr.OUTCOME.key(), "lockboxed");
+    }
+
+    /**
      * A stage with no register holds nothing back.
      *
      * @throws Exception if the check fails

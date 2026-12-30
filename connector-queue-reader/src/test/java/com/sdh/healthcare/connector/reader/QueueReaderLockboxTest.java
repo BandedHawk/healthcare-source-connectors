@@ -213,7 +213,8 @@ class QueueReaderLockboxTest
     /**
      * A record its source blocked is held back: a {@code PHIPA} reader is
      * told, a {@code NONE} reader finds nothing; both are audited
-     * {@code restricted}. A stage reading its own input isn't held to it.
+     * {@code restricted}. A stage reading its own input isn't held to it,
+     * nor is an operator tool, which asks before it shows a record.
      *
      * @throws Exception if the test fails to run
      */
@@ -226,17 +227,20 @@ class QueueReaderLockboxTest
              QueueReader none = reader().notice(QueueReader.Notice.NONE)
                      .build();
              QueueReader stage = QueueReader.builder().catalog(catalog)
-                     .keyProvider(kms).withinStage().build())
+                     .keyProvider(kms).withinStage().build();
+             QueueReader operator = plain().operatorView().build())
         {
             assertThatThrownBy(() -> phipa.openRecord(blocked))
                     .isInstanceOf(RecordRestrictedException.class);
             assertThatThrownBy(() -> none.readRecord(blocked, 1 << 20))
                     .isExactlyInstanceOf(RecordNotFoundException.class);
             assertThat(stage.readRecord(blocked, 1 << 20)).isNotEmpty();
+            assertThat(operator.readRecord(blocked, 1 << 20)).isNotEmpty();
         }
         assertThat(reads).extracting(ReadAudit.RecordRead::outcome)
                 .containsExactly(ReadAudit.RecordRead.RESTRICTED,
-                        ReadAudit.RecordRead.RESTRICTED);
+                        ReadAudit.RecordRead.RESTRICTED,
+                        ReadAudit.RecordRead.READ);
     }
 
     /**

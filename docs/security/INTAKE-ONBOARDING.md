@@ -43,6 +43,15 @@ opens a new path in.
    A Part 2 sender is still best given a pipeline of its own (CLEARINGHOUSE-PART2.md §2.3, way A); the labels then
    mark its records too, in gold and wherever its rows are read.
 
+   **For CSV,** a row can also carry its own labels, and a block, in columns the WSTL set reads. Settle with the
+   sender, and give the delivery team in writing (the kit asks for it, in `kit.json`'s `privacy` part):
+   - which column says a row is confidential, sensitive, under a privacy law, or not to be disclosed (a block), and
+     which names the clinic; or that none does;
+   - what an **empty cell** in each means: an ordinary row, or one the sender couldn't decide, which must fail;
+   - which column identifies the patient, its issuer's `system`, and its exact form, zeros and hyphens included. The
+     same system and form go to whoever sends the restrictions (the consent feed's owner): a restriction finds a
+     person's rows by both, exactly.
+
 7. **Where the sender is,** if the pipeline has a data boundary ([DATA-BOUNDARY-GUIDE.md](DATA-BOUNDARY-GUIDE.md) §9).
    - **A source the landing node reads** (§3) is a destination: declare its host's location in
      `sdh.compliance.locations`, or a bucket's if the provider can't be asked. If it is outside, the privacy official
@@ -144,8 +153,17 @@ producer names what a resend corrects in a marker file, a table append's propert
    (`shape`, `coverage`) refuse them (DEBUG-ACCESS.md §5.1). A debugger with a tier 1 grant can read the bundle's
    `meta.security` through lineage. The sandbox's `labels-check` does this for a C-CDA push intake and a CSV
    bucket intake (SANDBOX.md, "Checked").
-5. **The record:** the ticket with the approval, the agreement, the fingerprints confirmed and how, the settings
-   before and after (`GET /settings`), the labels decided and by whom, the date, and the network map and asset
+5. **For CSV, privacy end to end,** with made-up people (PRIVACY-OPTIONS.md §7):
+   - a restriction on one of them, sent as real ones will be (PRIVACY-RUNBOOK.md §5): that person's row is refused to
+     gold's reader, and the file's other rows are read;
+   - if the set reads a block, a blocked row is refused to it too;
+   - a file with one column added is refused whole at split (`PARSE_CSV_COLUMNS`);
+   - a row with no patient number fails, and doesn't reach gold.
+
+   The sandbox's `csv-privacy-check` does all four (SANDBOX.md, "Checked").
+6. **The record:** the ticket with the approval, the agreement, the fingerprints confirmed and how, the settings
+   before and after (`GET /settings`), the labels decided and by whom, for CSV
+   the kit's report with its privacy decisions, the date, and the network map and asset
    inventory updated. With a data boundary: where the sender is, who said so, and the location report read again.
 
 Only then does the sender send PHI.

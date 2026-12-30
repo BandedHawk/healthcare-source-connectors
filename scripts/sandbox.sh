@@ -67,6 +67,11 @@
 #   scripts/sandbox.sh session-alerts-check
 #                                  the AWS session's alert rules under its Prometheus's settings, and the lockbox's
 #                                  three alerts caused and seen firing (25 minutes)
+#   scripts/sandbox.sh csv-privacy-check
+#                                  on a CSV pipeline: a restriction on a person in its rows, a row blocked at its
+#                                  source, a changed header and rows with no patient number, held to gold and to the
+#                                  operator views (CSV-PRIVACY.md §9; scripts/csv-privacy-check.py); on a C-CDA one:
+#                                  a document whose patient has no identifier is stored, and its alert would fire
 #   scripts/sandbox.sh lockbox-check
 #                                  the lockbox end to end on the first pipeline, with its failures and recovery
 #                                  (LOCKBOX.md §9, SOAK-TESTS.md §5): the consent feed, an operator's restriction,
@@ -2066,13 +2071,13 @@ labels_check() {
     items="{\"ds4p\": \"$id_ds4p\", \"plain\": \"$id_plain\"}"
   else
     local header="mrn,family,given,birth_date,sex,test_code,test_name,value,unit,collected,confidentiality"
-    header+=",sensitivity,policy"
+    header+=",sensitivity,policy,handling"
     local row=",Testperson,Sam,03/04/1980,F,GLU,Glucose,94,mg/dL,02/11/2026 08:15"
-    printf '%s\n' "$header" "SYNG${run}A$row,,," "SYNG${run}B$row,R,," "SYNG${run}C,Testperson,GLU" \
+    printf '%s\n' "$header" "SYNG${run}A$row,,,," "SYNG${run}B$row,R,,," "SYNG${run}C,Testperson,GLU" \
       > "$work/general.csv"
-    printf '%s\n' "$header" "SYNP${run}D$row,N,," "SYNP${run}E$row,,," "SYNP${run}F,Testperson,GLU" \
+    printf '%s\n' "$header" "SYNP${run}D$row,N,,," "SYNP${run}E$row,,,," "SYNP${run}F,Testperson,GLU" \
       > "$work/part2.csv"
-    printf '%s\n' "$header" "SYNG${run}M$row,,," > "$work/after.csv"
+    printf '%s\n' "$header" "SYNG${run}M$row,,,," > "$work/after.csv"
     infra port-forward svc/seaweedfs 18333:8333 >/dev/null 2>&1 &
     local forward=$! tries=0
     until (exec 3<>"/dev/tcp/127.0.0.1/18333") 2>/dev/null; do
@@ -2938,14 +2943,195 @@ print(json.dumps({"resourceMetrics": [{"resource": {"attributes": [value("servic
   return "$status"
 }
 
+# csv_privacy_check: what a CSV feed's privacy rests on (CSV-PRIVACY.md §9), on the CSV pipeline: a person's
+# restriction from the consent feed, matched to their rows landed before it and after it; a row its source blocked; a
+# file whose sender added a column; and a row with no patient number. Gold is read as its reader reads it, each row
+# by name (LockboxCheck's CHECK_ROWS), and the operator views through the control APIs. Synthetic data only.
+csv_privacy_check() {
+  local p="$GATEWAY_PIPELINE" n x run work status=0
+  n="$(ns "$p")"; x="$(prefix "$p")"
+  run="$(date -u +%Y%m%d%H%M%S)"
+  kc -n sdh-fhir get "deploy/transform-$p" >/dev/null 2>&1 \
+    || { echo "Pipeline $p has no transform stage: run scripts/sandbox.sh deploy first" >&2; exit 1; }
+  work="$(mktemp -d)"
+  lockbox_helpers
+  say "Privacy of a CSV feed on pipeline $p, run $run"
+  lb_db "GRANT USAGE ON SCHEMA transform_$x TO restrictions_reader_$x;
+         GRANT SELECT ON public.iceberg_tables, public.iceberg_namespace_properties TO gold_reader_$x;" >/dev/null
+  kc -n sdh-fhir rollout restart "deploy/transform-$p" >/dev/null
+  kc -n sdh-fhir rollout status "deploy/transform-$p" --timeout=600s >/dev/null || lb_fail "transform didn't restart"
+  lb_store_up || { rm -rf "$work"; return 1; }
+
+  local header row=",Testperson,Sam,03/04/1980,F,GLU,Glucose,94,mg/dL,02/11/2026 08:15"
+  header="$(cat "$STATE/wstl-csv-labels.columns")"
+  # R: the restricted person. Each other row is another's.
+  printf '%s\n' "$header" "CPR$run$row,,,," "CPA$run$row,,,," > "$work/before.csv"
+  printf '%s\n' "$header" "CPR$run$row,,,," "CPB$run$row,,,," > "$work/after.csv"
+  printf '%s\n' "$header" "CPX$run$row,,,,NOAUTH" "CPC$run$row,,,," > "$work/blocked.csv"
+  # A column added before the labels: the set would read the policy as another column's.
+  printf '%s\n' "${header/,confidentiality/,ward,confidentiality}" "CPS$run$row,,,,42CFRPart2," > "$work/shifted.csv"
+  # A blank patient number, which isn't empty to the mapping; an empty one; and one that is right.
+  printf '%s\n' "$header" " $row,,,," "$row,,,," "CPD$run$row,,,," > "$work/unnamed.csv"
+  local -A item
+  cp_items() { lb_db "SELECT item_id FROM split_$x.split_item" | LC_ALL=C sort; }
+  cp_drop() {  # <name>: the file put in the intake's folder; prints the item split took up for it
+    local before id tries=0
+    before="$(cp_items)"
+    curl -sS --fail --aws-sigv4 "aws:amz:us-east-1:s3" --user "sandbox-admin:$(secret s3-sandbox-admin)" \
+      -T "$work/$1.csv" "http://127.0.0.1:18333/$INTAKE_BUCKET/$p/privacy/$1-$run.csv" >/dev/null || return 1
+    until id="$(LC_ALL=C comm -13 <(echo "$before") <(cp_items) | head -n 1)"; [[ -n "$id" ]]; do
+      (( ++tries < 100 )) || return 1
+      sleep 3
+    done
+    echo "$id"
+  }
+  cp_ended() {  # <item> <rows>: that many of its rows ended at transform, failures counted
+    [[ "$(lb_db "SELECT count(*) FROM transform_$x.stage_item WHERE item_id = '$1' AND done >= $2")" == 1 ]]
+  }
+  cp_failed() {  # <stage's schema> <item>: its failures, as <seq>:<code>
+    lb_db "SELECT string_agg(seq || ':' || error_code, ' ' ORDER BY seq) FROM $1_$x.stage_failure
+           WHERE item_id = '$2'"
+  }
+  cp_matched() {  # <item>: its rows the restriction covers
+    lb_db "SELECT string_agg(DISTINCT seq::text, ',') FROM transform_$x.sdh_restricted_record
+           WHERE restriction_id = '$(lb_name R)' AND item_id = '$1'"
+  }
+
+  say "1. A file with the person's row, then their restriction, then the other files"
+  item[before]="$(cp_drop before)" || lb_fail "before.csv wasn't taken up"
+  wait_for 600 cp_ended "${item[before]}" 2 || lb_fail "before.csv's rows didn't reach gold"
+  echo "urn:oid:2.999.1.1|CPR$run" > "$work/R.id"
+  python3 -I "$ROOT/scripts/lockbox-check.py" feed --out "$work/feed-$run.json" "$(lb_name R)=$work/R.id" >/dev/null
+  lb_sign "$work/feed-$run.json" "$STATE/keys/$p-consent-signer.pem" "$(secret "consent-signer-passphrase-$p")"
+  lb_put "$work/feed-$run.json" "feed-$run.json" && lb_put "$work/feed-$run.json.sig" "feed-$run.json.sig" \
+    || lb_fail "the feed's file wasn't written"
+  wait_for 600 lb_feed_count taken 1 && lb_ok "the restriction's signed file taken" || lb_fail "the feed wasn't taken"
+  local name
+  for name in after blocked shifted unnamed; do
+    item[$name]="$(cp_drop "$name")" || lb_fail "$name.csv wasn't taken up"
+  done
+  wait_for 600 cp_ended "${item[after]}" 2 || lb_fail "after.csv's rows didn't reach gold"
+  wait_for 600 cp_ended "${item[blocked]}" 2 || lb_fail "blocked.csv's rows didn't reach gold"
+  wait_for 600 cp_ended "${item[unnamed]}" 3 || lb_fail "unnamed.csv's rows didn't end at transform"
+
+  say "2. The person's rows, found by the number the set mapped"
+  cp_both() { [[ "$(cp_matched "${item[before]}")" == 0 && "$(cp_matched "${item[after]}")" == 0 ]]; }
+  if wait_for 900 cp_both; then lb_ok "the rows landed before and after it matched, and neither file's other row"
+  else lb_fail "rows matched: before.csv '$(cp_matched "${item[before]}")', after.csv '$(cp_matched "${item[after]}")'"
+  fi
+
+  say "3. A changed header, and rows with no patient number"
+  local got
+  got="$(cp_failed split "${item[shifted]}")"
+  [[ "$got" == *:PARSE_CSV_COLUMNS && "$got" != *" "* ]] && lb_ok "the file with a column added refused whole ($got)" \
+    || lb_fail "the file with a column added: failures '$got'"
+  # The item itself goes on, as an end with no records.
+  got="$(lb_db "SELECT count(*) FROM transform_$x.stage_record WHERE item_id = '${item[shifted]}'")"
+  [[ "$got" == 0 ]] && lb_ok "none of its rows went past split" || lb_fail "its rows reached transform"
+  got="$(cp_failed transform "${item[unnamed]}")"
+  [[ "$got" == "0:TRANSFORM_PATIENT_UNIDENTIFIED 1:TRANSFORM_CHECK_FAILED" ]] \
+    && lb_ok "the blank number and the empty one failed, the other row passed ($got)" \
+    || lb_fail "the rows with no patient number: failures '$got'"
+
+  say "4. The operator views, through the control APIs"
+  gateway_up
+  local rc=0
+  lineage_controls_up && lb_forwards || rc=1
+  if ((rc == 0)); then
+    python3 -I "$ROOT/scripts/csv-privacy-check.py" --url "https://localhost:18443" \
+      --prefix "/pipelines/$p/stages/transform" --ca "$STATE/pki/ca.crt" \
+      --key "$STATE/keys/$HARNESS-issuer.pem" --kid "$HARNESS-issuer" \
+      --split-url https://localhost:18453 --convert-url https://localhost:18454 \
+      --items "{\"before\": \"${item[before]}\", \"after\": \"${item[after]}\", \"blocked\": \"${item[blocked]}\"}" \
+      || rc=1
+  fi
+  ((rc == 0)) || status=1
+  unforward 18443 18453 18454
+  lineage_controls_down
+  gateway_down
+
+  say "5. Gold, as its reader reads it"
+  local out want
+  out="$(SDH_CHECK_ROWS="${item[before]}/0,${item[before]}/1,${item[after]}/0,${item[after]}/1,${item[blocked]}/0,\
+${item[blocked]}/1,${item[unnamed]}/2" gold_check_lockbox "$p")"
+  printf '%s\n' "$out" | sed 's/^/     /'
+  grep -q "checks failed: 0" <<<"$out" && lb_ok "the gold check passed" || lb_fail "the gold check failed"
+  for want in "before 0 held refused the restricted person's row, landed before" \
+              "before 1 open whole the other row of its file" \
+              "after 0 held refused the restricted person's row, landed after" \
+              "after 1 open whole the other row of its file" \
+              "blocked 0 open refused the row its source blocked" \
+              "blocked 1 open whole the other row of its file" \
+              "unnamed 2 open whole the row beside the two with no number"; do
+    local which seq held given what
+    read -r which seq held given what <<<"$want"
+    if grep -q "row ${item[$which]}/$seq: $held, read $given" <<<"$out"; then lb_ok "$what: read $given"
+    else lb_fail "$what wasn't read $given"
+    fi
+  done
+  unforward 18333
+  rm -rf "$work"
+  if ((status)); then say "csv-privacy-check FAILED"; else say "csv-privacy-check PASSED"; fi
+  return "$status"
+}
+
+# unfindable_check: a C-CDA document whose patient has no identifier, and says why (a nullFlavor), is stored with the
+# stage's warning, counted, and SdhPatientsUnfindable's expression gives it (CSV-PRIVACY.md §8), on a C-CDA pipeline.
+unfindable_check() {
+  local p="$GATEWAY_PIPELINE" x run work status=0 item t=0 seen=0
+  x="$(prefix "$p")"
+  run="$(date -u +%Y%m%d%H%M%S)"
+  work="$(mktemp -d)"
+  lockbox_helpers
+  say "A C-CDA patient with no identifier on pipeline $p, run $run"
+  python3 -I - "$ROOT/connector-core/src/test/resources/ccda/google-synthea-sample1.xml" "$work/doc.xml" "$run" <<'PY'
+import pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text()
+role = re.search(r"<patientRole[^>]*>", text)
+found = re.compile(r"<id\s[^>]*/>").search(text, role.end())
+text = text[:found.start()] + '<id nullFlavor="UNK"/>' + text[found.end():]
+text = re.sub(r'(<ClinicalDocument[^>]*>.*?<id\s[^>]*?extension=")[^"]*(")',
+              lambda m: m.group(1) + "unf-" + sys.argv[3] + m.group(2), text, count=1, flags=re.S)
+pathlib.Path(sys.argv[2]).write_text(text)
+PY
+  item="$(push "$p" "$work/doc.xml" | grep -o '"itemId":"[0-9a-f-]*"' | cut -d'"' -f4)"
+  [[ -n "$item" ]] || lb_fail "the document wasn't landed"
+  wait_for 900 lb_ended "$item" || lb_fail "the document didn't end at transform"
+  local failed
+  failed="$(lb_db "SELECT count(*) FROM transform_$x.stage_failure WHERE item_id = '$item'")"
+  [[ "$failed" == 0 ]] && lb_ok "stored, not failed (${item:0:8})" || lb_fail "it failed at transform"
+  pkill -f "port-forward .* 19090:" 2>/dev/null || true
+  infra port-forward statefulset/lgtm 19090:9090 >/dev/null 2>&1 &
+  until (exec 3<>"/dev/tcp/127.0.0.1/19090") 2>/dev/null; do
+    (( ++t < 60 )) || { lb_fail "the forward to Prometheus didn't open"; break; }
+    sleep 0.5
+  done
+  un_fires() {
+    curl -sS --get http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=sum by (service_namespace, job)
+      (increase(sdh_records_issues_total{sdh_rule="SDH-PATIENT",sdh_severity="warning"}[1h])) > 0' \
+      | grep -q '"value"'
+  }
+  if wait_for 300 un_fires; then lb_ok "SdhPatientsUnfindable's expression gives it"
+  else lb_fail "SdhPatientsUnfindable's expression gives nothing"
+  fi
+  unforward 19090
+  rm -rf "$work"
+  if ((status)); then say "csv-privacy-check (C-CDA) FAILED"; else say "csv-privacy-check (C-CDA) PASSED"; fi
+  return "$status"
+}
+
 # gold_check_lockbox <pipeline>: the gold check's lockbox mode as a Job (deploy/sandbox/fhir/gold-check.yaml), with
 # the transform stage held at none while it reads (no room beside two transform pods). Prints its lines.
 gold_check_lockbox() {
   local p="$1" x work job="gold-check-$1" purged
   x="$(prefix "$p")"
   # The items the transform stage has purged: their messages are still on the topic, their records gone from gold.
-  purged="$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c \
-    "SELECT string_agg(item_id::text, ',') FROM transform_$x.sdh_control_purges WHERE state = 'done'")"
+  purged=""
+  if [[ -n "$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c \
+      "SELECT to_regclass('transform_$x.sdh_control_purges')")" ]]; then
+    purged="$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c \
+      "SELECT string_agg(item_id::text, ',') FROM transform_$x.sdh_control_purges WHERE state = 'done'")"
+  fi
   need_images
   work="$(mktemp -d)"
   (cd "$TRANSFORMER" && ./mvnw -o -q -pl transform-stage test-compile) >&2 || { rm -rf "$work"; return 1; }
@@ -2966,7 +3152,9 @@ gold_check_lockbox() {
   kc -n sdh-fhir delete job "$job" --ignore-not-found --wait=true >/dev/null
   TRANSFORM_IMAGE="$transform_stage" PIPELINE="$p" ICEBERG_PREFIX="$x" KAFKA_BROKERS="$KAFKA_BROKERS" \
     PURGED_ITEMS="$purged" LABEL_FACILITY="${SDH_LABEL_FACILITY:-}" LABEL_SINCE="${SDH_LABEL_SINCE:-}" \
-    envsubst '$TRANSFORM_IMAGE $PIPELINE $ICEBERG_PREFIX $KAFKA_BROKERS $PURGED_ITEMS $LABEL_FACILITY $LABEL_SINCE' \
+    CHECK_ROWS="${SDH_CHECK_ROWS:-}" \
+    envsubst '$TRANSFORM_IMAGE $PIPELINE $ICEBERG_PREFIX $KAFKA_BROKERS $PURGED_ITEMS $LABEL_FACILITY $LABEL_SINCE
+              $CHECK_ROWS' \
       < "$DEPLOY/fhir/gold-check.yaml" \
     | kc apply -f - >/dev/null
   # Ended either way: a reader refused everything fails the Job, which a wait for Complete alone outwaits.
@@ -4047,6 +4235,10 @@ case "${1:-}" in
   debug-access-check) debug_access_check ;;
   access-log-check) access_log_check ;;
   labels-check) labels_check ;;
+  csv-privacy-check)
+    start_cluster
+    if [[ "$(pipeline_kind "$GATEWAY_PIPELINE")" == csv ]]; then csv_privacy_check; else unfindable_check; fi
+    ;;
   lockbox-check)
     start_cluster
     failed=0

@@ -189,6 +189,17 @@ public final class CommittedRecords
         }
 
         /**
+         * Whether the row's labels say its source blocked the record
+         * (LOCKBOX.md §6.3).
+         *
+         * @return true if so
+         */
+        public boolean blocked()
+        {
+            return policy.stream().anyMatch(LabelCodes::block);
+        }
+
+        /**
          * A row that keeps no facility.
          *
          * @param recordId        as in the record, above

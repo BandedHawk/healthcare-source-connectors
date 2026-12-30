@@ -204,10 +204,11 @@ public final class FindItemsCommand<C extends PatientAdmin>
         long[] held = {0};
         PatientAdmin.Visitor visit = (record, content) ->
         {
-            if (context.lockboxed(record.itemId(), record.seq()))
+            if (record.blocked()
+                    || context.lockboxed(record.itemId(), record.seq()))
             {
-                // A person's restriction holds it back (LOCKBOX.md §6.4):
-                // not read, not listed.
+                // Its source blocked it, or a person's restriction holds it
+                // back (LOCKBOX.md §6.4): not read, not listed.
                 held[0]++;
                 return;
             }

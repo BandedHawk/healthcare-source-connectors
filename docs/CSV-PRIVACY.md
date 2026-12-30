@@ -1,8 +1,8 @@
 # Privacy for CSV feeds: the review
 
 **Review, 2026-12-29. Choices P1 to P7 (§4) were decided as recommended the same day. CP1, the set kit's part (§6),
-CP2, the header check (§7), and CP3, the patient check in service (§8), were built 2026-12-30; CP4 is not built.** §3
-describes the product before them. It is the review
+CP2, the header check (§7), CP3, the patient check in service (§8), and CP4, the guides and the sandbox run (§9), were
+done 2026-12-30.** §3 describes the product before them. It is the review
 [PRIVACY-OPTIONS.md](security/PRIVACY-OPTIONS.md) §7 promised once the labels, the lockbox and the data boundary were
 done. A CSV row carries no privacy of its own, so its protection rests on how the buyer sets the feed up, and on the
 WSTL set the buyer's delivery team makes.
@@ -15,6 +15,7 @@ WSTL set the buyer's delivery team makes.
 6. [CP1 as built](#6-cp1-as-built)
 7. [CP2 as built](#7-cp2-as-built)
 8. [CP3 as built](#8-cp3-as-built)
+9. [CP4: tried end to end](#9-cp4-tried-end-to-end)
 
 ## 1. In short
 
@@ -117,7 +118,7 @@ needs, the identifier's form agreed with the consent system, and a trial with a 
 | CP1 (**built 2026-12-30**, §6) | The kit: `kit::Handling`, the `privacy` part, empty cells, the identifier check, the guide's chapter | P2 (kit), P3, P4, P5 | the four sets of §3 are refused; the template passes |
 | CP2 (**built 2026-12-30**, §7) | The header check at split, its compliance check, and the kit writing the setting | P1 | §3.1's file is refused whole, quoting no header text, as a file without a header would show a patient's row |
 | CP3 (**built 2026-12-30**, §8) | In service: the row that fails, the count and the alert for the other formats | P2 (stage) | each format; a set that says it makes no patients |
-| CP4 | PRIVACY-OPTIONS.md, INTAKE-ONBOARDING.md and the runbook revised; a sandbox run with a restriction on a CSV patient, a blocked row and a changed header | all | `labels-check` and a new `csv-privacy-check` |
+| CP4 (**done 2026-12-30**, §9) | PRIVACY-OPTIONS.md, INTAKE-ONBOARDING.md and the runbook revised; a sandbox run with a restriction on a CSV patient, a blocked row and a changed header | all | `labels-check` and a new `csv-privacy-check` |
 
 CP1 to CP3 change no table. A set made with today's kit keeps running: the new `kit.json` parts are asked for when it is
 next checked, and the row failure of P2 only when its manifest says it makes patients.
@@ -190,3 +191,28 @@ with both a `system` and a value. The transform stage checks this on what the se
 
 - **Records stored before this release.** Reprocessing them checks them.
 - **An identifier in another form** than the restrictions use, or under another system: it counts as findable.
+
+## 9. CP4: tried end to end
+
+Done 2026-12-30 (DESIGN.md (lu)) on the sandbox's CSV pipeline, with made-up people, by
+`scripts/sandbox.sh csv-privacy-check`. The sandbox's set reads four label columns, the block's (`kit::Handling`) among
+them, and split has `csv.columns` as the kit printed it.
+
+| Tried | What happened |
+|---|---|
+| A restriction, signed, on a person in the file; then the same row sent again in a second file | Both rows refused to gold's reader. Both files refused to operators at split, convert and transform. Each file's other row was read |
+| A row its source blocked (`NOAUTH`) | Refused to gold's reader; refused to operators at transform. The file's other row was read |
+| A file with a column added before the labels | Refused whole at split (`PARSE_CSV_COLUMNS`); no row went further |
+| A row with a blank patient number, and one with an empty one | Both failed at transform, the first with `TRANSFORM_PATIENT_UNIDENTIFIED`, the second by the set's own rule. The file's third row reached gold |
+| On the C-CDA pipeline: a patient whose identifier is only a nullFlavor | Stored, with the warning, and the expression of `SdhPatientsUnfindable` gave it |
+
+**The run found two faults in the lockbox, for every format, both fixed** (LOCKBOX.md §6.4): the second copy of a
+restricted record wasn't held back from operators, and a purge of the first would have opened it to readers; and a
+blocked record stopped operator commands that met one. A repeated row is ordinary in CSV extracts, which is how it was
+seen. The checks run beside it on the C-CDA pipeline found two more, also fixed: a reader could refuse a whole record as
+damaged if two copies of it differed in length, and an alert missed what a pod counted in its first minute (DESIGN.md
+(lu)). UPGRADES.md §3.31 says what a pipeline already running must do.
+
+**Still by hand or by agreement:** a blocked CSV row is shown to an operator with a debug grant at split and convert,
+where its block isn't known yet (§3.5); a file with no header; the identifier's form; and whatever the sender marks
+wrongly.

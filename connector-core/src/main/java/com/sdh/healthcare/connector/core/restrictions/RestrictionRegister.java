@@ -297,9 +297,7 @@ public final class RestrictionRegister
                       generation     integer     NOT NULL,
                       resources      text        NOT NULL,
                       found_at       timestamptz NOT NULL,
-                      found_by       text        NOT NULL,
-                      PRIMARY KEY (restriction_id, version, record_id,
-                                   generation)
+                      found_by       text        NOT NULL
                     )""".formatted(restrictedRecords()));
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                     + " sdh_restriction_subject ON " + restrictions()
@@ -326,6 +324,27 @@ public final class RestrictionRegister
             SchemaChanges.apply(statement, "CREATE INDEX IF NOT EXISTS"
                     + " sdh_restricted_record_item ON " + restrictedRecords()
                     + " (item_id, seq)");
+            // Two items may hold the same record (a row sent again, an
+            // extract that overlaps the last), under one record ID: each
+            // copy has its own row, so operators are refused both, and a
+            // purge of one leaves the other's. Until 2026-12-30 the table's
+            // key left the item out, and the second copy was never written.
+            SchemaChanges.apply(statement, "CREATE UNIQUE INDEX IF NOT"
+                    + " EXISTS sdh_restricted_record_copy ON "
+                    + restrictedRecords() + " (restriction_id, version,"
+                    + " record_id, generation, item_id, seq)");
+            SchemaChanges.apply(statement, """
+                    DO $$
+                    BEGIN
+                      IF EXISTS (SELECT 1 FROM pg_constraint
+                                  WHERE conrelid = to_regclass('%1$s')
+                                    AND conname =
+                                        'sdh_restricted_record_pkey')
+                      THEN
+                        ALTER TABLE %1$s DROP CONSTRAINT IF EXISTS
+                              sdh_restricted_record_pkey;
+                      END IF;
+                    END $$""".formatted(restrictedRecords()));
             // Whether a version is kept in the store's control log, so a
             // restore of the database can put it back (LOCKBOX.md §6.11).
             SchemaChanges.apply(statement, "ALTER TABLE " + restrictions()
@@ -1071,9 +1090,10 @@ public final class RestrictionRegister
     }
 
     /**
-     * Writes the records versions cover. A record already written for a
-     * version is left as it was, so one found by both passes, or by a
-     * pass and at transform, is written once.
+     * Writes the records versions cover, each copy of one (its item and
+     * number) on its own. A copy already written for a version is left as
+     * it was, so one found by both passes, or by a pass and at transform,
+     * is written once.
      *
      * @param found the records
      * @throws IllegalStateException if the register can't be written

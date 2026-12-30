@@ -222,6 +222,8 @@ scripts/sandbox.sh access-log-check    # the access log end to end (ACCESS-LOG.m
 scripts/sandbox.sh labels-check        # DS4P labels end to end (DS4P-TAGGING.md §8); brings the gateway up itself
 SDH_PIPELINES=csv-files scripts/sandbox.sh deploy        # the CSV pipeline alone (the C-CDA one held at none)
 SDH_PIPELINES=csv-files scripts/sandbox.sh labels-check  # the same on CSV files from the intake bucket
+SDH_PIPELINES=csv-files scripts/sandbox.sh csv-privacy-check  # a CSV feed's privacy end to end (CSV-PRIVACY.md §9)
+scripts/sandbox.sh csv-privacy-check   # on the C-CDA pipeline: a patient no restriction can find, and its alert
 scripts/sandbox.sh lockbox-check       # the lockbox end to end, with failures and a restore (SOAK-TESTS.md §5)
 scripts/sandbox.sh lockbox-gold-check  # lockbox-check's gold check alone
 #   with SDH_LABEL_FACILITY='urn:oid:2.16.840.1.113883.19.5|ORG-D' it also checks the Part 2 facility's labels, on
@@ -370,7 +372,7 @@ but has no control API here, so it isn't compared.
 **The CSV pipeline and security labels** (since 2026-12-21, DESIGN.md (kc)). A pipeline named `csv-…` (`csv-files`)
 lands CSV files from its folder of the bucket `sdh-intake` (a bucket intake: recursive, `include: "**/*"`, deleted
 once landed, claimed by `.sdh-owner`; no push port, so no readiness probe), splits and converts them with a header
-row, and maps them with `csv-labels`, which `images` makes with the WSTL set kit from its CSV template plus three
+row, and maps them with `csv-labels`, which `images` makes with the WSTL set kit from its CSV template plus four
 label columns (`scripts/csv-labels-set.py`). Only one demo pipeline fits in memory: `deploy` holds every other
 deployed one at none (its namespace annotated `sdh/held`) and starts the ones named, so switch with
 `SDH_PIPELINES=csv-files scripts/sandbox.sh deploy` and back with `scripts/sandbox.sh deploy`. Each kind's labels
@@ -1095,3 +1097,10 @@ Checked again since: see the end of this section.
   ended once at each stage. **Found on the way:** the lockbox's alert counters never fired on a pod's first count
   (fixed, images rebuilt, shown firing); killing `minikube kubectl`'s PID left its kubectl forwarding (every check's
   forwards now stopped with it); landing restarted before convert took convert's room. `stop`.
+- **CSV privacy end to end (2026-12-30, revision (lu); CSV-PRIVACY.md §9).** On `csv-files`, `csv-privacy-check` passed
+  after two lockbox faults it found were fixed: a second copy of a restricted record was shown to operators, and a
+  source-blocked record made `lineage` answer `500`. The register's table changed its key at the transform stage's start,
+  and matching again wrote the copy the earlier release had missed. `labels-check` passed. On `ccda-push`,
+  `csv-privacy-check` (a patient no restriction can find, and its alert) and `lockbox-check` passed after two more were
+  fixed: an alert missed what a pod counted in its first minute, and one record of 6,090 was refused as damaged, being
+  a copy of another length. The gold check then read 6,044 open records whole and was refused all 60 held ones. `stop`.

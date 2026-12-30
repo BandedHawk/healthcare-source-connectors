@@ -383,4 +383,6 @@ approval. Then:
 - a stage in the cluster with a boundary of `CA` is refused, naming the `us-east-2` buckets and keys, and with `US` starts;
 - `GET /locations` at one stage lists all four, with AWS's own answers (`found`);
 - a control API call through a load balancer has the caller's own address, and a made-up `X-Forwarded-For` isn't believed;
+- from (ls) to (lu): `csv.columns` set for any CSV load (`deploy/aws`), restrictions matched again after the upgrade
+  (UPGRADES.md §3.31), and the lockbox's checks with the register's wider key;
 - from (lk): the duties pods without the Java setting above, and a closed period's signature by `accounting-verify`.

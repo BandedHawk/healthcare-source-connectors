@@ -38,6 +38,7 @@ spec:
             - { name: PURGED_ITEMS, value: "${PURGED_ITEMS}" }
             - { name: LABEL_FACILITY, value: "${LABEL_FACILITY}" }
             - { name: LABEL_SINCE, value: "${LABEL_SINCE}" }
+            - { name: CHECK_ROWS, value: "${CHECK_ROWS}" }
             - { name: TOPIC, value: "${PIPELINE}.fhir" }
             - { name: KAFKA_BROKERS, value: "${KAFKA_BROKERS}" }
             - { name: GOLD_CATALOG, value: sdh-gold }

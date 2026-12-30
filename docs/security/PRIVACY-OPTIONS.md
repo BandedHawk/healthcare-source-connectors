@@ -191,7 +191,9 @@ CSV feed goes live, and whenever its sender or set changes, check that:
 - **the patient's identifier has exactly the form the restrictions will use** (`1234-567-890` isn't `1234567890`);
 - **the privacy decisions in the kit's report are true,** and no column the set leaves out (`unmapped`) says anything of
   privacy;
-- **a made-up restriction holds back a made-up patient's row,** end to end.
+- **a made-up restriction holds back a made-up patient's row,** end to end, and a blocked row, a changed header and a
+  row with no patient number are each refused. INTAKE-ONBOARDING.md §4, step 5, says how; the vendor's sandbox does the
+  same (`csv-privacy-check`, SANDBOX.md).
 
 ## 8. Sending restrictions to the pipeline
 

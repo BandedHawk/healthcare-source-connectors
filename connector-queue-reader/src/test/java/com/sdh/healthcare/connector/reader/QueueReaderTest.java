@@ -160,6 +160,22 @@ class QueueReaderTest
      */
     List<byte[]> ingest(boolean located, UUID itemId, byte[]... records)
     {
+        return ingest(located, null, itemId, records);
+    }
+
+    /**
+     * What a stage does for one batch whose records' IDs it gives itself,
+     * as transform does (STAGES.md §6).
+     *
+     * @param located  whether the messages give the data file and rows
+     * @param recordId the records' ID; null to make each from its bytes
+     * @param itemId   the file the records come from
+     * @param records  the records' plaintext
+     * @return the sealed messages, one per record
+     */
+    List<byte[]> ingest(boolean located, String recordId, UUID itemId,
+            byte[]... records)
+    {
         FencedCommitter committer = new FencedCommitter(new LeaseToken()
         {
             public long epoch()
@@ -177,6 +193,7 @@ class QueueReaderTest
         long offset = 0;
         for (int index = 0; index < records.length; index++)
         {
+            writer.recordId(itemId, index, recordId);
             writer.add(new RecordInput(itemId, index, offset, "ccda",
                     records[index]));
             offset += records[index].length;
@@ -353,6 +370,43 @@ class QueueReaderTest
                     .isEqualTo(large);
             assertThatThrownBy(() -> recordsOnly.decode(first.get(0)))
                     .isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    /**
+     * Two copies of a record may differ: transform's ID leaves out the
+     * Provenance it adds, whose time is written shorter when it falls on a
+     * whole second. Each copy's message, read by a scan, gives that copy,
+     * whichever the scan meets first; a message neither copy matches is
+     * refused.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void readsTheCopyItsMessageNamesWhenCopiesDiffer() throws Exception
+    {
+        byte[] shorter = "{\"recorded\":\"2026-12-28T15:47:25Z\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] longer = "{\"recorded\":\"2026-12-28T16:03:31.467Z\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        UUID itemId = UUID.randomUUID();
+        byte[] first = ingest(false, "same", itemId, shorter).get(0);
+        byte[] second = ingest(false, "same", itemId, longer).get(0);
+        try (QueueReader reader = reader())
+        {
+            RecordStored named = (RecordStored) reader.decode(first);
+            assertThat(reader.readRecord(named, 1 << 20)).isEqualTo(shorter);
+            assertThat(reader.readRecord(
+                    (RecordStored) reader.decode(second), 1 << 20))
+                    .isEqualTo(longer);
+            RecordStored neither = new RecordStored(named.recordId(),
+                    named.itemId(), named.seq(), named.sourceOffset(),
+                    named.sourceLength(), named.format(),
+                    named.contentType(), named.mapping(),
+                    named.plaintextLength() + 1, named.chunkCount(),
+                    named.storage());
+            assertThatThrownBy(() -> reader.readRecord(neither, 1 << 20))
+                    .isInstanceOf(ChunkIntegrityException.class);
         }
     }
 

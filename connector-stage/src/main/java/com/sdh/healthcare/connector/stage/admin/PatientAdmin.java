@@ -34,13 +34,14 @@ public interface PatientAdmin extends LockboxAdmin
      *                    {@code application/fhir+json}
      * @param ingestedDate the day it was written, in UTC; null if not
      *                    known
+     * @param blocked     whether its source blocked it, by its labels
      */
     record StoredRecord(UUID itemId, long seq, String recordId,
-            String contentType, LocalDate ingestedDate)
+            String contentType, LocalDate ingestedDate, boolean blocked)
     {
 
         /**
-         * A record whose day isn't known.
+         * A record whose day isn't known, not blocked.
          *
          * @param itemId      its item
          * @param seq         its number in the item
@@ -50,7 +51,7 @@ public interface PatientAdmin extends LockboxAdmin
         public StoredRecord(UUID itemId, long seq, String recordId,
                 String contentType)
         {
-            this(itemId, seq, recordId, contentType, null);
+            this(itemId, seq, recordId, contentType, null, false);
         }
     }
 

@@ -317,6 +317,34 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-30 (lu), after the user's "Committed, start CP4": **a CSV feed's privacy tried end to end** (CP4 of
+CSV-PRIVACY.md, its §9), by the new `scripts/sandbox.sh csv-privacy-check`; the onboarding guide, the buyer's options
+and the privacy runbook finished with what a CSV sender must settle and how to try it. The gold check prints what came
+of each record named in `CHECK_ROWS`. **It found two faults in the lockbox, both fixed.** (1) `sdh_restricted_record`'s
+key was the restriction, its version, the record ID and the generation. A record's ID comes from its content, so a row
+or document that comes in two items has one ID, and the second item's row was dropped (`ON CONFLICT DO NOTHING`):
+`RestrictedRecords`, which asks by item, let operators see it, and a purge of the first item deleted the only row, after
+which `QueueReader`, which asks by record ID, would have given the second. The key now has the item and number too
+(`sdh_restricted_record_copy`), changed at the transform stage's start; restrictions are matched again after the upgrade
+(UPGRADES.md §3.31). (2) `QueueReader.operatorView()` held back a record its source blocked, which its callers didn't
+expect: `lineage` answered `500`, and `patients` and a retry would have failed on one. It now reads them, and
+`LockboxAdmin.refuseHeld` asks `sourceBlocked` of the stage's rows first, whatever grant the operator holds;
+`find-items` leaves them out, counted. **Not changed:** a CSV row's own block isn't known before transform, so split and
+convert show it under a debug grant (P6).
+
+**The checks run beside it on the C-CDA pipeline found two more, both fixed.** (3) **A whole record could be refused as
+damaged.** The gold check met `ChunkIntegrityException` on one of 6,090 records, made on 2026-12-28 and made again when
+that day's test put the registries back ((le)). A gold record's ID leaves out the Provenance the stage adds, whose
+`recorded` is written without its fraction when that is `.000`, so about one pair of copies in 500
+should differ in length (worked out from the code; the record read whole once fixed, but its lengths weren't looked at).
+`RecordInputStream` took the first row it met for the message's copy, and refused it by its length. That needs a scan,
+which a reader falls back to once compaction has replaced the message's file. It now starts at the first row that matches
+the message, and refuses a record only if no copy does. Nothing stored was damaged, and nothing was read wrongly: the
+reader stopped. (4) **An alert missed what a pod counted in its first minute.** The counters the alerts watch start at 0
+((kl)), but the 0 was exported only after the first interval, by when it could be 1, and `increase` doesn't see a
+series' first value. `FirstMetricsExport` sends the zeros before a pod takes work; it waits for no collector. Counters
+that the duties start later, with their own schedules, aren't covered by it.
+
 Revision 2026-12-30 (lt), after the user's "Committed, start CP3": **a record no restriction could find is no longer
 stored with nothing said** (CP3 of CSV-PRIVACY.md, P2 in service). A set's manifest may say `"patients"`: `identified`,
 every record it makes is about Patients who each have an identifier with its system, or `none`, it may make no Patient.

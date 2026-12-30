@@ -610,6 +610,52 @@ class RestrictionRegisterTest
         assertThat(register.covering(Set.of(key))).hasSize(1);
     }
 
+    /**
+     * Two items holding the same record, under one record ID, are both held
+     * back from operators, and stay so for one when the other's rows are
+     * purged; a table made with the older key, which kept only the first,
+     * is brought up to date at start.
+     *
+     * @throws Exception if the register can't be read
+     */
+    @Test
+    void holdsBackEachCopyOfARecord() throws Exception
+    {
+        Restriction lockbox = restriction(ConsentProfileTest.lockbox());
+        register.receive(lockbox, "operator", "alice");
+        String table = schema + "." + RestrictionRegister.RESTRICTED_RECORDS;
+        RestrictionRegister.Found first = new RestrictionRegister.Found(
+                lockbox.id(), 1, "record-1", UUID.randomUUID(), 0, 1,
+                RecordCoverage.ALL, RestrictionRegister.BY_INDEX);
+        RestrictionRegister.Found second = new RestrictionRegister.Found(
+                lockbox.id(), 1, "record-1", UUID.randomUUID(), 0, 1,
+                RecordCoverage.ALL, RestrictionRegister.AT_TRANSFORM);
+        RestrictedRecords operators = new RestrictedRecords(database, schema);
+        try (Connection connection = database.getConnection();
+             Statement statement = connection.createStatement())
+        {
+            statement.execute("DROP INDEX " + schema
+                    + ".sdh_restricted_record_copy");
+            statement.execute("ALTER TABLE " + table + " ADD CONSTRAINT"
+                    + " sdh_restricted_record_pkey PRIMARY KEY"
+                    + " (restriction_id, version, record_id, generation)");
+            register.record(List.of(first, second));
+            assertThat(operators.held(second.itemId(), 0L)).isFalse();
+
+            register.create();
+            register.create();
+            register.record(List.of(first, second));
+            assertThat(operators.held(first.itemId(), 0L)).isTrue();
+            assertThat(operators.held(second.itemId(), 0L)).isTrue();
+
+            statement.execute("DELETE FROM " + table + " WHERE item_id = '"
+                    + first.itemId() + "'");
+        }
+        assertThat(operators.held(second.itemId(), 0L)).isTrue();
+        assertThat(register.sample(lockbox.id(), 1, 3))
+                .containsExactly("record-1");
+    }
+
     /** A source other than a feed or an operator is refused. */
     @Test
     void refusesAnUnknownSource()

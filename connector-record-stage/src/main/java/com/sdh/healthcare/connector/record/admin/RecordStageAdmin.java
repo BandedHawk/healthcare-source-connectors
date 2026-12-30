@@ -902,6 +902,30 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
     }
 
     /**
+     * {@inheritDoc}
+     * <p>
+     * Asked of the record's rows in the stage's sink and its source: a
+     * block the stage's own step found (a CSV row's column, a document's
+     * marking) is in the sink alone.
+     */
+    @Override
+    public boolean sourceBlocked(UUID itemId, Long seq) throws Exception
+    {
+        for (RecordTable each : List.of(tables().existingSource(),
+                tables().existingSink()))
+        {
+            each.table().refresh();
+            if (CommittedRecords.all(each.table(), itemId).stream()
+                    .anyMatch(row -> (seq == null || row.seq() == seq)
+                            && row.blocked()))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * The lockbox's override grants (LOCKBOX.md §6.6), beside the register
      * this transform stage holds.
      *
@@ -1649,7 +1673,7 @@ public final class RecordStageAdmin<P extends RecordStageSettings>
                         snapshot);
                 visitor.visit(new StoredRecord(itemId, row.seq(),
                         row.recordId(), row.contentType(),
-                        row.ingestedDate()),
+                        row.ingestedDate(), row.blocked()),
                         () -> reader.readRecord(location,
                                 Integer.MAX_VALUE - 8));
             });

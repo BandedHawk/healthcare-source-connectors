@@ -242,7 +242,9 @@ public final class QueueReader implements AutoCloseable
             throw new IllegalStateException("Say whether the lockbox"
                     + " applies: restrictions(...) or unrestricted()");
         }
-        this.lockbox = builder.withinStage ? null
+        // An operator tool has asked before a view shows a record; one that
+        // shows none, or answers the person's own request, reads them all.
+        this.lockbox = builder.withinStage || builder.operatorView ? null
                 : new Lockbox(builder.register, builder.schema,
                         builder.identifiers, builder.purpose,
                         builder.part2Handling, builder.part2Intake,
@@ -1041,7 +1043,8 @@ public final class QueueReader implements AutoCloseable
          * Marks the reader as one of the product's own operator tools,
          * which asks the lockbox itself before it shows a record, or shows
          * none (LOCKBOX.md §6.4): as {@link #unrestricted}, but it may read
-         * a table that has a register. Never for an application that reads
+         * a table that has a register, and a record its source blocked
+         * isn't held back from it. Never for an application that reads
          * records for its own use.
          *
          * @return this builder

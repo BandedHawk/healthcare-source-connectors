@@ -136,7 +136,7 @@ final class RecordInputStream extends InputStream
                 ? CloseableIterable.withNoopClose(positioned)
                 : scan(table, location, columns);
         this.rowIterator = rows.iterator();
-        this.first = rowIterator.hasNext() ? rowIterator.next() : null;
+        this.first = firstRow();
         this.policy = label(first, POLICY);
         this.facility = label(first, FACILITY);
     }
@@ -417,12 +417,51 @@ final class RecordInputStream extends InputStream
     }
 
     /**
+     * The row to start at: the first that matches the location, passing
+     * over copies that don't. Two copies of one record ID can differ in
+     * length, since transform's ID leaves out the Provenance it adds
+     * (STAGES.md §6), and a scan may meet either first.
+     *
+     * @return the row; the first of all if none matches, for {@link #check}
+     *         to refuse; null if there are none
+     */
+    private Record firstRow()
+    {
+        Record any = null;
+        while (rowIterator.hasNext())
+        {
+            Record row = rowIterator.next();
+            if (matches(row))
+            {
+                return row;
+            }
+            any = any == null ? row : any;
+        }
+        return any;
+    }
+
+    /**
+     * Whether a row is of the record, in the copy the location describes.
+     *
+     * @param row the row
+     * @return true if its record ID, chunk count and length are the
+     *         location's
+     */
+    private boolean matches(Record row)
+    {
+        return location.recordId().equals(row.getField(RECORD_ID))
+                && location.chunkCount() == (Integer) row.getField(CHUNK_COUNT)
+                && location.plaintextLength()
+                        == (Long) row.getField(PLAINTEXT_LENGTH);
+    }
+
+    /**
      * Checks a row against the record's location, and sets up the record
      * key on the first row. The record's chunks are read from the batch of
      * the first row: a row of the same record in another batch is a second
      * copy of it, appended by a stage worker that lost its claim (STAGES.md
      * §6), and is skipped. Every append holds whole records, so each copy is
-     * complete, and the same record ID means the same bytes.
+     * complete.
      *
      * @param row the row
      * @return the row's chunk index; {@link #OTHER_COPY} for a row of
@@ -432,15 +471,16 @@ final class RecordInputStream extends InputStream
      */
     private int check(Record row)
     {
-        if (!location.recordId().equals(row.getField(RECORD_ID))
-                || location.chunkCount() != (Integer) row.getField(CHUNK_COUNT)
-                || location.plaintextLength()
-                        != (Long) row.getField(PLAINTEXT_LENGTH))
+        UUID rowBatch = (UUID) row.getField(BATCH_ID);
+        if (recordKey != null && !batchId.equals(rowBatch))
+        {
+            return OTHER_COPY;
+        }
+        if (!matches(row))
         {
             throw new ChunkIntegrityException(
                     "Row does not match the record's location");
         }
-        UUID rowBatch = (UUID) row.getField(BATCH_ID);
         if (recordKey == null)
         {
             batchId = rowBatch;
@@ -456,10 +496,6 @@ final class RecordInputStream extends InputStream
             {
                 Arrays.fill(batchKey, (byte) 0);
             }
-        }
-        else if (!batchId.equals(rowBatch))
-        {
-            return OTHER_COPY;
         }
         int index = (Integer) row.getField(CHUNK_INDEX);
         if (index < 0 || index >= location.chunkCount())

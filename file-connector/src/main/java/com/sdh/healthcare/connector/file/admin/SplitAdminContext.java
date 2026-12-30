@@ -574,6 +574,23 @@ final class SplitAdminContext implements DrainAdmin, DataAdmin,
     }
 
     /**
+     * {@inheritDoc}
+     * <p>
+     * Asked of the record's rows in {@code split_records}, whose labels
+     * here are the intake's and the folder's, never the record's own.
+     */
+    @Override
+    public boolean sourceBlocked(UUID itemId, Long seq) throws Exception
+    {
+        Table table = splitRecords();
+        table.refresh();
+        return table.currentSnapshot() != null
+                && CommittedRecords.all(table, itemId).stream()
+                        .anyMatch(row -> (seq == null || row.seq() == seq)
+                                && row.blocked());
+    }
+
+    /**
      * What failed, decrypted: a piece's row of {@code split_records} as
      * cut from the item, or, for the item as a whole, the item as landed.
      */

@@ -535,6 +535,19 @@ operations, so its routes are covered with the CLI's. **Limits:** a record that 
 and so no row in the register, so its earlier forms aren't held back by a restriction (the failure's own labels still
 restrict its tier 0 view); a record matched only by a document `setId` (§6.3) is held back once it is matched.
 
+**Two faults found 2026-12-30** by the sandbox's `csv-privacy-check`, both fixed (DESIGN.md (lu)):
+
+- **A record that came twice was held back once.** Two items can hold the same record: a CSV row in two extracts that
+  overlap, or a document sent again. Both have one record ID, and the register kept one row for it, naming the first
+  item. Gold's readers look records up by ID, so they were refused both. The operator views look them up by item, so
+  they showed the second copy. And a purge of the first item took the only row, after which readers would have been
+  given the second copy too. The register now keeps a row for each copy.
+- **A record its source blocked stopped the operator commands that met it.** The operators' own reader refused it, and
+  nothing expected that: `lineage` answered `500`, and `patients`, the person's own request, would have failed for
+  anyone with a blocked record. Now `sourceBlocked` is asked first: a view that shows content is refused (`409`,
+  `lockboxed`) whatever grant the operator holds, `find-items` leaves the record out and counts it, and the person's
+  own request, a retry and the producer's report read it.
+
 **Reading gold's tables directly, bypassing `QueueReader`, defeats this,** and only an approved reader could: gold is
 encrypted, and only the transform stage and the readers the privacy official approves may unwrap the FHIR KEK
 (security/KEYS.md §4.1). In the reference setup the gold bucket's policy also refuses everyone else its objects, and

@@ -287,6 +287,32 @@ class PatientsCommandTest
     }
 
     /**
+     * A record its source blocked is in the person's own list
+     * ({@code patients}), but {@code find-items} leaves it unread and
+     * unlisted, and counts it.
+     *
+     * @throws Exception if the test fails to run
+     */
+    @Test
+    void leavesABlockedRecordOutOfTheFoundItems() throws Exception
+    {
+        UUID item = stored.getFirst().record().itemId();
+        stored.add(new Stored(new PatientAdmin.StoredRecord(item, 3, "r3",
+                PatientsCommand.FHIR_JSON, null, true), ALICE));
+
+        assertThat(unseal(run(new AuditRecord("alice"), "", "--item-id",
+                item.toString()))).contains("\"record\":\"r3\"");
+
+        AuditRecord audit = new AuditRecord("alice");
+        String found = unseal(find(audit, "111-00-2330\n", "--from",
+                "2026-11-01", "--to", "2026-11-02"));
+        assertThat(found).contains("\"record\":\"r0\"")
+                .doesNotContain("\"record\":\"r3\"");
+        assertThat(audit.fields().toStrings())
+                .containsEntry("sdh.refused_count", "1");
+    }
+
+    /**
      * {@code find-items} lists the records naming a patient, or holding a
      * FHIR resource, by item, seq and record only, sealed; the clear
      * output and the audit show counts only.
