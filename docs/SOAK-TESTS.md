@@ -1,6 +1,7 @@
 # Soak tests: what needs running time, and where
 
-Status: plan, written 2026-12-20 at the user's request. Nothing in it has been run. The AWS runs so far last
+Status: plan, written 2026-12-20 at the user's request. The local soak's tools are built and were tried for 90 minutes
+on 2026-12-30 (§3); neither soak has been run. The AWS runs so far last
 about 20 minutes of load (PERFORMANCE.md §11.1), and the longest session, 8.5 hours, was mostly drills. No stage
 has run for a day or more anywhere.
 
@@ -40,7 +41,26 @@ steady feed just under capacity.
 
 ## 3. The local soak
 
-What it needs, still to build or check before it starts:
+`scripts/sandbox.sh soak <hours>` runs it, built 2026-12-30 (`scripts/soak.sh`, `scripts/soak.py`; its tests are
+`scripts/soak_test.py`). Each run keeps its samples, its verdict and a report with plots in a folder of its own.
+
+| Setting | What it is | Default |
+|---|---|---|
+| `SDH_SOAK_RATE` | documents a minute | 6 |
+| `SDH_SOAK_KILL_MIN` | minutes between the kills of a stage's pod, each stage in turn, forced and graceful by turns | 360 |
+| `SDH_SOAK_SAMPLE_SEC` | seconds between samples; under 180 leaves gaps in the duties and commit times | 300 |
+| `SDH_SOAK_RETENTION=yes` | also cuts split's and convert's record retention to 1 day. **It deletes older sandbox records** | off |
+| `SDH_SOAK_OUT` | the run's folder | in `state/` |
+
+It judges memory only for a pod that ran 6 hours past its warm-up, and growth a document only from 12 hours; a shorter
+run says "not judged", not "passed". `soak undo` puts the clocks back after a run that was cut short.
+
+**Not in the tools yet,** of what §2 asks for locally: VMs destroyed on a timer, a key rotation mid-load, short token
+and grant lifetimes, the restore drill at the end, the reference alert rules loaded during the run, and a day of
+accounting at its defaults. Landing's records and the registries can't be aged in 72 hours: the least retention they
+accept is 7 days or more.
+
+What was asked for:
 
 - **A steady feed for days:** the load test runs bursts of minutes. A rate setting and a duration on the sandbox
   feed, so it runs for 72 hours at a fixed rate.

@@ -25,6 +25,8 @@ spec:
       # May run on the control-plane node, which is kept for the services whose data is there (docs/SANDBOX.md
       # "Memory").
       tolerations: [{ key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }]
+      # And only there: a new cluster (2026-12-30) put its volume, which can't move, on a worker the stages need.
+      nodeSelector: { node-role.kubernetes.io/control-plane: "" }
       containers:
         - name: seaweedfs
           image: chrislusf/seaweedfs:4.48

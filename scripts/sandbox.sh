@@ -72,6 +72,12 @@
 #                                  what it sends; each document's trace; telemetry over TLS under a private CA; and
 #                                  patients' details looked for in all of it (OBSERVABILITY-REVIEW.md OB4; 2.5 hours).
 #                                  SDH_ALERT_TOOLS: a folder with loki, prometheus and alertmanager
+#   scripts/sandbox.sh soak [<hours>|undo|verdict <run directory>]
+#                                  the soak test (SOAK-TESTS.md; an hour by default): a steady feed to the first
+#                                  pipeline, a stage's pod killed now and then, the daily and weekly duties' clocks
+#                                  shortened, and a sample of everything every 5 minutes; then the gold check, the
+#                                  audit journals, the clocks put back, and a verdict with its plots
+#                                  (scripts/soak.sh). undo puts the clocks back alone, after a run cut short
 #   scripts/sandbox.sh csv-privacy-check
 #                                  on a CSV pipeline: a restriction on a person in its rows, a row blocked at its
 #                                  source, a changed header and rows with no patient number, held to gold and to the
@@ -117,6 +123,10 @@
 # the WSTL set last built. Never delete it while the cluster's volumes hold data.
 set -euo pipefail
 
+# Everything from here to the last line is one group, which bash reads whole before it runs any of it. Without that it
+# reads on as it goes, and an edit made during a run has it go on from the wrong place: on 2026-12-30 that was inside
+# the delete command, and the cluster went with every volume in it.
+{
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/minikube-home.sh" || exit 1
 [[ -n "${SDH_SANDBOX:-}" ]] || { echo "Set SDH_SANDBOX (see scripts/minikube-home.sh)" >&2; exit 1; }
@@ -445,8 +455,10 @@ start_services() {
     infra patch statefulset seaweedfs --type merge \
       -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"sdh/s3-config\":\"$digest\"}}}}}" >/dev/null
   fi
-  for workload in statefulset/postgres statefulset/kafka statefulset/seaweedfs deploy/otel-collector \
-      statefulset/lgtm; do
+  # The collector runs only beside a split pod (telemetry.yaml): on a new cluster it waits for deploy's.
+  local workload workloads=(statefulset/postgres statefulset/kafka statefulset/seaweedfs statefulset/lgtm)
+  [[ -z "$(kc get pods -A -l app=splitter -o name)" ]] || workloads+=(deploy/otel-collector)
+  for workload in "${workloads[@]}"; do
     infra rollout status "$workload" --timeout=600s >/dev/null || { infra get pods; exit 1; }
   done
   # A changed Vault StatefulSet replaces its pod, which starts sealed: unsealed only once the new pod is there.
@@ -934,6 +946,7 @@ deploy_pipelines() {
     deploy_pipeline "$p"
   done
   kc -n sdh-producers rollout status deploy/producer --timeout=300s >/dev/null
+  infra rollout status deploy/otel-collector --timeout=300s >/dev/null
 }
 
 # wstl_digest <set.tar.gz>: the set's digest, as the transform stage computes it (its set-digest command, from the
@@ -3137,6 +3150,19 @@ gold_check_lockbox() {
     purged="$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c \
       "SELECT string_agg(item_id::text, ',') FROM transform_$x.sdh_control_purges WHERE state = 'done'")"
   fi
+  # What the reader may read, which a new cluster hasn't been granted. The stage grants the register's columns when it
+  # starts, to the roles that may use its schema by then: so it is restarted, once. The role's member is left as it is:
+  # lockbox-check takes it away to try a reader that can't read the register.
+  if [[ "$(infra exec postgres-0 -- psql -U postgres -d sdh -At -c \
+      "SELECT has_schema_privilege('restrictions_reader_$x', 'transform_$x', 'USAGE')
+          AND has_column_privilege('restrictions_reader_$x', 'transform_$x.sdh_restriction_policy', 'id', 'SELECT')
+          AND has_table_privilege('gold_reader_$x', 'public.iceberg_tables', 'SELECT')")" != t ]]; then
+    infra exec postgres-0 -- psql -U postgres -d sdh -q -v ON_ERROR_STOP=1 -c \
+      "GRANT USAGE ON SCHEMA transform_$x TO restrictions_reader_$x;
+       GRANT SELECT ON public.iceberg_tables, public.iceberg_namespace_properties TO gold_reader_$x;" >&2 || return 1
+    kc -n sdh-fhir rollout restart "deploy/transform-$p" >&2
+    kc -n sdh-fhir rollout status "deploy/transform-$p" --timeout=600s >&2 || return 1
+  fi
   need_images
   work="$(mktemp -d)"
   (cd "$TRANSFORMER" && ./mvnw -o -q -pl transform-stage test-compile) >&2 || { rm -rf "$work"; return 1; }
@@ -4262,6 +4288,12 @@ case "${1:-}" in
     source "$ROOT/scripts/observability-check.sh"
     observability_check "${2:-}"
     ;;
+  soak)
+    [[ "${2:-}" == verdict ]] || start_cluster
+    source "$ROOT/scripts/soak.sh"
+    soak "${@:2}"
+    exit
+    ;;
   node-loss-check) start_cluster; node_loss_check "${2:-}" ;;
   recent-check) start_cluster; recent_check ;;
   accounting-check) accounting_check ;;
@@ -4280,3 +4312,5 @@ case "${1:-}" in
     ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
+exit
+}

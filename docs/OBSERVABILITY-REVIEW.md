@@ -178,6 +178,33 @@ it found and their fixes. Two runs: all seven steps, then the steps with somethi
 **Not covered:** a real receiver, or a person told. The dashboard's two panels on lockbox reads and labels had no data in
 the runs' hours.
 
+### 5.5 OB5 as run
+
+`scripts/sandbox.sh soak` (SOAK-TESTS.md §3), tried on the sandbox's C-CDA pipeline on 2026-12-30: 90 minutes at 6
+documents a minute, with a stage's pod killed every 15 minutes.
+
+| Checked | Result |
+|---|---|
+| Documents | 540 of 540 acknowledged ended at transform; 225 failed there, all of the 5 samples that should |
+| Sent again | 1 push, whose answer a killed landing pod lost: landed as an item of its own, so 541 items |
+| Pods | 5 killed by the run; no other restart |
+| Accounting | 5 periods of 15 minutes closed and balanced |
+| Audit journals | all 4 stages' agree with their archives |
+| Duties | every one at its shortened interval |
+| Commit times | level: about 40 ms at landing and split, 70 at convert, 100 at transform |
+| Gold | 326 bundles read, no check failed, **when run again after the trial** (below) |
+| Not judged | memory, threads, files, sockets, connections and growth: 16 of 37 checks need a longer run |
+
+**The trial's own command ended in two faults, both in the tools and fixed:** the gold check's reader lacked database
+grants that only the lockbox checks gave, so on a new cluster it could read nothing; and the verdict didn't find the
+samples it compares with. A run of 9 minutes
+from start to finish then lost nothing (48 of 48 documents) and passed the gold check by itself. Its verdict failed on two
+rules that a run so short can't meet, a minute's feed held up by a kill and a duty whose pod was killed before it was due.
+Both rules were corrected, and the same run judged again passes.
+
+**To watch in the soak:** a landing pod's memory rose from 45% to 77% of its limit in the 60 minutes before it was
+killed. 60 minutes doesn't show whether it levels off.
+
 ## 6. What this won't cover
 
 - **An alert that depends on the collector** can't fire while Prometheus itself is down. The heartbeat (§5.3) shows it, if

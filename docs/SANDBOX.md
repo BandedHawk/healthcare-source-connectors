@@ -234,6 +234,7 @@ scripts/sandbox.sh close-drill-check   # the session's purge, close and landing-
 scripts/sandbox.sh session-alerts-check  # the session's alert rules, and the lockbox's alerts seen firing (25 min)
 SDH_ALERT_TOOLS=<folder> scripts/sandbox.sh observability-check  # causes alerts, sees them sent (3 h; §5.4 of the review)
 scripts/sandbox.sh observability-check undo  # puts back what a stopped run left
+scripts/sandbox.sh soak 24             # the soak test for 24 hours (SOAK-TESTS.md §3); `soak undo` puts its clocks back
 scripts/sandbox.sh revocation-check    # after harness-up: fetched revocation lists and an OCSP responder
 scripts/sandbox.sh row-security-check  # each stage's login against the Iceberg catalog's row security
 scripts/sandbox.sh node-loss-check     # a worker VM destroyed mid-load (300 documents); every item ends once
@@ -1099,6 +1100,14 @@ Checked again since: see the end of this section.
   ended once at each stage. **Found on the way:** the lockbox's alert counters never fired on a pod's first count
   (fixed, images rebuilt, shown firing); killing `minikube kubectl`'s PID left its kubectl forwarding (every check's
   forwards now stopped with it); landing restarted before convert took convert's room. `stop`.
+- **A new cluster, and the soak's tools (2026-12-30, revision (ma); OBSERVABILITY-REVIEW.md §5.5).** The cluster was
+  **deleted by mistake** while the soak was being built: `sandbox.sh` was edited during an `up`, and bash, which reads a
+  script as it runs, went on inside `delete`. All volumes were lost (synthetic data only), and the images, those of the
+  release before among them: `images-before` makes them again when `going-back` needs them. The script is now read whole
+  before it does anything. Making the cluster again showed four things a new one needs, all now done by the scripts:
+  the shared services' volumes made on the control-plane node, the telemetry collector waited for only once a split pod
+  is there to be beside, gold's reader's grants given by the gold check itself, and (by hand) the lost Vault's
+  `vault-init.json` and tokens moved out of `state/`, to `state/lost-vault-2026-12-30/`. Then `soak 1.5`.
 - **Alerts, traces and telemetry on a running pipeline (2026-12-30, revision (lz); OBSERVABILITY-REVIEW.md §5.4).** On
   `ccda-push`, `observability-check` in two runs: 31 alerts caused and delivered to a test receiver, 12 documents' traces
   whole, telemetry over TLS under a private CA, no test patient's detail in the telemetry, and all 510 documents sent

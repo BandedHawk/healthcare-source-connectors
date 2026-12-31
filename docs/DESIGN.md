@@ -317,6 +317,16 @@ landed before 2026-12-24 with the handling code set until (ku), `NORDSCLCDS`: go
 and a corrected setting doesn't reach it without a reprocess. `LABEL_SINCE` leaves such documents out, counted; AWS
 doesn't set it, as its loads start from a reset.
 
+Revision 2026-12-30 (ma), after the user's "Start OB5": **the soak's tools** (OB5 of
+[OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md) §5.5; how to use them, SOAK-TESTS.md §3). No stage's code changes.
+`scripts/soak.py` feeds at a steady rate, samples everything every 5 minutes by asking Postgres, Kafka, the store and the
+pods themselves, kills a stage's pod now and then, and judges the run. It says "not judged" where a run was too short
+to tell. `scripts/soak.sh` shortens the clocks and puts them back. Tried for 90 minutes: nothing lost.
+
+`scripts/sandbox.sh` is now one group that bash reads whole before it runs any of it: an edit during an `up` had run its
+`delete` and lost the sandbox. The shared services are bound to the control-plane node, where a new cluster hadn't put
+their volumes, and the gold check gives its reader the grants it needs.
+
 Revision 2026-12-30 (lz), after the user's "Committed, start OB4": **alerts, traces and telemetry tried on the running
 sandbox** (OB4 of [OBSERVABILITY-REVIEW.md](OBSERVABILITY-REVIEW.md) §5.4). `scripts/sandbox.sh observability-check` causes
 each fault, runs the real alert programs beside the pipeline, and undoes everything. It found three faults:
